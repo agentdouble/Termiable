@@ -75,11 +75,10 @@ l’identifiant d’une conversation encore sans nom. Termia consulte alors
 uniquement les métadonnées locales de cette conversation. Les options de
 Codex, comme `resume --last`, restent disponibles.
 
-Pour Claude Code, lancez `termia-claude` dans un terminal Termia.
-Cette commande charge les hooks d’activité pour ce lancement et transmet
-les mêmes indicateurs à la barre latérale. Elle reprend le titre de session
-émis par Claude Code. Les options comme `--name` et `--resume` sont transmises
-à la commande Claude Code installée sur le Mac.
+Claude Code 2.1.295 et versions ultérieures transmettent directement leurs
+états et leur titre avec la commande `claude`. Pour une version antérieure,
+`termia-claude` charge les hooks d’activité pour cette invocation.
+Les options comme `--name` et `--resume` restent disponibles.
 
 L’onglet **Agents**, en bas de la barre latérale, regroupe les terminaux
 des agents actifs dans le panneau principal. Cliquez dans un terminal pour

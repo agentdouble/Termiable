@@ -76,6 +76,9 @@ public final class Terminal {
                 case .command(let final, let params, let privateMode):
                     applyCommand(final, params, privateMode, replies: &replies)
                 case .title(let value): title = value
+                case .programStatusQuery(let terminatedByBell):
+                    replies.append(contentsOf: "\u{1b}]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth".utf8)
+                    replies.append(contentsOf: (terminatedByBell ? "\u{7}" : "\u{1b}\\").utf8)
                 case .programStatus(.report(let status)): programStatus = status
                 case .programStatus(.clear(let application)):
                     if application == nil || programStatus?.application == application { programStatus = nil }

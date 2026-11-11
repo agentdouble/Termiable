@@ -5,6 +5,7 @@ enum VTEvent {
     case characterSet(Int, UInt8)
     case command(UInt8, [Int?], privateMode: Bool)
     case title(String)
+    case programStatusQuery(terminatedByBell: Bool)
     case programStatus(TerminalProgramStatus.Update)
 }
 
@@ -89,10 +90,10 @@ struct VTParser {
             else if (0x40...0x7e).contains(byte) { state = .ground }
         case .osc, .string:
             if byte == 0x1b { state = .stringEscape }
-            else if state == .osc && byte == 0x07 { endString(emit) }
+            else if state == .osc && byte == 0x07 { endString(terminatedByBell: true, emit: emit) }
             else if state == .osc && payload.count < 1024 { payload.append(byte) }
         case .stringEscape:
-            if byte == 0x5c { endString(emit) }
+            if byte == 0x5c { endString(terminatedByBell: false, emit: emit) }
             else {
                 state = .escape
                 accept(byte, emit: emit)
@@ -133,7 +134,7 @@ struct VTParser {
         return result
     }
 
-    private mutating func endString(_ emit: (VTEvent) -> Void) {
+    private mutating func endString(terminatedByBell: Bool, emit: (VTEvent) -> Void) {
         state = .ground
         guard inOSC, let separator = payload.firstIndex(of: 0x3b) else { return }
         let command = String(decoding: payload[..<separator], as: UTF8.self)
@@ -142,7 +143,11 @@ struct VTParser {
         case "0", "2":
             emit(.title(String(value.unicodeScalars.filter { $0.properties.generalCategory != .control })))
         case "7501":
-            if let update = TerminalProgramStatus.Update(value) { emit(.programStatus(update)) }
+            if value == "?" {
+                emit(.programStatusQuery(terminatedByBell: terminatedByBell))
+            } else if let update = TerminalProgramStatus.Update(value) {
+                emit(.programStatus(update))
+            }
         case "777" where value.hasPrefix("termia;"):
             // Claude Code hooks can emit OSC 777 through the terminalSequence field.
             if let update = TerminalProgramStatus.Update(String(value.dropFirst("termia;".count))) {

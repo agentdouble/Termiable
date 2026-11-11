@@ -165,6 +165,17 @@ final class TerminalTests: XCTestCase {
         XCTAssertNil(terminal.programStatus)
     }
 
+    func testProgramStatusProbeRepliesBeforeDeviceAttributes() {
+        let terminal = Terminal()
+        let capabilities = "\u{1b}]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth"
+        XCTAssertEqual(terminal.feed("\u{1b}]7501;".utf8), [])
+        let reply = terminal.feed("?\u{7}\u{1b}[c".utf8)
+        XCTAssertEqual(String(decoding: reply, as: UTF8.self), capabilities + "\u{7}\u{1b}[?1;2c")
+        let stReply = terminal.feed("\u{1b}]7501;?\u{1b}\\".utf8)
+        XCTAssertEqual(String(decoding: stReply, as: UTF8.self), capabilities + "\u{1b}\\")
+        XCTAssertNil(terminal.programStatus)
+    }
+
     func testClaudeHookStatusUsesNamespacedOSC777() {
         let terminal = Terminal()
         feed("\u{1b}]777;notify;Claude Code;Finished\u{07}", to: terminal)

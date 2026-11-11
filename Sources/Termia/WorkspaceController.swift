@@ -418,7 +418,8 @@ final class WorkspaceController: NSSplitViewController {
                 if title == "codex" { pane.codexThreadID = nil }
                 return false
             }
-        case "claude": conversation = ClaudeCodeIntegration.conversation(in: title)
+        case "claude", "claude-code":
+            conversation = ClaudeCodeIntegration.conversation(in: title, nativeStatus: pane.program?.application == "claude-code")
         default: conversation = nil
         }
         guard let conversation else { return false }
@@ -595,7 +596,7 @@ final class WorkspaceController: NSSplitViewController {
     private func agentName(_ application: String) -> String {
         switch application {
         case "codex": return "Codex"
-        case "claude": return "Claude Code"
+        case "claude", "claude-code": return "Claude Code"
         default: return application
         }
     }
