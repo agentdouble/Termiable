@@ -10,6 +10,7 @@ final class SettingsController: NSViewController {
     private let content = SettingsDocumentView()
     private let keyboard = NSStackView()
     private let personalization = NSStackView()
+    private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let rootField = NSTextField()
     private var shortcutButtons: [WorkspaceButton] = []
@@ -74,6 +75,7 @@ final class SettingsController: NSViewController {
         _ = view
         rootField.stringValue = settings.projectsRoot
         rootStatus.stringValue = ""
+        terminalStyleSettings.resetDraft()
     }
 
     func cancelRecording() {
@@ -167,6 +169,8 @@ final class SettingsController: NSViewController {
         buttons.spacing = 8
         personalization.addArrangedSubview(buttons)
         personalization.addArrangedSubview(rootStatus)
+        personalization.addArrangedSubview(terminalStyleSettings)
+        terminalStyleSettings.widthAnchor.constraint(equalTo: personalization.widthAnchor).isActive = true
     }
 
     private let rootStatus = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)

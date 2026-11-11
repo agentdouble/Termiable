@@ -4,6 +4,8 @@ import TerminalCore
 
 final class TerminalView: NSView {
     let terminal: Terminal
+    private let appearanceStyle: TerminalAppearance
+    private let interactive: Bool
     var onInput: ((Data) -> Void)?
     var onResize: ((Int, Int) -> Void)?
     var onFocusChanged: ((Bool) -> Void)?
@@ -19,21 +21,29 @@ final class TerminalView: NSView {
     private var anchor: Int?
     private var selection: ClosedRange<Int>?
 
-    init(terminal: Terminal) {
+    init(terminal: Terminal, appearance: TerminalAppearance = TerminalAppearance(), interactive: Bool = true) {
         self.terminal = terminal
+        appearanceStyle = appearance
+        self.interactive = interactive
         super.init(frame: .zero)
         setAccessibilityElement(true)
-        setAccessibilityRole(.textArea)
-        setAccessibilityLabel("Terminal")
+        setAccessibilityRole(interactive ? .textArea : .image)
+        setAccessibilityLabel(interactive ? "Terminal" : "Terminal theme preview")
+        appearance.attach(self)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { interactive }
     override var isOpaque: Bool { true }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        interactive ? super.hitTest(point) : nil
+    }
+
     override func accessibilityPerformPress() -> Bool {
-        window?.makeFirstResponder(self) ?? false
+        guard interactive else { return false }
+        return window?.makeFirstResponder(self) ?? false
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -79,7 +89,8 @@ final class TerminalView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.setFillColor(TerminalPalette.background)
+        let palette = appearanceStyle.palette
+        context.setFillColor(palette.background)
         context.fill(dirtyRect)
         let top = bounds.maxY - inset
         let first = max(0, Int(floor((top - dirtyRect.maxY) / cellHeight)))
@@ -89,10 +100,10 @@ final class TerminalView: NSView {
         defer { context.restoreGState() }
         context.textMatrix = .identity
         let focused = window?.isKeyWindow == true && window?.firstResponder === self
-        for row in first...last { draw(row: row, focused: focused, in: context) }
+        for row in first...last { draw(row: row, focused: focused, palette: palette, in: context) }
     }
 
-    private func draw(row: Int, focused: Bool, in context: CGContext) {
+    private func draw(row: Int, focused: Bool, palette: TerminalPalette, in context: CGContext) {
         let line = terminal.line(at: row, scrollback: scrollback)
         let y = rowRect(row).minY
         let baseline = y + (cellHeight - Self.font.ascender - Self.font.descender) / 2
@@ -100,16 +111,16 @@ final class TerminalView: NSView {
         let cursorColumn = hasCursor ? terminal.cursorColumn : nil
         let focusedColumn = focused ? cursorColumn : nil
         let cells = line.prefix(terminal.columns)
-        drawBackgrounds(cells, row: row, y: y, focusedColumn: focusedColumn, in: context)
+        drawBackgrounds(cells, row: row, y: y, focusedColumn: focusedColumn, palette: palette, in: context)
         if let cursorColumn, focusedColumn == nil, cells.indices.contains(cursorColumn) {
             let rect = CGRect(x: x(for: cursorColumn), y: y, width: cellWidth, height: cellHeight)
-            context.setStrokeColor(TerminalPalette.foreground)
+            context.setStrokeColor(palette.foreground)
             context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
         }
 
         var lastColor: TerminalColor?
         var lastInverted = false
-        context.setFillColor(TerminalPalette.foreground)
+        context.setFillColor(palette.foreground)
         for (column, cell) in cells.enumerated() {
             let columns = cell.width
             guard columns > 0 else { continue }
@@ -123,8 +134,8 @@ final class TerminalView: NSView {
             let inverted = column == focusedColumn || style.inverse
             let color = inverted ? style.background : style.foreground
             if color != lastColor || inverted != lastInverted {
-                let fallback = inverted ? TerminalPalette.background : TerminalPalette.foreground
-                context.setFillColor(color.map(TerminalPalette.color) ?? fallback)
+                let fallback = inverted ? palette.background : palette.foreground
+                context.setFillColor(color.map(palette.color) ?? fallback)
                 lastColor = color
                 lastInverted = inverted
             }
@@ -144,17 +155,17 @@ final class TerminalView: NSView {
     private enum Background: Equatable {
         case color(TerminalColor), foreground, selection
 
-        var fill: CGColor {
+        func fill(from palette: TerminalPalette) -> CGColor {
             switch self {
-            case .color(let color): return TerminalPalette.color(color)
-            case .foreground: return TerminalPalette.foreground
-            case .selection: return TerminalPalette.selection
+            case .color(let color): return palette.color(color)
+            case .foreground: return palette.foreground
+            case .selection: return palette.selection
             }
         }
     }
 
     private func drawBackgrounds(_ cells: ArraySlice<Cell>, row: Int, y: CGFloat,
-                                 focusedColumn: Int?, in context: CGContext) {
+                                 focusedColumn: Int?, palette: TerminalPalette, in context: CGContext) {
         let rowStart = row * terminal.columns
         var start = 0
         var current: Background?
@@ -173,7 +184,7 @@ final class TerminalView: NSView {
             }
             guard next != current else { continue }
             if let current {
-                context.setFillColor(current.fill)
+                context.setFillColor(current.fill(from: palette))
                 context.fill(CGRect(x: x(for: start), y: y,
                                     width: CGFloat(column - start) * cellWidth, height: cellHeight))
             }

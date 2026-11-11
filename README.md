@@ -93,6 +93,9 @@ Termia conserve les dossiers et les noms des sessions entre les lancements.
 Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal.
+Dans **Personalization → Terminal appearance**, choisir un thème ou
+**Custom** pour régler le fond, le texte et la sélection. L’aperçu se met
+à jour avant **Apply**, qui enregistre le style et l’applique aux terminaux ouverts.
 Cliquer sur un raccourci, puis saisir une combinaison avec ⌘ et une lettre ou
 un chiffre. Les changements prennent effet immédiatement.
 Dans **Personalization**, **Projects folder** définit la racine des nouveaux

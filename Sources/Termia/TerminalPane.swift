@@ -5,13 +5,18 @@ import TerminalSession
 
 final class TerminalPane {
     private let terminal = Terminal()
+    private let appearance: TerminalAppearance
     private var session: PTYSession?
     private(set) var hasUserInput = false
-    lazy var view = TerminalView(terminal: terminal)
+    lazy var view = TerminalView(terminal: terminal, appearance: appearance)
 
     var onTitle: ((String) -> Void)?
     var onProgramUpdate: ((TerminalProgramStatus?, String?) -> Void)?
     var onExit: ((Int32) -> Void)?
+
+    init(appearance: TerminalAppearance) {
+        self.appearance = appearance
+    }
 
     func launch(shell: String, directory: String) throws {
         let session = try PTYSession(shell: shell, directory: directory, columns: terminal.columns,

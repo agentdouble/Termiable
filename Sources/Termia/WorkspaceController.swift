@@ -406,7 +406,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func openShell(_ record: SessionRecord, in project: WorkspaceProject) {
         guard !isShuttingDown, runs[record.id] == nil else { return }
-        let run = WorkspaceSession(record: record, project: project)
+        let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance)
         runs[record.id] = run
         run.layout.onSplit = { [weak self, weak run] id, direction in
             guard let self, let run, let pane = run.addPane(beside: id, direction: direction) else { return }

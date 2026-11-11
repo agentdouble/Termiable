@@ -73,7 +73,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func newWindow(_ sender: Any?) {
-        let controller = TerminalWindow()
+        let controller = TerminalWindow(appearance: settings.terminalAppearance)
         let id = ObjectIdentifier(controller)
         controller.onClose = { [weak self] in self?.windows.removeValue(forKey: id) }
         windows[id] = controller

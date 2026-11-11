@@ -3,12 +3,14 @@ import AppKit
 final class TerminalWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
     private let layout: TerminalSplitView
+    private let appearance: TerminalAppearance
     private var panes: [UUID: TerminalPane]
     private var nextNumber = 2
 
-    init() {
+    init(appearance: TerminalAppearance) {
+        self.appearance = appearance
         let id = UUID()
-        let pane = TerminalPane()
+        let pane = TerminalPane(appearance: appearance)
         panes = [id: pane]
         layout = TerminalSplitView(id: id, terminal: pane.view)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 820, height: 488),
@@ -18,7 +20,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
         window.title = "Termia"
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 280, height: 160)
-        window.backgroundColor = NSColor(cgColor: TerminalPalette.background) ?? .black
+        window.backgroundColor = WorkspaceTheme.canvas
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self
@@ -39,7 +41,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
 
     private func split(_ source: UUID, direction: TerminalSplitDirection) {
         let id = UUID()
-        let pane = TerminalPane()
+        let pane = TerminalPane(appearance: appearance)
         panes[id] = pane
         guard layout.split(source, direction: direction, adding: id, number: nextNumber, terminal: pane.view) else {
             panes.removeValue(forKey: id)

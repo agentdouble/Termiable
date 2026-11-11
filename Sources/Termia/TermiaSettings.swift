@@ -67,6 +67,8 @@ final class TermiaSettings {
     private var shortcuts: [String: Shortcut]
     private static let shortcutKey = "keyboardShortcuts"
     private static let rootKey = "projectsRoot"
+    private static let terminalStyleKey = "terminalStyle"
+    let terminalAppearance: TerminalAppearance
     static let defaultRoot = "~/Projects"
 
     var onShortcutsChanged: (() -> Void)?
@@ -74,12 +76,21 @@ final class TermiaSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        let style = defaults.data(forKey: Self.terminalStyleKey)
+            .flatMap { try? JSONDecoder().decode(TerminalStyle.self, from: $0) }
+        terminalAppearance = TerminalAppearance(style: style ?? TerminalStyle())
         if let data = defaults.data(forKey: Self.shortcutKey),
            let saved = try? JSONDecoder().decode([String: Shortcut].self, from: data) {
             shortcuts = saved
         } else {
             shortcuts = [:]
         }
+    }
+
+    func setTerminalStyle(_ style: TerminalStyle) {
+        guard let data = try? JSONEncoder().encode(style) else { return }
+        defaults.set(data, forKey: Self.terminalStyleKey)
+        terminalAppearance.apply(style)
     }
 
     var projectsRoot: String { defaults.string(forKey: Self.rootKey) ?? Self.defaultRoot }
