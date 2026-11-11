@@ -1,13 +1,8 @@
 import AppKit
-import Darwin
-import TerminalCore
-import TerminalSession
 
 final class TerminalWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
-    private let terminal = Terminal()
-    private lazy var terminalView = TerminalView(terminal: terminal)
-    private var session: PTYSession?
+    private let pane = TerminalPane()
 
     init() {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 820, height: 488),
@@ -21,60 +16,40 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self
-        window.contentView = terminalView
-        window.initialFirstResponder = terminalView
-        terminalView.onInput = { [weak self] data in self?.session?.send(data) }
-        terminalView.onResize = { [weak self] columns, rows in self?.session?.resize(columns: columns, rows: rows) }
+        window.contentView = pane.view
+        window.initialFirstResponder = pane.view
         window.center()
     }
 
     required init?(coder: NSCoder) { nil }
 
     func openShell() {
-        let loginShell = getpwuid(getuid()).flatMap { entry in
-            entry.pointee.pw_shell.map { String(cString: $0) }
+        pane.onTitle = { [weak self] title in self?.window?.title = title.isEmpty ? "Termia" : title }
+        pane.onExit = { [weak self] status in
+            if status == 0 { self?.window?.close() }
+            else { self?.pane.showMessage("Shell closed (\(ProcessExit.description(status)))") }
         }
-        let shell = loginShell.flatMap { $0.hasPrefix("/") && access($0, X_OK) == 0 ? $0 : nil } ?? "/bin/zsh"
         do {
-            let session = try PTYSession(shell: shell, directory: NSHomeDirectory(),
-                                         columns: terminal.columns, rows: terminal.rows)
-            session.onOutput = { [weak self] data in self?.receive(data) }
-            session.onExit = { [weak self] status in self?.shellExited(status) }
-            self.session = session
+            try pane.launch(shell: TerminalPane.loginShell, directory: NSHomeDirectory())
         } catch {
-            receive(Data("Unable to open a shell: \(error.localizedDescription)\r\n".utf8))
+            pane.showMessage("Unable to open a shell: \(error.localizedDescription)")
         }
     }
 
-    private func receive(_ data: Data) {
-        let replies = terminal.feed(data)
-        if !replies.isEmpty { session?.send(Data(replies)) }
-        let title = terminal.title.isEmpty ? "Termia" : terminal.title
-        if window?.title != title { window?.title = title }
-        terminalView.refresh()
-    }
-
-    private func shellExited(_ status: Int32) {
-        session = nil
-        if status == 0 {
-            window?.close()
-            return
-        }
-        let signal = status & 0x7f
-        let message = signal == 0 ? "exit code \((status >> 8) & 0xff)" : "signal \(signal)"
-        receive(Data("\r\n[Shell closed: \(message)]\r\n".utf8))
-    }
-
-    func stop() {
-        session?.stop()
-        session = nil
-    }
+    func stop() { pane.stop() }
 
     func windowWillClose(_ notification: Notification) {
         stop()
         onClose?()
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { terminalView.invalidateCursor() }
-    func windowDidResignKey(_ notification: Notification) { terminalView.invalidateCursor() }
+    func windowDidBecomeKey(_ notification: Notification) { pane.view.invalidateCursor() }
+    func windowDidResignKey(_ notification: Notification) { pane.view.invalidateCursor() }
+}
+
+enum ProcessExit {
+    static func description(_ status: Int32) -> String {
+        let signal = status & 0x7f
+        return signal == 0 ? "exit code \((status >> 8) & 0xff)" : "signal \(signal)"
+    }
 }

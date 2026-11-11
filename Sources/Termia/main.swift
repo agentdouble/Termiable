@@ -2,11 +2,15 @@ import AppKit
 
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var windows: [ObjectIdentifier: TerminalWindow] = [:]
+    private var workspaceWindow: WorkspaceWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = makeMenu()
-        newWindow(nil)
+        let window = WorkspaceWindow()
+        workspaceWindow = window
+        window.showWindow(nil)
+        window.workspace.loadProjects()
         if #available(macOS 14, *) {
             NSApp.activate()
         } else {
@@ -14,10 +18,36 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showWorkspace(nil) }
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard workspaceWindow?.workspace.hasActiveSessions == true else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Quit Termia and stop running sessions?"
+        alert.informativeText = "Open shells will exit. Projects and session names are saved."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
+        workspaceWindow?.workspace.stopAll()
         for window in windows.values { window.stop() }
+    }
+
+    @objc private func showWorkspace(_ sender: Any?) { workspaceWindow?.showWindow(nil) }
+
+    @objc private func addProject(_ sender: Any?) {
+        showWorkspace(nil)
+        workspaceWindow?.workspace.addProject()
+    }
+
+    @objc private func newSession(_ sender: Any?) {
+        showWorkspace(nil)
+        workspaceWindow?.workspace.newSession()
     }
 
     @objc private func newWindow(_ sender: Any?) {
@@ -42,8 +72,13 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let application = add("Termia")
         application.addItem(withTitle: "Quit Termia", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
-        let shell = add("Shell")
-        shell.addItem(withTitle: "New Window", action: #selector(newWindow(_:)), keyEquivalent: "n").target = self
+        let shell = add("File")
+        shell.addItem(withTitle: "New Session", action: #selector(newSession(_:)), keyEquivalent: "n").target = self
+        shell.addItem(withTitle: "Add Project…", action: #selector(addProject(_:)), keyEquivalent: "o").target = self
+        let newShell = shell.addItem(withTitle: "New Shell Window", action: #selector(newWindow(_:)), keyEquivalent: "n")
+        newShell.keyEquivalentModifierMask = [.command, .shift]
+        newShell.target = self
+        shell.addItem(.separator())
         shell.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let edit = add("Edit")
@@ -53,6 +88,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
         let window = add("Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Projects", action: #selector(showWorkspace(_:)), keyEquivalent: "1").target = self
         NSApp.windowsMenu = window
         return menu
     }

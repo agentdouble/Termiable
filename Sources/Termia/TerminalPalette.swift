@@ -2,7 +2,7 @@ import CoreGraphics
 import TerminalCore
 
 enum TerminalPalette {
-    static let background = rgb(17, 20, 25)
+    static let background = rgb(16, 21, 22)
     static let foreground = rgb(222, 229, 238)
     static let selection = rgb(47, 66, 87)
 

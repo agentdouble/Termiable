@@ -1,0 +1,52 @@
+import AppKit
+import Darwin
+import TerminalCore
+import TerminalSession
+
+final class TerminalPane {
+    private let terminal = Terminal()
+    private var session: PTYSession?
+    lazy var view = TerminalView(terminal: terminal)
+
+    var onTitle: ((String) -> Void)?
+    var onOutput: (() -> Void)?
+    var onExit: ((Int32) -> Void)?
+
+    func launch(shell: String, directory: String) throws {
+        let session = try PTYSession(shell: shell, directory: directory, columns: terminal.columns,
+                                     rows: terminal.rows)
+        self.session = session
+        view.onInput = { [weak session] data in session?.send(data) }
+        view.onResize = { [weak session] columns, rows in session?.resize(columns: columns, rows: rows) }
+        session.onOutput = { [weak self] data in
+            guard let self else { return }
+            receive(data)
+            onOutput?()
+        }
+        session.onExit = { [weak self] status in
+            guard let self else { return }
+            self.session = nil
+            onExit?(status)
+        }
+    }
+
+    func showMessage(_ message: String) {
+        receive(Data("\r\n[\(message)]\r\n".utf8))
+    }
+
+    func stop() { session?.stop() }
+
+    private func receive(_ data: Data) {
+        let previousTitle = terminal.title
+        let replies = terminal.feed(data)
+        if !replies.isEmpty { session?.send(Data(replies)) }
+        if terminal.title != previousTitle { onTitle?(terminal.title) }
+        if view.window != nil { view.refresh() }
+    }
+
+    static var loginShell: String {
+        let shell = getpwuid(getuid()).flatMap { $0.pointee.pw_shell.map { String(cString: $0) } }
+        if let shell, shell.hasPrefix("/"), access(shell, X_OK) == 0 { return shell }
+        return "/bin/zsh"
+    }
+}

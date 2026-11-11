@@ -1,0 +1,280 @@
+import AppKit
+
+private final class SessionRun {
+    enum State {
+        case running, stopping, finished, stopped, failed
+
+        var presentation: SessionPresentation {
+            switch self {
+            case .running: return .init(label: "Running", symbol: "circle.fill", color: WorkspaceTheme.accent)
+            case .stopping: return .init(label: "Stopping", symbol: "circle.lefthalf.filled", color: .systemOrange)
+            case .finished: return .init(label: "Finished", symbol: "checkmark.circle", color: WorkspaceTheme.muted)
+            case .stopped: return .init(label: "Stopped", symbol: "stop.circle", color: WorkspaceTheme.muted)
+            case .failed: return .init(label: "Failed", symbol: "exclamationmark.circle", color: .systemRed)
+            }
+        }
+
+        var isActive: Bool { self == .running || self == .stopping }
+    }
+
+    let pane = TerminalPane()
+    var state = State.running
+    var unread = false
+}
+
+final class WorkspaceController: NSSplitViewController {
+    private let sidebar = ProjectSidebar()
+    private let detail = WorkspaceDetail()
+    private let store = WorkspaceStore()
+    private var projects: [WorkspaceProject] = []
+    private var runs: [UUID: SessionRun] = [:]
+    private var canSave = true
+    private var isComposing = false
+
+    var hasActiveSessions: Bool { runs.values.contains { $0.state.isActive } }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        splitView.dividerStyle = .thin
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem.minimumThickness = 220
+        sidebarItem.maximumThickness = 380
+        sidebarItem.preferredThicknessFraction = 0.27
+        sidebarItem.canCollapse = false
+        addSplitViewItem(sidebarItem)
+
+        let detailItem = NSSplitViewItem(viewController: detail)
+        detailItem.minimumThickness = 400
+        addSplitViewItem(detailItem)
+
+        sidebar.onAddProject = { [weak self] in self?.addProject() }
+        sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
+        sidebar.onSelection = { [weak self] _ in
+            self?.isComposing = false
+            self?.render(focus: true)
+        }
+        sidebar.presentation = { [weak self] record in self?.presentation(for: record) ??
+            .init(label: "Inactive", symbol: "circle", color: WorkspaceTheme.muted) }
+    }
+
+    func loadProjects() {
+        do {
+            projects = try store.load()
+            sidebar.update(projects, selecting: projects.first)
+        } catch {
+            canSave = false
+            showError("Couldn’t open projects", error)
+        }
+        render()
+    }
+
+    func stopAll() {
+        for run in runs.values where run.state.isActive { run.pane.stop() }
+    }
+
+    func addProject() {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        isComposing = true
+        detail.compose(title: "", prompt: "Add a project", placeholder: "~/Projects/my-project",
+                       fieldLabel: "Project folder path", button: "Add Project",
+                       submit: { [weak self] in self?.addFolder(at: $0) },
+                       cancel: { [weak self] in self?.cancelComposer() },
+                       browse: { [weak self] in self?.browseForProject() })
+    }
+
+    private func browseForProject() {
+        guard let window = view.window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Add Project"
+        panel.prompt = "Add"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.addFolder(at: url.path, fromPicker: true)
+        }
+    }
+
+    private func addFolder(at input: String, fromPicker: Bool = false) {
+        let rawPath = fromPicker ? input : input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expanded = (rawPath as NSString).expandingTildeInPath
+        var isDirectory: ObjCBool = false
+        guard expanded.hasPrefix("/"),
+              FileManager.default.fileExists(atPath: expanded, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            showError("Couldn’t add project", CocoaError(.fileNoSuchFile))
+            return
+        }
+
+        let path = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().standardizedFileURL.path
+        if let existing = projects.first(where: { $0.path == path }) {
+            isComposing = false
+            sidebar.update(projects, selecting: existing, expanding: existing)
+            render()
+            return
+        }
+        let project = WorkspaceProject(path: path)
+        do {
+            let updated = projects + [project]
+            try store.save(updated)
+            projects = updated
+            isComposing = false
+            sidebar.update(projects, selecting: project)
+            render()
+        } catch {
+            showError("Couldn’t add project", error)
+        }
+    }
+
+    private func cancelComposer() {
+        isComposing = false
+        render(focus: true)
+    }
+
+    func newSession() {
+        if let project = sidebar.selection as? WorkspaceProject {
+            newSession(in: project)
+        } else if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
+            newSession(in: project)
+        } else if projects.count == 1, let project = projects.first {
+            newSession(in: project)
+        } else if projects.isEmpty {
+            addProject()
+        }
+    }
+
+    private func newSession(in project: WorkspaceProject) {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        isComposing = true
+        detail.compose(title: project.name, prompt: "New terminal session", placeholder: "Session name",
+                       fieldLabel: "Session name", button: "Open Terminal",
+                       submit: { [weak self] in self?.createSession(title: $0, in: project) },
+                       cancel: { [weak self] in self?.cancelComposer() })
+    }
+
+    private func createSession(title: String, in project: WorkspaceProject) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let record = SessionRecord(title: title.isEmpty ? defaultTitle(in: project) : title)
+        project.sessions.append(record)
+        do {
+            try store.save(projects)
+        } catch {
+            project.sessions.removeLast()
+            showError("Couldn’t save session", error)
+            return
+        }
+        isComposing = false
+        sidebar.update(projects, selecting: record, expanding: project)
+        launch(record, in: project)
+    }
+
+    private func defaultTitle(in project: WorkspaceProject) -> String {
+        let titles = Set(project.sessions.map(\.title))
+        if !titles.contains("Terminal") { return "Terminal" }
+        var index = 2
+        while titles.contains("Terminal \(index)") { index += 1 }
+        return "Terminal \(index)"
+    }
+
+    private func launch(_ record: SessionRecord, in project: WorkspaceProject) {
+        guard runs[record.id]?.state.isActive != true else { return }
+        let run = SessionRun()
+        runs[record.id] = run
+        run.pane.onOutput = { [weak self, weak run] in
+            guard let self, let run, !run.unread, !isSelected(record) else { return }
+            run.unread = true
+            sidebar.refresh(record)
+        }
+        run.pane.onExit = { [weak self, weak run] status in
+            guard let self, let run else { return }
+            if run.state == .stopping {
+                run.state = .stopped
+                run.pane.showMessage("Session stopped")
+            } else if status == 0 {
+                run.state = .finished
+                run.pane.showMessage("Session finished")
+            } else {
+                run.state = .failed
+                run.pane.showMessage("Session ended (\(ProcessExit.description(status)))")
+            }
+            refresh(record)
+        }
+        refresh(record, focus: true)
+
+        do {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: project.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else { throw CocoaError(.fileNoSuchFile) }
+            try run.pane.launch(shell: TerminalPane.loginShell, directory: project.path)
+        } catch {
+            run.state = .failed
+            run.pane.showMessage("Couldn’t open a shell: \(error.localizedDescription)")
+            refresh(record)
+        }
+    }
+
+    private func stop(_ record: SessionRecord) {
+        guard let run = runs[record.id], run.state == .running else { return }
+        run.state = .stopping
+        run.pane.stop()
+        refresh(record)
+    }
+
+    private func refresh(_ record: SessionRecord, focus: Bool = false) {
+        sidebar.refresh(record)
+        if isSelected(record) { render(focus: focus) }
+    }
+
+    private func isSelected(_ record: SessionRecord) -> Bool {
+        (sidebar.selection as? SessionRecord)?.id == record.id
+    }
+
+    private func project(containing record: SessionRecord) -> WorkspaceProject? {
+        projects.first { project in project.sessions.contains { $0.id == record.id } }
+    }
+
+    private func presentation(for record: SessionRecord) -> SessionPresentation {
+        guard let run = runs[record.id] else {
+            return .init(label: "Inactive", symbol: "circle", color: WorkspaceTheme.muted)
+        }
+        if run.unread, run.state == .running {
+            return .init(label: "New output", symbol: "circle.inset.filled", color: WorkspaceTheme.accent)
+        }
+        return run.state.presentation
+    }
+
+    private func render(focus: Bool = false) {
+        guard !isComposing else { return }
+        if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
+            let run = runs[record.id]
+            if run?.unread == true {
+                run?.unread = false
+                sidebar.refresh(record)
+            }
+            let state = run?.state
+            let label = state?.presentation.label ?? "Inactive"
+            let button = state?.isActive == true ? "Stop" : "Open Shell"
+            detail.show(title: record.title, status: label,
+                        terminal: run?.pane.view, placeholder: "Session inactive",
+                        button: button, enabled: state != .stopping, perform: { [weak self] in
+                            if state?.isActive == true { self?.stop(record) }
+                            else { self?.launch(record, in: project) }
+                        }, focus: focus)
+        } else if let project = sidebar.selection as? WorkspaceProject {
+            detail.show(title: project.name, placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
+                        button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
+        } else {
+            detail.show(title: "", placeholder: canSave ? "Add a project to get started" : "Projects unavailable",
+                        button: canSave ? "Add Project" : nil, perform: { [weak self] in self?.addProject() })
+        }
+    }
+
+    private func showError(_ title: String, _ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        if let window = view.window { alert.beginSheetModal(for: window) }
+        else { alert.runModal() }
+    }
+}

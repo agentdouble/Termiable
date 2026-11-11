@@ -88,6 +88,41 @@ final class PTYSessionTests: XCTestCase {
         session.onOutput = nil
     }
 
+    func testConcurrentShellsKeepDirectoriesAndInputSeparate() throws {
+        let script = try makeScript("""
+        #!/bin/sh
+        printf 'ready:%s\\n' "${PWD##*/}"
+        IFS= read -r text
+        printf 'reply:%s:%s\\n' "${PWD##*/}" "$text"
+        """)
+        let root = script.deletingLastPathComponent()
+        let sessions = try ["alpha ' $ project", "beta project"].map { label -> PTYSession in
+            let folder = root.appendingPathComponent(label)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let session = try PTYSession(shell: script.path, directory: folder.path, columns: 80, rows: 24)
+            let exited = expectation(description: "\(label) exited")
+            var received = Data()
+            var sent = false
+            session.onOutput = { [weak session] chunk in
+                received.append(chunk)
+                let output = String(decoding: received, as: UTF8.self)
+                if !sent, output.contains("ready:\(label)") {
+                    sent = true
+                    XCTAssertTrue(session?.send(Data("input-\(label)\n".utf8)) == true)
+                }
+            }
+            session.onExit = { status in
+                let output = String(decoding: received, as: UTF8.self)
+                XCTAssertEqual(status, 0)
+                XCTAssertTrue(output.contains("reply:\(label):input-\(label)"), output)
+                XCTAssertEqual(output.components(separatedBy: "reply:").count, 2, output)
+                exited.fulfill()
+            }
+            return session
+        }
+        withExtendedLifetime(sessions) { waitForExpectations(timeout: 5) }
+    }
+
     private func makeScript(_ source: String) throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

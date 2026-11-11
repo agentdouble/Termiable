@@ -16,7 +16,7 @@ open dist/Termia.app
 `./scripts/build-app.sh --universal` génère un bundle Apple Silicon et Intel.
 Le bundle est signé localement avec une signature ad hoc.
 
-⌘N ouvre une autre fenêtre. Le défilement remonte dans l’historique.
+Le défilement remonte dans l’historique.
 Sélectionner le texte à la souris, puis utiliser ⌘C et ⌘V.
 
 ## Modules
@@ -35,3 +35,19 @@ complète, les graphèmes complexes et la saisie IME restent à couvrir.
 ```sh
 swift test
 ```
+
+## Projets et sessions
+
+Ajouter un dossier avec **Add Project** et saisir son chemin ou utiliser
+**Browse…**. Cliquer ensuite sur le **+** du projet.
+Nommer la session et ouvrir le shell. Le terminal démarre dans le dossier du
+projet. On peut y lancer les commandes et les agents de son choix.
+
+Chaque session garde son terminal quand on en sélectionne une autre. Le point
+vert indique une session ouverte. Il change d’aspect lorsqu’une session en
+arrière-plan reçoit une sortie. **Stop** ferme le shell. ⌘N crée une session et
+⇧⌘N ouvre une fenêtre shell autonome.
+
+Termia conserve les dossiers et les noms des sessions. Les processus et leur
+sortie vivent jusqu’à la fermeture de Termia. **Open Shell** démarre un nouveau
+shell dans une session inactive.
