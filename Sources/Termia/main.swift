@@ -47,6 +47,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow?.workspace.showSettings()
     }
 
+    @objc private func showAgents(_ sender: Any?) { workspaceWindow?.workspace.showAgents() }
+
     @objc private func showWorkspace(_ sender: Any?) {
         workspaceWindow?.showWindow(nil)
         workspaceWindow?.workspace.showProjects()
@@ -115,6 +117,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let window = add("Window")
         addShortcut(.minimizeWindow, to: window, selector: #selector(NSWindow.performMiniaturize(_:)))
         addShortcut(.showProjects, to: window, selector: #selector(showWorkspace(_:)), target: self)
+        window.addItem(withTitle: "Agents", action: #selector(showAgents(_:)), keyEquivalent: "").target = self
         NSApp.windowsMenu = window
         return menu
     }

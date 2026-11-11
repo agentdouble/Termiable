@@ -27,6 +27,7 @@ final class WorkspaceController: NSSplitViewController {
     private let settings: TermiaSettings
     private var projects: [WorkspaceProject] = []
     private var runs: [UUID: SessionRun] = [:]
+    private var agentOverview: AgentOverviewWindow?
     private var canSave = true
     private var isShuttingDown = false
     private var isShowingSettings = false
@@ -71,6 +72,7 @@ final class WorkspaceController: NSSplitViewController {
             render(focus: true)
         }
         sidebar.onSettings = { [weak self] in self?.showSettings() }
+        sidebar.onAgents = { [weak self] in self?.showAgents() }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
@@ -90,6 +92,38 @@ final class WorkspaceController: NSSplitViewController {
     func stopAll() {
         isShuttingDown = true
         for run in runs.values where run.state.isActive { run.pane.stop() }
+    }
+
+    func showAgents() {
+        if agentOverview == nil {
+            agentOverview = AgentOverviewWindow { [weak self] id in self?.openAgentSession(id) }
+        }
+        refreshAgentOverview()
+        agentOverview?.showWindow(nil)
+    }
+
+    private func refreshAgentOverview() {
+        guard let agentOverview else { return }
+        let entries = projects.flatMap { project in
+            project.sessions.compactMap { record -> AgentOverviewEntry? in
+                guard let run = runs[record.id], run.state == .running, run.program != nil else { return nil }
+                return AgentOverviewEntry(id: record.id, title: "\(project.name) · \(record.displayTitle)", pane: run.pane)
+            }
+        }
+        agentOverview.update(entries)
+    }
+
+    private func openAgentSession(_ id: UUID) {
+        view.window?.makeKeyAndOrderFront(nil)
+        guard view.window?.attachedSheet == nil else { return }
+        for project in projects {
+            guard let record = project.sessions.first(where: { $0.id == id }) else { continue }
+            leaveSettings(restoreSelection: false)
+            composer = nil
+            sidebar.update(projects, selecting: record, expanding: project)
+            render(focus: true)
+            return
+        }
     }
 
     func showSettings() {
@@ -246,6 +280,7 @@ final class WorkspaceController: NSSplitViewController {
             selection = previousSelection
         }
         sidebar.update(projects, selecting: selection)
+        refreshAgentOverview()
         render(focus: wasSelected)
     }
 
@@ -278,8 +313,10 @@ final class WorkspaceController: NSSplitViewController {
                     catch { NSLog("Termia couldn’t save the session title: %@", error.localizedDescription) }
                 }
                 sidebar.refresh(record)
+                refreshAgentOverview()
             } else if changed {
                 sidebar.refresh(record)
+                refreshAgentOverview()
             }
         }
         run.pane.onExit = { [weak self, weak run] status in
@@ -335,6 +372,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func refresh(_ record: SessionRecord, focus: Bool = false) {
         sidebar.refresh(record)
+        refreshAgentOverview()
         if isSelected(record) { render(focus: focus) }
     }
 

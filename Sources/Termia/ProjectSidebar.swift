@@ -4,12 +4,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private let outline = NSOutlineView()
     private let add = WorkspaceButton("+", compact: true, emphasized: true)
     private let settings = WorkspaceButton("Settings")
+    private let agents = WorkspaceButton("Agents")
     private var selectionBeforeSettings: AnyObject?
     private var projects: [WorkspaceProject] = []
     private var isUpdating = false
 
     var onAddProject: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onAgents: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
     var onDeleteSession: ((SessionRecord) -> Void)?
     var onSelection: ((Any?) -> Void)?
@@ -33,6 +35,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         add.action = #selector(addProject)
         settings.target = self
         settings.action = #selector(showSettings)
+        agents.target = self
+        agents.action = #selector(showAgents)
         let divider = NSView()
         WorkspaceTheme.fill(divider, color: WorkspaceTheme.border)
 
@@ -60,7 +64,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        for child in [title, add, scroll, divider, settings] as [NSView] {
+        for child in [title, add, scroll, divider, settings, agents] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -82,6 +86,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             divider.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -7),
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -7),
+            agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: 8),
+            agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
         ])
     }
 
@@ -134,6 +140,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     @objc private func addProject() { onAddProject?() }
     @objc private func showSettings() { onSettings?() }
+    @objc private func showAgents() { onAgents?() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()

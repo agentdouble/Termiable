@@ -4,6 +4,7 @@ import TerminalCore
 
 final class TerminalView: NSView {
     let terminal: Terminal
+    private let isPreview: Bool
     var onInput: ((Data) -> Void)?
     var onResize: ((Int, Int) -> Void)?
 
@@ -18,16 +19,17 @@ final class TerminalView: NSView {
     private var anchor: Int?
     private var selection: ClosedRange<Int>?
 
-    init(terminal: Terminal) {
+    init(terminal: Terminal, isPreview: Bool = false) {
         self.terminal = terminal
+        self.isPreview = isPreview
         super.init(frame: .zero)
         setAccessibilityRole(.textArea)
-        setAccessibilityLabel("Terminal")
+        setAccessibilityLabel(isPreview ? "Terminal Preview" : "Terminal")
     }
 
     required init?(coder: NSCoder) { nil }
 
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { !isPreview }
     override var isOpaque: Bool { true }
 
     override func becomeFirstResponder() -> Bool {
@@ -42,6 +44,10 @@ final class TerminalView: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        if isPreview {
+            needsDisplay = true
+            return
+        }
         let columns = min(Terminal.maximumDimension, max(1, Int((newSize.width - 2 * inset) / cellWidth)))
         let rows = min(Terminal.maximumDimension, max(1, Int((newSize.height - 2 * inset) / cellHeight)))
         guard columns != terminal.columns || rows != terminal.rows else { return }
@@ -53,8 +59,7 @@ final class TerminalView: NSView {
         needsDisplay = true
     }
 
-    func refresh() {
-        let damage = terminal.consumeDamage()
+    func refresh(damage: ClosedRange<Int>?) {
         if scrollback > terminal.historyCount {
             scrollback = terminal.historyCount
             selection = nil
@@ -64,7 +69,8 @@ final class TerminalView: NSView {
         if scrollback > 0 {
             needsDisplay = true
         } else {
-            setNeedsDisplay(rowRect(damage.lowerBound).union(rowRect(damage.upperBound)))
+            let rect = rowRect(damage.lowerBound).union(rowRect(damage.upperBound))
+            setNeedsDisplay(rect.applying(CGAffineTransform(scaleX: renderScale, y: renderScale)))
         }
     }
 
@@ -72,9 +78,14 @@ final class TerminalView: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.setFillColor(TerminalPalette.background)
         context.fill(dirtyRect)
-        let first = max(0, Int(floor((bounds.maxY - inset - dirtyRect.maxY) / cellHeight)))
-        let last = min(terminal.rows - 1, Int(ceil((bounds.maxY - inset - dirtyRect.minY) / cellHeight)) - 1)
+        let scale = renderScale
+        let top = bounds.maxY / scale - inset
+        let first = max(0, Int(floor((top - dirtyRect.maxY / scale) / cellHeight)))
+        let last = min(terminal.rows - 1, Int(ceil((top - dirtyRect.minY / scale) / cellHeight)) - 1)
         guard first <= last else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.scaleBy(x: scale, y: scale)
         context.textMatrix = .identity
         for row in first...last { draw(row: row, in: context) }
     }
@@ -188,9 +199,17 @@ final class TerminalView: NSView {
         return glyph
     }
 
+    private var renderScale: CGFloat {
+        guard isPreview, bounds.width > 0, bounds.height > 0 else { return 1 }
+        let width = CGFloat(terminal.columns) * cellWidth + 2 * inset
+        let height = CGFloat(terminal.rows) * cellHeight + 2 * inset
+        return min(1, bounds.width / width, bounds.height / height)
+    }
+
     private func rowRect(_ row: Int) -> CGRect {
-        CGRect(x: 0, y: bounds.maxY - inset - CGFloat(row + 1) * cellHeight,
-               width: bounds.width, height: cellHeight)
+        let scale = renderScale
+        return CGRect(x: 0, y: bounds.maxY / scale - inset - CGFloat(row + 1) * cellHeight,
+                      width: bounds.width / scale, height: cellHeight)
     }
 
     func invalidateCursor() {
@@ -239,6 +258,10 @@ final class TerminalView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        if isPreview {
+            super.scrollWheel(with: event)
+            return
+        }
         let delta = event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? cellHeight / 2 : 1)
         guard delta != 0 else { return }
         let steps = delta > 0 ? max(1, Int(delta)) : min(-1, Int(delta))
@@ -251,6 +274,7 @@ final class TerminalView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !isPreview else { return }
         window?.makeFirstResponder(self)
         anchor = cellIndex(for: event)
         if selection != nil { needsDisplay = true }
