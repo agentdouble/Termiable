@@ -2,15 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-architectures=()
 case "${1:-}" in
-    "") ;;
-    --universal) architectures=(--arch arm64 --arch x86_64) ;;
+    "") set -- ;;
+    --universal) set -- --arch arm64 --arch x86_64 ;;
     *) echo "Usage: $0 [--universal]" >&2; exit 64 ;;
 esac
 
-swift build -c release --product Termia "${architectures[@]}"
-binary_dir="$(swift build -c release --show-bin-path "${architectures[@]}")"
+swift build -c release --product Termia "$@"
+binary_dir="$(swift build -c release --show-bin-path "$@")"
 dist="$PWD/dist"
 app="$dist/Termia.app"
 mkdir -p "$dist"
