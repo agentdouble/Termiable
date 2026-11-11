@@ -60,9 +60,11 @@ public final class Terminal {
     public func feed(_ bytes: some Sequence<UInt8>) -> [UInt8] {
         var replies: [UInt8] = []
         let previousRow = cursorRow
-        for byte in bytes {
+        var iterator = bytes.makeIterator()
+        var next = iterator.next()
+        while let byte = next {
             if (0x20...0x7e).contains(byte), parser.acceptsPlainASCII, !lineGraphics[characterSet] {
-                writeCell(Self.ascii[Int(byte - 0x20)], width: 1)
+                next = writeASCII(byte, from: &iterator)
                 continue
             }
             parser.accept(byte) { event in
@@ -79,6 +81,7 @@ public final class Terminal {
                     if application == nil || programStatus?.application == application { programStatus = nil }
                 }
             }
+            next = iterator.next()
         }
         if previousRow != cursorRow {
             invalidate(previousRow...previousRow)
@@ -277,12 +280,12 @@ public final class Terminal {
         switch mode {
         case 0:
             eraseLine(0)
-            for row in (cursorRow + 1)..<rows { clear(row: row, from: 0, to: columns - 1) }
+            clear(rows: (cursorRow + 1)..<rows)
         case 1:
-            for row in 0..<cursorRow { clear(row: row, from: 0, to: columns - 1) }
+            clear(rows: 0..<cursorRow)
             eraseLine(1)
         case 2:
-            for row in 0..<rows { clear(row: row, from: 0, to: columns - 1) }
+            clear(rows: 0..<rows)
         case 3:
             if alternate == nil { history.clear() }
         default: break
@@ -299,12 +302,24 @@ public final class Terminal {
     }
 
     private func clear(row: Int, from: Int, to: Int) {
+        if from == 0 && to == columns - 1 {
+            clear(rows: row..<(row + 1))
+            return
+        }
         let position = screen
         let lower = from > 0 && position.lines[row][from].width == 0 ? from - 1 : from
         let upper = position.lines[row][to].width == 2 ? min(to + 1, columns - 1) : to
         let blank = Cell(style: position.cursor.style)
         for column in lower...upper { position.lines[row][column] = blank }
         invalidate(row...row)
+    }
+
+    private func clear(rows: Range<Int>) {
+        guard let last = rows.last else { return }
+        let position = screen
+        let blank = Screen.blank(columns: columns, style: position.cursor.style)
+        for row in rows { position.lines[row] = blank }
+        invalidate(rows.lowerBound...last)
     }
 
     private func editCharacters(_ count: Int, inserting: Bool) {
@@ -351,6 +366,32 @@ public final class Terminal {
 
     private static let ascii = (UInt8(0x20)...0x7e).map { String(Unicode.Scalar($0)) }
 
+    private func writeASCII<I: IteratorProtocol>(_ first: UInt8, from iterator: inout I) -> UInt8?
+    where I.Element == UInt8 {
+        let position = screen
+        let start = position.cursor.column
+        let row = position.cursor.row
+        if insertMode || position.cursor.wrapPending || position.lines[row][start].width != 1 {
+            writeCell(Self.ascii[Int(first - 0x20)], width: 1)
+            return iterator.next()
+        }
+
+        let style = position.cursor.style
+        var column = start
+        var next: UInt8? = first
+        position.lines[row].withUnsafeMutableBufferPointer { line in
+            while column < line.count, let byte = next, (0x20...0x7e).contains(byte), line[column].width == 1 {
+                line[column] = Cell(text: Self.ascii[Int(byte - 0x20)], style: style)
+                column += 1
+                next = iterator.next()
+            }
+        }
+        position.cursor.column = min(columns - 1, column)
+        position.cursor.wrapPending = column == columns
+        invalidate(row...row)
+        return next
+    }
+
     private func writeCell(_ text: String, width: Int) {
         guard width <= columns else { return }
         let position = screen
@@ -368,7 +409,7 @@ public final class Terminal {
             (width == 2 && position.lines[row][column + 1].width == 2) {
             clear(row: row, from: column, to: column + width - 1)
         }
-        position.lines[row][column] = Cell(text: text, style: position.cursor.style, width: width)
+        position.lines[row][column] = Cell(text: text, style: position.cursor.style, width: UInt8(width))
         if width == 2 { position.lines[row][column + 1] = Cell(style: position.cursor.style, width: 0) }
         position.cursor.column = min(columns - 1, column + width)
         position.cursor.wrapPending = column + width == columns

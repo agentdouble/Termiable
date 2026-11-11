@@ -45,6 +45,32 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(text(terminal, row: 1), "5")
     }
 
+    func testASCIIRunsRespectWideCellsWrappingAndInsertMode() {
+        let terminal = Terminal(columns: 5, rows: 2)
+        feed("a界d\u{1b}[1G123456\u{1b}[31m7", to: terminal)
+        XCTAssertEqual(text(terminal, row: 0), "12345")
+        XCTAssertEqual(text(terminal, row: 1), "67")
+        XCTAssertEqual(terminal.line(at: 0).map(\.width), [1, 1, 1, 1, 1])
+        XCTAssertEqual(terminal.line(at: 1)[1].style.foreground, .indexed(1))
+
+        feed("\u{1b}[4h\u{1b}[1Gx", to: terminal)
+        XCTAssertEqual(text(terminal, row: 1), "x67")
+        feed("\u{1b}[4l\u{1b}[?7l\u{1b}[4Gyzw", to: terminal)
+        XCTAssertEqual(text(terminal, row: 1), "x67yw")
+    }
+
+    func testScreenEraseKeepsBackgroundAndRowsIndependent() {
+        let terminal = Terminal(columns: 5, rows: 3)
+        feed("top\r\nmid\r\nend\u{1b}[44m\u{1b}[2J\u{1b}[0m\u{1b}[2;1Hnew", to: terminal)
+        XCTAssertEqual(text(terminal, row: 0), "")
+        XCTAssertEqual(text(terminal, row: 1), "new")
+        XCTAssertEqual(text(terminal, row: 2), "")
+        XCTAssertTrue(terminal.line(at: 0).allSatisfy { $0.style.background == .indexed(4) })
+        XCTAssertTrue(terminal.line(at: 2).allSatisfy { $0.style.background == .indexed(4) })
+        XCTAssertNil(terminal.line(at: 1)[0].style.background)
+        XCTAssertEqual(terminal.line(at: 1)[3].style.background, .indexed(4))
+    }
+
     func testEraseClearsBothHalvesOfWideCharacter() {
         let terminal = Terminal(columns: 5, rows: 2)
         feed("界x\u{1b}[2G\u{1b}[X", to: terminal)

@@ -12,9 +12,16 @@ public struct CellStyle: Equatable {
 }
 
 public struct Cell: Equatable {
-    public internal(set) var text = ""
-    public internal(set) var style = CellStyle()
-    public internal(set) var width = 1
+    public internal(set) var text: String
+    public internal(set) var style: CellStyle
+    private let cellWidth: UInt8
+    public var width: Int { Int(cellWidth) }
+
+    init(text: String = "", style: CellStyle = CellStyle(), width: UInt8 = 1) {
+        self.text = text
+        self.style = style
+        cellWidth = width
+    }
 }
 
 struct Cursor {
