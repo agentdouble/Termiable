@@ -1,0 +1,86 @@
+#include "TerminalPTY.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <util.h>
+
+extern char **environ;
+
+int termia_pty_open(const char *shell, const char *directory,
+                    unsigned short columns, unsigned short rows,
+                    int *master, pid_t *child) {
+    const char *basename = strrchr(shell, '/');
+    basename = basename ? basename + 1 : shell;
+    char *login_name = malloc(strlen(basename) + 2);
+    if (!login_name) return ENOMEM;
+    login_name[0] = '-';
+    strcpy(login_name + 1, basename);
+    char *argv[] = { login_name, NULL };
+
+    size_t count = 0;
+    while (environ[count]) count++;
+    char **env = calloc(count + 6, sizeof(char *));
+    if (!env) {
+        free(login_name);
+        return ENOMEM;
+    }
+    size_t next = 0;
+    int has_locale = 0;
+    for (size_t index = 0; index < count; index++) {
+        char *value = environ[index];
+        if (!strncmp(value, "LANG=", 5) || !strncmp(value, "LC_ALL=", 7) ||
+            !strncmp(value, "LC_CTYPE=", 9)) has_locale = 1;
+        if (!strncmp(value, "TERM=", 5) || !strncmp(value, "COLORTERM=", 10) ||
+            !strncmp(value, "TERM_PROGRAM=", 13) || !strncmp(value, "TERM_PROGRAM_VERSION=", 21) ||
+            !strncmp(value, "SHELL=", 6)) continue;
+        env[next++] = value;
+    }
+    char *shell_env = malloc(strlen(shell) + 7);
+    if (!shell_env) {
+        free(env);
+        free(login_name);
+        return ENOMEM;
+    }
+    strcpy(shell_env, "SHELL=");
+    strcat(shell_env, shell);
+    env[next++] = shell_env;
+    env[next++] = "TERM=xterm-256color";
+    env[next++] = "COLORTERM=truecolor";
+    env[next++] = "TERM_PROGRAM=Termia";
+    if (!has_locale) env[next++] = "LANG=en_US.UTF-8";
+
+    struct winsize size = { .ws_row = rows, .ws_col = columns };
+    int fd = -1;
+    pid_t pid = forkpty(&fd, NULL, NULL, &size);
+    if (pid == 0) {
+        if (chdir(directory) == -1) _exit(126);
+        execve(shell, argv, env);
+        _exit(127);
+    }
+    int error = pid < 0 ? errno : 0;
+    free(shell_env);
+    free(env);
+    free(login_name);
+    if (error) return error;
+
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) == -1 || fcntl(fd, F_SETFL, O_NONBLOCK) == -1) {
+        error = errno;
+        close(fd);
+        kill(pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) == -1 && errno == EINTR) {}
+        return error;
+    }
+    *master = fd;
+    *child = pid;
+    return 0;
+}
+
+int termia_pty_resize(int master, unsigned short columns, unsigned short rows) {
+    struct winsize size = { .ws_row = rows, .ws_col = columns };
+    return ioctl(master, TIOCSWINSZ, &size) == -1 ? errno : 0;
+}

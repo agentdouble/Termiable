@@ -1,0 +1,101 @@
+import Foundation
+import TerminalCore
+import TerminalSession
+import XCTest
+
+final class PTYSessionTests: XCTestCase {
+    func testTTYInputOutputResizeAndExit() throws {
+        let script = try makeScript("""
+        #!/bin/sh
+        test -t 0 && test -t 1 || exit 4
+        test "$TERM" = xterm-256color || exit 5
+        printf 'initial:'
+        stty size
+        IFS= read -r line
+        printf 'input:%s\\n' "$line"
+        printf 'resized:'
+        stty size
+        exit 7
+        """)
+
+        let exited = expectation(description: "PTY child reaped")
+        let session = try PTYSession(shell: script.path, directory: script.deletingLastPathComponent().path, columns: 80, rows: 24)
+        var output = Data()
+        var sentInput = false
+        session.onOutput = { chunk in
+            output.append(chunk)
+            let text = String(decoding: output, as: UTF8.self)
+            if !sentInput && text.contains("initial:24 80") {
+                sentInput = true
+                session.resize(columns: 104, rows: 39)
+                XCTAssertTrue(session.send(Data("hello\n".utf8)))
+            }
+        }
+        session.onExit = { status in
+            XCTAssertEqual(status, 7 << 8)
+            let text = String(decoding: output, as: UTF8.self)
+            XCTAssertTrue(text.contains("input:hello"), text)
+            XCTAssertTrue(text.contains("resized:39 104"), text)
+            exited.fulfill()
+        }
+        wait(for: [exited], timeout: 5)
+        session.onOutput = nil
+    }
+
+    func testImmediateExecFailureIsReaped() throws {
+        let exited = expectation(description: "failed child reaped")
+        let session = try PTYSession(shell: "/nonexistent/termia-shell", directory: "/",
+                                     columns: 80, rows: 24)
+        session.onExit = { status in
+            XCTAssertEqual(status, 127 << 8)
+            exited.fulfill()
+        }
+        wait(for: [exited], timeout: 5)
+        XCTAssertFalse(session.send(Data([0x0d])))
+    }
+
+    func testViDrawsAndRestoresTheShellScreen() throws {
+        let script = try makeScript("""
+        #!/bin/sh
+        printf 'shell-before\\n'
+        printf 'visible-in-vi\\n' > sample.txt
+        /usr/bin/vi -Nu NONE -i NONE -n -R sample.txt || exit $?
+        printf 'shell-after\\n'
+        """)
+        let terminal = Terminal(columns: 80, rows: 24)
+        let exited = expectation(description: "vi returned to the shell")
+        let session = try PTYSession(shell: script.path, directory: script.deletingLastPathComponent().path,
+                                     columns: 80, rows: 24)
+        var sentQuit = false
+        session.onOutput = { chunk in
+            let reply = terminal.feed(chunk)
+            if !reply.isEmpty { session.send(Data(reply)) }
+            let firstLine = terminal.line(at: 0).map(\.text).joined()
+            if !sentQuit && firstLine == "visible-in-vi" {
+                sentQuit = true
+                session.send(Data(":q\r".utf8))
+            }
+        }
+        session.onExit = { status in
+            XCTAssertEqual(status, 0)
+            XCTAssertTrue(sentQuit)
+            let visible = (0..<terminal.rows).map { terminal.line(at: $0).map(\.text).joined() }
+            XCTAssertTrue(visible.contains("shell-before"), "\(visible)")
+            XCTAssertTrue(visible.contains("shell-after"), "\(visible)")
+            exited.fulfill()
+        }
+        wait(for: [exited], timeout: 5)
+        session.onOutput = nil
+    }
+
+    private func makeScript(_ source: String) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("probe")
+        try source.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        return script
+    }
+
+}

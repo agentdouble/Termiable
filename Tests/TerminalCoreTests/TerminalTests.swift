@@ -1,0 +1,94 @@
+import XCTest
+import TerminalCore
+
+final class TerminalTests: XCTestCase {
+    func testSplitUTF8AndEscapeSequences() {
+        let terminal = Terminal(columns: 12, rows: 3)
+        feed("\u{1b}[38;2;10;20", to: terminal)
+        feed(";30mA", to: terminal)
+        let bytes = Array("界".utf8)
+        terminal.feed(bytes.prefix(2))
+        terminal.feed(bytes.suffix(1))
+        feed("e\u{301}", to: terminal)
+
+        let line = terminal.line(at: 0)
+        XCTAssertEqual(line[0].style.foreground, .rgb(10, 20, 30))
+        XCTAssertEqual(line[1].text, "界")
+        XCTAssertEqual(line[1].width, 2)
+        XCTAssertEqual(line[2].width, 0)
+        XCTAssertEqual(line[3].text, "é")
+        XCTAssertEqual(terminal.cursorColumn, 4)
+    }
+
+    func testASCIIRecoversFromAnIncompleteUTF8Sequence() {
+        let terminal = Terminal(columns: 12, rows: 3)
+        terminal.feed([0xe2, 0x82])
+        feed("A\u{1b}[31mB", to: terminal)
+        XCTAssertEqual(text(terminal, row: 0), "�AB")
+        XCTAssertEqual(terminal.line(at: 0)[2].style.foreground, .indexed(1))
+    }
+
+    func testAlternateScreenPreservesPrimaryAndCursor() {
+        let terminal = Terminal(columns: 10, rows: 3)
+        feed("prompt\u{1b}[?1049h\u{1b}[2;3Halternate", to: terminal)
+        XCTAssertTrue(terminal.line(at: 0).allSatisfy { $0.text.isEmpty })
+        feed("\u{1b}[?1049l", to: terminal)
+        XCTAssertEqual(text(terminal, row: 0), "prompt")
+        XCTAssertEqual(terminal.cursorColumn, 6)
+    }
+
+    func testHistoryIsBoundedAndFollowsTheScreen() {
+        let terminal = Terminal(columns: 5, rows: 2, historyLimit: 2)
+        feed("1\r\n2\r\n3\r\n4\r\n5", to: terminal)
+        XCTAssertEqual(terminal.historyCount, 2)
+        XCTAssertEqual(text(terminal, row: 0, history: 2), "2")
+        XCTAssertEqual(text(terminal, row: 1), "5")
+    }
+
+    func testEraseClearsBothHalvesOfWideCharacter() {
+        let terminal = Terminal(columns: 5, rows: 2)
+        feed("界x\u{1b}[2G\u{1b}[X", to: terminal)
+        XCTAssertEqual(terminal.line(at: 0).map(\.width), [1, 1, 1, 1, 1])
+        XCTAssertEqual(text(terminal, row: 0), "x")
+    }
+
+    func testScrollingMarginsAndDECLineDrawing() {
+        let terminal = Terminal(columns: 8, rows: 4)
+        feed("header\u{1b}[2;3r\u{1b}[3;1H\u{1b}(0lqk\u{1b}(B\r\nnew", to: terminal)
+        XCTAssertEqual(text(terminal, row: 0), "header")
+        XCTAssertEqual(text(terminal, row: 1), "┌─┐")
+        XCTAssertEqual(text(terminal, row: 2), "new")
+        XCTAssertEqual(terminal.historyCount, 0)
+    }
+
+    func testRepliesAndModes() {
+        let terminal = Terminal(columns: 12, rows: 4)
+        feed("\u{1b}[?1;2004h\u{1b}[3;7H", to: terminal)
+        XCTAssertTrue(terminal.applicationCursor)
+        XCTAssertTrue(terminal.bracketedPaste)
+        XCTAssertEqual(String(decoding: terminal.feed("\u{1b}[6n".utf8), as: UTF8.self), "\u{1b}[3;7R")
+    }
+
+    func testControlStringsAreConsumedAcrossChunks() {
+        let terminal = Terminal(columns: 12, rows: 3)
+        feed("\u{1b}]2;Hello\u{1b}", to: terminal)
+        feed("\\a\u{1b}Ppayload\u{1b}\\b\u{1b}]52;c;?\u{07}c", to: terminal)
+        XCTAssertEqual(terminal.title, "Hello")
+        XCTAssertEqual(text(terminal, row: 0), "abc")
+    }
+
+    func testResizeTruncatesWideCellAtBoundary() {
+        let terminal = Terminal(columns: 5, rows: 4)
+        feed("ab界", to: terminal)
+        terminal.resize(columns: 3, rows: 2)
+        XCTAssertEqual(terminal.line(at: 0).map(\.width), [1, 1, 1])
+        XCTAssertEqual(text(terminal, row: 0), "ab")
+        XCTAssertEqual(terminal.cursorColumn, 2)
+    }
+
+    private func feed(_ text: String, to terminal: Terminal) { terminal.feed(text.utf8) }
+
+    private func text(_ terminal: Terminal, row: Int, history: Int = 0) -> String {
+        terminal.line(at: row, scrollback: history).map(\.text).joined()
+    }
+}

@@ -1,0 +1,32 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+var products: [Product] = [
+    .library(name: "TerminalCore", targets: ["TerminalCore"]),
+]
+
+var targets: [Target] = [
+    .target(name: "TerminalCore"),
+    .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore"]),
+]
+
+#if os(macOS)
+products += [
+    .library(name: "TerminalSession", targets: ["TerminalSession"]),
+    .executable(name: "Termia", targets: ["Termia"]),
+]
+targets += [
+    .target(name: "TerminalPTY"),
+    .target(name: "TerminalSession", dependencies: ["TerminalPTY"]),
+    .executableTarget(name: "Termia", dependencies: ["TerminalCore", "TerminalSession"]),
+    .testTarget(name: "TerminalSessionTests", dependencies: ["TerminalCore", "TerminalSession"]),
+]
+#endif
+
+let package = Package(
+    name: "Termia",
+    platforms: [.macOS(.v13)],
+    products: products,
+    targets: targets,
+    swiftLanguageModes: [.v5]
+)

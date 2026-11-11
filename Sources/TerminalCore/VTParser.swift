@@ -1,0 +1,118 @@
+enum VTEvent {
+    case text(Unicode.Scalar)
+    case control(UInt8)
+    case escape(UInt8)
+    case characterSet(Int, UInt8)
+    case command(UInt8, [Int?], privateMode: Bool)
+    case title(String)
+}
+
+struct VTParser {
+    private enum State { case ground, escape, designation, csi, ignoredCSI, osc, string, stringEscape }
+    private var state = State.ground
+    private var inOSC = false
+    private var designation: UInt8 = 0
+    private var payload: [UInt8] = []
+    private var utf8: [UInt8] = []
+    private var utf8Length = 0
+
+    var acceptsPlainASCII: Bool { state == .ground && utf8.isEmpty }
+
+    mutating func accept(_ byte: UInt8, emit: (VTEvent) -> Void) {
+        if state == .ground {
+            if !utf8.isEmpty {
+                if byte & 0xc0 == 0x80 {
+                    utf8.append(byte)
+                    if utf8.count == utf8Length {
+                        for scalar in String(decoding: utf8, as: UTF8.self).unicodeScalars {
+                            emit(.text(scalar))
+                        }
+                        utf8.removeAll(keepingCapacity: true)
+                    }
+                    return
+                }
+                emit(.text("\u{fffd}"))
+                utf8.removeAll(keepingCapacity: true)
+            }
+            switch byte {
+            case 0x1b: state = .escape
+            case 0x00...0x1f: emit(.control(byte))
+            case 0x20...0x7e: emit(.text(Unicode.Scalar(byte)))
+            case 0x7f: break
+            case 0xc2...0xdf: beginUTF8(byte, length: 2)
+            case 0xe0...0xef: beginUTF8(byte, length: 3)
+            case 0xf0...0xf4: beginUTF8(byte, length: 4)
+            default: emit(.text("\u{fffd}"))
+            }
+            return
+        }
+        if byte == 0x18 || byte == 0x1a {
+            state = .ground
+            return
+        }
+        switch state {
+        case .escape:
+            payload.removeAll(keepingCapacity: true)
+            switch byte {
+            case 0x1b: break
+            case 0x5b: state = .csi
+            case 0x5d: state = .osc; inOSC = true
+            case 0x50, 0x58, 0x5e, 0x5f: state = .string; inOSC = false
+            case 0x20...0x2f: designation = byte; state = .designation
+            default: state = .ground; emit(.escape(byte))
+            }
+        case .designation:
+            if byte == 0x1b { state = .escape }
+            else if byte >= 0x30 {
+                state = .ground
+                if designation == 0x28 || designation == 0x29 {
+                    emit(.characterSet(Int(designation - 0x28), byte))
+                }
+            }
+        case .csi:
+            switch byte {
+            case 0x1b: state = .escape
+            case 0x00...0x1f: emit(.control(byte))
+            case 0x40...0x7e:
+                state = .ground
+                let privateMode = payload.first == 0x3f
+                let bytes = privateMode ? payload.dropFirst() : payload[...]
+                guard bytes.allSatisfy({ (0x30...0x39).contains($0) || $0 == 0x3b }) else { return }
+                let params = bytes.split(separator: 0x3b, omittingEmptySubsequences: false)
+                    .map { Int(String(decoding: $0, as: UTF8.self)) }
+                emit(.command(byte, params, privateMode: privateMode))
+            default:
+                if payload.count < 128 { payload.append(byte) }
+                else { state = .ignoredCSI }
+            }
+        case .ignoredCSI:
+            if byte == 0x1b { state = .escape }
+            else if (0x40...0x7e).contains(byte) { state = .ground }
+        case .osc, .string:
+            if byte == 0x1b { state = .stringEscape }
+            else if state == .osc && byte == 0x07 { endString(emit) }
+            else if state == .osc && payload.count < 1024 { payload.append(byte) }
+        case .stringEscape:
+            if byte == 0x5c { endString(emit) }
+            else {
+                state = .escape
+                accept(byte, emit: emit)
+            }
+        case .ground: break
+        }
+    }
+
+    private mutating func beginUTF8(_ byte: UInt8, length: Int) {
+        utf8.append(byte)
+        utf8Length = length
+    }
+
+    private mutating func endString(_ emit: (VTEvent) -> Void) {
+        state = .ground
+        guard inOSC, let separator = payload.firstIndex(of: 0x3b) else { return }
+        let command = String(decoding: payload[..<separator], as: UTF8.self)
+        guard command == "0" || command == "2" else { return }
+        let title = String(decoding: payload[(separator + 1)...], as: UTF8.self)
+        emit(.title(String(title.unicodeScalars.filter { $0.properties.generalCategory != .control })))
+    }
+}

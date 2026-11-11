@@ -1,0 +1,161 @@
+import Darwin
+import Dispatch
+import Foundation
+import TerminalPTY
+
+/// Owns one shell and its pseudo-terminal. Construct and use it on the main queue.
+public final class PTYSession {
+    public var onOutput: ((Data) -> Void)?
+    public var onExit: ((Int32) -> Void)?
+    public let pid: pid_t
+
+    private var descriptor: Int32
+    private var input = Data()
+    private var inputOffset = 0
+    private var reader: DispatchSourceRead?
+    private var writer: DispatchSourceWrite?
+    private let child: ChildMonitor
+
+    public init(shell: String, directory: String, columns: Int, rows: Int) throws {
+        var descriptor: Int32 = -1
+        var pid: pid_t = 0
+        let error = termia_pty_open(shell, directory, UInt16(clamping: max(1, columns)),
+                                   UInt16(clamping: max(1, rows)), &descriptor, &pid)
+        guard error == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
+        }
+        self.descriptor = descriptor
+        self.pid = pid
+        child = ChildMonitor(pid: pid)
+        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
+        source.setEventHandler { [weak self] in self?.drainOutput() }
+        source.setCancelHandler { close(descriptor) }
+        reader = source
+        source.activate()
+        child.start { [weak self] status in
+            guard let self else { return }
+            drainOutput()
+            disconnect()
+            onExit?(status)
+        }
+    }
+
+    deinit {
+        disconnect()
+        child.hangUp()
+    }
+
+    public func resize(columns: Int, rows: Int) {
+        guard descriptor >= 0 else { return }
+        _ = termia_pty_resize(descriptor, UInt16(clamping: max(1, columns)), UInt16(clamping: max(1, rows)))
+    }
+
+    /// Enqueues input in order. Returns false if the session is closed or the queue is full.
+    @discardableResult
+    public func send(_ data: Data) -> Bool {
+        guard descriptor >= 0, data.count <= 1_048_576 - (input.count - inputOffset) else { return false }
+        if inputOffset > 0 {
+            input.removeSubrange(0..<inputOffset)
+            inputOffset = 0
+        }
+        input.append(data)
+        drainInput()
+        return true
+    }
+
+    public func stop() {
+        child.hangUp()
+        disconnect()
+    }
+
+    private func drainOutput() {
+        guard descriptor >= 0 else { return }
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 16_384) { buffer in
+            // Limit each callback so continuous output leaves time for AppKit input and painting.
+            for _ in 0..<4 {
+                guard descriptor >= 0 else { return }
+                let count = Darwin.read(descriptor, buffer.baseAddress!, buffer.count)
+                if count > 0 {
+                    onOutput?(Data(bytes: buffer.baseAddress!, count: count))
+                } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                    disconnect()
+                    return
+                } else if errno == EAGAIN {
+                    return
+                }
+            }
+        }
+    }
+
+    private func drainInput() {
+        guard descriptor >= 0 else { return }
+        while inputOffset < input.count {
+            let written = input.withUnsafeBytes { buffer in
+                Darwin.write(descriptor, buffer.baseAddress!.advanced(by: inputOffset), input.count - inputOffset)
+            }
+            if written > 0 {
+                inputOffset += written
+            } else if written == -1 && errno == EINTR {
+                continue
+            } else if written == -1 && errno == EAGAIN {
+                if writer == nil {
+                    let source = DispatchSource.makeWriteSource(fileDescriptor: descriptor, queue: .main)
+                    source.setEventHandler { [weak self] in self?.drainInput() }
+                    writer = source
+                    source.activate()
+                }
+                return
+            } else {
+                disconnect()
+                return
+            }
+        }
+        input.removeAll(keepingCapacity: input.count < 65_536)
+        inputOffset = 0
+        writer?.cancel()
+        writer = nil
+    }
+
+    private func disconnect() {
+        descriptor = -1
+        reader?.cancel()
+        reader = nil
+        writer?.cancel()
+        writer = nil
+        input.removeAll()
+        inputOffset = 0
+    }
+}
+
+private final class ChildMonitor {
+    private var pid: pid_t
+    private let source: DispatchSourceProcess
+    private var hangupRequested = false
+
+    init(pid: pid_t) {
+        self.pid = pid
+        source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+    }
+
+    func start(onExit: @escaping (Int32) -> Void) {
+        source.setEventHandler { [self] in
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+            pid = 0
+            source.setEventHandler(handler: nil)
+            source.cancel()
+            onExit(status)
+        }
+        source.activate()
+    }
+
+    func hangUp() {
+        guard pid > 0, !hangupRequested else { return }
+        hangupRequested = true
+        kill(pid, SIGHUP)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, pid > 0 else { return }
+            kill(pid, SIGKILL)
+        }
+    }
+}
