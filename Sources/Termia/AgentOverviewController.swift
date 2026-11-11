@@ -12,7 +12,7 @@ final class AgentOverviewController: NSViewController {
     private let scroll = NSScrollView()
     private let grid = NSStackView()
     private var scrollTop: NSLayoutConstraint?
-    private let showHidden = WorkspaceButton()
+    private let showHidden = WorkspaceButton(symbol: "eye", help: "Show Hidden", title: "0")
     private let empty = WorkspaceTheme.label("", size: 14, color: WorkspaceTheme.muted)
     private var entries: [AgentOverviewEntry] = []
     private var hidden = Set<UUID>()
@@ -91,7 +91,9 @@ final class AgentOverviewController: NSViewController {
         _ = view
         let next = entries.filter { !hidden.contains($0.id) }
         let hiddenCount = entries.count - next.count
-        showHidden.title = "Show Hidden (\(hiddenCount))"
+        showHidden.title = "\(hiddenCount)"
+        showHidden.toolTip = "Show Hidden (\(hiddenCount))"
+        showHidden.setAccessibilityLabel(showHidden.toolTip)
         showHidden.isHidden = hiddenCount == 0
         scrollTop?.constant = hiddenCount == 0 ? 14 : 44
         empty.stringValue = hiddenCount == 0 ? "No open agents" : "All agents hidden"
@@ -169,7 +171,7 @@ private final class AgentTerminalCard: NSView {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
         layer?.borderColor = WorkspaceTheme.border.cgColor
         layer?.borderWidth = 1
-        layer?.cornerRadius = 4
+        layer?.cornerRadius = 6
         layer?.masksToBounds = true
         terminal.removeFromSuperview()
         terminal.setAccessibilityLabel(entry.title)
@@ -179,10 +181,10 @@ private final class AgentTerminalCard: NSView {
 
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let openButton = WorkspaceButton("Open")
+        let openButton = WorkspaceButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Open")
         openButton.target = self
         openButton.action = #selector(openTerminal)
-        let hideButton = WorkspaceButton("Hide")
+        let hideButton = WorkspaceButton(symbol: "eye.slash", help: "Hide")
         hideButton.target = self
         hideButton.action = #selector(hideTerminal)
         let actions = NSStackView(views: [openButton, hideButton])
