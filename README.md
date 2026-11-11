@@ -62,8 +62,8 @@ les mêmes indicateurs à la barre latérale. Elle reprend le titre de session
 émis par Claude Code. Les options comme `--name` et `--resume` sont transmises
 à la commande Claude Code installée sur le Mac.
 
-**Agents** ouvre une fenêtre qui regroupe les aperçus des agents actifs
-dans Termia. Les aperçus se mettent à jour en direct. **Open** ramène
+L’onglet **Agents**, en bas de la barre latérale, regroupe les aperçus en
+direct des agents actifs dans le panneau principal. **Open** ramène
 au terminal pour interagir avec l’agent. **Hide** masque un aperçu et
 **Show Hidden** réaffiche les aperçus masqués.
 

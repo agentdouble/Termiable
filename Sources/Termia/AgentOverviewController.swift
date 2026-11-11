@@ -6,43 +6,7 @@ struct AgentOverviewEntry {
     let pane: TerminalPane
 }
 
-final class AgentOverviewWindow: NSWindowController, NSWindowDelegate {
-    private let overview = AgentOverviewController()
-
-    init(openSession: @escaping (UUID) -> Void) {
-        let size = NSSize(width: 1000, height: 660)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
-        super.init(window: window)
-        window.contentViewController = overview
-        window.setContentSize(size)
-        window.contentMinSize = NSSize(width: 620, height: 360)
-        window.title = "Agents"
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.isReleasedWhenClosed = false
-        window.tabbingMode = .disallowed
-        window.delegate = self
-        window.center()
-        overview.onOpenSession = openSession
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func update(_ entries: [AgentOverviewEntry]) { overview.update(entries) }
-
-    override func showWindow(_ sender: Any?) {
-        super.showWindow(sender)
-        overview.redrawPreviews()
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender.orderOut(nil)
-        return false
-    }
-}
-
-private final class AgentOverviewController: NSViewController {
+final class AgentOverviewController: NSViewController {
     var onOpenSession: ((UUID) -> Void)?
 
     private let scroll = NSScrollView()
@@ -103,10 +67,6 @@ private final class AgentOverviewController: NSViewController {
     func update(_ entries: [AgentOverviewEntry]) {
         self.entries = entries
         render()
-    }
-
-    func redrawPreviews() {
-        for card in cards { card.preview.needsDisplay = true }
     }
 
     private func render() {

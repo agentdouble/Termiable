@@ -47,7 +47,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow?.workspace.showSettings()
     }
 
-    @objc private func showAgents(_ sender: Any?) { workspaceWindow?.workspace.showAgents() }
+    @objc private func showAgents(_ sender: Any?) {
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.showAgents()
+    }
 
     @objc private func showWorkspace(_ sender: Any?) {
         workspaceWindow?.showWindow(nil)

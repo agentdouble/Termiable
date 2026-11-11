@@ -27,10 +27,9 @@ final class WorkspaceController: NSSplitViewController {
     private let settings: TermiaSettings
     private var projects: [WorkspaceProject] = []
     private var runs: [UUID: SessionRun] = [:]
-    private var agentOverview: AgentOverviewWindow?
     private var canSave = true
     private var isShuttingDown = false
-    private var isShowingSettings = false
+    private var activeTab: WorkspaceTab?
     private enum Composer { case newProject, existingFolder }
     private var composer: Composer?
 
@@ -67,7 +66,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
             guard let self else { return }
-            leaveSettings(restoreSelection: false)
+            leaveTab(restoreSelection: false)
             composer = nil
             render(focus: true)
         }
@@ -95,30 +94,25 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func showAgents() {
-        if agentOverview == nil {
-            agentOverview = AgentOverviewWindow { [weak self] id in self?.openAgentSession(id) }
-        }
-        refreshAgentOverview()
-        agentOverview?.showWindow(nil)
+        showTab(.agents)
     }
 
     private func refreshAgentOverview() {
-        guard let agentOverview else { return }
+        guard activeTab == .agents else { return }
         let entries = projects.flatMap { project in
             project.sessions.compactMap { record -> AgentOverviewEntry? in
                 guard let run = runs[record.id], run.state == .running, run.program != nil else { return nil }
                 return AgentOverviewEntry(id: record.id, title: "\(project.name) · \(record.displayTitle)", pane: run.pane)
             }
         }
-        agentOverview.update(entries)
+        detail.agentOverview.update(entries)
     }
 
     private func openAgentSession(_ id: UUID) {
-        view.window?.makeKeyAndOrderFront(nil)
         guard view.window?.attachedSheet == nil else { return }
         for project in projects {
             guard let record = project.sessions.first(where: { $0.id == id }) else { continue }
-            leaveSettings(restoreSelection: false)
+            leaveTab(restoreSelection: false)
             composer = nil
             sidebar.update(projects, selecting: record, expanding: project)
             render(focus: true)
@@ -127,33 +121,42 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func showSettings() {
-        guard !isShowingSettings, view.window?.attachedSheet == nil else { return }
-        isShowingSettings = true
+        showTab(.settings)
+    }
+
+    private func showTab(_ tab: WorkspaceTab) {
+        guard activeTab != tab, view.window?.attachedSheet == nil else { return }
+        if let activeTab { detail.hideTab(activeTab) }
+        activeTab = tab
         composer = nil
-        sidebar.selectSettings()
-        detail.showSettings()
+        sidebar.selectTab(tab)
+        if tab == .agents {
+            detail.agentOverview.onOpenSession = { [weak self] id in self?.openAgentSession(id) }
+            refreshAgentOverview()
+        }
+        detail.showTab(tab)
     }
 
     func showProjects() {
-        guard isShowingSettings, view.window?.attachedSheet == nil else { return }
-        leaveSettings()
+        guard activeTab != nil, view.window?.attachedSheet == nil else { return }
+        leaveTab()
         render(focus: true)
     }
 
     func cancelShortcutRecording() {
-        if isShowingSettings { detail.cancelShortcutRecording() }
+        if activeTab == .settings { detail.cancelShortcutRecording() }
     }
 
-    private func leaveSettings(restoreSelection: Bool = true) {
-        guard isShowingSettings else { return }
-        isShowingSettings = false
-        sidebar.leaveSettings(restoreSelection: restoreSelection)
-        detail.hideSettings()
+    private func leaveTab(restoreSelection: Bool = true) {
+        guard let activeTab else { return }
+        self.activeTab = nil
+        sidebar.leaveTab(restoreSelection: restoreSelection)
+        detail.hideTab(activeTab)
     }
 
     func addProject() {
         guard canSave, view.window?.attachedSheet == nil else { return }
-        leaveSettings()
+        leaveTab()
         composer = .newProject
         detail.compose(title: settings.projectsRoot, prompt: "New project", placeholder: "Project name",
                        fieldLabel: "Project name", button: "Create Project",
@@ -226,7 +229,7 @@ final class WorkspaceController: NSSplitViewController {
 
     func newSession() {
         guard view.window?.attachedSheet == nil else { return }
-        leaveSettings()
+        leaveTab()
         if let project = sidebar.selection as? WorkspaceProject {
             newSession(in: project)
         } else if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
@@ -240,7 +243,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func newSession(in project: WorkspaceProject) {
         guard canSave, view.window?.attachedSheet == nil else { return }
-        leaveSettings()
+        leaveTab()
         let record = SessionRecord(title: defaultTitle(in: project))
         project.sessions.append(record)
         do {
@@ -408,7 +411,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func render(focus: Bool = false) {
-        guard composer == nil, !isShowingSettings else { return }
+        guard composer == nil, activeTab == nil else { return }
         if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
             guard let run = runs[record.id], run.state != .stopped, run.state != .finished else {
                 launch(record, in: project)

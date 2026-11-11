@@ -5,7 +5,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private let add = WorkspaceButton("+", compact: true, emphasized: true)
     private let settings = WorkspaceButton("Settings")
     private let agents = WorkspaceButton("Agents")
-    private var selectionBeforeSettings: AnyObject?
+    private var selectionBeforeTab: AnyObject?
     private var projects: [WorkspaceProject] = []
     private var isUpdating = false
 
@@ -111,21 +111,23 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         }
     }
 
-    func selectSettings() {
-        selectionBeforeSettings = selection as AnyObject?
-        settings.emphasized = true
+    func selectTab(_ tab: WorkspaceTab) {
+        if let selection { selectionBeforeTab = selection as AnyObject }
+        settings.emphasized = tab == .settings
+        agents.emphasized = tab == .agents
         isUpdating = true
         defer { isUpdating = false }
         outline.deselectAll(nil)
     }
 
-    func leaveSettings(restoreSelection: Bool) {
+    func leaveTab(restoreSelection: Bool) {
         settings.emphasized = false
-        defer { selectionBeforeSettings = nil }
+        agents.emphasized = false
+        defer { selectionBeforeTab = nil }
         guard restoreSelection else { return }
         isUpdating = true
         defer { isUpdating = false }
-        let previous = selectionBeforeSettings.map { outline.row(forItem: $0) } ?? -1
+        let previous = selectionBeforeTab.map { outline.row(forItem: $0) } ?? -1
         let row = previous >= 0 ? previous : (projects.first.map { outline.row(forItem: $0) } ?? -1)
         if row >= 0 { outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
     }

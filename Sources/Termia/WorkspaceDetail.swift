@@ -7,7 +7,12 @@ struct SessionPresentation {
     var animates = false
 }
 
+enum WorkspaceTab {
+    case settings, agents
+}
+
 final class WorkspaceDetail: NSViewController {
+    let agentOverview = AgentOverviewController()
     private let settingsPanel: SettingsController
     private let heading = WorkspaceTheme.label("", size: 13, weight: .semibold)
     private let placeholderTitle = WorkspaceTheme.label("", size: 17, weight: .medium)
@@ -114,22 +119,36 @@ final class WorkspaceDetail: NSViewController {
         if focus, let terminal { view.window?.makeFirstResponder(terminal) }
     }
 
-    func showSettings() {
+    func showTab(_ tab: WorkspaceTab) {
         _ = view
         terminal?.removeFromSuperview()
         terminal = nil
         placeholder.isHidden = true
-        settingsPanel.prepareToShow()
-        if settingsPanel.parent == nil { addChild(settingsPanel) }
-        let panel = settingsPanel.view
+
+        let controller: NSViewController
+        switch tab {
+        case .settings:
+            settingsPanel.prepareToShow()
+            controller = settingsPanel
+        case .agents:
+            controller = agentOverview
+        }
+        if controller.parent == nil { addChild(controller) }
+        let panel = controller.view
         panel.frame = view.bounds
         panel.autoresizingMask = [.width, .height]
         view.addSubview(panel)
     }
 
-    func hideSettings() {
-        settingsPanel.cancelRecording()
-        settingsPanel.view.removeFromSuperview()
+    func hideTab(_ tab: WorkspaceTab) {
+        switch tab {
+        case .settings:
+            settingsPanel.cancelRecording()
+            settingsPanel.view.removeFromSuperview()
+        case .agents:
+            agentOverview.view.removeFromSuperview()
+            agentOverview.update([])
+        }
     }
 
     func cancelShortcutRecording() { settingsPanel.cancelRecording() }
