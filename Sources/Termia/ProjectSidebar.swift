@@ -4,9 +4,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private let outline = NSOutlineView()
     private let add = WorkspaceButton("+", compact: true, emphasized: true)
     private var projects: [WorkspaceProject] = []
+    private var isUpdating = false
 
     var onAddProject: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
+    var onDeleteSession: ((SessionRecord) -> Void)?
     var onSelection: ((Any?) -> Void)?
     var presentation: ((SessionRecord) -> SessionPresentation)?
     var sessionActionLabel: ((SessionRecord) -> String?)?
@@ -72,6 +74,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     func update(_ projects: [WorkspaceProject], selecting item: AnyObject? = nil,
                 expanding project: WorkspaceProject? = nil) {
         _ = view
+        isUpdating = true
+        defer { isUpdating = false }
         let expanded = self.projects.filter { outline.isItemExpanded($0) }
         let firstLoad = self.projects.isEmpty
         self.projects = projects
@@ -125,7 +129,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         return !project.sessions.isEmpty
     }
 
-    func outlineViewSelectionDidChange(_ notification: Notification) { onSelection?(selection) }
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        if !isUpdating { onSelection?(selection) }
+    }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         WorkspaceSelectionRow()
@@ -143,6 +149,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         if let session = item as? SessionRecord {
             let row = SidebarRow(title: session.displayTitle, symbol: "terminal", project: false)
             row.setStatus(presentation?(session))
+            row.onDelete = { [weak self, weak session] in
+                if let session { self?.onDeleteSession?(session) }
+            }
             return row
         }
         return nil
@@ -151,6 +160,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
 private final class SidebarRow: NSTableCellView {
     var onNew: (() -> Void)?
+    var onDelete: (() -> Void)?
     private let indicator = NSImageView()
     private let spinner = NSProgressIndicator()
 
@@ -188,8 +198,30 @@ private final class SidebarRow: NSTableCellView {
                     child.heightAnchor.constraint(equalToConstant: 14),
                 ])
             }
-            slot.heightAnchor.constraint(equalToConstant: 14).isActive = true
-            trailing = slot
+            let delete = NSButton(image: NSImage(systemSymbolName: "trash", accessibilityDescription: nil) ?? NSImage(),
+                                  target: self, action: #selector(deleteSession))
+            delete.isBordered = false
+            delete.contentTintColor = WorkspaceTheme.muted
+            delete.symbolConfiguration = .init(pointSize: 11, weight: .regular)
+            delete.setAccessibilityLabel("Delete Session")
+            delete.toolTip = "Delete Session"
+            let controls = NSView()
+            for child in [slot, delete] {
+                child.translatesAutoresizingMaskIntoConstraints = false
+                controls.addSubview(child)
+            }
+            NSLayoutConstraint.activate([
+                controls.heightAnchor.constraint(equalToConstant: 22),
+                slot.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
+                slot.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
+                slot.widthAnchor.constraint(equalToConstant: 14),
+                slot.heightAnchor.constraint(equalToConstant: 14),
+                delete.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
+                delete.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
+                delete.widthAnchor.constraint(equalToConstant: 20),
+                delete.heightAnchor.constraint(equalToConstant: 22),
+            ])
+            trailing = controls
         }
 
         for child in [icon, label, trailing] as [NSView] {
@@ -203,9 +235,9 @@ private final class SidebarRow: NSTableCellView {
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -6),
-            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: project ? -26 : -41),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: project ? -26 : -25),
             trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
-            trailing.widthAnchor.constraint(equalToConstant: project ? 20 : 14),
+            trailing.widthAnchor.constraint(equalToConstant: project ? 20 : 38),
         ])
     }
 
@@ -230,6 +262,7 @@ private final class SidebarRow: NSTableCellView {
     }
 
     @objc private func createSession() { onNew?() }
+    @objc private func deleteSession() { onDelete?() }
 }
 
 private final class WorkspaceSelectionRow: NSTableRowView {

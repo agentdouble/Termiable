@@ -6,6 +6,7 @@ import TerminalSession
 final class TerminalPane {
     private let terminal = Terminal()
     private var session: PTYSession?
+    private(set) var hasUserInput = false
     lazy var view = TerminalView(terminal: terminal)
 
     var onTitle: ((String) -> Void)?
@@ -17,7 +18,9 @@ final class TerminalPane {
         let session = try PTYSession(shell: shell, directory: directory, columns: terminal.columns,
                                      rows: terminal.rows)
         self.session = session
-        view.onInput = { [weak session] data in session?.send(data) }
+        view.onInput = { [weak self, weak session] data in
+            if session?.send(data) == true { self?.hasUserInput = true }
+        }
         view.onResize = { [weak session] columns, rows in session?.resize(columns: columns, rows: rows) }
         session.onOutput = { [weak self] data in
             guard let self else { return }

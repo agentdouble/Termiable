@@ -46,19 +46,19 @@ projet. On peut y lancer les commandes et les agents de son choix.
 
 Chaque session garde son terminal quand on en sélectionne une autre. Le point
 vert indique une session ouverte. Il change d’aspect lorsqu’une session en
-arrière-plan reçoit une sortie. Un clic droit sur la session permet de fermer
-ou de rouvrir son shell. Par défaut, ⌘N crée une session et ⇧⌘N ouvre une
-fenêtre shell autonome.
+arrière-plan reçoit une sortie. Sélectionner une session inactive ouvre son
+shell. Si le shell de la session affichée se ferme, Termia le relance dans le
+projet. Le menu contextuel permet de redémarrer le shell affiché ou d’arrêter
+un shell en arrière-plan. La poubelle retire la session de la liste et ferme
+son shell. Par défaut, ⌘N crée une session et ⇧⌘N ouvre une fenêtre shell autonome.
 
 Quand Codex transmet son état au terminal, une roue indique une réponse en
-cours et un **?** signale une question, une autorisation ou une connexion
-attendue. Avec le format de titre par défaut de Codex, Termia reprend le nom
+cours. Un **?** signale une réponse terminée, une question, une autorisation
+ou une connexion attendue. Avec le format de titre par défaut de Codex, Termia reprend le nom
 de conversation transmis et le garde dans la barre latérale.
 
 Termia conserve les dossiers et les noms des sessions. Les processus et leur
-sortie vivent jusqu’à la fermeture de Termia. **Open Shell** démarre un nouveau
-shell dans une session inactive.
-
+sortie vivent jusqu’à la fermeture de Termia.
 
 Le bouton **Settings**, en bas à droite, ouvre les onglets **Shortcuts** et **Personalization**.
 Cliquer sur un raccourci, puis saisir une combinaison avec ⌘ et une lettre ou

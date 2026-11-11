@@ -20,9 +20,15 @@ private final class SessionRun {
     }
 
     let pane = TerminalPane()
+    let restartedAfterExit: Bool
     var state = State.running
     var unread = false
     var program: TerminalProgramStatus?
+
+    init(restartedAfterExit: Bool) {
+        self.restartedAfterExit = restartedAfterExit
+    }
+
 }
 
 final class WorkspaceController: NSSplitViewController {
@@ -33,6 +39,7 @@ final class WorkspaceController: NSSplitViewController {
     private var projects: [WorkspaceProject] = []
     private var runs: [UUID: SessionRun] = [:]
     private var canSave = true
+    private var isShuttingDown = false
     private enum Composer { case newProject, existingFolder }
     private var composer: Composer?
 
@@ -65,6 +72,7 @@ final class WorkspaceController: NSSplitViewController {
 
         sidebar.onAddProject = { [weak self] in self?.addProject() }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
+        sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
             self?.composer = nil
             self?.render(focus: true)
@@ -87,6 +95,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func stopAll() {
+        isShuttingDown = true
         for run in runs.values where run.state.isActive { run.pane.stop() }
     }
 
@@ -187,7 +196,35 @@ final class WorkspaceController: NSSplitViewController {
         }
         composer = nil
         sidebar.update(projects, selecting: record, expanding: project)
-        launch(record, in: project)
+        render(focus: true)
+    }
+
+    private func deleteSession(_ record: SessionRecord) {
+        guard canSave, let project = project(containing: record),
+              let index = project.sessions.firstIndex(where: { $0.id == record.id }) else { return }
+        let wasSelected = isSelected(record)
+        let previousSelection = sidebar.selection as AnyObject?
+        project.sessions.remove(at: index)
+        do {
+            try store.save(projects)
+        } catch {
+            project.sessions.insert(record, at: index)
+            showError("Couldn’t delete session", error)
+            return
+        }
+
+        if let run = runs.removeValue(forKey: record.id) {
+            run.pane.onExit = nil
+            run.pane.stop()
+        }
+        let selection: AnyObject?
+        if wasSelected {
+            selection = project.sessions.isEmpty ? project : project.sessions[min(index, project.sessions.count - 1)]
+        } else {
+            selection = previousSelection
+        }
+        sidebar.update(projects, selecting: selection)
+        render(focus: wasSelected)
     }
 
     private func defaultTitle(in project: WorkspaceProject) -> String {
@@ -198,9 +235,9 @@ final class WorkspaceController: NSSplitViewController {
         return "Terminal \(index)"
     }
 
-    private func launch(_ record: SessionRecord, in project: WorkspaceProject) {
-        guard runs[record.id]?.state.isActive != true else { return }
-        let run = SessionRun()
+    private func launch(_ record: SessionRecord, in project: WorkspaceProject, restartedAfterExit: Bool = false) {
+        guard !isShuttingDown, runs[record.id]?.state.isActive != true else { return }
+        let run = SessionRun(restartedAfterExit: restartedAfterExit)
         runs[record.id] = run
         run.pane.onOutput = { [weak self, weak run] in
             guard let self, let run, !run.unread, !isSelected(record) else { return }
@@ -226,15 +263,15 @@ final class WorkspaceController: NSSplitViewController {
         }
         run.pane.onExit = { [weak self, weak run] status in
             guard let self, let run else { return }
-            if run.state == .stopping {
-                run.state = .stopped
-                run.pane.showMessage("Session stopped")
-            } else if status == 0 {
-                run.state = .finished
-                run.pane.showMessage("Session finished")
-            } else {
+            let stopped = run.state == .stopping
+            run.state = stopped ? .stopped : .finished
+            if !isShuttingDown, composer == nil, isSelected(record) {
+                if stopped || !run.restartedAfterExit || run.pane.hasUserInput {
+                    launch(record, in: project, restartedAfterExit: !stopped)
+                    return
+                }
                 run.state = .failed
-                run.pane.showMessage("Session ended (\(ProcessExit.description(status)))")
+                run.pane.showMessage("Shell exited again before receiving input (\(ProcessExit.description(status))). Choose Open Shell from the session menu to retry.")
             }
             refresh(record)
         }
@@ -254,7 +291,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func sessionActionLabel(_ record: SessionRecord) -> String? {
         switch runs[record.id]?.state {
-        case .running: return "Stop Shell"
+        case .running: return isSelected(record) && composer == nil ? "Restart Shell" : "Stop Shell"
         case .stopping: return nil
         default: return "Open Shell"
         }
@@ -299,6 +336,8 @@ final class WorkspaceController: NSSplitViewController {
                 return .init(label: "\(name) is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
             case .blocked:
                 return .init(label: "\(name) is waiting for input", symbol: "questionmark", color: .systemOrange)
+            case .done:
+                return .init(label: "\(name) finished the response", symbol: "questionmark", color: .systemOrange)
             default: break
             }
         }
@@ -311,15 +350,15 @@ final class WorkspaceController: NSSplitViewController {
     private func render(focus: Bool = false) {
         guard composer == nil else { return }
         if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
-            let run = runs[record.id]
-            if run?.unread == true {
-                run?.unread = false
+            guard let run = runs[record.id], run.state != .stopped, run.state != .finished else {
+                launch(record, in: project)
+                return
+            }
+            if run.unread {
+                run.unread = false
                 sidebar.refresh(record)
             }
-            detail.show(terminal: run?.pane.view, placeholder: "Session inactive",
-                        button: "Open Shell", perform: { [weak self] in
-                            self?.launch(record, in: project)
-                        }, focus: focus)
+            detail.show(terminal: run.pane.view, focus: focus)
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
