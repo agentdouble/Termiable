@@ -2,9 +2,15 @@ import AppKit
 
 final class TerminalWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
-    private let pane = TerminalPane()
+    private let layout: TerminalSplitView
+    private var panes: [UUID: TerminalPane]
+    private var nextNumber = 2
 
     init() {
+        let id = UUID()
+        let pane = TerminalPane()
+        panes = [id: pane]
+        layout = TerminalSplitView(id: id, terminal: pane.view)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 820, height: 488),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
@@ -16,18 +22,43 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self
-        window.contentView = pane.view
+        window.contentView = layout
         window.initialFirstResponder = pane.view
+        layout.onSplit = { [weak self] id, direction in self?.split(id, direction: direction) }
+        layout.onClosePane = { [weak self] id in self?.closePane(id) }
+        layout.onActivePaneChanged = { [weak self] id in self?.updateTitle(for: id) }
         window.center()
     }
 
     required init?(coder: NSCoder) { nil }
 
     func openShell() {
-        pane.onTitle = { [weak self] title in self?.window?.title = title.isEmpty ? "Termia" : title }
+        let id = layout.activeID
+        if let pane = panes[id] { launch(pane, id: id) }
+    }
+
+    private func split(_ source: UUID, direction: TerminalSplitDirection) {
+        let id = UUID()
+        let pane = TerminalPane()
+        panes[id] = pane
+        guard layout.split(source, direction: direction, adding: id, number: nextNumber, terminal: pane.view) else {
+            panes.removeValue(forKey: id)
+            return
+        }
+        nextNumber += 1
+        launch(pane, id: id)
+    }
+
+    private func launch(_ pane: TerminalPane, id: UUID) {
+        pane.onTitle = { [weak self] _ in
+            guard let self, layout.activeID == id else { return }
+            updateTitle(for: id)
+        }
         pane.onExit = { [weak self] status in
-            if status == 0 { self?.window?.close() }
-            else { self?.pane.showMessage("Shell closed (\(ProcessExit.description(status)))") }
+            guard let self else { return }
+            if panes.count > 1 { closePane(id) }
+            else if status == 0 { window?.close() }
+            else { panes[id]?.showMessage("Shell closed (\(ProcessExit.description(status)))") }
         }
         do {
             try pane.launch(shell: TerminalPane.loginShell, directory: NSHomeDirectory())
@@ -36,15 +67,32 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
-    func stop() { pane.stop() }
+    private func closePane(_ id: UUID) {
+        guard panes.count > 1, let pane = panes.removeValue(forKey: id) else { return }
+        pane.onExit = nil
+        pane.stop()
+        layout.removePane(id)
+    }
+
+    private func updateTitle(for id: UUID) {
+        let title = panes[id]?.view.terminal.title ?? ""
+        window?.title = title.isEmpty ? "Termia" : title
+    }
+
+    func stop() {
+        for pane in panes.values {
+            pane.onExit = nil
+            pane.stop()
+        }
+    }
 
     func windowWillClose(_ notification: Notification) {
         stop()
         onClose?()
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { pane.view.invalidateCursor() }
-    func windowDidResignKey(_ notification: Notification) { pane.view.invalidateCursor() }
+    func windowDidBecomeKey(_ notification: Notification) { panes[layout.activeID]?.view.invalidateCursor() }
+    func windowDidResignKey(_ notification: Notification) { panes[layout.activeID]?.view.invalidateCursor() }
 }
 
 enum ProcessExit {

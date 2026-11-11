@@ -1,0 +1,201 @@
+import AppKit
+
+enum TerminalSplitDirection {
+    case right, down
+}
+
+/// Owns the native split layout. The sessions supply and keep their own terminal views.
+final class TerminalSplitView: NSView, NSMenuItemValidation {
+    private var slots: [UUID: TerminalSlot] = [:]
+    private(set) var activeID: UUID
+    var onSplit: ((UUID, TerminalSplitDirection) -> Void)?
+    var onClosePane: ((UUID) -> Void)?
+    var onActivePaneChanged: ((UUID) -> Void)?
+
+    init(id: UUID, terminal: TerminalView) {
+        activeID = id
+        super.init(frame: .zero)
+        let slot = TerminalSlot(id: id, number: 1, terminal: terminal)
+        slot.autoresizingMask = [.width, .height]
+        addSubview(slot)
+        slots[id] = slot
+        mountTerminals()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @discardableResult
+    func split(_ sourceID: UUID, direction: TerminalSplitDirection,
+               adding id: UUID, number: Int, terminal: TerminalView) -> Bool {
+        guard let source = slots[sourceID], source.superview != nil, slots[id] == nil else { return false }
+        let branch = TerminalDivider(frame: source.frame, direction: direction)
+        let newSlot = TerminalSlot(id: id, number: number, terminal: terminal)
+
+        replace(source, with: branch)
+        source.frame = branch.bounds
+        newSlot.frame = branch.bounds
+        branch.addArrangedSubview(source)
+        branch.addArrangedSubview(newSlot)
+        branch.adjustSubviews()
+        if branch.extent > branch.dividerThickness {
+            branch.setPosition((branch.extent - branch.dividerThickness) / 2, ofDividerAt: 0)
+        }
+        slots[id] = newSlot
+        mountTerminals()
+        focus(id)
+        return true
+    }
+
+    func replaceTerminal(_ terminal: TerminalView, in id: UUID) {
+        guard let slot = slots[id] else { return }
+        if slot.terminal.superview === slot { slot.terminal.removeFromSuperview() }
+        slot.terminal = terminal
+        mount(slot)
+    }
+
+    func removePane(_ id: UUID) {
+        guard let slot = slots[id], let branch = slot.superview as? TerminalDivider,
+              let sibling = branch.arrangedSubviews.first(where: { $0 !== slot }) else { return }
+        let wasActive = activeID == id
+        let focused = window?.firstResponder as? TerminalView
+        sibling.removeFromSuperview()
+        replace(branch, with: sibling)
+        slots.removeValue(forKey: id)
+        if wasActive, let neighbor = firstSlot(in: sibling) {
+            if focused === slot.terminal { focus(neighbor.id) }
+            else { activate(neighbor) }
+        } else if let focused, slots[activeID]?.terminal === focused {
+            focus()
+        }
+        for slot in slots.values where slot.terminal.superview === slot { label(slot) }
+        slots[activeID]?.highlight(slots.count > 1)
+    }
+
+    /// The Agents tab may temporarily display the same terminal in a card.
+    func mountTerminals() {
+        for slot in slots.values { mount(slot) }
+        slots[activeID]?.highlight(slots.count > 1)
+    }
+
+    func focus(_ id: UUID? = nil) {
+        guard let slot = slots[id ?? activeID] else { return }
+        activate(slot)
+        if slot.terminal.superview === slot { window?.makeFirstResponder(slot.terminal) }
+    }
+
+    func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Split Right", action: #selector(splitRight(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Split Down", action: #selector(splitDown(_:)), keyEquivalent: "").target = self
+        if slots.count > 1 {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Close Pane", action: #selector(closePane(_:)), keyEquivalent: "").target = self
+        }
+        return menu
+    }
+
+    @objc func splitRight(_ sender: Any?) { onSplit?(activeID, .right) }
+    @objc func splitDown(_ sender: Any?) { onSplit?(activeID, .down) }
+    @objc func closePane(_ sender: Any?) {
+        if slots.count > 1 { onClosePane?(activeID) }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action == #selector(closePane(_:)) ? slots.count > 1 : onSplit != nil
+    }
+
+    private func mount(_ slot: TerminalSlot) {
+        let terminal = slot.terminal
+        label(slot)
+        guard terminal.superview !== slot else { return }
+        terminal.removeFromSuperview()
+        terminal.translatesAutoresizingMaskIntoConstraints = true
+        terminal.frame = slot.bounds
+        terminal.autoresizingMask = [.width, .height]
+        terminal.onFocusChanged = { [weak self, weak slot] focused in
+            if focused, let slot { self?.activate(slot) }
+        }
+        slot.addSubview(terminal)
+        terminal.needsDisplay = true
+    }
+
+    private func activate(_ slot: TerminalSlot) {
+        let changed = activeID != slot.id
+        if changed { slots[activeID]?.highlight(false) }
+        activeID = slot.id
+        slot.highlight(slots.count > 1)
+        if changed { onActivePaneChanged?(slot.id) }
+    }
+
+    private func label(_ slot: TerminalSlot) {
+        slot.terminal.setAccessibilityLabel(slots.count > 1 ? "Terminal Pane \(slot.number)" : "Terminal")
+    }
+
+    private func replace(_ old: NSView, with replacement: NSView) {
+        replacement.frame = old.frame
+        replacement.autoresizingMask = old.autoresizingMask
+        if let branch = old.superview as? TerminalDivider,
+           let index = branch.arrangedSubviews.firstIndex(where: { $0 === old }) {
+            old.removeFromSuperview()
+            branch.insertArrangedSubview(replacement, at: index)
+            branch.adjustSubviews()
+        } else {
+            replaceSubview(old, with: replacement)
+        }
+    }
+
+    private func firstSlot(in view: NSView) -> TerminalSlot? {
+        if let slot = view as? TerminalSlot { return slot }
+        guard let child = (view as? TerminalDivider)?.arrangedSubviews.first else { return nil }
+        return firstSlot(in: child)
+    }
+}
+
+private final class TerminalSlot: NSView {
+    let id: UUID
+    let number: Int
+    var terminal: TerminalView
+
+    init(id: UUID, number: Int, terminal: TerminalView) {
+        self.id = id
+        self.number = number
+        self.terminal = terminal
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.borderColor = WorkspaceTheme.accent.cgColor
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func highlight(_ active: Bool) {
+        layer?.borderWidth = active ? 1 : 0
+    }
+}
+
+private final class TerminalDivider: NSSplitView, NSSplitViewDelegate {
+    init(frame: NSRect, direction: TerminalSplitDirection) {
+        super.init(frame: frame)
+        isVertical = direction == .right
+        dividerStyle = .thin
+        arrangesAllSubviews = false
+        delegate = self
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var extent: CGFloat { isVertical ? bounds.width : bounds.height }
+    override var dividerColor: NSColor { WorkspaceTheme.border }
+    override var dividerThickness: CGFloat { 4 }
+
+    private var minimumPaneSize: CGFloat { min(isVertical ? 80 : 48, max(0, extent - dividerThickness) / 4) }
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
+                   ofSubviewAt dividerIndex: Int) -> CGFloat {
+        proposedMinimumPosition + minimumPaneSize
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat,
+                   ofSubviewAt dividerIndex: Int) -> CGFloat {
+        proposedMaximumPosition - minimumPaneSize
+    }
+}

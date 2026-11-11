@@ -2,12 +2,13 @@ import AppKit
 
 struct AgentOverviewEntry {
     let id: UUID
+    let sessionID: UUID
     var title: String
     let terminal: TerminalView
 }
 
 final class AgentOverviewController: NSViewController {
-    var onOpenSession: ((UUID) -> Void)?
+    var onOpenPane: ((UUID, UUID) -> Void)?
 
     private let scroll = NSScrollView()
     private let grid = NSStackView()
@@ -75,7 +76,7 @@ final class AgentOverviewController: NSViewController {
         cards.first(where: { $0.id == id })?.updateTitle(title)
     }
 
-    func forgetHiddenSession(_ id: UUID) {
+    func forgetHiddenPane(_ id: UUID) {
         hidden.remove(id)
     }
 
@@ -113,7 +114,7 @@ final class AgentOverviewController: NSViewController {
                 return card
             }
             return AgentTerminalCard(entry: entry,
-                                     open: { [weak self] in self?.onOpenSession?(entry.id) },
+                                     open: { [weak self] in self?.onOpenPane?(entry.sessionID, entry.id) },
                                      hide: { [weak self] in self?.hide(entry.id) })
         }
         for row in grid.arrangedSubviews { row.removeFromSuperview() }

@@ -2,36 +2,13 @@ import AppKit
 import Darwin
 import TerminalCore
 
-private final class SessionRun {
-    enum State {
-        case running, stopping, failed
-
-        var isActive: Bool { self == .running || self == .stopping }
-    }
-
-    let record: SessionRecord
-    let project: WorkspaceProject
-    let pane = TerminalPane()
-    let restartedAfterExit: Bool
-    var state = State.running
-    var program: TerminalProgramStatus?
-    var showsInAgentOverview: Bool { state == .running && program != nil }
-
-    init(record: SessionRecord, project: WorkspaceProject, restartedAfterExit: Bool) {
-        self.record = record
-        self.project = project
-        self.restartedAfterExit = restartedAfterExit
-    }
-
-}
-
 final class WorkspaceController: NSSplitViewController {
     private let sidebar = ProjectSidebar()
     private let detail: WorkspaceDetail
     private let store = WorkspaceStore()
     private let settings: TermiaSettings
     private var document = WorkspaceDocument()
-    private var runs: [UUID: SessionRun] = [:]
+    private var runs: [UUID: WorkspaceSession] = [:]
     private var canSave = true
     private var isShuttingDown = false
     private var activeTab: WorkspaceTab?
@@ -50,7 +27,7 @@ final class WorkspaceController: NSSplitViewController {
 
     required init?(coder: NSCoder) { nil }
 
-    var hasActiveSessions: Bool { runs.values.contains { $0.state.isActive } }
+    var hasActiveSessions: Bool { runs.values.contains { $0.hasActiveShell } }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -79,7 +56,9 @@ final class WorkspaceController: NSSplitViewController {
         }
         sidebar.onSettings = { [weak self] in self?.showSettings() }
         sidebar.onAgents = { [weak self] in self?.showAgents() }
-        detail.agentOverview.onOpenSession = { [weak self] id in self?.openAgentSession(id) }
+        detail.agentOverview.onOpenPane = { [weak self] sessionID, paneID in
+            self?.openAgentPane(sessionID: sessionID, paneID: paneID)
+        }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
@@ -99,7 +78,9 @@ final class WorkspaceController: NSSplitViewController {
 
     func stopAll() {
         isShuttingDown = true
-        for run in runs.values where run.state.isActive { run.pane.stop() }
+        for run in runs.values {
+            for pane in run.panes.values where pane.state.isActive { pane.terminal.stop() }
+        }
     }
 
     func showAgents() {
@@ -111,20 +92,24 @@ final class WorkspaceController: NSSplitViewController {
         var entries: [AgentOverviewEntry] = []
         for project in document.projects {
             for record in project.sessions {
-                guard let run = runs[record.id], run.showsInAgentOverview else { continue }
-                entries.append(.init(id: record.id, title: "\(project.name) · \(record.displayTitle)",
-                                     terminal: run.pane.view))
+                guard let run = runs[record.id] else { continue }
+                let agents = run.panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
+                for pane in agents {
+                    entries.append(.init(id: pane.id, sessionID: record.id, title: run.agentTitle(for: pane),
+                                         terminal: pane.terminal.view))
+                }
             }
         }
         detail.agentOverview.update(entries)
     }
 
-    private func openAgentSession(_ id: UUID) {
-        guard view.window?.attachedSheet == nil, let run = runs[id] else { return }
+    private func openAgentPane(sessionID: UUID, paneID: UUID) {
+        guard view.window?.attachedSheet == nil, let run = runs[sessionID], run.panes[paneID] != nil else { return }
         leaveTab(restoreSelection: false)
         composer = nil
         sidebar.select(run.record, expanding: run.project)
-        render(focus: true)
+        render()
+        run.layout.focus(paneID)
     }
 
     func showSettings() {
@@ -330,8 +315,11 @@ final class WorkspaceController: NSSplitViewController {
 
         let run = runs.removeValue(forKey: record.id)
         if let run {
-            run.pane.onExit = nil
-            run.pane.stop()
+            for pane in run.panes.values {
+                pane.terminal.onExit = nil
+                pane.terminal.stop()
+                detail.agentOverview.forgetHiddenPane(pane.id)
+            }
         }
         let selection: AnyObject?
         if wasSelected {
@@ -340,8 +328,8 @@ final class WorkspaceController: NSSplitViewController {
             selection = previousSelection
         }
         sidebar.update(document, selecting: selection)
-        detail.agentOverview.forgetHiddenSession(record.id)
-        if run?.showsInAgentOverview == true { refreshAgentOverview() }
+        detail.agentOverview.forgetHiddenPane(record.id)
+        if run?.hasAgents == true { refreshAgentOverview() }
         render(focus: wasSelected)
     }
 
@@ -353,104 +341,166 @@ final class WorkspaceController: NSSplitViewController {
         return "Terminal \(index)"
     }
 
-    private func launch(_ record: SessionRecord, in project: WorkspaceProject, restartedAfterExit: Bool = false) {
-        guard !isShuttingDown, runs[record.id]?.state.isActive != true else { return }
-        let run = SessionRun(record: record, project: project, restartedAfterExit: restartedAfterExit)
+    private func openShell(_ record: SessionRecord, in project: WorkspaceProject) {
+        guard !isShuttingDown, runs[record.id] == nil else { return }
+        let run = WorkspaceSession(record: record, project: project)
         runs[record.id] = run
-        run.pane.onProgramUpdate = { [weak self, weak run] program, title in
-            guard let self, let run else { return }
-            updateProgram(program, title: title, for: run)
+        run.layout.onSplit = { [weak self, weak run] id, direction in
+            guard let self, let run, let pane = run.addPane(beside: id, direction: direction) else { return }
+            launch(pane, in: run)
         }
-        run.pane.onExit = { [weak self, weak run] status in
-            guard let self, let run else { return }
-            shellExited(run, status: status)
+        run.layout.onClosePane = { [weak self, weak run] id in
+            guard let self, let run, let pane = run.panes[id] else { return }
+            removePane(pane, from: run)
         }
         refresh(record, focus: true)
+        if let pane = run.focusedPane { launch(pane, in: run) }
+    }
+
+    private func launch(_ pane: WorkspacePane, in run: WorkspaceSession) {
+        pane.terminal.onProgramUpdate = { [weak self, weak run, weak pane] program, title in
+            guard let self, let run, let pane else { return }
+            updateProgram(program, title: title, for: pane, in: run)
+        }
+        pane.terminal.onExit = { [weak self, weak run, weak pane] status in
+            guard let self, let run, let pane else { return }
+            shellExited(pane, in: run, status: status)
+        }
 
         do {
             var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: project.path, isDirectory: &isDirectory),
+            guard FileManager.default.fileExists(atPath: run.project.path, isDirectory: &isDirectory),
                   isDirectory.boolValue else { throw CocoaError(.fileNoSuchFile) }
-            try run.pane.launch(shell: TerminalPane.loginShell, directory: project.path)
+            try pane.terminal.launch(shell: TerminalPane.loginShell, directory: run.project.path)
         } catch {
-            run.state = .failed
-            run.pane.showMessage("Couldn’t open a shell: \(error.localizedDescription)")
-            refresh(record)
+            pane.state = .failed
+            pane.terminal.showMessage("Couldn’t open a shell: \(error.localizedDescription)")
+            refresh(run.record)
         }
     }
 
-    private func updateProgram(_ program: TerminalProgramStatus?, title: String?, for run: SessionRun) {
-        guard run.state == .running else { return }
-        let wasAgent = run.showsInAgentOverview
-        let statusChanged = run.program != program
-        run.program = program
-        let titleChanged = title.map { updateConversationTitle($0, for: run) } ?? false
+    private func updateProgram(_ program: TerminalProgramStatus?, title: String?,
+                               for pane: WorkspacePane, in run: WorkspaceSession) {
+        guard pane.state == .running, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
+        let wasAgent = pane.showsInAgentOverview
+        let statusChanged = pane.program != program
+        pane.program = program
+        let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
         if statusChanged || titleChanged { sidebar.refresh(run.record) }
-        if wasAgent != run.showsInAgentOverview {
+        if wasAgent != pane.showsInAgentOverview {
             refreshAgentOverview()
         } else if titleChanged, activeTab == .agents {
-            detail.agentOverview.updateTitle("\(run.project.name) · \(run.record.displayTitle)", for: run.record.id)
+            detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id)
         }
     }
 
-    private func updateConversationTitle(_ title: String, for run: SessionRun) -> Bool {
+    private func updateConversationTitle(_ title: String, for pane: WorkspacePane, in run: WorkspaceSession) -> Bool {
         let conversation: String?
-        switch run.program?.application {
+        switch pane.program?.application {
         case "codex": conversation = CodexTerminalTitle.conversation(in: title, project: run.project.name)
         case "claude": conversation = ClaudeCodeIntegration.conversation(in: title)
         default: conversation = nil
         }
-        guard let conversation, run.record.conversationTitle != conversation else { return false }
-        run.record.conversationTitle = conversation
-        if canSave {
-            do { try store.save(document) }
-            catch { NSLog("Termia couldn’t save the session title: %@", error.localizedDescription) }
+        guard let conversation, pane.conversationTitle != conversation else { return false }
+        pane.conversationTitle = conversation
+        if run.record.conversationTitle != conversation {
+            run.record.conversationTitle = conversation
+            if canSave {
+                do { try store.save(document) }
+                catch { NSLog("Termia couldn’t save the session title: %@", error.localizedDescription) }
+            }
         }
         return true
     }
 
-    private func shellExited(_ run: SessionRun, status: Int32) {
-        let record = run.record
-        guard runs[record.id] === run else { return }
-        let stopped = run.state == .stopping
-        runs.removeValue(forKey: record.id)
-        if run.showsInAgentOverview { refreshAgentOverview() }
+    private func shellExited(_ pane: WorkspacePane, in run: WorkspaceSession, status: Int32) {
+        guard !isShuttingDown, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
+        if pane.restartRequested {
+            restartPane(pane, in: run)
+            return
+        }
+        if run.panes.count > 1 {
+            removePane(pane, from: run)
+            return
+        }
 
-        if !isShuttingDown, composer == nil, isSelected(record) {
-            if stopped || !run.restartedAfterExit || run.pane.hasUserInput {
-                launch(record, in: run.project, restartedAfterExit: !stopped)
+        let wasAgent = pane.showsInAgentOverview
+        if composer == nil, isSelected(run.record) {
+            let stopped = pane.state == .stopping
+            if stopped || !pane.restartedAfterExit || pane.terminal.hasUserInput {
+                restartPane(pane, in: run, restartedAfterExit: !stopped)
                 return
             }
-            run.state = .failed
-            runs[record.id] = run
-            run.pane.showMessage("Shell exited again before receiving input (\(ProcessExit.description(status))). Choose Open Shell from the session menu to retry.")
+            pane.state = .failed
+            pane.terminal.showMessage("Shell exited again before receiving input (\(ProcessExit.description(status))). Choose Open Shell from the session menu to retry.")
+        } else {
+            runs.removeValue(forKey: run.record.id)
+            if pane.id != run.record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
         }
-        refresh(record)
+        if wasAgent { refreshAgentOverview() }
+        refresh(run.record)
+    }
+
+    private func restartPane(_ pane: WorkspacePane, in run: WorkspaceSession, restartedAfterExit: Bool = false) {
+        let replacement = run.replace(pane, restartedAfterExit: restartedAfterExit)
+        if pane.showsInAgentOverview { refreshAgentOverview() }
+        refresh(run.record, focus: run.layout.activeID == pane.id)
+        launch(replacement, in: run)
+    }
+
+    private func removePane(_ pane: WorkspacePane, from run: WorkspaceSession) {
+        guard run.panes.count > 1 else { return }
+        pane.terminal.onExit = nil
+        pane.terminal.stop()
+        run.removePane(pane)
+        detail.agentOverview.forgetHiddenPane(pane.id)
+        if pane.showsInAgentOverview || (run.panes.count == 1 && run.hasAgents) { refreshAgentOverview() }
+        refresh(run.record)
     }
 
     private func sessionActionLabel(_ record: SessionRecord) -> String? {
-        switch runs[record.id]?.state {
-        case .running: return isSelected(record) && composer == nil ? "Restart Shell" : "Stop Shell"
-        case .stopping: return nil
-        default: return "Open Shell"
+        guard let run = runs[record.id] else { return "Open Shell" }
+        if isSelected(record), composer == nil, let pane = run.focusedPane {
+            switch pane.state {
+            case .running: return run.panes.count > 1 ? "Restart Pane" : "Restart Shell"
+            case .stopping: return nil
+            case .failed: return "Open Shell"
+            }
         }
+        if run.panes.values.contains(where: { $0.state == .running }) {
+            return run.panes.count > 1 ? "Stop Session" : "Stop Shell"
+        }
+        return run.hasActiveShell ? nil : "Open Shell"
     }
 
     private func performSessionAction(_ record: SessionRecord) {
-        if runs[record.id]?.state == .running {
-            stop(record)
-        } else if let project = project(containing: record) {
-            launch(record, in: project)
+        guard let run = runs[record.id] else {
+            if let project = project(containing: record) { openShell(record, in: project) }
+            return
+        }
+        if isSelected(record), composer == nil, let pane = run.focusedPane {
+            switch pane.state {
+            case .running:
+                pane.restartRequested = true
+                stopPanes([pane], in: run)
+            case .failed: restartPane(pane, in: run)
+            case .stopping: break
+            }
+        } else if run.hasActiveShell {
+            stopPanes(Array(run.panes.values), in: run)
+        } else if let pane = run.focusedPane {
+            restartPane(pane, in: run)
         }
     }
 
-    private func stop(_ record: SessionRecord) {
-        guard let run = runs[record.id], run.state == .running else { return }
-        let wasAgent = run.showsInAgentOverview
-        run.state = .stopping
-        run.pane.stop()
-        if wasAgent { refreshAgentOverview() }
-        refresh(record)
+    private func stopPanes(_ panes: [WorkspacePane], in run: WorkspaceSession) {
+        let hadAgents = panes.contains(where: \.showsInAgentOverview)
+        for pane in panes where pane.state == .running {
+            pane.state = .stopping
+            pane.terminal.stop()
+        }
+        if hadAgents { refreshAgentOverview() }
+        refresh(run.record)
     }
 
     private func refresh(_ record: SessionRecord, focus: Bool = false) {
@@ -467,7 +517,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func presentation(for record: SessionRecord) -> SessionPresentation? {
-        guard let run = runs[record.id], run.state == .running, let program = run.program else { return nil }
+        guard let run = runs[record.id], let program = displayedProgram(in: run) else { return nil }
         let name = agentName(program.application)
         switch program.state {
         case .working:
@@ -479,6 +529,28 @@ final class WorkspaceController: NSSplitViewController {
         default:
             return nil
         }
+    }
+
+    private func displayedProgram(in run: WorkspaceSession) -> TerminalProgramStatus? {
+        var displayed: TerminalProgramStatus?
+        var highest = 0
+        var earliest = Int.max
+        for pane in run.panes.values where pane.state == .running {
+            guard let program = pane.program else { continue }
+            let priority: Int
+            switch program.state {
+            case .blocked: priority = 3
+            case .working: priority = 2
+            case .done: priority = 1
+            default: continue
+            }
+            if priority > highest || (priority == highest && pane.number < earliest) {
+                displayed = program
+                highest = priority
+                earliest = pane.number
+            }
+        }
+        return displayed
     }
 
     private func agentName(_ application: String) -> String {
@@ -493,10 +565,10 @@ final class WorkspaceController: NSSplitViewController {
         guard composer == nil, activeTab == nil else { return }
         if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
             guard let run = runs[record.id] else {
-                launch(record, in: project)
+                openShell(record, in: project)
                 return
             }
-            detail.show(terminal: run.pane.view, focus: focus)
+            detail.show(terminals: run.layout, focus: focus)
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })

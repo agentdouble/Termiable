@@ -29,13 +29,16 @@ struct Shortcut: Codable, Equatable {
 }
 
 enum ShortcutAction: String, CaseIterable {
-    case newSession, addProject, newShell, showProjects, closeWindow, minimizeWindow
+    case newSession, addProject, newShell, splitRight, splitDown, closePane, showProjects, closeWindow, minimizeWindow
 
     var title: String {
         switch self {
         case .newSession: return "New Session"
         case .addProject: return "Add Project"
         case .newShell: return "New Shell Window"
+        case .splitRight: return "Split Right"
+        case .splitDown: return "Split Down"
+        case .closePane: return "Close Pane"
         case .showProjects: return "Show Projects"
         case .closeWindow: return "Close Window"
         case .minimizeWindow: return "Minimize Window"
@@ -47,11 +50,16 @@ enum ShortcutAction: String, CaseIterable {
         case .newSession: return Shortcut("n")
         case .addProject: return Shortcut("o")
         case .newShell: return Shortcut("n", [.command, .shift])
+        case .splitRight: return Shortcut("d")
+        case .splitDown: return Shortcut("d", [.command, .shift])
+        case .closePane: return Shortcut("k", [.command, .shift])
         case .showProjects: return Shortcut("1")
         case .closeWindow: return Shortcut("w")
         case .minimizeWindow: return Shortcut("m")
         }
     }
+
+    var isPaneAction: Bool { self == .splitRight || self == .splitDown || self == .closePane }
 }
 
 final class TermiaSettings {
@@ -82,8 +90,11 @@ final class TermiaSettings {
         onProjectsRootChanged?()
     }
 
-    func shortcut(for action: ShortcutAction) -> Shortcut {
-        shortcuts[action.rawValue] ?? action.defaultShortcut
+    func shortcut(for action: ShortcutAction) -> Shortcut? {
+        if let saved = shortcuts[action.rawValue] { return saved }
+        let suggested = action.defaultShortcut
+        if action.isPaneAction, shortcuts.values.contains(suggested) { return nil }
+        return suggested
     }
 
     /// Returns a label for the action that already uses the combination.

@@ -21,7 +21,7 @@ final class WorkspaceDetail: NSViewController {
     private let browse = WorkspaceButton("Browse…")
     private let nameField = NSTextField()
     private let placeholder = NSStackView()
-    private weak var terminal: TerminalView?
+    private weak var terminals: TerminalSplitView?
     private var onAction: (() -> Void)?
     private var onCancel: (() -> Void)?
     private var onBrowse: (() -> Void)?
@@ -90,7 +90,7 @@ final class WorkspaceDetail: NSViewController {
         ])
     }
 
-    func show(title: String = "", terminal: TerminalView? = nil,
+    func show(title: String = "", terminals: TerminalSplitView? = nil,
               placeholder text: String = "", button: String? = nil,
               perform: (() -> Void)? = nil, focus: Bool = false) {
         _ = view
@@ -104,29 +104,25 @@ final class WorkspaceDetail: NSViewController {
         nameField.superview?.isHidden = true
         cancel.isHidden = true
         browse.isHidden = true
-        placeholder.isHidden = terminal != nil
+        placeholder.isHidden = terminals != nil
 
-        if self.terminal !== terminal {
-            self.terminal?.removeFromSuperview()
-            self.terminal = terminal
-            if let terminal {
-                terminal.removeFromSuperview()
-                terminal.onFocusChanged = nil
-                terminal.setAccessibilityLabel("Terminal")
-                terminal.translatesAutoresizingMaskIntoConstraints = true
-                terminal.frame = view.bounds
-                terminal.autoresizingMask = [.width, .height]
-                view.addSubview(terminal)
-                terminal.needsDisplay = true
+        if self.terminals !== terminals {
+            self.terminals?.removeFromSuperview()
+            self.terminals = terminals
+            if let terminals {
+                terminals.frame = view.bounds
+                terminals.autoresizingMask = [.width, .height]
+                view.addSubview(terminals)
+                terminals.mountTerminals()
             }
         }
-        if focus, let terminal { view.window?.makeFirstResponder(terminal) }
+        if focus { terminals?.focus() }
     }
 
     func showTab(_ tab: WorkspaceTab) {
         _ = view
-        terminal?.removeFromSuperview()
-        terminal = nil
+        terminals?.removeFromSuperview()
+        terminals = nil
         placeholder.isHidden = true
 
         let controller: NSViewController

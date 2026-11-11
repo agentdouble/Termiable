@@ -223,7 +223,7 @@ final class SettingsController: NSViewController {
 
     private func updateShortcutLabels() {
         for (action, button) in zip(ShortcutAction.allCases, shortcutButtons) {
-            let label = recording == action ? "Press shortcut…" : settings.shortcut(for: action).label
+            let label = recording == action ? "Press shortcut…" : (settings.shortcut(for: action)?.label ?? "—")
             button.title = label
             button.setAccessibilityLabel("\(action.title): \(label)")
             button.emphasized = recording == action

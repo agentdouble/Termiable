@@ -52,9 +52,18 @@ projet. On peut y lancer les commandes et les agents de son choix.
 Chaque session garde son terminal quand on en sélectionne une autre.
 Sélectionner une session inactive ouvre son
 shell. Si le shell de la session affichée se ferme, Termia le relance dans le
-projet. Le menu contextuel permet de redémarrer le shell affiché ou d’arrêter
-un shell en arrière-plan. La poubelle retire la session de la liste et ferme
-son shell. Par défaut, ⌘N crée une session et ⇧⌘N ouvre une fenêtre shell autonome.
+projet. Le menu contextuel permet de redémarrer le panneau actif ou d’arrêter
+les shells d’une session en arrière-plan. La poubelle retire la session de
+la liste et ferme ses shells. Par défaut, ⌘N crée une session et ⇧⌘N ouvre
+une fenêtre shell autonome.
+
+Dans un terminal, **Split Right** (⌘D) ajoute un panneau à droite et
+**Split Down** (⇧⌘D) en ajoute un en dessous. Les deux commandes sont aussi
+dans **File** et le menu contextuel du terminal. Chaque panneau ouvre son
+shell dans le dossier du projet ou dans le dossier personnel pour une fenêtre
+autonome. Glisser le séparateur pour ajuster les tailles et utiliser
+**Close Pane** (⇧⌘K) pour fermer le panneau actif. La disposition reste
+attachée à la session pendant l’exécution de Termia.
 
 Quand Codex transmet son état au terminal, une roue indique une réponse en
 cours. Un **?** signale une réponse terminée, une question, une autorisation
@@ -69,7 +78,8 @@ les mêmes indicateurs à la barre latérale. Elle reprend le titre de session
 
 L’onglet **Agents**, en bas de la barre latérale, regroupe les terminaux
 des agents actifs dans le panneau principal. Cliquez dans un terminal pour
-y répondre. **Open** affiche le terminal seul. **Hide** masque la carte
+y répondre. **Open** revient à la session et sélectionne le panneau de
+l’agent. **Hide** masque la carte
 sans arrêter l’agent et **Show Hidden** réaffiche les cartes masquées.
 
 Termia conserve les dossiers et les noms des sessions entre les lancements.

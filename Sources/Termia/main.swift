@@ -84,8 +84,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private func applyShortcuts() {
         for (action, item) in shortcutItems {
             let shortcut = settings.shortcut(for: action)
-            item.keyEquivalent = shortcut.key
-            item.keyEquivalentModifierMask = shortcut.modifiers
+            item.keyEquivalent = shortcut?.key ?? ""
+            item.keyEquivalentModifierMask = shortcut?.modifiers ?? []
         }
     }
 
@@ -115,6 +115,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         addShortcut(.addProject, to: shell, selector: #selector(addProject(_:)), target: self)
         shell.addItem(withTitle: "New Space", action: #selector(newSpace(_:)), keyEquivalent: "").target = self
         addShortcut(.newShell, to: shell, selector: #selector(newWindow(_:)), target: self)
+        shell.addItem(.separator())
+        addShortcut(.splitRight, to: shell, selector: #selector(TerminalSplitView.splitRight(_:)))
+        addShortcut(.splitDown, to: shell, selector: #selector(TerminalSplitView.splitDown(_:)))
+        addShortcut(.closePane, to: shell, selector: #selector(TerminalSplitView.closePane(_:)))
         shell.addItem(.separator())
         addShortcut(.closeWindow, to: shell, selector: #selector(NSWindow.performClose(_:)))
 

@@ -277,6 +277,18 @@ final class TerminalView: NSView {
         selection = nil
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        var ancestor = superview
+        while let current = ancestor {
+            if let terminals = current as? TerminalSplitView {
+                window?.makeFirstResponder(self)
+                return terminals.contextMenu()
+            }
+            ancestor = current.superview
+        }
+        return super.menu(for: event)
+    }
+
     override func mouseDragged(with event: NSEvent) {
         guard let anchor else { return }
         let index = cellIndex(for: event)
