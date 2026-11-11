@@ -38,6 +38,11 @@ swift test
 
 ## Projets et sessions
 
+Le **+** en haut de la barre latérale propose **Add Project** et **New Space**.
+Le **+** d’un espace ajoute un projet dans cet espace. Le menu contextuel
+d’un projet permet de choisir **Move to Space** pour le déplacer dans
+la barre latérale. Son dossier reste au même endroit sur le disque.
+
 Choisir **Add Project** et saisir un nom pour créer un dossier sous la racine
 des projets. **Existing Folder** rattache un dossier déjà présent. Cliquer
 ensuite sur le **+** du projet pour ouvrir directement un shell. Termia nomme

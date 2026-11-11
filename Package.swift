@@ -24,6 +24,7 @@ targets += [
         swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))]
     ),
     .testTarget(name: "TerminalSessionTests", dependencies: ["TerminalCore", "TerminalSession"]),
+    .testTarget(name: "TermiaTests", dependencies: ["Termia"]),
 ]
 #endif
 

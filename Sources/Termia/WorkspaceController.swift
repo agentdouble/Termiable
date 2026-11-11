@@ -30,12 +30,12 @@ final class WorkspaceController: NSSplitViewController {
     private let detail: WorkspaceDetail
     private let store = WorkspaceStore()
     private let settings: TermiaSettings
-    private var projects: [WorkspaceProject] = []
+    private var document = WorkspaceDocument()
     private var runs: [UUID: SessionRun] = [:]
     private var canSave = true
     private var isShuttingDown = false
     private var activeTab: WorkspaceTab?
-    private enum Composer { case newProject, existingFolder }
+    private enum Composer { case newProject, existingFolder, newSpace }
     private var composer: Composer?
 
     init(settings: TermiaSettings) {
@@ -66,7 +66,9 @@ final class WorkspaceController: NSSplitViewController {
         detailItem.minimumThickness = 400
         addSplitViewItem(detailItem)
 
-        sidebar.onAddProject = { [weak self] in self?.addProject() }
+        sidebar.onAddProject = { [weak self] space in self?.addProject(in: space) }
+        sidebar.onNewSpace = { [weak self] in self?.newSpace() }
+        sidebar.onMoveProject = { [weak self] project, space in self?.moveProject(project, to: space) }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
@@ -85,8 +87,9 @@ final class WorkspaceController: NSSplitViewController {
 
     func loadProjects() {
         do {
-            projects = try store.load()
-            sidebar.update(projects, selecting: projects.first)
+            document = try store.load()
+            let initial = document.projects.first.map { $0 as AnyObject } ?? document.spaces.first
+            sidebar.update(document, selecting: initial)
         } catch {
             canSave = false
             showError("Couldn’t open projects", error)
@@ -106,7 +109,7 @@ final class WorkspaceController: NSSplitViewController {
     private func refreshAgentOverview() {
         guard activeTab == .agents else { return }
         var entries: [AgentOverviewEntry] = []
-        for project in projects {
+        for project in document.projects {
             for record in project.sessions {
                 guard let run = runs[record.id], run.showsInAgentOverview else { continue }
                 entries.append(.init(id: record.id, title: "\(project.name) · \(record.displayTitle)",
@@ -155,21 +158,46 @@ final class WorkspaceController: NSSplitViewController {
         detail.hideTab(activeTab)
     }
 
-    func addProject() {
+    func newSpace() {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveTab()
+        composer = .newSpace
+        detail.compose(title: "", prompt: "New space", placeholder: "Space name",
+                       fieldLabel: "Space name", button: "Create Space",
+                       submit: { [weak self] in self?.createSpace(named: $0) },
+                       cancel: { [weak self] in self?.cancelComposer() })
+    }
+
+    private func createSpace(named name: String) {
+        do {
+            let space = try WorkspaceSpace(name: name)
+            var updated = document
+            updated.spaces.append(space)
+            try store.save(updated)
+            document = updated
+            composer = nil
+            sidebar.update(document, selecting: space)
+            render()
+        } catch {
+            showError("Couldn’t create space", error)
+        }
+    }
+
+    func addProject(in space: WorkspaceSpace? = nil) {
         guard canSave, view.window?.attachedSheet == nil else { return }
         leaveTab()
         composer = .newProject
         detail.compose(title: settings.projectsRoot, prompt: "New project", placeholder: "Project name",
                        fieldLabel: "Project name", button: "Create Project",
-                       submit: { [weak self] in self?.createProject(named: $0) },
+                       submit: { [weak self] in self?.createProject(named: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
-                       browseTitle: "Existing Folder", browse: { [weak self] in self?.attachProject() })
+                       browseTitle: "Existing Folder", browse: { [weak self] in self?.attachProject(in: space) })
     }
 
-    private func createProject(named name: String) {
+    private func createProject(named name: String, in space: WorkspaceSpace?) {
         do {
             let folder = try ProjectDirectories.create(named: name, under: settings.projectsRoot)
-            do { try registerProject(folder) }
+            do { try registerProject(folder, in: space) }
             catch {
                 _ = rmdir(folder.path)
                 throw error
@@ -179,16 +207,16 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    private func attachProject() {
+    private func attachProject(in space: WorkspaceSpace?) {
         composer = .existingFolder
         detail.compose(title: "", prompt: "Attach a folder", placeholder: "~/Projects/my-project",
                        fieldLabel: "Project folder path", button: "Add Project",
-                       submit: { [weak self] in self?.addFolder(at: $0.trimmingCharacters(in: .whitespacesAndNewlines)) },
+                       submit: { [weak self] in self?.addFolder(at: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
-                       browse: { [weak self] in self?.browseForProject() })
+                       browse: { [weak self] in self?.browseForProject(in: space) })
     }
 
-    private func browseForProject() {
+    private func browseForProject(in space: WorkspaceSpace?) {
         guard let window = view.window, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
         panel.title = "Add Project"
@@ -198,29 +226,52 @@ final class WorkspaceController: NSSplitViewController {
         panel.allowsMultipleSelection = false
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            self?.addFolder(at: url.path)
+            self?.addFolder(at: url.path, in: space)
         }
     }
 
-    private func addFolder(at input: String) {
-        do { try registerProject(ProjectDirectories.existing(input)) }
+    private func addFolder(at input: String, in space: WorkspaceSpace?) {
+        do { try registerProject(ProjectDirectories.existing(input.trimmingCharacters(in: .whitespacesAndNewlines)), in: space) }
         catch { showError("Couldn’t add project", error) }
     }
 
-    private func registerProject(_ url: URL) throws {
+    private func registerProject(_ url: URL, in space: WorkspaceSpace?) throws {
         let path = url.resolvingSymlinksInPath().standardizedFileURL.path
         let project: WorkspaceProject
-        if let existing = projects.first(where: { $0.path == path }) {
+        if let existing = document.projects.first(where: { $0.path == path }) {
             project = existing
+            if let space { try assign(project, to: space) }
         } else {
-            project = WorkspaceProject(path: path)
-            let updated = projects + [project]
+            project = WorkspaceProject(path: path, spaceID: space?.id)
+            var updated = document
+            updated.projects.append(project)
             try store.save(updated)
-            projects = updated
+            document = updated
         }
         composer = nil
-        sidebar.update(projects, selecting: project, expanding: project)
+        sidebar.update(document, selecting: project, expanding: project)
         render()
+    }
+
+    private func moveProject(_ project: WorkspaceProject, to space: WorkspaceSpace?) {
+        guard canSave, view.window?.attachedSheet == nil, project.spaceID != space?.id else { return }
+        do {
+            try assign(project, to: space)
+            sidebar.update(document, selecting: sidebar.selection as AnyObject?, expanding: project)
+        } catch {
+            showError("Couldn’t move project", error)
+        }
+    }
+
+    private func assign(_ project: WorkspaceProject, to space: WorkspaceSpace?) throws {
+        let previous = project.spaceID
+        guard previous != space?.id else { return }
+        project.spaceID = space?.id
+        do { try store.save(document) }
+        catch {
+            project.spaceID = previous
+            throw error
+        }
     }
 
     private func cancelComposer() {
@@ -235,9 +286,13 @@ final class WorkspaceController: NSSplitViewController {
             newSession(in: project)
         } else if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
             newSession(in: project)
-        } else if projects.count == 1, let project = projects.first {
+        } else if let space = sidebar.selection as? WorkspaceSpace {
+            let projects = document.projects.filter { $0.spaceID == space.id }
+            if projects.count == 1, let project = projects.first { newSession(in: project) }
+            else if projects.isEmpty { addProject(in: space) }
+        } else if document.projects.count == 1, let project = document.projects.first {
             newSession(in: project)
-        } else if projects.isEmpty {
+        } else if document.projects.isEmpty {
             addProject()
         }
     }
@@ -248,14 +303,14 @@ final class WorkspaceController: NSSplitViewController {
         let record = SessionRecord(title: defaultTitle(in: project))
         project.sessions.append(record)
         do {
-            try store.save(projects)
+            try store.save(document)
         } catch {
             project.sessions.removeLast()
             showError("Couldn’t save session", error)
             return
         }
         composer = nil
-        sidebar.update(projects, selecting: record, expanding: project)
+        sidebar.update(document, selecting: record, expanding: project)
         render(focus: true)
     }
 
@@ -266,7 +321,7 @@ final class WorkspaceController: NSSplitViewController {
         let previousSelection = sidebar.selection as AnyObject?
         project.sessions.remove(at: index)
         do {
-            try store.save(projects)
+            try store.save(document)
         } catch {
             project.sessions.insert(record, at: index)
             showError("Couldn’t delete session", error)
@@ -284,7 +339,7 @@ final class WorkspaceController: NSSplitViewController {
         } else {
             selection = previousSelection
         }
-        sidebar.update(projects, selecting: selection)
+        sidebar.update(document, selecting: selection)
         detail.agentOverview.forgetHiddenSession(record.id)
         if run?.showsInAgentOverview == true { refreshAgentOverview() }
         render(focus: wasSelected)
@@ -348,7 +403,7 @@ final class WorkspaceController: NSSplitViewController {
         guard let conversation, run.record.conversationTitle != conversation else { return false }
         run.record.conversationTitle = conversation
         if canSave {
-            do { try store.save(projects) }
+            do { try store.save(document) }
             catch { NSLog("Termia couldn’t save the session title: %@", error.localizedDescription) }
         }
         return true
@@ -408,7 +463,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func project(containing record: SessionRecord) -> WorkspaceProject? {
-        projects.first { project in project.sessions.contains { $0.id == record.id } }
+        document.projects.first { project in project.sessions.contains { $0.id == record.id } }
     }
 
     private func presentation(for record: SessionRecord) -> SessionPresentation? {
@@ -445,6 +500,9 @@ final class WorkspaceController: NSSplitViewController {
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
+        } else if let space = sidebar.selection as? WorkspaceSpace {
+            detail.show(placeholder: space.name, button: "Add Project",
+                        perform: { [weak self] in self?.addProject(in: space) })
         } else {
             detail.show(title: "", placeholder: canSave ? "Add a project to get started" : "Projects unavailable",
                         button: canSave ? "Add Project" : nil, perform: { [weak self] in self?.addProject() })

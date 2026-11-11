@@ -6,10 +6,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private let settings = WorkspaceButton("Settings")
     private let agents = WorkspaceButton("Agents")
     private var selectionBeforeTab: AnyObject?
-    private var projects: [WorkspaceProject] = []
+    private var document = WorkspaceDocument()
+    private var rootItems: [AnyObject] = []
+    private var projectsBySpace: [UUID: [WorkspaceProject]] = [:]
     private var isUpdating = false
 
-    var onAddProject: (() -> Void)?
+    var onAddProject: ((WorkspaceSpace?) -> Void)?
+    var onNewSpace: (() -> Void)?
+    var onMoveProject: ((WorkspaceProject, WorkspaceSpace?) -> Void)?
     var onSettings: (() -> Void)?
     var onAgents: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
@@ -29,10 +33,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         WorkspaceTheme.fill(view, color: WorkspaceTheme.sidebar)
 
         let title = WorkspaceTheme.label("PROJECTS", size: 11, color: WorkspaceTheme.muted, weight: .semibold)
-        add.setAccessibilityLabel("Add Project")
-        add.toolTip = "Add Project"
+        add.setAccessibilityLabel("Add Project or Space")
+        add.toolTip = "Add Project or Space"
         add.target = self
-        add.action = #selector(addProject)
+        add.action = #selector(showAddMenu)
         settings.target = self
         settings.action = #selector(showSettings)
         agents.target = self
@@ -54,7 +58,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         outline.allowsEmptySelection = true
         outline.dataSource = self
         outline.delegate = self
-        outline.setAccessibilityLabel("Projects and Sessions")
+        outline.setAccessibilityLabel("Spaces, Projects and Sessions")
         let contextMenu = NSMenu()
         contextMenu.delegate = self
         outline.menu = contextMenu
@@ -91,16 +95,28 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         ])
     }
 
-    func update(_ projects: [WorkspaceProject], selecting item: AnyObject? = nil,
+    func update(_ document: WorkspaceDocument, selecting item: AnyObject? = nil,
                 expanding project: WorkspaceProject? = nil) {
         _ = view
         isUpdating = true
         defer { isUpdating = false }
-        let expanded = self.projects.filter { outline.isItemExpanded($0) }
-        let firstLoad = self.projects.isEmpty
-        self.projects = projects
+        let firstLoad = rootItems.isEmpty
+        let expandedSpaces = firstLoad ? document.spaces : self.document.spaces.filter { outline.isItemExpanded($0) }
+        let expandedProjects = firstLoad ? document.projects : self.document.projects.filter { outline.isItemExpanded($0) }
+        self.document = document
+        rootItems = document.spaces.map { $0 as AnyObject }
+        projectsBySpace.removeAll(keepingCapacity: true)
+        let spaceIDs = Set(document.spaces.map(\.id))
+        for project in document.projects {
+            if let spaceID = project.spaceID, spaceIDs.contains(spaceID) {
+                projectsBySpace[spaceID, default: []].append(project)
+            } else {
+                rootItems.append(project)
+            }
+        }
         outline.reloadData()
-        for entry in firstLoad ? projects : expanded { outline.expandItem(entry) }
+        for space in expandedSpaces { outline.expandItem(space) }
+        for project in expandedProjects { outline.expandItem(project) }
         selectRow(for: item, expanding: project)
     }
 
@@ -111,6 +127,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     private func selectRow(for item: AnyObject?, expanding project: WorkspaceProject?) {
+        if let space = document.space(withID: (project ?? (item as? WorkspaceProject))?.spaceID) {
+            outline.expandItem(space)
+        }
         if let project { outline.expandItem(project) }
         guard let item else { return }
         let row = outline.row(forItem: item)
@@ -136,7 +155,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         isUpdating = true
         defer { isUpdating = false }
         let previous = selectionBeforeTab.map { outline.row(forItem: $0) } ?? -1
-        let row = previous >= 0 ? previous : (projects.first.map { outline.row(forItem: $0) } ?? -1)
+        let row = previous >= 0 ? previous : (rootItems.isEmpty ? -1 : 0)
         if row >= 0 { outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
     }
 
@@ -148,18 +167,55 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         cell?.setStatus(presentation?(record))
     }
 
-    @objc private func addProject() { onAddProject?() }
+    @objc private func showAddMenu() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Add Project", action: #selector(addProject), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Space", action: #selector(newSpace), keyEquivalent: "").target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.minY - 4), in: add)
+    }
+
+    @objc private func addProject() { onAddProject?(nil) }
+    @objc private func newSpace() { onNewSpace?() }
     @objc private func showSettings() { onSettings?() }
     @objc private func showAgents() { onAgents?() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let row = outline.clickedRow
-        guard row >= 0, let record = outline.item(atRow: row) as? SessionRecord,
-              let label = sessionActionLabel?(record) else { return }
-        let item = menu.addItem(withTitle: label, action: #selector(performSessionAction(_:)), keyEquivalent: "")
+        guard row >= 0 else { return }
+        switch outline.item(atRow: row) {
+        case let record as SessionRecord:
+            guard let label = sessionActionLabel?(record) else { return }
+            let item = menu.addItem(withTitle: label, action: #selector(performSessionAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = record
+        case let project as WorkspaceProject where !document.spaces.isEmpty:
+            let destinations = NSMenu()
+            addDestination(nil, project: project, to: destinations)
+            for space in document.spaces { addDestination(space, project: project, to: destinations) }
+            let item = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
+            item.submenu = destinations
+            menu.addItem(item)
+        default:
+            break
+        }
+    }
+
+    private struct MoveDestination {
+        let project: WorkspaceProject
+        let space: WorkspaceSpace?
+    }
+
+    private func addDestination(_ space: WorkspaceSpace?, project: WorkspaceProject, to menu: NSMenu) {
+        let item = menu.addItem(withTitle: space?.name ?? "No Space", action: #selector(moveProject(_:)), keyEquivalent: "")
         item.target = self
-        item.representedObject = record
+        item.representedObject = MoveDestination(project: project, space: space)
+        item.state = document.space(withID: project.spaceID)?.id == space?.id ? .on : .off
+    }
+
+    @objc private func moveProject(_ sender: NSMenuItem) {
+        guard let destination = sender.representedObject as? MoveDestination else { return }
+        onMoveProject?(destination.project, destination.space)
     }
 
     @objc private func performSessionAction(_ sender: NSMenuItem) {
@@ -167,17 +223,19 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        (item as? WorkspaceProject)?.sessions.count ?? (item == nil ? projects.count : 0)
+        if let space = item as? WorkspaceSpace { return projectsBySpace[space.id]?.count ?? 0 }
+        if let project = item as? WorkspaceProject { return project.sessions.count }
+        return item == nil ? rootItems.count : 0
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if let space = item as? WorkspaceSpace, let projects = projectsBySpace[space.id] { return projects[index] }
         if let project = item as? WorkspaceProject { return project.sessions[index] }
-        return projects[index]
+        return rootItems[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        guard let project = item as? WorkspaceProject else { return false }
-        return !project.sessions.isEmpty
+        self.outlineView(outlineView, numberOfChildrenOfItem: item) > 0
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
@@ -189,8 +247,15 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        if let space = item as? WorkspaceSpace {
+            let row = SidebarRow(title: space.name, symbol: "square.stack", addLabel: "Add Project in \(space.name)")
+            row.onNew = { [weak self, weak space] in
+                if let space { self?.onAddProject?(space) }
+            }
+            return row
+        }
         if let project = item as? WorkspaceProject {
-            let row = SidebarRow(title: project.name, project: true)
+            let row = SidebarRow(title: project.name, symbol: "folder", addLabel: "New Session in \(project.name)")
             row.toolTip = project.path
             row.onNew = { [weak self, weak project] in
                 if let project { self?.onNewSession?(project) }
@@ -198,7 +263,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             return row
         }
         if let session = item as? SessionRecord {
-            let row = SidebarRow(title: session.displayTitle, project: false)
+            let row = SidebarRow(title: session.displayTitle)
             row.setStatus(presentation?(session))
             row.onDelete = { [weak self, weak session] in
                 if let session { self?.onDeleteSession?(session) }
@@ -216,20 +281,20 @@ private final class SidebarRow: NSTableCellView {
     private let spinner = NSProgressIndicator()
     private var controlsWidth: NSLayoutConstraint?
 
-    init(title: String, project: Bool) {
+    init(title: String, symbol: String? = nil, addLabel: String? = nil) {
         super.init(frame: .zero)
-        let label = WorkspaceTheme.label(title, size: 12, weight: project ? .semibold : .regular)
+        let label = WorkspaceTheme.label(title, size: 12, weight: symbol != nil ? .semibold : .regular)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField = label
 
         let trailing: NSView
-        if project {
+        if let addLabel {
             let button = WorkspaceButton("+", compact: true)
-            button.toolTip = "New Session in \(title)"
-            button.setAccessibilityLabel("New Session in \(title)")
+            button.toolTip = addLabel
+            button.setAccessibilityLabel(addLabel)
             button.target = self
-            button.action = #selector(createSession)
+            button.action = #selector(performAdd)
             trailing = button
         } else {
             let slot = NSView()
@@ -277,8 +342,8 @@ private final class SidebarRow: NSTableCellView {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
         }
-        if project {
-            let icon = NSImageView(image: NSImage(systemSymbolName: "folder", accessibilityDescription: nil) ?? NSImage())
+        if let symbol {
+            let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
             icon.symbolConfiguration = .init(pointSize: 14, weight: .medium)
             icon.contentTintColor = WorkspaceTheme.accent
             icon.translatesAutoresizingMaskIntoConstraints = false
@@ -293,12 +358,12 @@ private final class SidebarRow: NSTableCellView {
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14).isActive = true
         }
         let width = trailing.widthAnchor.constraint(equalToConstant: 20)
-        if !project { controlsWidth = width }
+        if addLabel == nil { controlsWidth = width }
         NSLayoutConstraint.activate([
             width,
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -6),
-            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: project ? -26 : -25),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: addLabel == nil ? -25 : -26),
             trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -324,7 +389,7 @@ private final class SidebarRow: NSTableCellView {
         toolTip = [textField?.stringValue, status?.label].compactMap { $0 }.joined(separator: " · ")
     }
 
-    @objc private func createSession() { onNew?() }
+    @objc private func performAdd() { onNew?() }
     @objc private func deleteSession() { onDelete?() }
 }
 

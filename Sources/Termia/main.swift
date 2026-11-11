@@ -62,6 +62,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow?.workspace.addProject()
     }
 
+    @objc private func newSpace(_ sender: Any?) {
+        showWorkspace(nil)
+        workspaceWindow?.workspace.newSpace()
+    }
+
     @objc private func newSession(_ sender: Any?) {
         showWorkspace(nil)
         workspaceWindow?.workspace.newSession()
@@ -108,6 +113,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let shell = add("File")
         addShortcut(.newSession, to: shell, selector: #selector(newSession(_:)), target: self)
         addShortcut(.addProject, to: shell, selector: #selector(addProject(_:)), target: self)
+        shell.addItem(withTitle: "New Space", action: #selector(newSpace(_:)), keyEquivalent: "").target = self
         addShortcut(.newShell, to: shell, selector: #selector(newWindow(_:)), target: self)
         shell.addItem(.separator())
         addShortcut(.closeWindow, to: shell, selector: #selector(NSWindow.performClose(_:)))
