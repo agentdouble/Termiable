@@ -2,8 +2,10 @@ import AppKit
 
 final class SettingsController: NSViewController {
     private let settings: TermiaSettings
-    private let keyboardTab = WorkspaceButton("Shortcuts", emphasized: true)
-    private let personalizationTab = WorkspaceButton("Personalization")
+    private let keyboardTab = WorkspaceButton(symbol: "keyboard", help: "Shortcuts", title: "Shortcuts",
+                                                emphasized: true)
+    private let personalizationTab = WorkspaceButton(symbol: "paintbrush", help: "Personalization",
+                                                       title: "Personalization")
     private let scroll = NSScrollView()
     private let content = SettingsDocumentView()
     private let keyboard = NSStackView()
@@ -110,7 +112,8 @@ final class SettingsController: NSViewController {
                 button.widthAnchor.constraint(equalToConstant: 150),
             ])
         }
-        let reset = WorkspaceButton("Reset Shortcuts")
+        let reset = WorkspaceButton(symbol: "arrow.counterclockwise", help: "Reset Shortcuts",
+                                    title: "Reset")
         reset.target = self
         reset.action = #selector(resetShortcuts)
         keyboard.addArrangedSubview(reset)
@@ -154,7 +157,7 @@ final class SettingsController: NSViewController {
         let hint = WorkspaceTheme.label("Termia creates a folder here for each new project.", size: 11,
                                         color: WorkspaceTheme.muted)
         personalization.addArrangedSubview(hint)
-        let browse = WorkspaceButton("Browse…")
+        let browse = WorkspaceButton(symbol: "folder", help: "Browse…", title: "Browse…")
         browse.target = self
         browse.action = #selector(chooseRoot)
         let save = WorkspaceButton("Save", emphasized: true)

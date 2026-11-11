@@ -2,9 +2,9 @@ import AppKit
 
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let outline = NSOutlineView()
-    private let add = WorkspaceButton("+", compact: true, emphasized: true)
-    private let settings = WorkspaceButton("Settings")
-    private let agents = WorkspaceButton("Agents")
+    private let add = WorkspaceButton(symbol: "plus", help: "Add Project or Space", emphasized: true)
+    private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
+    private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
     private var selectionBeforeTab: AnyObject?
     private var document = WorkspaceDocument()
     private var rootItems: [AnyObject] = []
@@ -33,8 +33,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         WorkspaceTheme.fill(view, color: WorkspaceTheme.sidebar)
 
         let title = WorkspaceTheme.label("PROJECTS", size: 11, color: WorkspaceTheme.muted, weight: .semibold)
-        add.setAccessibilityLabel("Add Project or Space")
-        add.toolTip = "Add Project or Space"
         add.target = self
         add.action = #selector(showAddMenu)
         settings.target = self
@@ -90,7 +88,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             divider.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -7),
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -7),
-            agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: 8),
+            settings.widthAnchor.constraint(equalToConstant: 30),
+            settings.heightAnchor.constraint(equalToConstant: 28),
+            agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: 4),
+            agents.widthAnchor.constraint(equalToConstant: 30),
+            agents.heightAnchor.constraint(equalToConstant: 28),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
         ])
     }
@@ -290,9 +292,7 @@ private final class SidebarRow: NSTableCellView {
 
         let trailing: NSView
         if let addLabel {
-            let button = WorkspaceButton("+", compact: true)
-            button.toolTip = addLabel
-            button.setAccessibilityLabel(addLabel)
+            let button = WorkspaceButton(symbol: "plus", help: addLabel)
             button.target = self
             button.action = #selector(performAdd)
             trailing = button

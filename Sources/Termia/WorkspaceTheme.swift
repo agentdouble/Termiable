@@ -14,6 +14,18 @@ enum WorkspaceTheme {
         NSFont.monospacedSystemFont(ofSize: size, weight: weight)
     }
 
+    /// Interface text uses the system font; terminal content and paths stay monospaced.
+    static func ui(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        NSFont.systemFont(ofSize: size, weight: weight)
+    }
+
+    static func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight = .medium,
+                       color: NSColor) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: size, weight: weight)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [color])))
+    }
+
     static func fill(_ view: NSView, color: NSColor) {
         view.wantsLayer = true
         view.layer?.backgroundColor = color.cgColor
@@ -22,7 +34,7 @@ enum WorkspaceTheme {
     static func label(_ value: String, size: CGFloat = 12, color: NSColor = text,
                       weight: NSFont.Weight = .regular) -> NSTextField {
         let field = NSTextField(labelWithString: value)
-        field.font = mono(size, weight: weight)
+        field.font = ui(size, weight: weight)
         field.textColor = color
         return field
     }
@@ -35,6 +47,7 @@ enum WorkspaceTheme {
 
 final class WorkspaceButton: NSButton {
     private let compact: Bool
+    private let symbolName: String?
     var emphasized: Bool { didSet { needsDisplay = true } }
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
@@ -42,11 +55,26 @@ final class WorkspaceButton: NSButton {
     init(_ title: String = "", compact: Bool = false, emphasized: Bool = false) {
         self.compact = compact
         self.emphasized = emphasized
+        symbolName = nil
         super.init(frame: .zero)
         self.title = title
-        font = WorkspaceTheme.mono(compact ? 15 : 12, weight: .medium)
+        font = WorkspaceTheme.ui(compact ? 15 : 12, weight: .medium)
         isBordered = false
         setButtonType(.momentaryPushIn)
+    }
+
+    /// Icon button with an optional short title; `help` becomes the tooltip and accessibility label.
+    init(symbol: String, help: String, title: String = "", emphasized: Bool = false) {
+        compact = title.isEmpty
+        self.emphasized = emphasized
+        symbolName = symbol
+        super.init(frame: .zero)
+        self.title = title
+        font = WorkspaceTheme.ui(12, weight: .medium)
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        toolTip = help
+        setAccessibilityLabel(help)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -60,8 +88,8 @@ final class WorkspaceButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         if compact { return NSSize(width: 26, height: 24) }
-        let width = (title as NSString).size(withAttributes: [.font: font ?? WorkspaceTheme.mono(12)]).width
-        return NSSize(width: ceil(width) + 20, height: 28)
+        let width = (title as NSString).size(withAttributes: [.font: font ?? WorkspaceTheme.ui(12)]).width
+        return NSSize(width: ceil(width) + (symbolName == nil ? 20 : 38), height: 28)
     }
 
     override func updateTrackingAreas() {
@@ -77,7 +105,7 @@ final class WorkspaceButton: NSButton {
     override func mouseExited(with event: NSEvent) { hover = false }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
         if isEnabled && (emphasized || hover || isHighlighted) {
             (hover || isHighlighted ? WorkspaceTheme.selected.blended(withFraction: 0.15, of: WorkspaceTheme.accent)
                                     ?? WorkspaceTheme.selected : WorkspaceTheme.selected).setFill()
@@ -87,13 +115,22 @@ final class WorkspaceButton: NSButton {
             WorkspaceTheme.border.setStroke()
             path.stroke()
         }
+        let foreground = isEnabled && (emphasized || hover) ? WorkspaceTheme.accent : WorkspaceTheme.muted
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font ?? WorkspaceTheme.mono(12),
-            .foregroundColor: isEnabled && emphasized ? WorkspaceTheme.accent : WorkspaceTheme.muted,
+            .font: font ?? WorkspaceTheme.ui(12),
+            .foregroundColor: foreground,
         ]
         let label = title as NSString
         let size = label.size(withAttributes: attributes)
-        label.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
-                   withAttributes: attributes)
+        var x = (bounds.width - size.width) / 2
+        if let symbolName, let image = WorkspaceTheme.symbol(symbolName, size: 13, color: foreground) {
+            let gap: CGFloat = title.isEmpty ? 0 : 6
+            let start = ((bounds.width - image.size.width - gap - size.width) / 2).rounded()
+            image.draw(in: NSRect(x: start, y: ((bounds.height - image.size.height) / 2).rounded(),
+                                  width: image.size.width, height: image.size.height))
+            x = start + image.size.width + gap
+        }
+        guard !title.isEmpty else { return }
+        label.draw(at: NSPoint(x: x, y: (bounds.height - size.height) / 2), withAttributes: attributes)
     }
 }
