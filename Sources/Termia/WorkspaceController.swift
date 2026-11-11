@@ -46,6 +46,7 @@ final class WorkspaceController: NSSplitViewController {
         addSplitViewItem(detailItem)
 
         sidebar.onAddProject = { [weak self] space in self?.addProject(in: space) }
+        sidebar.onAttachProject = { [weak self] space in self?.attachProject(in: space) }
         sidebar.onNewSpace = { [weak self] in self?.newSpace() }
         sidebar.onMoveProject = { [weak self] project, space in self?.moveProject(project, to: space) }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
@@ -195,9 +196,11 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func attachProject(in space: WorkspaceSpace?) {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveTab()
         composer = .existingFolder
-        detail.compose(title: "", prompt: "Attach a folder", placeholder: "~/Projects/my-project",
-                       fieldLabel: "Project folder path", button: "Add Project",
+        detail.compose(title: "", prompt: "Attach a folder", placeholder: "/Users/you/Projects/my-project",
+                       fieldLabel: "Project folder path", button: "Add Project", preferredFieldWidth: 520,
                        submit: { [weak self] in self?.addFolder(at: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
                        browse: { [weak self] in self?.browseForProject(in: space) })

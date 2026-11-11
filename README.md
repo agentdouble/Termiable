@@ -38,13 +38,15 @@ swift test
 
 ## Projets et sessions
 
-Le **+** en haut de la barre latérale propose **Add Project** et **New Space**.
+Le **+** en haut de la barre latérale propose **Add Project**, **Existing Folder…** et **New Space**.
 Le **+** d’un espace ajoute un projet dans cet espace. Le menu contextuel
 d’un projet permet de choisir **Move to Space** pour le déplacer dans
 la barre latérale. Son dossier reste au même endroit sur le disque.
 
 Choisir **Add Project** et saisir un nom pour créer un dossier sous la racine
-des projets. **Existing Folder** rattache un dossier déjà présent. Cliquer
+des projets. **Existing Folder…** rattache un dossier déjà présent. Coller son
+chemin complet (ou un chemin commençant par `~/`) ou le choisir avec **Browse…**.
+Le menu contextuel d’un espace permet aussi de rattacher un dossier à cet espace. Cliquer
 ensuite sur le **+** du projet pour ouvrir directement un shell. Termia nomme
 la session automatiquement. Le terminal démarre dans le dossier du
 projet. On peut y lancer les commandes et les agents de son choix.

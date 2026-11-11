@@ -1,5 +1,16 @@
 import AppKit
 
+private enum SidebarLayout {
+    static let gutter: CGFloat = 12
+    static let buttonSize: CGFloat = 24
+    static let buttonGap: CGFloat = 8
+    static let indentation: CGFloat = 15
+    static let iconInset: CGFloat = 2
+    static let iconWidth: CGFloat = 17
+    static let titleGap: CGFloat = 6
+    static let sessionTitleInset = iconInset + iconWidth + titleGap - indentation
+}
+
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let outline = NSOutlineView()
     private let add = WorkspaceButton(symbol: "plus", help: "Add Project or Space", emphasized: true)
@@ -12,6 +23,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private var isUpdating = false
 
     var onAddProject: ((WorkspaceSpace?) -> Void)?
+    var onAttachProject: ((WorkspaceSpace?) -> Void)?
     var onNewSpace: (() -> Void)?
     var onMoveProject: ((WorkspaceProject, WorkspaceSpace?) -> Void)?
     var onSettings: (() -> Void)?
@@ -46,13 +58,15 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         column.resizingMask = .autoresizingMask
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
+        // Indentation must not widen the action column past the scroll view.
+        outline.autoresizesOutlineColumn = false
         outline.headerView = nil
         outline.backgroundColor = .clear
         outline.style = .plain
         outline.intercellSpacing = NSSize(width: 0, height: 0)
         outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         outline.rowHeight = 29
-        outline.indentationPerLevel = 15
+        outline.indentationPerLevel = SidebarLayout.indentation
         outline.allowsEmptySelection = true
         outline.dataSource = self
         outline.delegate = self
@@ -71,30 +85,30 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             view.addSubview(child)
         }
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 15),
-            title.topAnchor.constraint(equalTo: view.topAnchor, constant: 15),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: add.leadingAnchor, constant: -8),
+            title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: add.leadingAnchor, constant: -SidebarLayout.buttonGap),
             add.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            add.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -13),
-            add.widthAnchor.constraint(equalToConstant: 24),
-            add.heightAnchor.constraint(equalToConstant: 24),
-            scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10),
+            add.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
+            add.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor, constant: -SidebarLayout.gutter),
+            scroll.topAnchor.constraint(equalTo: add.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -4),
             divider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             divider.heightAnchor.constraint(equalToConstant: 1),
-            divider.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -7),
-            settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -7),
-            settings.widthAnchor.constraint(equalToConstant: 30),
-            settings.heightAnchor.constraint(equalToConstant: 28),
-            agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: 4),
-            agents.widthAnchor.constraint(equalToConstant: 30),
-            agents.heightAnchor.constraint(equalToConstant: 28),
+            divider.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -9),
+            settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
+            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -9),
+            agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: SidebarLayout.buttonGap),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
         ])
+        for button in [add, settings, agents] {
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+                button.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+            ])
+        }
     }
 
     func update(_ document: WorkspaceDocument, selecting item: AnyObject? = nil,
@@ -172,6 +186,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     @objc private func showAddMenu() {
         let menu = NSMenu()
         menu.addItem(withTitle: "Add Project", action: #selector(addProject), keyEquivalent: "").target = self
+        addExistingFolderItem(to: menu)
         menu.addItem(withTitle: "New Space", action: #selector(newSpace), keyEquivalent: "").target = self
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.minY - 4), in: add)
     }
@@ -181,11 +196,23 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     @objc private func showSettings() { onSettings?() }
     @objc private func showAgents() { onAgents?() }
 
+    private func addExistingFolderItem(to menu: NSMenu, in space: WorkspaceSpace? = nil) {
+        let item = menu.addItem(withTitle: "Existing Folder…", action: #selector(attachProject(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = space
+    }
+
+    @objc private func attachProject(_ sender: NSMenuItem) {
+        onAttachProject?(sender.representedObject as? WorkspaceSpace)
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let row = outline.clickedRow
         guard row >= 0 else { return }
         switch outline.item(atRow: row) {
+        case let space as WorkspaceSpace:
+            addExistingFolderItem(to: menu, in: space)
         case let record as SessionRecord:
             guard let label = sessionActionLabel?(record) else { return }
             let item = menu.addItem(withTitle: label, action: #selector(performSessionAction(_:)), keyEquivalent: "")
@@ -277,11 +304,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 }
 
 private final class SidebarRow: NSTableCellView {
+    private static let statusSize: CGFloat = 14
+    private static let statusGap: CGFloat = 4
+
     var onNew: (() -> Void)?
     var onDelete: (() -> Void)?
     private let indicator = NSImageView()
     private let spinner = NSProgressIndicator()
-    private var controlsWidth: NSLayoutConstraint?
+    private var titleTrailing: NSLayoutConstraint?
 
     init(title: String, symbol: String? = nil, addLabel: String? = nil) {
         super.init(frame: .zero)
@@ -290,57 +320,38 @@ private final class SidebarRow: NSTableCellView {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField = label
 
-        let trailing: NSView
+        let action: WorkspaceButton
         if let addLabel {
-            let button = WorkspaceButton(symbol: "plus", help: addLabel)
-            button.target = self
-            button.action = #selector(performAdd)
-            trailing = button
+            action = WorkspaceButton(symbol: "plus", help: addLabel)
+            action.action = #selector(performAdd)
         } else {
-            let slot = NSView()
+            action = WorkspaceButton(symbol: "trash", help: "Delete Session")
+            action.action = #selector(deleteSession)
             spinner.style = .spinning
             spinner.controlSize = .small
             spinner.isDisplayedWhenStopped = false
             spinner.isHidden = true
-            for child in [indicator, spinner] as [NSView] {
-                child.translatesAutoresizingMaskIntoConstraints = false
-                slot.addSubview(child)
-                NSLayoutConstraint.activate([
-                    child.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
-                    child.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-                    child.widthAnchor.constraint(equalToConstant: 14),
-                    child.heightAnchor.constraint(equalToConstant: 14),
-                ])
-            }
-            let delete = NSButton(image: NSImage(systemSymbolName: "trash", accessibilityDescription: nil) ?? NSImage(),
-                                  target: self, action: #selector(deleteSession))
-            delete.isBordered = false
-            delete.contentTintColor = WorkspaceTheme.muted
-            delete.symbolConfiguration = .init(pointSize: 11, weight: .regular)
-            delete.setAccessibilityLabel("Delete Session")
-            delete.toolTip = "Delete Session"
-            let controls = NSView()
-            for child in [slot, delete] {
-                child.translatesAutoresizingMaskIntoConstraints = false
-                controls.addSubview(child)
-            }
-            NSLayoutConstraint.activate([
-                controls.heightAnchor.constraint(equalToConstant: 22),
-                slot.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
-                slot.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-                slot.widthAnchor.constraint(equalToConstant: 14),
-                slot.heightAnchor.constraint(equalToConstant: 14),
-                delete.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
-                delete.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-                delete.widthAnchor.constraint(equalToConstant: 20),
-                delete.heightAnchor.constraint(equalToConstant: 22),
-            ])
-            trailing = controls
         }
+        action.target = self
 
-        for child in [label, trailing] as [NSView] {
+        for child in [label, action] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
+        }
+        let labelTrailing = label.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -SidebarLayout.titleGap)
+        if addLabel == nil {
+            titleTrailing = labelTrailing
+            for child in [indicator, spinner] as [NSView] {
+                child.isHidden = true
+                child.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(child)
+                NSLayoutConstraint.activate([
+                    child.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -Self.statusGap),
+                    child.centerYAnchor.constraint(equalTo: centerYAnchor),
+                    child.widthAnchor.constraint(equalToConstant: Self.statusSize),
+                    child.heightAnchor.constraint(equalToConstant: Self.statusSize),
+                ])
+            }
         }
         if let symbol {
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
@@ -349,29 +360,28 @@ private final class SidebarRow: NSTableCellView {
             icon.translatesAutoresizingMaskIntoConstraints = false
             addSubview(icon)
             NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarLayout.iconInset),
                 icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-                icon.widthAnchor.constraint(equalToConstant: 17),
-                label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+                icon.widthAnchor.constraint(equalToConstant: SidebarLayout.iconWidth),
+                label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: SidebarLayout.titleGap),
             ])
         } else {
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14).isActive = true
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarLayout.sessionTitleInset).isActive = true
         }
-        let width = trailing.widthAnchor.constraint(equalToConstant: 20)
-        if addLabel == nil { controlsWidth = width }
         NSLayoutConstraint.activate([
-            width,
+            action.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+            action.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            label.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -6),
-            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: addLabel == nil ? -25 : -26),
-            trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
+            labelTrailing,
+            action.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter),
+            action.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
     required init?(coder: NSCoder) { nil }
 
     func setStatus(_ status: SessionPresentation?) {
-        controlsWidth?.constant = status == nil ? 20 : 38
+        titleTrailing?.constant = -SidebarLayout.titleGap - (status == nil ? 0 : Self.statusSize + Self.statusGap)
         let animates = status?.animates == true
         let wasAnimating = !spinner.isHidden
         if animates != wasAnimating {

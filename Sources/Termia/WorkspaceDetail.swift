@@ -20,6 +20,8 @@ final class WorkspaceDetail: NSViewController {
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
     private let nameField = NSTextField()
+    private static let defaultFieldWidth: CGFloat = 270
+    private var fieldWidth: NSLayoutConstraint?
     private let placeholder = NSStackView()
     private weak var terminals: TerminalSplitView?
     private var onAction: (() -> Void)?
@@ -52,6 +54,9 @@ final class WorkspaceDetail: NSViewController {
         nameField.isBordered = false
         nameField.isBezeled = false
         nameField.focusRingType = .none
+        nameField.cell?.usesSingleLineMode = true
+        nameField.cell?.isScrollable = true
+        nameField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameField.target = self
         nameField.action = #selector(performAction)
 
@@ -68,8 +73,11 @@ final class WorkspaceDetail: NSViewController {
         fieldFrame.layer?.cornerRadius = 3
         nameField.translatesAutoresizingMaskIntoConstraints = false
         fieldFrame.addSubview(nameField)
+        let preferredWidth = fieldFrame.widthAnchor.constraint(equalToConstant: Self.defaultFieldWidth)
+        preferredWidth.priority = .defaultHigh
+        fieldWidth = preferredWidth
         NSLayoutConstraint.activate([
-            fieldFrame.widthAnchor.constraint(equalToConstant: 270),
+            preferredWidth,
             fieldFrame.heightAnchor.constraint(equalToConstant: 34),
             nameField.leadingAnchor.constraint(equalTo: fieldFrame.leadingAnchor, constant: 10),
             nameField.trailingAnchor.constraint(equalTo: fieldFrame.trailingAnchor, constant: -10),
@@ -159,6 +167,7 @@ final class WorkspaceDetail: NSViewController {
     }
 
     func compose(title: String, prompt: String, placeholder: String, fieldLabel: String, button: String,
+                 preferredFieldWidth: CGFloat? = nil,
                  submit: @escaping (String) -> Void, cancel: @escaping () -> Void,
                  browseTitle: String = "Browse…", browse: (() -> Void)? = nil) {
         show(title: title, placeholder: prompt, button: button)
@@ -167,6 +176,7 @@ final class WorkspaceDetail: NSViewController {
         }
         onCancel = cancel
         onBrowse = browse
+        fieldWidth?.constant = preferredFieldWidth ?? Self.defaultFieldWidth
         nameField.stringValue = ""
         nameField.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .font: WorkspaceTheme.mono(13), .foregroundColor: WorkspaceTheme.muted,
