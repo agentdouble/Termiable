@@ -18,7 +18,11 @@ products += [
 targets += [
     .target(name: "TerminalPTY"),
     .target(name: "TerminalSession", dependencies: ["TerminalPTY"]),
-    .executableTarget(name: "Termia", dependencies: ["TerminalCore", "TerminalSession"]),
+    .executableTarget(
+        name: "Termia",
+        dependencies: ["TerminalCore", "TerminalSession"],
+        swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))]
+    ),
     .testTarget(name: "TerminalSessionTests", dependencies: ["TerminalCore", "TerminalSession"]),
 ]
 #endif
