@@ -49,6 +49,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onAttachProject: ((WorkspaceSpace?) -> Void)?
     var onNewSpace: (() -> Void)?
     var onMoveProject: ((WorkspaceProject, WorkspaceSpace?) -> Void)?
+    var onRemoveProject: ((WorkspaceProject) -> Void)?
     var onSettings: (() -> Void)?
     var onAgents: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
@@ -242,13 +243,19 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             let item = menu.addItem(withTitle: label, action: #selector(performSessionAction(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = record
-        case let project as WorkspaceProject where !document.spaces.isEmpty:
-            let destinations = NSMenu()
-            addDestination(nil, project: project, to: destinations)
-            for space in document.spaces { addDestination(space, project: project, to: destinations) }
-            let item = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
-            item.submenu = destinations
-            menu.addItem(item)
+        case let project as WorkspaceProject:
+            if !document.spaces.isEmpty {
+                let destinations = NSMenu()
+                addDestination(nil, project: project, to: destinations)
+                for space in document.spaces { addDestination(space, project: project, to: destinations) }
+                let move = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
+                move.submenu = destinations
+                menu.addItem(move)
+                menu.addItem(.separator())
+            }
+            let remove = menu.addItem(withTitle: "Remove Project…", action: #selector(removeProject(_:)), keyEquivalent: "")
+            remove.target = self
+            remove.representedObject = project
         default:
             break
         }
@@ -269,6 +276,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     @objc private func moveProject(_ sender: NSMenuItem) {
         guard let destination = sender.representedObject as? MoveDestination else { return }
         onMoveProject?(destination.project, destination.space)
+    }
+
+    @objc private func removeProject(_ sender: NSMenuItem) {
+        if let project = sender.representedObject as? WorkspaceProject { onRemoveProject?(project) }
     }
 
     @objc private func performSessionAction(_ sender: NSMenuItem) {

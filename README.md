@@ -41,7 +41,8 @@ swift test
 Le **+** en haut de la barre latérale propose **Add Project**, **Existing Folder…** et **New Space**.
 Le **+** d’un espace ajoute un projet dans cet espace. Le menu contextuel
 d’un projet permet de choisir **Move to Space** pour le déplacer dans
-la barre latérale. Son dossier reste au même endroit sur le disque.
+la barre latérale ou **Remove Project…** pour le retirer de Termia.
+Le retrait ferme les terminaux du projet et conserve ses fichiers sur le disque.
 
 Choisir **Add Project** et saisir un nom pour créer un dossier sous la racine
 des projets. **Existing Folder…** rattache un dossier déjà présent. Coller son

@@ -49,6 +49,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAttachProject = { [weak self] space in self?.attachProject(in: space) }
         sidebar.onNewSpace = { [weak self] in self?.newSpace() }
         sidebar.onMoveProject = { [weak self] project, space in self?.moveProject(project, to: space) }
+        sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
@@ -264,6 +265,53 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
+    private func confirmProjectRemoval(_ project: WorkspaceProject) {
+        guard canSave, let window = view.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Remove “\(project.name)” from Termia?"
+        alert.informativeText = project.sessions.isEmpty
+            ? "Its folder and files will stay on disk."
+            : "Termia will remove its sessions and close any running shells. Its folder and files will stay on disk."
+        let remove = alert.addButton(withTitle: "Remove Project")
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.removeProject(project) }
+        }
+    }
+
+    private func removeProject(_ project: WorkspaceProject) {
+        guard let index = document.projects.firstIndex(where: { $0 === project }) else { return }
+        var updated = document
+        updated.projects.remove(at: index)
+        do {
+            try store.save(updated)
+        } catch {
+            showError("Couldn’t remove project", error)
+            return
+        }
+
+        let previousSelection = sidebar.selection
+        let selectedSession = previousSelection as? SessionRecord
+        let removesSelection = (previousSelection as? WorkspaceProject) === project
+            || project.sessions.contains { $0 === selectedSession }
+        let selection: AnyObject?
+        if removesSelection {
+            selection = updated.space(withID: project.spaceID).map { $0 as AnyObject }
+                ?? updated.projects.first.map { $0 as AnyObject }
+                ?? updated.spaces.first
+        } else {
+            selection = previousSelection as AnyObject?
+        }
+
+        document = updated
+        for record in project.sessions { discardSession(record) }
+        sidebar.update(document, selecting: selection)
+        refreshAgentOverview()
+        render(focus: removesSelection)
+    }
+
     private func cancelComposer() {
         composer = nil
         render(focus: true)
@@ -318,14 +366,8 @@ final class WorkspaceController: NSSplitViewController {
             return
         }
 
-        let run = runs.removeValue(forKey: record.id)
-        if let run {
-            for pane in run.panes.values {
-                pane.terminal.onExit = nil
-                pane.terminal.stop()
-                detail.agentOverview.forgetHiddenPane(pane.id)
-            }
-        }
+        let hadAgents = runs[record.id]?.hasAgents == true
+        discardSession(record)
         let selection: AnyObject?
         if wasSelected {
             selection = project.sessions.isEmpty ? project : project.sessions[min(index, project.sessions.count - 1)]
@@ -333,9 +375,18 @@ final class WorkspaceController: NSSplitViewController {
             selection = previousSelection
         }
         sidebar.update(document, selecting: selection)
-        detail.agentOverview.forgetHiddenPane(record.id)
-        if run?.hasAgents == true { refreshAgentOverview() }
+        if hadAgents { refreshAgentOverview() }
         render(focus: wasSelected)
+    }
+
+    private func discardSession(_ record: SessionRecord) {
+        detail.agentOverview.forgetHiddenPane(record.id)
+        guard let run = runs.removeValue(forKey: record.id) else { return }
+        for pane in run.panes.values {
+            pane.terminal.onExit = nil
+            pane.terminal.stop()
+            if pane.id != record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
+        }
     }
 
     private func defaultTitle(in project: WorkspaceProject) -> String {
