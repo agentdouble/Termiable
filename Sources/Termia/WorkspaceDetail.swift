@@ -110,6 +110,10 @@ final class WorkspaceDetail: NSViewController {
             self.terminal?.removeFromSuperview()
             self.terminal = terminal
             if let terminal {
+                terminal.removeFromSuperview()
+                terminal.onFocusChanged = nil
+                terminal.setAccessibilityLabel("Terminal")
+                terminal.translatesAutoresizingMaskIntoConstraints = true
                 terminal.frame = view.bounds
                 terminal.autoresizingMask = [.width, .height]
                 view.addSubview(terminal)

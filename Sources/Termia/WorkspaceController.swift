@@ -130,11 +130,11 @@ final class WorkspaceController: NSSplitViewController {
         activeTab = tab
         composer = nil
         sidebar.selectTab(tab)
+        detail.showTab(tab)
         if tab == .agents {
             detail.agentOverview.onOpenSession = { [weak self] id in self?.openAgentSession(id) }
             refreshAgentOverview()
         }
-        detail.showTab(tab)
     }
 
     func showProjects() {

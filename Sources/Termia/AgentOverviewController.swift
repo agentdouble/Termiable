@@ -17,7 +17,8 @@ final class AgentOverviewController: NSViewController {
     private var entries: [AgentOverviewEntry] = []
     private var hidden = Set<UUID>()
     private var visible: [AgentOverviewEntry] = []
-    private var cards: [AgentPreviewCard] = []
+    private var cards: [AgentTerminalCard] = []
+    private var columns = 2
 
     override func loadView() {
         view = NSView()
@@ -69,7 +70,15 @@ final class AgentOverviewController: NSViewController {
         render()
     }
 
-    private func render() {
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let availableColumns = view.bounds.width >= 680 ? 2 : 1
+        guard columns != availableColumns else { return }
+        columns = availableColumns
+        render(reflow: true)
+    }
+
+    private func render(reflow: Bool = false) {
         _ = view
         let next = entries.filter { !hidden.contains($0.id) }
         let hiddenCount = entries.count - next.count
@@ -80,33 +89,44 @@ final class AgentOverviewController: NSViewController {
         empty.isHidden = !next.isEmpty
         scroll.isHidden = next.isEmpty
 
-        if visible.count == next.count, zip(visible, next).allSatisfy({
+        if !reflow, visible.count == next.count, zip(visible, next).allSatisfy({
             $0.id == $1.id && $0.pane === $1.pane
         }) {
-            for (card, entry) in zip(cards, next) { card.title.stringValue = entry.title }
+            for (card, entry) in zip(cards, next) { card.updateTitle(entry.title) }
             visible = next
             return
         }
 
+        let focusedTerminal = view.window?.firstResponder as? TerminalView
+        let previousCards = Dictionary(uniqueKeysWithValues: zip(visible.map(\.id), cards))
+        let nextCards = next.map { entry in
+            if let card = previousCards[entry.id], card.terminal === entry.pane.view {
+                card.updateTitle(entry.title)
+                return card
+            }
+            return AgentTerminalCard(entry: entry,
+                                     open: { [weak self] in self?.onOpenSession?(entry.id) },
+                                     hide: { [weak self] in self?.hide(entry.id) })
+        }
         for row in grid.arrangedSubviews { row.removeFromSuperview() }
         visible = next
-        cards = next.map { entry in
-            AgentPreviewCard(entry: entry,
-                             open: { [weak self] in self?.onOpenSession?(entry.id) },
-                             hide: { [weak self] in self?.hide(entry.id) })
-        }
-        for index in stride(from: 0, to: cards.count, by: 2) {
-            let pair = Array(cards[index..<min(index + 2, cards.count)])
-            let row = NSStackView(views: pair)
+        cards = nextCards
+        for index in stride(from: 0, to: cards.count, by: columns) {
+            let rowCards = Array(cards[index..<min(index + columns, cards.count)])
+            for card in rowCards { card.removeFromSuperview() }
+            let row = NSStackView(views: rowCards)
             row.distribution = .fillEqually
             row.spacing = 12
             grid.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true
-            if cards.count <= 2 {
+            if cards.count <= columns {
                 row.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor, constant: -14).isActive = true
             } else {
                 row.heightAnchor.constraint(equalToConstant: 360).isActive = true
             }
+        }
+        if let focusedTerminal, cards.contains(where: { $0.terminal === focusedTerminal }) {
+            view.window?.makeFirstResponder(focusedTerminal)
         }
     }
 
@@ -125,15 +145,15 @@ private final class AgentDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private final class AgentPreviewCard: NSView {
-    let title: NSTextField
-    let preview: TerminalView
+private final class AgentTerminalCard: NSView {
+    private let title: NSTextField
+    let terminal: TerminalView
     private let open: () -> Void
     private let hide: () -> Void
 
     init(entry: AgentOverviewEntry, open: @escaping () -> Void, hide: @escaping () -> Void) {
         title = WorkspaceTheme.label(entry.title, weight: .semibold)
-        preview = entry.pane.makePreview()
+        terminal = entry.pane.view
         self.open = open
         self.hide = hide
         super.init(frame: .zero)
@@ -142,6 +162,11 @@ private final class AgentPreviewCard: NSView {
         layer?.borderWidth = 1
         layer?.cornerRadius = 4
         layer?.masksToBounds = true
+        terminal.removeFromSuperview()
+        updateTitle(entry.title)
+        terminal.onFocusChanged = { [weak self] focused in
+            self?.layer?.borderColor = (focused ? WorkspaceTheme.accent : WorkspaceTheme.border).cgColor
+        }
 
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -154,7 +179,7 @@ private final class AgentPreviewCard: NSView {
         let actions = NSStackView(views: [openButton, hideButton])
         actions.spacing = 6
 
-        for child in [title, actions, preview] as [NSView] {
+        for child in [title, actions, terminal] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
         }
@@ -164,14 +189,19 @@ private final class AgentPreviewCard: NSView {
             title.centerYAnchor.constraint(equalTo: actions.centerYAnchor),
             actions.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            preview.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 6),
-            preview.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
-            preview.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
-            preview.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            terminal.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 6),
+            terminal.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            terminal.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+            terminal.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
         ])
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func updateTitle(_ name: String) {
+        title.stringValue = name
+        terminal.setAccessibilityLabel(name)
+    }
 
     @objc private func openTerminal() { open() }
     @objc private func hideTerminal() { hide() }
