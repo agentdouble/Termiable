@@ -10,7 +10,6 @@ final class TerminalPane {
     lazy var view = TerminalView(terminal: terminal)
 
     var onTitle: ((String) -> Void)?
-    var onOutput: (() -> Void)?
     var onProgramUpdate: ((TerminalProgramStatus?, String) -> Void)?
     var onExit: ((Int32) -> Void)?
 
@@ -25,7 +24,6 @@ final class TerminalPane {
         session.onOutput = { [weak self] data in
             guard let self else { return }
             receive(data)
-            onOutput?()
         }
         session.onExit = { [weak self] status in
             guard let self else { return }

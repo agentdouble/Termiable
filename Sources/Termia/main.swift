@@ -3,7 +3,6 @@ import AppKit
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var windows: [ObjectIdentifier: TerminalWindow] = [:]
     private var workspaceWindow: WorkspaceWindow?
-    private var settingsWindow: SettingsWindow?
     private let settings = TermiaSettings()
     private var shortcutItems: [ShortcutAction: NSMenuItem] = [:]
 
@@ -12,7 +11,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = makeMenu()
         settings.onShortcutsChanged = { [weak self] in self?.applyShortcuts() }
         applyShortcuts()
-        let window = WorkspaceWindow(settings: settings) { [weak self] in self?.showSettings(nil) }
+        let window = WorkspaceWindow(settings: settings)
         workspaceWindow = window
         window.showWindow(nil)
         window.workspace.loadProjects()
@@ -44,11 +43,14 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showSettings(_ sender: Any?) {
-        if settingsWindow == nil { settingsWindow = SettingsWindow(settings: settings) }
-        settingsWindow?.showWindow(sender)
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.showSettings()
     }
 
-    @objc private func showWorkspace(_ sender: Any?) { workspaceWindow?.showWindow(nil) }
+    @objc private func showWorkspace(_ sender: Any?) {
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.showProjects()
+    }
 
     @objc private func addProject(_ sender: Any?) {
         showWorkspace(nil)

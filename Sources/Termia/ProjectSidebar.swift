@@ -3,14 +3,17 @@ import AppKit
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let outline = NSOutlineView()
     private let add = WorkspaceButton("+", compact: true, emphasized: true)
+    private let settings = WorkspaceButton("Settings")
+    private var selectionBeforeSettings: AnyObject?
     private var projects: [WorkspaceProject] = []
     private var isUpdating = false
 
     var onAddProject: (() -> Void)?
+    var onSettings: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
     var onDeleteSession: ((SessionRecord) -> Void)?
     var onSelection: ((Any?) -> Void)?
-    var presentation: ((SessionRecord) -> SessionPresentation)?
+    var presentation: ((SessionRecord) -> SessionPresentation?)?
     var sessionActionLabel: ((SessionRecord) -> String?)?
     var onSessionAction: ((SessionRecord) -> Void)?
 
@@ -28,6 +31,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         add.toolTip = "Add Project"
         add.target = self
         add.action = #selector(addProject)
+        settings.target = self
+        settings.action = #selector(showSettings)
+        let divider = NSView()
+        WorkspaceTheme.fill(divider, color: WorkspaceTheme.border)
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("project"))
         column.resizingMask = .autoresizingMask
@@ -40,6 +47,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         outline.rowHeight = 29
         outline.indentationPerLevel = 15
+        outline.allowsEmptySelection = true
         outline.dataSource = self
         outline.delegate = self
         outline.setAccessibilityLabel("Projects and Sessions")
@@ -52,7 +60,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        for child in [title, add, scroll] as [NSView] {
+        for child in [title, add, scroll, divider, settings] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -67,7 +75,13 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
+            scroll.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -4),
+            divider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+            divider.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -7),
+            settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -7),
         ])
     }
 
@@ -91,6 +105,25 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         }
     }
 
+    func selectSettings() {
+        selectionBeforeSettings = selection as AnyObject?
+        settings.emphasized = true
+        isUpdating = true
+        defer { isUpdating = false }
+        outline.deselectAll(nil)
+    }
+
+    func leaveSettings(restoreSelection: Bool) {
+        settings.emphasized = false
+        defer { selectionBeforeSettings = nil }
+        guard restoreSelection else { return }
+        isUpdating = true
+        defer { isUpdating = false }
+        let previous = selectionBeforeSettings.map { outline.row(forItem: $0) } ?? -1
+        let row = previous >= 0 ? previous : (projects.first.map { outline.row(forItem: $0) } ?? -1)
+        if row >= 0 { outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+    }
+
     func refresh(_ record: SessionRecord) {
         let row = outline.row(forItem: record)
         guard row >= 0 else { return }
@@ -100,6 +133,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     @objc private func addProject() { onAddProject?() }
+    @objc private func showSettings() { onSettings?() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -139,7 +173,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         if let project = item as? WorkspaceProject {
-            let row = SidebarRow(title: project.name, symbol: "folder", project: true)
+            let row = SidebarRow(title: project.name, project: true)
             row.toolTip = project.path
             row.onNew = { [weak self, weak project] in
                 if let project { self?.onNewSession?(project) }
@@ -147,7 +181,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             return row
         }
         if let session = item as? SessionRecord {
-            let row = SidebarRow(title: session.displayTitle, symbol: "terminal", project: false)
+            let row = SidebarRow(title: session.displayTitle, project: false)
             row.setStatus(presentation?(session))
             row.onDelete = { [weak self, weak session] in
                 if let session { self?.onDeleteSession?(session) }
@@ -163,12 +197,10 @@ private final class SidebarRow: NSTableCellView {
     var onDelete: (() -> Void)?
     private let indicator = NSImageView()
     private let spinner = NSProgressIndicator()
+    private var controlsWidth: NSLayoutConstraint?
 
-    init(title: String, symbol: String, project: Bool) {
+    init(title: String, project: Bool) {
         super.init(frame: .zero)
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-        icon.symbolConfiguration = .init(pointSize: project ? 14 : 11, weight: .medium)
-        icon.contentTintColor = project ? WorkspaceTheme.accent : WorkspaceTheme.muted
         let label = WorkspaceTheme.label(title, size: 12, weight: project ? .semibold : .regular)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -224,26 +256,40 @@ private final class SidebarRow: NSTableCellView {
             trailing = controls
         }
 
-        for child in [icon, label, trailing] as [NSView] {
+        for child in [label, trailing] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
         }
+        if project {
+            let icon = NSImageView(image: NSImage(systemSymbolName: "folder", accessibilityDescription: nil) ?? NSImage())
+            icon.symbolConfiguration = .init(pointSize: 14, weight: .medium)
+            icon.contentTintColor = WorkspaceTheme.accent
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(icon)
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+                icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: 17),
+                label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            ])
+        } else {
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14).isActive = true
+        }
+        let width = trailing.widthAnchor.constraint(equalToConstant: 20)
+        if !project { controlsWidth = width }
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 17),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            width,
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -6),
             trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: project ? -26 : -25),
             trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
-            trailing.widthAnchor.constraint(equalToConstant: project ? 20 : 38),
         ])
     }
 
     required init?(coder: NSCoder) { nil }
 
     func setStatus(_ status: SessionPresentation?) {
+        controlsWidth?.constant = status == nil ? 20 : 38
         let animates = status?.animates == true
         let wasAnimating = !spinner.isHidden
         if animates != wasAnimating {
@@ -252,7 +298,7 @@ private final class SidebarRow: NSTableCellView {
             else { spinner.stopAnimation(nil) }
         }
         spinner.setAccessibilityLabel(status?.label)
-        indicator.isHidden = animates
+        indicator.isHidden = status == nil || animates
         indicator.image = status.flatMap {
             NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.label)
         }

@@ -44,9 +44,8 @@ ensuite sur le **+** du projet pour ouvrir directement un shell. Termia nomme
 la session automatiquement. Le terminal démarre dans le dossier du
 projet. On peut y lancer les commandes et les agents de son choix.
 
-Chaque session garde son terminal quand on en sélectionne une autre. Le point
-vert indique une session ouverte. Il change d’aspect lorsqu’une session en
-arrière-plan reçoit une sortie. Sélectionner une session inactive ouvre son
+Chaque session garde son terminal quand on en sélectionne une autre.
+Sélectionner une session inactive ouvre son
 shell. Si le shell de la session affichée se ferme, Termia le relance dans le
 projet. Le menu contextuel permet de redémarrer le shell affiché ou d’arrêter
 un shell en arrière-plan. La poubelle retire la session de la liste et ferme
@@ -60,7 +59,7 @@ de conversation transmis et le garde dans la barre latérale.
 Termia conserve les dossiers et les noms des sessions. Les processus et leur
 sortie vivent jusqu’à la fermeture de Termia.
 
-Le bouton **Settings**, en bas à droite, ouvre les onglets **Shortcuts** et **Personalization**.
+L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal.
 Cliquer sur un raccourci, puis saisir une combinaison avec ⌘ et une lettre ou
 un chiffre. Les changements prennent effet immédiatement.
 Dans **Personalization**, **Projects folder** définit la racine des nouveaux

@@ -8,6 +8,7 @@ struct SessionPresentation {
 }
 
 final class WorkspaceDetail: NSViewController {
+    private let settingsPanel: SettingsController
     private let heading = WorkspaceTheme.label("", size: 13, weight: .semibold)
     private let placeholderTitle = WorkspaceTheme.label("", size: 17, weight: .medium)
     private let placeholderAction = WorkspaceButton(emphasized: true)
@@ -19,6 +20,13 @@ final class WorkspaceDetail: NSViewController {
     private var onAction: (() -> Void)?
     private var onCancel: (() -> Void)?
     private var onBrowse: (() -> Void)?
+
+    init(settings: TermiaSettings) {
+        settingsPanel = SettingsController(settings: settings)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
 
     override func loadView() {
         view = NSView()
@@ -105,6 +113,26 @@ final class WorkspaceDetail: NSViewController {
         }
         if focus, let terminal { view.window?.makeFirstResponder(terminal) }
     }
+
+    func showSettings() {
+        _ = view
+        terminal?.removeFromSuperview()
+        terminal = nil
+        placeholder.isHidden = true
+        settingsPanel.prepareToShow()
+        if settingsPanel.parent == nil { addChild(settingsPanel) }
+        let panel = settingsPanel.view
+        panel.frame = view.bounds
+        panel.autoresizingMask = [.width, .height]
+        view.addSubview(panel)
+    }
+
+    func hideSettings() {
+        settingsPanel.cancelRecording()
+        settingsPanel.view.removeFromSuperview()
+    }
+
+    func cancelShortcutRecording() { settingsPanel.cancelRecording() }
 
     func updateHeading(_ title: String) {
         heading.stringValue = title

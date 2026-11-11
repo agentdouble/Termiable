@@ -4,7 +4,8 @@ final class SettingsController: NSViewController {
     private let settings: TermiaSettings
     private let keyboardTab = WorkspaceButton("Shortcuts", emphasized: true)
     private let personalizationTab = WorkspaceButton("Personalization")
-    private let content = NSView()
+    private let scroll = NSScrollView()
+    private let content = SettingsDocumentView()
     private let keyboard = NSStackView()
     private let personalization = NSStackView()
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
@@ -36,7 +37,14 @@ final class SettingsController: NSViewController {
         let separator = NSView()
         WorkspaceTheme.fill(separator, color: WorkspaceTheme.border)
 
-        for child in [tabs, separator, content] {
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = content
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let clip = scroll.contentView
+
+        for child in [tabs, separator, scroll] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -47,10 +55,13 @@ final class SettingsController: NSViewController {
             separator.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: 1),
-            content.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 15),
-            content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            content.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            content.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -15),
+            scroll.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 15),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -15),
+            content.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            content.topAnchor.constraint(equalTo: clip.topAnchor),
+            content.widthAnchor.constraint(equalTo: clip.widthAnchor),
         ])
         makeKeyboardPane()
         makePersonalizationPane()
@@ -165,8 +176,10 @@ final class SettingsController: NSViewController {
             pane.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             pane.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             pane.topAnchor.constraint(equalTo: content.topAnchor),
-            pane.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor),
+            pane.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     @objc private func showShortcuts() {
@@ -250,4 +263,9 @@ final class SettingsController: NSViewController {
             rootStatus.stringValue = error.localizedDescription
         }
     }
+}
+
+
+private final class SettingsDocumentView: NSView {
+    override var isFlipped: Bool { true }
 }

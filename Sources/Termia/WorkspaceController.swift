@@ -6,23 +6,12 @@ private final class SessionRun {
     enum State {
         case running, stopping, finished, stopped, failed
 
-        var presentation: SessionPresentation {
-            switch self {
-            case .running: return .init(label: "Running", symbol: "circle.fill", color: WorkspaceTheme.accent)
-            case .stopping: return .init(label: "Stopping", symbol: "circle.lefthalf.filled", color: .systemOrange)
-            case .finished: return .init(label: "Finished", symbol: "checkmark.circle", color: WorkspaceTheme.muted)
-            case .stopped: return .init(label: "Stopped", symbol: "stop.circle", color: WorkspaceTheme.muted)
-            case .failed: return .init(label: "Failed", symbol: "exclamationmark.circle", color: .systemRed)
-            }
-        }
-
         var isActive: Bool { self == .running || self == .stopping }
     }
 
     let pane = TerminalPane()
     let restartedAfterExit: Bool
     var state = State.running
-    var unread = false
     var program: TerminalProgramStatus?
 
     init(restartedAfterExit: Bool) {
@@ -33,18 +22,20 @@ private final class SessionRun {
 
 final class WorkspaceController: NSSplitViewController {
     private let sidebar = ProjectSidebar()
-    private let detail = WorkspaceDetail()
+    private let detail: WorkspaceDetail
     private let store = WorkspaceStore()
     private let settings: TermiaSettings
     private var projects: [WorkspaceProject] = []
     private var runs: [UUID: SessionRun] = [:]
     private var canSave = true
     private var isShuttingDown = false
+    private var isShowingSettings = false
     private enum Composer { case newProject, existingFolder }
     private var composer: Composer?
 
     init(settings: TermiaSettings) {
         self.settings = settings
+        detail = WorkspaceDetail(settings: settings)
         super.init(nibName: nil, bundle: nil)
         settings.onProjectsRootChanged = { [weak self] in
             guard let self, composer == .newProject else { return }
@@ -74,13 +65,15 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
-            self?.composer = nil
-            self?.render(focus: true)
+            guard let self else { return }
+            leaveSettings(restoreSelection: false)
+            composer = nil
+            render(focus: true)
         }
+        sidebar.onSettings = { [weak self] in self?.showSettings() }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
-        sidebar.presentation = { [weak self] record in self?.presentation(for: record) ??
-            .init(label: "Inactive", symbol: "circle", color: WorkspaceTheme.muted) }
+        sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
     }
 
     func loadProjects() {
@@ -99,8 +92,34 @@ final class WorkspaceController: NSSplitViewController {
         for run in runs.values where run.state.isActive { run.pane.stop() }
     }
 
+    func showSettings() {
+        guard !isShowingSettings, view.window?.attachedSheet == nil else { return }
+        isShowingSettings = true
+        composer = nil
+        sidebar.selectSettings()
+        detail.showSettings()
+    }
+
+    func showProjects() {
+        guard isShowingSettings, view.window?.attachedSheet == nil else { return }
+        leaveSettings()
+        render(focus: true)
+    }
+
+    func cancelShortcutRecording() {
+        if isShowingSettings { detail.cancelShortcutRecording() }
+    }
+
+    private func leaveSettings(restoreSelection: Bool = true) {
+        guard isShowingSettings else { return }
+        isShowingSettings = false
+        sidebar.leaveSettings(restoreSelection: restoreSelection)
+        detail.hideSettings()
+    }
+
     func addProject() {
         guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveSettings()
         composer = .newProject
         detail.compose(title: settings.projectsRoot, prompt: "New project", placeholder: "Project name",
                        fieldLabel: "Project name", button: "Create Project",
@@ -172,6 +191,8 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func newSession() {
+        guard view.window?.attachedSheet == nil else { return }
+        leaveSettings()
         if let project = sidebar.selection as? WorkspaceProject {
             newSession(in: project)
         } else if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
@@ -185,6 +206,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func newSession(in project: WorkspaceProject) {
         guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveSettings()
         let record = SessionRecord(title: defaultTitle(in: project))
         project.sessions.append(record)
         do {
@@ -239,11 +261,6 @@ final class WorkspaceController: NSSplitViewController {
         guard !isShuttingDown, runs[record.id]?.state.isActive != true else { return }
         let run = SessionRun(restartedAfterExit: restartedAfterExit)
         runs[record.id] = run
-        run.pane.onOutput = { [weak self, weak run] in
-            guard let self, let run, !run.unread, !isSelected(record) else { return }
-            run.unread = true
-            sidebar.refresh(record)
-        }
         run.pane.onProgramUpdate = { [weak self, weak run] program, title in
             guard let self, let run, run.state == .running else { return }
             let changed = run.program != program
@@ -325,38 +342,27 @@ final class WorkspaceController: NSSplitViewController {
         projects.first { project in project.sessions.contains { $0.id == record.id } }
     }
 
-    private func presentation(for record: SessionRecord) -> SessionPresentation {
-        guard let run = runs[record.id] else {
-            return .init(label: "Inactive", symbol: "circle", color: WorkspaceTheme.muted)
+    private func presentation(for record: SessionRecord) -> SessionPresentation? {
+        guard let run = runs[record.id], run.state == .running, let program = run.program else { return nil }
+        let name = program.application == "codex" ? "Codex" : program.application
+        switch program.state {
+        case .working:
+            return .init(label: "\(name) is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
+        case .blocked:
+            return .init(label: "\(name) is waiting for input", symbol: "questionmark", color: .systemOrange)
+        case .done:
+            return .init(label: "\(name) finished the response", symbol: "questionmark", color: .systemOrange)
+        default:
+            return nil
         }
-        if run.state == .running, let program = run.program {
-            let name = program.application == "codex" ? "Codex" : program.application
-            switch program.state {
-            case .working:
-                return .init(label: "\(name) is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
-            case .blocked:
-                return .init(label: "\(name) is waiting for input", symbol: "questionmark", color: .systemOrange)
-            case .done:
-                return .init(label: "\(name) finished the response", symbol: "questionmark", color: .systemOrange)
-            default: break
-            }
-        }
-        if run.unread, run.state == .running {
-            return .init(label: "New output", symbol: "circle.inset.filled", color: WorkspaceTheme.accent)
-        }
-        return run.state.presentation
     }
 
     private func render(focus: Bool = false) {
-        guard composer == nil else { return }
+        guard composer == nil, !isShowingSettings else { return }
         if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
             guard let run = runs[record.id], run.state != .stopped, run.state != .finished else {
                 launch(record, in: project)
                 return
-            }
-            if run.unread {
-                run.unread = false
-                sidebar.refresh(record)
             }
             detail.show(terminal: run.pane.view, focus: focus)
         } else if let project = sidebar.selection as? WorkspaceProject {
