@@ -25,11 +25,10 @@ enum TerminalPalette {
         return colors
     }()
 
-    static func color(_ value: TerminalColor?) -> CGColor? {
+    static func color(_ value: TerminalColor) -> CGColor {
         switch value {
         case .indexed(let index): return palette[Int(index)]
         case .rgb(let r, let g, let b): return rgb(r, g, b)
-        case nil: return nil
         }
     }
 

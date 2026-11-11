@@ -7,10 +7,10 @@ final class TerminalView: NSView {
     var onInput: ((Data) -> Void)?
     var onResize: ((Int, Int) -> Void)?
 
-    private let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    private let boldFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
-    private let normalGlyphs = NSCache<NSString, CTLine>()
-    private let boldGlyphs = NSCache<NSString, CTLine>()
+    private static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    private static let boldFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+    private static let normalGlyphs = glyphCache(limit: 512)
+    private static let boldGlyphs = glyphCache(limit: 256)
     private let inset: CGFloat = 10
     private let cellWidth: CGFloat = 8
     private let cellHeight: CGFloat = 18
@@ -21,8 +21,6 @@ final class TerminalView: NSView {
     init(terminal: Terminal) {
         self.terminal = terminal
         super.init(frame: .zero)
-        normalGlyphs.countLimit = 512
-        boldGlyphs.countLimit = 256
         setAccessibilityRole(.textArea)
         setAccessibilityLabel("Terminal")
     }
@@ -75,7 +73,7 @@ final class TerminalView: NSView {
         context.setFillColor(TerminalPalette.background)
         context.fill(dirtyRect)
         let first = max(0, Int(floor((bounds.maxY - inset - dirtyRect.maxY) / cellHeight)))
-        let last = min(terminal.rows - 1, Int(floor((bounds.maxY - inset - dirtyRect.minY) / cellHeight)))
+        let last = min(terminal.rows - 1, Int(ceil((bounds.maxY - inset - dirtyRect.minY) / cellHeight)) - 1)
         guard first <= last else { return }
         context.textMatrix = .identity
         for row in first...last { draw(row: row, in: context) }
@@ -84,52 +82,100 @@ final class TerminalView: NSView {
     private func draw(row: Int, in context: CGContext) {
         let line = terminal.line(at: row, scrollback: scrollback)
         let y = rowRect(row).minY
-        let baseline = y + (cellHeight - font.ascender - font.descender) / 2
+        let baseline = y + (cellHeight - Self.font.ascender - Self.font.descender) / 2
         let hasCursor = scrollback == 0 && terminal.cursorVisible && row == terminal.cursorRow
-        let cursorFocused = hasCursor && window?.isKeyWindow == true && window?.firstResponder === self
+        let cursorColumn = hasCursor ? terminal.cursorColumn : nil
+        let isFocused = hasCursor && window?.isKeyWindow == true && window?.firstResponder === self
+        let focusedColumn = isFocused ? cursorColumn : nil
         let cells = line.prefix(terminal.columns)
-        for (column, cell) in cells.enumerated() {
-            let selected = selection?.contains(row * terminal.columns + column) == true
-            let cursor = hasCursor && column == terminal.cursorColumn
-            let rect = CGRect(x: inset + CGFloat(column) * cellWidth, y: y, width: cellWidth, height: cellHeight)
-            if (cursor && cursorFocused) || cell.style.inverse {
-                context.setFillColor(TerminalPalette.color(cell.style.foreground) ?? TerminalPalette.foreground)
-                context.fill(rect)
-            } else if selected {
-                context.setFillColor(TerminalPalette.selection)
-                context.fill(rect)
-            } else if let background = TerminalPalette.color(cell.style.background) {
-                context.setFillColor(background)
-                context.fill(rect)
-            }
-            if cursor && !cursorFocused {
-                context.setStrokeColor(TerminalPalette.foreground)
-                context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
-            }
+        drawBackgrounds(cells, row: row, y: y, focusedColumn: focusedColumn, in: context)
+        if let cursorColumn, focusedColumn == nil, cells.indices.contains(cursorColumn) {
+            let rect = CGRect(x: x(for: cursorColumn), y: y, width: cellWidth, height: cellHeight)
+            context.setStrokeColor(TerminalPalette.foreground)
+            context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
         }
+
+        var lastColor: TerminalColor?
+        var lastInverted = false
+        context.setFillColor(TerminalPalette.foreground)
         for (column, cell) in cells.enumerated() {
-            guard cell.width > 0, !cell.text.isEmpty || cell.style.underline else { continue }
-            let x = inset + CGFloat(column) * cellWidth
-            if (cursorFocused && column == terminal.cursorColumn) || cell.style.inverse {
-                context.setFillColor(TerminalPalette.color(cell.style.background) ?? TerminalPalette.background)
-            } else {
-                context.setFillColor(TerminalPalette.color(cell.style.foreground) ?? TerminalPalette.foreground)
+            let hasGlyph = !cell.text.isEmpty && cell.text != " "
+            guard cell.width > 0, hasGlyph || cell.style.underline else { continue }
+            let x = x(for: column)
+            let width = cellWidth * CGFloat(cell.width)
+            let inverted = column == focusedColumn || cell.style.inverse
+            let color = inverted ? cell.style.background : cell.style.foreground
+            if color != lastColor || inverted != lastInverted {
+                let fallback = inverted ? TerminalPalette.background : TerminalPalette.foreground
+                context.setFillColor(color.map(TerminalPalette.color) ?? fallback)
+                lastColor = color
+                lastInverted = inverted
             }
-            if !cell.text.isEmpty && cell.text != " " {
-                let width = cellWidth * CGFloat(cell.width)
+            if hasGlyph {
                 context.saveGState()
                 context.clip(to: CGRect(x: x, y: y, width: width, height: cellHeight))
                 context.textPosition = CGPoint(x: x, y: baseline)
-                CTLineDraw(glyph(for: cell), context)
+                CTLineDraw(Self.glyph(for: cell), context)
                 context.restoreGState()
             }
             if cell.style.underline {
-                context.fill(CGRect(x: x, y: y + 2, width: cellWidth * CGFloat(cell.width), height: 1))
+                context.fill(CGRect(x: x, y: y + 2, width: width, height: 1))
             }
         }
     }
 
-    private func glyph(for cell: Cell) -> CTLine {
+    private enum Background: Equatable {
+        case color(TerminalColor), foreground, selection
+
+        var fill: CGColor {
+            switch self {
+            case .color(let color): return TerminalPalette.color(color)
+            case .foreground: return TerminalPalette.foreground
+            case .selection: return TerminalPalette.selection
+            }
+        }
+    }
+
+    private func drawBackgrounds(_ cells: ArraySlice<Cell>, row: Int, y: CGFloat,
+                                 focusedColumn: Int?, in context: CGContext) {
+        let rowStart = row * terminal.columns
+        var start = 0
+        var current: Background?
+        // The extra iteration flushes the last colored span.
+        for column in 0...cells.count {
+            var next: Background?
+            if column < cells.count {
+                let style = cells[column].style
+                if column == focusedColumn || style.inverse {
+                    next = style.foreground.map(Background.color) ?? .foreground
+                } else if selection?.contains(rowStart + column) == true {
+                    next = .selection
+                } else {
+                    next = style.background.map(Background.color)
+                }
+            }
+            guard next != current else { continue }
+            if let current {
+                context.setFillColor(current.fill)
+                context.fill(CGRect(x: x(for: start), y: y,
+                                    width: CGFloat(column - start) * cellWidth, height: cellHeight))
+            }
+            current = next
+            start = column
+        }
+    }
+
+    private func x(for column: Int) -> CGFloat {
+        inset + CGFloat(column) * cellWidth
+    }
+
+    private static func glyphCache(limit: Int) -> NSCache<NSString, CTLine> {
+        let cache = NSCache<NSString, CTLine>()
+        cache.countLimit = limit
+        return cache
+    }
+
+    private static func glyph(for cell: Cell) -> CTLine {
         let cache = cell.style.bold ? boldGlyphs : normalGlyphs
         let key = cell.text as NSString
         if let glyph = cache.object(forKey: key) { return glyph }
