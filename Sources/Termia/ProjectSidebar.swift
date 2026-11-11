@@ -347,6 +347,9 @@ private final class SidebarRow: NSTableCellView {
     private let indicator = NSImageView()
     private let spinner = NSProgressIndicator()
     private var titleTrailing: NSLayoutConstraint?
+    /// Shown only while the pointer is over the row.
+    private var hoverAction: WorkspaceButton?
+    private var hoverTracking: NSTrackingArea?
 
     init(title: String, symbol: String? = nil, addLabel: String? = nil) {
         super.init(frame: .zero)
@@ -362,6 +365,8 @@ private final class SidebarRow: NSTableCellView {
         } else {
             action = WorkspaceButton(symbol: "trash", help: "Delete Session")
             action.action = #selector(deleteSession)
+            action.alphaValue = 0
+            hoverAction = action
             spinner.style = .spinning
             spinner.controlSize = .small
             spinner.isDisplayedWhenStopped = false
@@ -432,6 +437,27 @@ private final class SidebarRow: NSTableCellView {
         indicator.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         indicator.contentTintColor = status?.color
         toolTip = [textField?.stringValue, status?.label].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard hoverAction != nil else { return }
+        if let hoverTracking { removeTrackingArea(hoverTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInActiveApp],
+                                  owner: self)
+        hoverTracking = area
+        addTrackingArea(area)
+        // Rows rebuilt under a resting pointer receive no mouseEntered.
+        if let window {
+            setHovered(bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
+
+    private func setHovered(_ hovered: Bool) {
+        hoverAction?.alphaValue = hovered ? 1 : 0
     }
 
     @objc private func performAdd() { onNew?() }
