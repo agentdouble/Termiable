@@ -10,7 +10,7 @@ final class TerminalPane {
     lazy var view = TerminalView(terminal: terminal)
 
     var onTitle: ((String) -> Void)?
-    var onProgramUpdate: ((TerminalProgramStatus?, String) -> Void)?
+    var onProgramUpdate: ((TerminalProgramStatus?, String?) -> Void)?
     var onExit: ((Int32) -> Void)?
 
     func launch(shell: String, directory: String) throws {
@@ -45,9 +45,12 @@ final class TerminalPane {
         let previousStatus = terminal.programStatus
         let replies = terminal.feed(data)
         if !replies.isEmpty { session?.send(Data(replies)) }
-        if terminal.title != previousTitle { onTitle?(terminal.title) }
-        if terminal.title != previousTitle || terminal.programStatus != previousStatus {
-            onProgramUpdate?(terminal.programStatus, terminal.title)
+        let titleChanged = terminal.title != previousTitle
+        let status = terminal.programStatus
+        if titleChanged { onTitle?(terminal.title) }
+        if titleChanged || status != previousStatus {
+            let includeTitle = titleChanged || status?.application != previousStatus?.application
+            onProgramUpdate?(status, includeTitle ? terminal.title : nil)
         }
         let damage = terminal.consumeDamage()
         if view.window != nil { view.refresh(damage: damage) }

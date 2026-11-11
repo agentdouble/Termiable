@@ -101,14 +101,22 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         self.projects = projects
         outline.reloadData()
         for entry in firstLoad ? projects : expanded { outline.expandItem(entry) }
+        selectRow(for: item, expanding: project)
+    }
+
+    func select(_ item: AnyObject, expanding project: WorkspaceProject) {
+        isUpdating = true
+        defer { isUpdating = false }
+        selectRow(for: item, expanding: project)
+    }
+
+    private func selectRow(for item: AnyObject?, expanding project: WorkspaceProject?) {
         if let project { outline.expandItem(project) }
-        if let item {
-            let row = outline.row(forItem: item)
-            if row >= 0 {
-                outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                outline.scrollRowToVisible(row)
-            }
-        }
+        guard let item else { return }
+        let row = outline.row(forItem: item)
+        guard row >= 0 else { return }
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        outline.scrollRowToVisible(row)
     }
 
     func selectTab(_ tab: WorkspaceTab) {

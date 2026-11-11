@@ -67,8 +67,8 @@ des agents actifs dans le panneau principal. Cliquez dans un terminal pour
 y répondre. **Open** affiche le terminal seul. **Hide** masque la carte
 sans arrêter l’agent et **Show Hidden** réaffiche les cartes masquées.
 
-Termia conserve les dossiers et les noms des sessions. Les processus et leur
-sortie vivent jusqu’à la fermeture de Termia.
+Termia conserve les dossiers et les noms des sessions entre les lancements.
+Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal.
 Cliquer sur un raccourci, puis saisir une combinaison avec ⌘ et une lettre ou

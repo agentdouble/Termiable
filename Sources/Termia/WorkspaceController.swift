@@ -4,17 +4,22 @@ import TerminalCore
 
 private final class SessionRun {
     enum State {
-        case running, stopping, finished, stopped, failed
+        case running, stopping, failed
 
         var isActive: Bool { self == .running || self == .stopping }
     }
 
+    let record: SessionRecord
+    let project: WorkspaceProject
     let pane = TerminalPane()
     let restartedAfterExit: Bool
     var state = State.running
     var program: TerminalProgramStatus?
+    var showsInAgentOverview: Bool { state == .running && program != nil }
 
-    init(restartedAfterExit: Bool) {
+    init(record: SessionRecord, project: WorkspaceProject, restartedAfterExit: Bool) {
+        self.record = record
+        self.project = project
         self.restartedAfterExit = restartedAfterExit
     }
 
@@ -72,6 +77,7 @@ final class WorkspaceController: NSSplitViewController {
         }
         sidebar.onSettings = { [weak self] in self?.showSettings() }
         sidebar.onAgents = { [weak self] in self?.showAgents() }
+        detail.agentOverview.onOpenSession = { [weak self] id in self?.openAgentSession(id) }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
@@ -99,25 +105,23 @@ final class WorkspaceController: NSSplitViewController {
 
     private func refreshAgentOverview() {
         guard activeTab == .agents else { return }
-        let entries = projects.flatMap { project in
-            project.sessions.compactMap { record -> AgentOverviewEntry? in
-                guard let run = runs[record.id], run.state == .running, run.program != nil else { return nil }
-                return AgentOverviewEntry(id: record.id, title: "\(project.name) · \(record.displayTitle)", pane: run.pane)
+        var entries: [AgentOverviewEntry] = []
+        for project in projects {
+            for record in project.sessions {
+                guard let run = runs[record.id], run.showsInAgentOverview else { continue }
+                entries.append(.init(id: record.id, title: "\(project.name) · \(record.displayTitle)",
+                                     terminal: run.pane.view))
             }
         }
         detail.agentOverview.update(entries)
     }
 
     private func openAgentSession(_ id: UUID) {
-        guard view.window?.attachedSheet == nil else { return }
-        for project in projects {
-            guard let record = project.sessions.first(where: { $0.id == id }) else { continue }
-            leaveTab(restoreSelection: false)
-            composer = nil
-            sidebar.update(projects, selecting: record, expanding: project)
-            render(focus: true)
-            return
-        }
+        guard view.window?.attachedSheet == nil, let run = runs[id] else { return }
+        leaveTab(restoreSelection: false)
+        composer = nil
+        sidebar.select(run.record, expanding: run.project)
+        render(focus: true)
     }
 
     func showSettings() {
@@ -131,10 +135,7 @@ final class WorkspaceController: NSSplitViewController {
         composer = nil
         sidebar.selectTab(tab)
         detail.showTab(tab)
-        if tab == .agents {
-            detail.agentOverview.onOpenSession = { [weak self] id in self?.openAgentSession(id) }
-            refreshAgentOverview()
-        }
+        if tab == .agents { refreshAgentOverview() }
     }
 
     func showProjects() {
@@ -272,7 +273,8 @@ final class WorkspaceController: NSSplitViewController {
             return
         }
 
-        if let run = runs.removeValue(forKey: record.id) {
+        let run = runs.removeValue(forKey: record.id)
+        if let run {
             run.pane.onExit = nil
             run.pane.stop()
         }
@@ -283,7 +285,8 @@ final class WorkspaceController: NSSplitViewController {
             selection = previousSelection
         }
         sidebar.update(projects, selecting: selection)
-        refreshAgentOverview()
+        detail.agentOverview.forgetHiddenSession(record.id)
+        if run?.showsInAgentOverview == true { refreshAgentOverview() }
         render(focus: wasSelected)
     }
 
@@ -297,44 +300,15 @@ final class WorkspaceController: NSSplitViewController {
 
     private func launch(_ record: SessionRecord, in project: WorkspaceProject, restartedAfterExit: Bool = false) {
         guard !isShuttingDown, runs[record.id]?.state.isActive != true else { return }
-        let run = SessionRun(restartedAfterExit: restartedAfterExit)
+        let run = SessionRun(record: record, project: project, restartedAfterExit: restartedAfterExit)
         runs[record.id] = run
         run.pane.onProgramUpdate = { [weak self, weak run] program, title in
-            guard let self, let run, run.state == .running else { return }
-            let changed = run.program != program
-            run.program = program
-            let conversation: String?
-            switch program?.application {
-            case "codex": conversation = CodexTerminalTitle.conversation(in: title, project: project.name)
-            case "claude": conversation = ClaudeCodeIntegration.conversation(in: title)
-            default: conversation = nil
-            }
-            if let name = conversation, record.conversationTitle != name {
-                record.conversationTitle = name
-                if canSave {
-                    do { try store.save(projects) }
-                    catch { NSLog("Termia couldn’t save the session title: %@", error.localizedDescription) }
-                }
-                sidebar.refresh(record)
-                refreshAgentOverview()
-            } else if changed {
-                sidebar.refresh(record)
-                refreshAgentOverview()
-            }
+            guard let self, let run else { return }
+            updateProgram(program, title: title, for: run)
         }
         run.pane.onExit = { [weak self, weak run] status in
             guard let self, let run else { return }
-            let stopped = run.state == .stopping
-            run.state = stopped ? .stopped : .finished
-            if !isShuttingDown, composer == nil, isSelected(record) {
-                if stopped || !run.restartedAfterExit || run.pane.hasUserInput {
-                    launch(record, in: project, restartedAfterExit: !stopped)
-                    return
-                }
-                run.state = .failed
-                run.pane.showMessage("Shell exited again before receiving input (\(ProcessExit.description(status))). Choose Open Shell from the session menu to retry.")
-            }
-            refresh(record)
+            shellExited(run, status: status)
         }
         refresh(record, focus: true)
 
@@ -348,6 +322,55 @@ final class WorkspaceController: NSSplitViewController {
             run.pane.showMessage("Couldn’t open a shell: \(error.localizedDescription)")
             refresh(record)
         }
+    }
+
+    private func updateProgram(_ program: TerminalProgramStatus?, title: String?, for run: SessionRun) {
+        guard run.state == .running else { return }
+        let wasAgent = run.showsInAgentOverview
+        let statusChanged = run.program != program
+        run.program = program
+        let titleChanged = title.map { updateConversationTitle($0, for: run) } ?? false
+        if statusChanged || titleChanged { sidebar.refresh(run.record) }
+        if wasAgent != run.showsInAgentOverview {
+            refreshAgentOverview()
+        } else if titleChanged, activeTab == .agents {
+            detail.agentOverview.updateTitle("\(run.project.name) · \(run.record.displayTitle)", for: run.record.id)
+        }
+    }
+
+    private func updateConversationTitle(_ title: String, for run: SessionRun) -> Bool {
+        let conversation: String?
+        switch run.program?.application {
+        case "codex": conversation = CodexTerminalTitle.conversation(in: title, project: run.project.name)
+        case "claude": conversation = ClaudeCodeIntegration.conversation(in: title)
+        default: conversation = nil
+        }
+        guard let conversation, run.record.conversationTitle != conversation else { return false }
+        run.record.conversationTitle = conversation
+        if canSave {
+            do { try store.save(projects) }
+            catch { NSLog("Termia couldn’t save the session title: %@", error.localizedDescription) }
+        }
+        return true
+    }
+
+    private func shellExited(_ run: SessionRun, status: Int32) {
+        let record = run.record
+        guard runs[record.id] === run else { return }
+        let stopped = run.state == .stopping
+        runs.removeValue(forKey: record.id)
+        if run.showsInAgentOverview { refreshAgentOverview() }
+
+        if !isShuttingDown, composer == nil, isSelected(record) {
+            if stopped || !run.restartedAfterExit || run.pane.hasUserInput {
+                launch(record, in: run.project, restartedAfterExit: !stopped)
+                return
+            }
+            run.state = .failed
+            runs[record.id] = run
+            run.pane.showMessage("Shell exited again before receiving input (\(ProcessExit.description(status))). Choose Open Shell from the session menu to retry.")
+        }
+        refresh(record)
     }
 
     private func sessionActionLabel(_ record: SessionRecord) -> String? {
@@ -368,14 +391,15 @@ final class WorkspaceController: NSSplitViewController {
 
     private func stop(_ record: SessionRecord) {
         guard let run = runs[record.id], run.state == .running else { return }
+        let wasAgent = run.showsInAgentOverview
         run.state = .stopping
         run.pane.stop()
+        if wasAgent { refreshAgentOverview() }
         refresh(record)
     }
 
     private func refresh(_ record: SessionRecord, focus: Bool = false) {
         sidebar.refresh(record)
-        refreshAgentOverview()
         if isSelected(record) { render(focus: focus) }
     }
 
@@ -413,7 +437,7 @@ final class WorkspaceController: NSSplitViewController {
     private func render(focus: Bool = false) {
         guard composer == nil, activeTab == nil else { return }
         if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
-            guard let run = runs[record.id], run.state != .stopped, run.state != .finished else {
+            guard let run = runs[record.id] else {
                 launch(record, in: project)
                 return
             }

@@ -2,8 +2,8 @@ import AppKit
 
 struct AgentOverviewEntry {
     let id: UUID
-    let title: String
-    let pane: TerminalPane
+    var title: String
+    let terminal: TerminalView
 }
 
 final class AgentOverviewController: NSViewController {
@@ -16,7 +16,6 @@ final class AgentOverviewController: NSViewController {
     private let empty = WorkspaceTheme.label("", size: 14, color: WorkspaceTheme.muted)
     private var entries: [AgentOverviewEntry] = []
     private var hidden = Set<UUID>()
-    private var visible: [AgentOverviewEntry] = []
     private var cards: [AgentTerminalCard] = []
     private var columns = 2
 
@@ -70,6 +69,16 @@ final class AgentOverviewController: NSViewController {
         render()
     }
 
+    func updateTitle(_ title: String, for id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].title = title
+        cards.first(where: { $0.id == id })?.updateTitle(title)
+    }
+
+    func forgetHiddenSession(_ id: UUID) {
+        hidden.remove(id)
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         let availableColumns = view.bounds.width >= 680 ? 2 : 1
@@ -89,18 +98,17 @@ final class AgentOverviewController: NSViewController {
         empty.isHidden = !next.isEmpty
         scroll.isHidden = next.isEmpty
 
-        if !reflow, visible.count == next.count, zip(visible, next).allSatisfy({
-            $0.id == $1.id && $0.pane === $1.pane
+        if !reflow, cards.count == next.count, zip(cards, next).allSatisfy({
+            $0.id == $1.id && $0.terminal === $1.terminal
         }) {
             for (card, entry) in zip(cards, next) { card.updateTitle(entry.title) }
-            visible = next
             return
         }
 
         let focusedTerminal = view.window?.firstResponder as? TerminalView
-        let previousCards = Dictionary(uniqueKeysWithValues: zip(visible.map(\.id), cards))
+        let previousCards = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let nextCards = next.map { entry in
-            if let card = previousCards[entry.id], card.terminal === entry.pane.view {
+            if let card = previousCards[entry.id], card.terminal === entry.terminal {
                 card.updateTitle(entry.title)
                 return card
             }
@@ -109,7 +117,6 @@ final class AgentOverviewController: NSViewController {
                                      hide: { [weak self] in self?.hide(entry.id) })
         }
         for row in grid.arrangedSubviews { row.removeFromSuperview() }
-        visible = next
         cards = nextCards
         for index in stride(from: 0, to: cards.count, by: columns) {
             let rowCards = Array(cards[index..<min(index + columns, cards.count)])
@@ -146,14 +153,16 @@ private final class AgentDocumentView: NSView {
 }
 
 private final class AgentTerminalCard: NSView {
+    let id: UUID
     private let title: NSTextField
     let terminal: TerminalView
     private let open: () -> Void
     private let hide: () -> Void
 
     init(entry: AgentOverviewEntry, open: @escaping () -> Void, hide: @escaping () -> Void) {
+        id = entry.id
         title = WorkspaceTheme.label(entry.title, weight: .semibold)
-        terminal = entry.pane.view
+        terminal = entry.terminal
         self.open = open
         self.hide = hide
         super.init(frame: .zero)
@@ -163,7 +172,7 @@ private final class AgentTerminalCard: NSView {
         layer?.cornerRadius = 4
         layer?.masksToBounds = true
         terminal.removeFromSuperview()
-        updateTitle(entry.title)
+        terminal.setAccessibilityLabel(entry.title)
         terminal.onFocusChanged = { [weak self] focused in
             self?.layer?.borderColor = (focused ? WorkspaceTheme.accent : WorkspaceTheme.border).cgColor
         }
@@ -199,6 +208,7 @@ private final class AgentTerminalCard: NSView {
     required init?(coder: NSCoder) { nil }
 
     func updateTitle(_ name: String) {
+        guard title.stringValue != name else { return }
         title.stringValue = name
         terminal.setAccessibilityLabel(name)
     }
