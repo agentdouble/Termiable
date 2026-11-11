@@ -10,6 +10,7 @@ final class WorkspaceController: NSSplitViewController {
     private let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
     private let settings: TermiaSettings
     private var document = WorkspaceDocument()
+    private var sessionIndex = WorkspaceSessionIndex()
     private var runs: [UUID: WorkspaceSession] = [:]
     private var canSave = true
     private var isShuttingDown = false
@@ -72,7 +73,7 @@ final class WorkspaceController: NSSplitViewController {
         do {
             document = try store.load()
             let initial = document.projects.first.map { $0 as AnyObject } ?? document.spaces.first
-            sidebar.update(document, selecting: initial)
+            updateSidebar(selecting: initial)
         } catch {
             canSave = false
             showError("Couldn’t open projects", error)
@@ -91,17 +92,23 @@ final class WorkspaceController: NSSplitViewController {
         showTab(.agents)
     }
 
+    private func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
+        sessionIndex = WorkspaceSessionIndex(projects: document.projects)
+        sidebar.update(document, selecting: item, expanding: project)
+    }
+
     private func refreshAgentOverview() {
         guard activeTab == .agents else { return }
+        let active = runs.values.compactMap { run -> (order: Int, session: WorkspaceSession)? in
+            guard run.hasAgents, let location = sessionIndex[run.record.id] else { return nil }
+            return (location.order, run)
+        }.sorted { $0.order < $1.order }
         var entries: [AgentOverviewEntry] = []
-        for project in document.projects {
-            for record in project.sessions {
-                guard let run = runs[record.id] else { continue }
-                let agents = run.panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
-                for pane in agents {
-                    entries.append(.init(id: pane.id, sessionID: record.id, title: run.agentTitle(for: pane),
-                                         terminal: pane.terminal.view))
-                }
+        for (_, run) in active {
+            let agents = run.panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
+            for pane in agents {
+                entries.append(.init(id: pane.id, sessionID: run.record.id, title: run.agentTitle(for: pane),
+                                     terminal: pane.terminal.view))
             }
         }
         detail.agentOverview.update(entries)
@@ -165,7 +172,7 @@ final class WorkspaceController: NSSplitViewController {
             try store.save(updated)
             document = updated
             composer = nil
-            sidebar.update(document, selecting: space)
+            updateSidebar(selecting: space)
             render()
         } catch {
             showError("Couldn’t create space", error)
@@ -240,7 +247,7 @@ final class WorkspaceController: NSSplitViewController {
             document = updated
         }
         composer = nil
-        sidebar.update(document, selecting: project, expanding: project)
+        updateSidebar(selecting: project, expanding: project)
         render()
     }
 
@@ -248,7 +255,7 @@ final class WorkspaceController: NSSplitViewController {
         guard canSave, view.window?.attachedSheet == nil, project.spaceID != space?.id else { return }
         do {
             try assign(project, to: space)
-            sidebar.update(document, selecting: sidebar.selection as AnyObject?, expanding: project)
+            updateSidebar(selecting: sidebar.selection as AnyObject?, expanding: project)
         } catch {
             showError("Couldn’t move project", error)
         }
@@ -307,7 +314,7 @@ final class WorkspaceController: NSSplitViewController {
 
         document = updated
         for record in project.sessions { discardSession(record) }
-        sidebar.update(document, selecting: selection)
+        updateSidebar(selecting: selection)
         refreshAgentOverview()
         render(focus: removesSelection)
     }
@@ -348,7 +355,7 @@ final class WorkspaceController: NSSplitViewController {
             return
         }
         composer = nil
-        sidebar.update(document, selecting: record, expanding: project)
+        updateSidebar(selecting: record, expanding: project)
         render(focus: true)
     }
 
@@ -374,7 +381,7 @@ final class WorkspaceController: NSSplitViewController {
         } else {
             selection = previousSelection
         }
-        sidebar.update(document, selecting: selection)
+        updateSidebar(selecting: selection)
         if hadAgents { refreshAgentOverview() }
         render(focus: wasSelected)
     }
@@ -607,7 +614,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func project(containing record: SessionRecord) -> WorkspaceProject? {
-        document.projects.first { project in project.sessions.contains { $0.id == record.id } }
+        sessionIndex[record.id]?.project
     }
 
     private func presentation(for record: SessionRecord) -> SessionPresentation? {
