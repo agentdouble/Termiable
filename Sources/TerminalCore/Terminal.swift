@@ -4,6 +4,7 @@ public final class Terminal {
     public private(set) var columns: Int
     public private(set) var rows: Int
     public private(set) var title = ""
+    public private(set) var programStatus: TerminalProgramStatus?
     public private(set) var applicationCursor = false
     public private(set) var bracketedPaste = false
     public private(set) var cursorVisible = true
@@ -73,6 +74,9 @@ public final class Terminal {
                 case .command(let final, let params, let privateMode):
                     applyCommand(final, params, privateMode, replies: &replies)
                 case .title(let value): title = value
+                case .programStatus(.report(let status)): programStatus = status
+                case .programStatus(.clear(let application)):
+                    if application == nil || programStatus?.application == application { programStatus = nil }
                 }
             }
         }

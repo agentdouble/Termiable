@@ -77,6 +77,29 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(text(terminal, row: 0), "abc")
     }
 
+    func testProgramStatusIsIncrementalAndScopedToItsTerminal() {
+        let terminal = Terminal()
+        let other = Terminal()
+        feed("a\u{1b}]7501;state=work", to: terminal)
+        XCTAssertNil(terminal.programStatus)
+        feed("ing:app=codex\u{1b}", to: terminal)
+        XCTAssertNil(terminal.programStatus)
+        feed("\\b", to: terminal)
+        XCTAssertEqual(terminal.programStatus?.application, "codex")
+        XCTAssertEqual(terminal.programStatus?.state, .working)
+        XCTAssertEqual(text(terminal, row: 0), "ab")
+        XCTAssertNil(other.programStatus)
+
+        feed("\u{1b}]7501;state=blocked:app=codex:kind=permission\u{07}", to: terminal)
+        XCTAssertEqual(terminal.programStatus?.state, .blocked)
+        feed("\u{1b}]7501;state=clear:app=other\u{1b}\\", to: terminal)
+        XCTAssertEqual(terminal.programStatus?.state, .blocked)
+        feed("\u{1b}]7501;state=done:app=codex\u{1b}\\", to: terminal)
+        XCTAssertEqual(terminal.programStatus?.state, .done)
+        feed("\u{1b}]7501;state=clear\u{1b}\\", to: terminal)
+        XCTAssertNil(terminal.programStatus)
+    }
+
     func testResizeTruncatesWideCellAtBoundary() {
         let terminal = Terminal(columns: 5, rows: 4)
         feed("ab界", to: terminal)

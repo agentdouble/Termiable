@@ -3,6 +3,9 @@ import Foundation
 final class SessionRecord: Codable {
     let id: UUID
     let title: String
+    var conversationTitle: String?
+
+    var displayTitle: String { conversationTitle ?? title }
 
     init(title: String) {
         id = UUID()

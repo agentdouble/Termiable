@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import TerminalCore
 
 private final class SessionRun {
     enum State {
@@ -21,6 +22,7 @@ private final class SessionRun {
     let pane = TerminalPane()
     var state = State.running
     var unread = false
+    var program: TerminalProgramStatus?
 }
 
 final class WorkspaceController: NSSplitViewController {
@@ -67,6 +69,8 @@ final class WorkspaceController: NSSplitViewController {
             self?.composer = nil
             self?.render(focus: true)
         }
+        sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
+        sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) ??
             .init(label: "Inactive", symbol: "circle", color: WorkspaceTheme.muted) }
     }
@@ -203,6 +207,23 @@ final class WorkspaceController: NSSplitViewController {
             run.unread = true
             sidebar.refresh(record)
         }
+        run.pane.onProgramUpdate = { [weak self, weak run] program, title in
+            guard let self, let run, run.state == .running else { return }
+            let changed = run.program != program
+            run.program = program
+            if program?.application == "codex",
+               let name = CodexTerminalTitle.conversation(in: title, project: project.name),
+               record.conversationTitle != name {
+                record.conversationTitle = name
+                if canSave {
+                    do { try store.save(projects) }
+                    catch { NSLog("Termia couldn’t save the session title: %@", error.localizedDescription) }
+                }
+                sidebar.refresh(record)
+            } else if changed {
+                sidebar.refresh(record)
+            }
+        }
         run.pane.onExit = { [weak self, weak run] status in
             guard let self, let run else { return }
             if run.state == .stopping {
@@ -231,6 +252,22 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
+    private func sessionActionLabel(_ record: SessionRecord) -> String? {
+        switch runs[record.id]?.state {
+        case .running: return "Stop Shell"
+        case .stopping: return nil
+        default: return "Open Shell"
+        }
+    }
+
+    private func performSessionAction(_ record: SessionRecord) {
+        if runs[record.id]?.state == .running {
+            stop(record)
+        } else if let project = project(containing: record) {
+            launch(record, in: project)
+        }
+    }
+
     private func stop(_ record: SessionRecord) {
         guard let run = runs[record.id], run.state == .running else { return }
         run.state = .stopping
@@ -255,6 +292,16 @@ final class WorkspaceController: NSSplitViewController {
         guard let run = runs[record.id] else {
             return .init(label: "Inactive", symbol: "circle", color: WorkspaceTheme.muted)
         }
+        if run.state == .running, let program = run.program {
+            let name = program.application == "codex" ? "Codex" : program.application
+            switch program.state {
+            case .working:
+                return .init(label: "\(name) is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
+            case .blocked:
+                return .init(label: "\(name) is waiting for input", symbol: "questionmark", color: .systemOrange)
+            default: break
+            }
+        }
         if run.unread, run.state == .running {
             return .init(label: "New output", symbol: "circle.inset.filled", color: WorkspaceTheme.accent)
         }
@@ -269,17 +316,12 @@ final class WorkspaceController: NSSplitViewController {
                 run?.unread = false
                 sidebar.refresh(record)
             }
-            let state = run?.state
-            let label = state?.presentation.label ?? "Inactive"
-            let button = state?.isActive == true ? "Stop" : "Open Shell"
-            detail.show(title: record.title, status: label,
-                        terminal: run?.pane.view, placeholder: "Session inactive",
-                        button: button, enabled: state != .stopping, perform: { [weak self] in
-                            if state?.isActive == true { self?.stop(record) }
-                            else { self?.launch(record, in: project) }
+            detail.show(terminal: run?.pane.view, placeholder: "Session inactive",
+                        button: "Open Shell", perform: { [weak self] in
+                            self?.launch(record, in: project)
                         }, focus: focus)
         } else if let project = sidebar.selection as? WorkspaceProject {
-            detail.show(title: project.name, placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
+            detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
         } else {
             detail.show(title: "", placeholder: canSave ? "Add a project to get started" : "Projects unavailable",

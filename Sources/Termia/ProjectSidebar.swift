@@ -1,6 +1,6 @@
 import AppKit
 
-final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let outline = NSOutlineView()
     private let add = WorkspaceButton("+", compact: true, emphasized: true)
     private var projects: [WorkspaceProject] = []
@@ -9,6 +9,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onNewSession: ((WorkspaceProject) -> Void)?
     var onSelection: ((Any?) -> Void)?
     var presentation: ((SessionRecord) -> SessionPresentation)?
+    var sessionActionLabel: ((SessionRecord) -> String?)?
+    var onSessionAction: ((SessionRecord) -> Void)?
 
     var selection: Any? {
         let row = outline.selectedRow
@@ -39,6 +41,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         outline.dataSource = self
         outline.delegate = self
         outline.setAccessibilityLabel("Projects and Sessions")
+        let contextMenu = NSMenu()
+        contextMenu.delegate = self
+        outline.menu = contextMenu
 
         let scroll = NSScrollView()
         scroll.documentView = outline
@@ -86,10 +91,25 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let row = outline.row(forItem: record)
         guard row >= 0 else { return }
         let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarRow
+        cell?.textField?.stringValue = record.displayTitle
         cell?.setStatus(presentation?(record))
     }
 
     @objc private func addProject() { onAddProject?() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = outline.clickedRow
+        guard row >= 0, let record = outline.item(atRow: row) as? SessionRecord,
+              let label = sessionActionLabel?(record) else { return }
+        let item = menu.addItem(withTitle: label, action: #selector(performSessionAction(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = record
+    }
+
+    @objc private func performSessionAction(_ sender: NSMenuItem) {
+        if let record = sender.representedObject as? SessionRecord { onSessionAction?(record) }
+    }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         (item as? WorkspaceProject)?.sessions.count ?? (item == nil ? projects.count : 0)
@@ -121,7 +141,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             return row
         }
         if let session = item as? SessionRecord {
-            let row = SidebarRow(title: session.title, symbol: "terminal", project: false)
+            let row = SidebarRow(title: session.displayTitle, symbol: "terminal", project: false)
             row.setStatus(presentation?(session))
             return row
         }
@@ -132,6 +152,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 private final class SidebarRow: NSTableCellView {
     var onNew: (() -> Void)?
     private let indicator = NSImageView()
+    private let spinner = NSProgressIndicator()
 
     init(title: String, symbol: String, project: Bool) {
         super.init(frame: .zero)
@@ -152,7 +173,23 @@ private final class SidebarRow: NSTableCellView {
             button.action = #selector(createSession)
             trailing = button
         } else {
-            trailing = indicator
+            let slot = NSView()
+            spinner.style = .spinning
+            spinner.controlSize = .small
+            spinner.isDisplayedWhenStopped = false
+            spinner.isHidden = true
+            for child in [indicator, spinner] as [NSView] {
+                child.translatesAutoresizingMaskIntoConstraints = false
+                slot.addSubview(child)
+                NSLayoutConstraint.activate([
+                    child.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+                    child.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
+                    child.widthAnchor.constraint(equalToConstant: 14),
+                    child.heightAnchor.constraint(equalToConstant: 14),
+                ])
+            }
+            slot.heightAnchor.constraint(equalToConstant: 14).isActive = true
+            trailing = slot
         }
 
         for child in [icon, label, trailing] as [NSView] {
@@ -175,6 +212,15 @@ private final class SidebarRow: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     func setStatus(_ status: SessionPresentation?) {
+        let animates = status?.animates == true
+        let wasAnimating = !spinner.isHidden
+        if animates != wasAnimating {
+            spinner.isHidden = !animates
+            if animates { spinner.startAnimation(nil) }
+            else { spinner.stopAnimation(nil) }
+        }
+        spinner.setAccessibilityLabel(status?.label)
+        indicator.isHidden = animates
         indicator.image = status.flatMap {
             NSImage(systemSymbolName: $0.symbol, accessibilityDescription: $0.label)
         }

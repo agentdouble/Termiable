@@ -10,6 +10,7 @@ final class TerminalPane {
 
     var onTitle: ((String) -> Void)?
     var onOutput: (() -> Void)?
+    var onProgramUpdate: ((TerminalProgramStatus?, String) -> Void)?
     var onExit: ((Int32) -> Void)?
 
     func launch(shell: String, directory: String) throws {
@@ -38,9 +39,13 @@ final class TerminalPane {
 
     private func receive(_ data: Data) {
         let previousTitle = terminal.title
+        let previousStatus = terminal.programStatus
         let replies = terminal.feed(data)
         if !replies.isEmpty { session?.send(Data(replies)) }
         if terminal.title != previousTitle { onTitle?(terminal.title) }
+        if terminal.title != previousTitle || terminal.programStatus != previousStatus {
+            onProgramUpdate?(terminal.programStatus, terminal.title)
+        }
         if view.window != nil { view.refresh() }
     }
 

@@ -5,6 +5,7 @@ enum VTEvent {
     case characterSet(Int, UInt8)
     case command(UInt8, [Int?], privateMode: Bool)
     case title(String)
+    case programStatus(TerminalProgramStatus.Update)
 }
 
 struct VTParser {
@@ -111,8 +112,13 @@ struct VTParser {
         state = .ground
         guard inOSC, let separator = payload.firstIndex(of: 0x3b) else { return }
         let command = String(decoding: payload[..<separator], as: UTF8.self)
-        guard command == "0" || command == "2" else { return }
-        let title = String(decoding: payload[(separator + 1)...], as: UTF8.self)
-        emit(.title(String(title.unicodeScalars.filter { $0.properties.generalCategory != .control })))
+        let value = String(decoding: payload[(separator + 1)...], as: UTF8.self)
+        switch command {
+        case "0", "2":
+            emit(.title(String(value.unicodeScalars.filter { $0.properties.generalCategory != .control })))
+        case "7501":
+            if let update = TerminalProgramStatus.Update(value) { emit(.programStatus(update)) }
+        default: break
+        }
     }
 }

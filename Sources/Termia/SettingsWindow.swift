@@ -7,12 +7,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         settingsController = SettingsController(settings: settings)
         let size = NSSize(width: 560, height: 432)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .fullSizeContentView],
+                              styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
         super.init(window: window)
-        window.contentViewController = FramedWorkspace(content: settingsController, size: size, title: "Settings")
+        window.contentViewController = FramedWorkspace(content: settingsController, size: size)
         window.title = "Settings"
-        FramedWorkspace.style(window)
+        window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self
