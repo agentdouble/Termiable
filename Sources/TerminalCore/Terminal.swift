@@ -127,17 +127,24 @@ public final class Terminal {
     private func scroll(up: Bool, top: Int, bottom: Int, count: Int = 1, saveHistory: Bool = true) {
         let position = screen
         let blank = Screen.blank(columns: columns, style: position.cursor.style)
-        for _ in 0..<min(count, bottom - top + 1) {
+        let amount = min(count, bottom - top + 1)
+        let recordsHistory = saveHistory && alternate == nil && top == 0 && bottom == rows - 1
+        if amount == 1 {
             if up {
                 let line = position.lines.remove(at: top)
-                if saveHistory && alternate == nil && top == 0 && bottom == rows - 1 {
-                    history.append(line)
-                }
+                if recordsHistory { history.append(line) }
                 position.lines.insert(blank, at: bottom)
             } else {
                 position.lines.remove(at: bottom)
                 position.lines.insert(blank, at: top)
             }
+        } else {
+            let removed = up ? top..<(top + amount) : (bottom + 1 - amount)..<(bottom + 1)
+            if up && recordsHistory {
+                for line in position.lines[removed] { history.append(line) }
+            }
+            position.lines.removeSubrange(removed)
+            position.lines.insert(contentsOf: repeatElement(blank, count: amount), at: up ? bottom + 1 - amount : top)
         }
         invalidate(top...bottom)
     }

@@ -28,6 +28,18 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(terminal.line(at: 0)[2].style.foreground, .indexed(1))
     }
 
+    func testCompletedInvalidUTF8KeepsReplacementScalarsAcrossChunks() {
+        let terminal = Terminal(columns: 16, rows: 1)
+        let malformed: [[UInt8]] = [[0xe0, 0x80, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80]]
+        for sequence in malformed {
+            terminal.feed(sequence.prefix(2))
+            terminal.feed(sequence.dropFirst(2))
+        }
+        feed("A", to: terminal)
+        let expected = malformed.map { String(decoding: $0, as: UTF8.self) }.joined() + "A"
+        XCTAssertEqual(text(terminal, row: 0), expected)
+    }
+
     func testAlternateScreenPreservesPrimaryAndCursor() {
         let terminal = Terminal(columns: 10, rows: 3)
         feed("prompt\u{1b}[?1049h\u{1b}[2;3Halternate", to: terminal)
@@ -85,6 +97,25 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(text(terminal, row: 1), "┌─┐")
         XCTAssertEqual(text(terminal, row: 2), "new")
         XCTAssertEqual(terminal.historyCount, 0)
+    }
+
+    func testBulkScrollKeepsHistoryOrderAndRowsOutsideMargins() {
+        let terminal = Terminal(columns: 5, rows: 6, historyLimit: 2)
+        feed("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix", to: terminal)
+        feed("\u{1b}[3S", to: terminal)
+        XCTAssertEqual(terminal.historyCount, 2)
+        XCTAssertEqual(text(terminal, row: 0, history: 2), "two")
+        XCTAssertEqual(text(terminal, row: 1, history: 2), "three")
+        XCTAssertEqual((0..<6).map { text(terminal, row: $0) }, ["four", "five", "six", "", "", ""])
+
+        feed("\u{1b}[2;5r\u{1b}[44m\u{1b}[2T", to: terminal)
+        XCTAssertEqual((0..<6).map { text(terminal, row: $0) }, ["four", "", "", "five", "six", ""])
+        XCTAssertEqual(terminal.line(at: 1)[0].style.background, .indexed(4))
+        XCTAssertEqual(terminal.historyCount, 2)
+
+        feed("\u{1b}[99S", to: terminal)
+        XCTAssertEqual((0..<6).map { text(terminal, row: $0) }, ["four", "", "", "", "", ""])
+        XCTAssertEqual(terminal.historyCount, 2)
     }
 
     func testRepliesAndModes() {

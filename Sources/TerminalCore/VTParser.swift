@@ -26,9 +26,7 @@ struct VTParser {
                 if byte & 0xc0 == 0x80 {
                     utf8.append(byte)
                     if utf8.count == utf8Length {
-                        for scalar in String(decoding: utf8, as: UTF8.self).unicodeScalars {
-                            emit(.text(scalar))
-                        }
+                        emitUTF8(emit)
                         utf8.removeAll(keepingCapacity: true)
                     }
                     return
@@ -105,6 +103,19 @@ struct VTParser {
     private mutating func beginUTF8(_ byte: UInt8, length: Int) {
         utf8.append(byte)
         utf8Length = length
+    }
+
+    private func emitUTF8(_ emit: (VTEvent) -> Void) {
+        let mask = UInt8(0x7f) >> utf8Length
+        var value = UInt32(utf8[0] & mask)
+        for byte in utf8.dropFirst() { value = (value << 6) | UInt32(byte & 0x3f) }
+        let minimum: UInt32 = utf8Length == 2 ? 0x80 : (utf8Length == 3 ? 0x800 : 0x10000)
+        if value >= minimum, let scalar = Unicode.Scalar(value) {
+            emit(.text(scalar))
+        } else {
+            // Keep Swift's replacement behavior for malformed sequences.
+            for scalar in String(decoding: utf8, as: UTF8.self).unicodeScalars { emit(.text(scalar)) }
+        }
     }
 
     private static func parameters(in bytes: ArraySlice<UInt8>) -> [Int?]? {
