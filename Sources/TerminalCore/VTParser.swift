@@ -78,9 +78,7 @@ struct VTParser {
                 state = .ground
                 let privateMode = payload.first == 0x3f
                 let bytes = privateMode ? payload.dropFirst() : payload[...]
-                guard bytes.allSatisfy({ (0x30...0x39).contains($0) || $0 == 0x3b }) else { return }
-                let params = bytes.split(separator: 0x3b, omittingEmptySubsequences: false)
-                    .map { Int(String(decoding: $0, as: UTF8.self)) }
+                guard let params = Self.parameters(in: bytes) else { return }
                 emit(.command(byte, params, privateMode: privateMode))
             default:
                 if payload.count < 128 { payload.append(byte) }
@@ -106,6 +104,33 @@ struct VTParser {
     private mutating func beginUTF8(_ byte: UInt8, length: Int) {
         utf8.append(byte)
         utf8Length = length
+    }
+
+    private static func parameters(in bytes: ArraySlice<UInt8>) -> [Int?]? {
+        guard !bytes.isEmpty else { return [] }
+        var result: [Int?] = []
+        var value: Int? = 0
+        var hasDigits = false
+        for byte in bytes {
+            switch byte {
+            case 0x30...0x39:
+                let digit = Int(byte - 0x30)
+                if let current = value, current <= (Int.max - digit) / 10 {
+                    value = current * 10 + digit
+                } else {
+                    value = nil
+                }
+                hasDigits = true
+            case 0x3b:
+                result.append(hasDigits ? value : nil)
+                value = 0
+                hasDigits = false
+            default:
+                return nil
+            }
+        }
+        result.append(hasDigits ? value : nil)
+        return result
     }
 
     private mutating func endString(_ emit: (VTEvent) -> Void) {

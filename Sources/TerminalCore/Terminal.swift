@@ -191,8 +191,8 @@ public final class Terminal {
         let first = parameters.first.flatMap { $0 } ?? 0
         let count = value(0)
         if final == 0x68 || final == 0x6c {
-            for mode in parameters.compactMap({ $0 }) {
-                setMode(mode, enabled: final == 0x68, privateMode: privateMode)
+            for mode in parameters {
+                if let mode { setMode(mode, enabled: final == 0x68, privateMode: privateMode) }
             }
             return
         }
@@ -439,12 +439,15 @@ public final class Terminal {
         }
     }
 
-    private func applyStyle(_ parameters: [Int?]) {
-        let values = parameters.isEmpty ? [0] : parameters.map { $0 ?? 0 }
+    private func applyStyle(_ values: [Int?]) {
+        guard !values.isEmpty else {
+            screen.cursor.style = CellStyle()
+            return
+        }
         var style = screen.cursor.style
         var index = 0
         while index < values.count {
-            let code = values[index]
+            let code = values[index] ?? 0
             index += 1
             switch code {
             case 0: style = CellStyle()
@@ -462,7 +465,7 @@ public final class Terminal {
             case 100...107: style.background = .indexed(UInt8(code - 100 + 8))
             case 38, 48:
                 guard index < values.count else { break }
-                let mode = values[index]
+                let mode = values[index] ?? 0
                 index += 1
                 let components = mode == 2 ? 3 : (mode == 5 ? 1 : 0)
                 guard components > 0, index + components <= values.count else {
@@ -470,8 +473,9 @@ public final class Terminal {
                     break
                 }
                 let color: TerminalColor = mode == 2
-                    ? .rgb(UInt8(clamping: values[index]), UInt8(clamping: values[index + 1]), UInt8(clamping: values[index + 2]))
-                    : .indexed(UInt8(clamping: values[index]))
+                    ? .rgb(UInt8(clamping: values[index] ?? 0), UInt8(clamping: values[index + 1] ?? 0),
+                           UInt8(clamping: values[index + 2] ?? 0))
+                    : .indexed(UInt8(clamping: values[index] ?? 0))
                 if code == 38 { style.foreground = color }
                 else { style.background = color }
                 index += components

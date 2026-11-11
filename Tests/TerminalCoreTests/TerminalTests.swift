@@ -95,6 +95,45 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(String(decoding: terminal.feed("\u{1b}[6n".utf8), as: UTF8.self), "\u{1b}[3;7R")
     }
 
+    func testCSIParametersPreserveDefaultsAndIgnoreUnsupportedSyntax() {
+        let terminal = Terminal(columns: 12, rows: 4)
+        feed("\u{1b}[;5H", to: terminal)
+        XCTAssertEqual(terminal.cursorRow, 0)
+        XCTAssertEqual(terminal.cursorColumn, 4)
+
+        feed("\u{1b}[3:2H", to: terminal)
+        XCTAssertEqual(terminal.cursorRow, 0)
+        XCTAssertEqual(terminal.cursorColumn, 4)
+
+        feed("\u{1b}[3;999999999999999999999999H", to: terminal)
+        XCTAssertEqual(terminal.cursorRow, 2)
+        XCTAssertEqual(terminal.cursorColumn, 0)
+
+        feed("\u{1b}[0004096G\u{1b}[?1;;2004h", to: terminal)
+        XCTAssertEqual(terminal.cursorColumn, 11)
+        XCTAssertTrue(terminal.applicationCursor)
+        XCTAssertTrue(terminal.bracketedPaste)
+    }
+
+    func testCellAttributesPreserveColorsFlagsAndWideCharacterWidth() {
+        let terminal = Terminal(columns: 8, rows: 2)
+        feed("\u{1b}[1;4;7;38;2;0;0;0;48;5;255m界", to: terminal)
+        feed("\u{1b}[22;24;27;39;49mX\u{1b}[38;5;0;48;2;255;255;255mY\u{1b}[mZ", to: terminal)
+        let line = terminal.line(at: 0)
+        let style = line[0].style
+        XCTAssertEqual(line.prefix(5).map(\.width), [2, 0, 1, 1, 1])
+        XCTAssertEqual(line[1].style, style)
+        XCTAssertEqual(style.foreground, .rgb(0, 0, 0))
+        XCTAssertEqual(style.background, .indexed(255))
+        XCTAssertTrue(style.bold)
+        XCTAssertTrue(style.underline)
+        XCTAssertTrue(style.inverse)
+        XCTAssertEqual(line[2].style, line[5].style)
+        XCTAssertEqual(line[3].style.foreground, .indexed(0))
+        XCTAssertEqual(line[3].style.background, .rgb(255, 255, 255))
+        XCTAssertEqual(line[4].style, line[5].style)
+    }
+
     func testControlStringsAreConsumedAcrossChunks() {
         let terminal = Terminal(columns: 12, rows: 3)
         feed("\u{1b}]2;Hello\u{1b}", to: terminal)

@@ -88,17 +88,17 @@ final class TerminalView: NSView {
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = .identity
-        for row in first...last { draw(row: row, in: context) }
+        let focused = window?.isKeyWindow == true && window?.firstResponder === self
+        for row in first...last { draw(row: row, focused: focused, in: context) }
     }
 
-    private func draw(row: Int, in context: CGContext) {
+    private func draw(row: Int, focused: Bool, in context: CGContext) {
         let line = terminal.line(at: row, scrollback: scrollback)
         let y = rowRect(row).minY
         let baseline = y + (cellHeight - Self.font.ascender - Self.font.descender) / 2
         let hasCursor = scrollback == 0 && terminal.cursorVisible && row == terminal.cursorRow
         let cursorColumn = hasCursor ? terminal.cursorColumn : nil
-        let isFocused = hasCursor && window?.isKeyWindow == true && window?.firstResponder === self
-        let focusedColumn = isFocused ? cursorColumn : nil
+        let focusedColumn = focused ? cursorColumn : nil
         let cells = line.prefix(terminal.columns)
         drawBackgrounds(cells, row: row, y: y, focusedColumn: focusedColumn, in: context)
         if let cursorColumn, focusedColumn == nil, cells.indices.contains(cursorColumn) {
@@ -111,12 +111,17 @@ final class TerminalView: NSView {
         var lastInverted = false
         context.setFillColor(TerminalPalette.foreground)
         for (column, cell) in cells.enumerated() {
-            let hasGlyph = !cell.text.isEmpty && cell.text != " "
-            guard cell.width > 0, hasGlyph || cell.style.underline else { continue }
+            let columns = cell.width
+            guard columns > 0 else { continue }
+            let text = cell.text
+            let style = cell.style
+            let hasGlyph = !text.isEmpty && text != " "
+            let underline = style.underline
+            guard hasGlyph || underline else { continue }
             let x = x(for: column)
-            let width = cellWidth * CGFloat(cell.width)
-            let inverted = column == focusedColumn || cell.style.inverse
-            let color = inverted ? cell.style.background : cell.style.foreground
+            let width = cellWidth * CGFloat(columns)
+            let inverted = column == focusedColumn || style.inverse
+            let color = inverted ? style.background : style.foreground
             if color != lastColor || inverted != lastInverted {
                 let fallback = inverted ? TerminalPalette.background : TerminalPalette.foreground
                 context.setFillColor(color.map(TerminalPalette.color) ?? fallback)
@@ -127,10 +132,10 @@ final class TerminalView: NSView {
                 context.saveGState()
                 context.clip(to: CGRect(x: x, y: y, width: width, height: cellHeight))
                 context.textPosition = CGPoint(x: x, y: baseline)
-                CTLineDraw(Self.glyph(for: cell), context)
+                CTLineDraw(Self.glyph(for: text, bold: style.bold), context)
                 context.restoreGState()
             }
-            if cell.style.underline {
+            if underline {
                 context.fill(CGRect(x: x, y: y + 2, width: width, height: 1))
             }
         }
@@ -187,15 +192,15 @@ final class TerminalView: NSView {
         return cache
     }
 
-    private static func glyph(for cell: Cell) -> CTLine {
-        let cache = cell.style.bold ? boldGlyphs : normalGlyphs
-        let key = cell.text as NSString
+    private static func glyph(for text: String, bold: Bool) -> CTLine {
+        let cache = bold ? boldGlyphs : normalGlyphs
+        let key = text as NSString
         if let glyph = cache.object(forKey: key) { return glyph }
-        let text = NSAttributedString(string: cell.text, attributes: [
-            .font: cell.style.bold ? boldFont : font,
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: bold ? boldFont : font,
             NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
         ])
-        let glyph = CTLineCreateWithAttributedString(text)
+        let glyph = CTLineCreateWithAttributedString(attributed)
         cache.setObject(glyph, forKey: key)
         return glyph
     }

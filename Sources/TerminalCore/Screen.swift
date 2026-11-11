@@ -1,29 +1,3 @@
-public enum TerminalColor: Equatable {
-    case indexed(UInt8)
-    case rgb(UInt8, UInt8, UInt8)
-}
-
-public struct CellStyle: Equatable {
-    public internal(set) var foreground: TerminalColor?
-    public internal(set) var background: TerminalColor?
-    public internal(set) var bold = false
-    public internal(set) var inverse = false
-    public internal(set) var underline = false
-}
-
-public struct Cell: Equatable {
-    public internal(set) var text: String
-    public internal(set) var style: CellStyle
-    private let cellWidth: UInt8
-    public var width: Int { Int(cellWidth) }
-
-    init(text: String = "", style: CellStyle = CellStyle(), width: UInt8 = 1) {
-        self.text = text
-        self.style = style
-        cellWidth = width
-    }
-}
-
 struct Cursor {
     var row = 0
     var column = 0
