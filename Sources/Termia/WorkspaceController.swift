@@ -265,9 +265,13 @@ final class WorkspaceController: NSSplitViewController {
             guard let self, let run, run.state == .running else { return }
             let changed = run.program != program
             run.program = program
-            if program?.application == "codex",
-               let name = CodexTerminalTitle.conversation(in: title, project: project.name),
-               record.conversationTitle != name {
+            let conversation: String?
+            switch program?.application {
+            case "codex": conversation = CodexTerminalTitle.conversation(in: title, project: project.name)
+            case "claude": conversation = ClaudeCodeIntegration.conversation(in: title)
+            default: conversation = nil
+            }
+            if let name = conversation, record.conversationTitle != name {
                 record.conversationTitle = name
                 if canSave {
                     do { try store.save(projects) }
@@ -344,7 +348,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func presentation(for record: SessionRecord) -> SessionPresentation? {
         guard let run = runs[record.id], run.state == .running, let program = run.program else { return nil }
-        let name = program.application == "codex" ? "Codex" : program.application
+        let name = agentName(program.application)
         switch program.state {
         case .working:
             return .init(label: "\(name) is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
@@ -354,6 +358,14 @@ final class WorkspaceController: NSSplitViewController {
             return .init(label: "\(name) finished the response", symbol: "questionmark", color: .systemOrange)
         default:
             return nil
+        }
+    }
+
+    private func agentName(_ application: String) -> String {
+        switch application {
+        case "codex": return "Codex"
+        case "claude": return "Claude Code"
+        default: return application
         }
     }
 

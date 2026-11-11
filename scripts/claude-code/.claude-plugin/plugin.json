@@ -1,0 +1,5 @@
+{
+  "name": "termia-activity",
+  "description": "Reports Claude Code activity to the containing Termia session.",
+  "version": "1.0.0"
+}

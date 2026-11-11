@@ -126,6 +126,23 @@ final class TerminalTests: XCTestCase {
         XCTAssertNil(terminal.programStatus)
     }
 
+    func testClaudeHookStatusUsesNamespacedOSC777() {
+        let terminal = Terminal()
+        feed("\u{1b}]777;notify;Claude Code;Finished\u{07}", to: terminal)
+        XCTAssertNil(terminal.programStatus)
+
+        feed("\u{1b}]0;✳ Revoir le projet\u{07}\u{1b}]777;termia;state=working:app=claude\u{07}", to: terminal)
+        XCTAssertEqual(terminal.title, "✳ Revoir le projet")
+        XCTAssertEqual(terminal.programStatus?.application, "claude")
+        XCTAssertEqual(terminal.programStatus?.state, .working)
+        feed("\u{1b}]777;termia;state=blocked:app=claude\u{07}", to: terminal)
+        XCTAssertEqual(terminal.programStatus?.state, .blocked)
+        feed("\u{1b}]777;termia;state=done:app=claude\u{07}", to: terminal)
+        XCTAssertEqual(terminal.programStatus?.state, .done)
+        feed("\u{1b}]7501;state=clear:app=claude\u{07}", to: terminal)
+        XCTAssertNil(terminal.programStatus)
+    }
+
     func testResizeTruncatesWideCellAtBoundary() {
         let terminal = Terminal(columns: 5, rows: 4)
         feed("ab界", to: terminal)

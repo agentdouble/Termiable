@@ -56,6 +56,12 @@ cours. Un **?** signale une réponse terminée, une question, une autorisation
 ou une connexion attendue. Avec le format de titre par défaut de Codex, Termia reprend le nom
 de conversation transmis et le garde dans la barre latérale.
 
+Pour Claude Code, lancez `termia-claude` dans un terminal Termia.
+Cette commande charge les hooks d’activité pour ce lancement et transmet
+les mêmes indicateurs à la barre latérale. Elle reprend le titre de session
+émis par Claude Code. Les options comme `--name` et `--resume` sont transmises
+à la commande Claude Code installée sur le Mac.
+
 Termia conserve les dossiers et les noms des sessions. Les processus et leur
 sortie vivent jusqu’à la fermeture de Termia.
 

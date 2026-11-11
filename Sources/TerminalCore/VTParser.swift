@@ -118,6 +118,11 @@ struct VTParser {
             emit(.title(String(value.unicodeScalars.filter { $0.properties.generalCategory != .control })))
         case "7501":
             if let update = TerminalProgramStatus.Update(value) { emit(.programStatus(update)) }
+        case "777" where value.hasPrefix("termia;"):
+            // Claude Code hooks can emit OSC 777 through the terminalSequence field.
+            if let update = TerminalProgramStatus.Update(String(value.dropFirst("termia;".count))) {
+                emit(.programStatus(update))
+            }
         default: break
         }
     }

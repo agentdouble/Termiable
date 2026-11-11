@@ -1,0 +1,16 @@
+#!/bin/zsh -f
+
+wrapper_directory=${0:A:h}
+real_claude="$(whence -p claude)" || {
+    print -u2 'Claude Code is not on PATH.'
+    exit 127
+}
+
+if [[ "$TERM_PROGRAM" != Termia || ! -t 0 || ! -t 1 ]]; then
+    exec "$real_claude" "$@"
+fi
+
+"$real_claude" --plugin-dir "${wrapper_directory:h}/ClaudeCode" "$@"
+result=$?
+printf '\033]7501;state=clear:app=claude\007'
+exit "$result"

@@ -18,7 +18,9 @@ staging="$(mktemp -d "$dist/.build.XXXXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 
 candidate="$staging/Termia.app"
-mkdir -p "$candidate/Contents/MacOS"
+mkdir -p "$candidate/Contents/MacOS" "$candidate/Contents/Resources"
+ditto scripts/agent-commands "$candidate/Contents/Resources/AgentCommands"
+ditto scripts/claude-code "$candidate/Contents/Resources/ClaudeCode"
 install -m 755 "$binary_dir/Termia" "$candidate/Contents/MacOS/Termia"
 install -m 644 scripts/Info.plist "$candidate/Contents/Info.plist"
 strip -x "$candidate/Contents/MacOS/Termia"
