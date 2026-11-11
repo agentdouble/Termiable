@@ -1,0 +1,57 @@
+import Foundation
+
+enum ProjectDirectories {
+    enum Failure: LocalizedError {
+        case invalidPath, invalidName, missingFolder, alreadyExists
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidPath: return "Enter an absolute folder path or a path starting with ~/."
+            case .invalidName: return "Enter a project name without slashes or control characters."
+            case .missingFolder: return "The folder does not exist."
+            case .alreadyExists: return "This folder already exists. Use Existing Folder to attach it."
+            }
+        }
+    }
+
+    static func root(_ path: String) throws -> URL {
+        let url = try absolutePath(path)
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+            throw Failure.invalidPath
+        }
+        return url
+    }
+
+    static func existing(_ path: String) throws -> URL {
+        let url = try absolutePath(path)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else { throw Failure.missingFolder }
+        return url
+    }
+
+    static func create(named input: String, under rootPath: String) throws -> URL {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
+              !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+        else { throw Failure.invalidName }
+
+        let root = try root(rootPath)
+        let folder = root.appendingPathComponent(name, isDirectory: true)
+        let manager = FileManager.default
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            throw Failure.alreadyExists
+        }
+        return folder
+    }
+
+    private static func absolutePath(_ path: String) throws -> URL {
+        let expanded = (path as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/"), !expanded.utf8.contains(0) else { throw Failure.invalidPath }
+        return URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
+    }
+}

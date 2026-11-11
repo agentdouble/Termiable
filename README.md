@@ -38,16 +38,25 @@ swift test
 
 ## Projets et sessions
 
-Ajouter un dossier avec **Add Project** et saisir son chemin ou utiliser
-**Browse…**. Cliquer ensuite sur le **+** du projet.
-Nommer la session et ouvrir le shell. Le terminal démarre dans le dossier du
+Choisir **Add Project** et saisir un nom pour créer un dossier sous la racine
+des projets. **Existing Folder** rattache un dossier déjà présent. Cliquer
+ensuite sur le **+** du projet pour ouvrir directement un shell. Termia nomme
+la session automatiquement. Le terminal démarre dans le dossier du
 projet. On peut y lancer les commandes et les agents de son choix.
 
 Chaque session garde son terminal quand on en sélectionne une autre. Le point
 vert indique une session ouverte. Il change d’aspect lorsqu’une session en
-arrière-plan reçoit une sortie. **Stop** ferme le shell. ⌘N crée une session et
-⇧⌘N ouvre une fenêtre shell autonome.
+arrière-plan reçoit une sortie. **Stop** ferme le shell. Par défaut, ⌘N crée
+une session et ⇧⌘N ouvre une fenêtre shell autonome.
 
 Termia conserve les dossiers et les noms des sessions. Les processus et leur
 sortie vivent jusqu’à la fermeture de Termia. **Open Shell** démarre un nouveau
 shell dans une session inactive.
+
+
+Le bouton **Settings**, en bas à droite, ouvre les onglets **Shortcuts** et **Personalization**.
+Cliquer sur un raccourci, puis saisir une combinaison avec ⌘ et une lettre ou
+un chiffre. Les changements prennent effet immédiatement.
+Dans **Personalization**, **Projects folder** définit la racine des nouveaux
+projets et vaut `~/Projects` par défaut. Par exemple, avec `~/projets`, le
+projet `Démo` ouvre ses shells dans `~/projets/Démo`.

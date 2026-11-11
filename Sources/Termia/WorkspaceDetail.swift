@@ -136,9 +136,13 @@ final class WorkspaceDetail: NSViewController {
         if focus, let terminal { view.window?.makeFirstResponder(terminal) }
     }
 
+    func updateHeading(_ title: String) {
+        heading.stringValue = title
+    }
+
     func compose(title: String, prompt: String, placeholder: String, fieldLabel: String, button: String,
                  submit: @escaping (String) -> Void, cancel: @escaping () -> Void,
-                 browse: (() -> Void)? = nil) {
+                 browseTitle: String = "Browse…", browse: (() -> Void)? = nil) {
         show(title: title, placeholder: prompt, button: button)
         onAction = { [weak self] in
             if let self { submit(nameField.stringValue) }
@@ -152,6 +156,7 @@ final class WorkspaceDetail: NSViewController {
         nameField.setAccessibilityLabel(fieldLabel)
         nameField.superview?.isHidden = false
         self.cancel.isHidden = false
+        self.browse.title = browseTitle
         self.browse.isHidden = browse == nil
         view.window?.makeFirstResponder(nameField)
     }

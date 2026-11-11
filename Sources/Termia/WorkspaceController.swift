@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 private final class SessionRun {
     enum State {
@@ -26,10 +27,23 @@ final class WorkspaceController: NSSplitViewController {
     private let sidebar = ProjectSidebar()
     private let detail = WorkspaceDetail()
     private let store = WorkspaceStore()
+    private let settings: TermiaSettings
     private var projects: [WorkspaceProject] = []
     private var runs: [UUID: SessionRun] = [:]
     private var canSave = true
-    private var isComposing = false
+    private enum Composer { case newProject, existingFolder }
+    private var composer: Composer?
+
+    init(settings: TermiaSettings) {
+        self.settings = settings
+        super.init(nibName: nil, bundle: nil)
+        settings.onProjectsRootChanged = { [weak self] in
+            guard let self, composer == .newProject else { return }
+            detail.updateHeading(self.settings.projectsRoot)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
 
     var hasActiveSessions: Bool { runs.values.contains { $0.state.isActive } }
 
@@ -50,7 +64,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAddProject = { [weak self] in self?.addProject() }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onSelection = { [weak self] _ in
-            self?.isComposing = false
+            self?.composer = nil
             self?.render(focus: true)
         }
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) ??
@@ -74,10 +88,32 @@ final class WorkspaceController: NSSplitViewController {
 
     func addProject() {
         guard canSave, view.window?.attachedSheet == nil else { return }
-        isComposing = true
-        detail.compose(title: "", prompt: "Add a project", placeholder: "~/Projects/my-project",
+        composer = .newProject
+        detail.compose(title: settings.projectsRoot, prompt: "New project", placeholder: "Project name",
+                       fieldLabel: "Project name", button: "Create Project",
+                       submit: { [weak self] in self?.createProject(named: $0) },
+                       cancel: { [weak self] in self?.cancelComposer() },
+                       browseTitle: "Existing Folder", browse: { [weak self] in self?.attachProject() })
+    }
+
+    private func createProject(named name: String) {
+        do {
+            let folder = try ProjectDirectories.create(named: name, under: settings.projectsRoot)
+            do { try registerProject(folder) }
+            catch {
+                _ = rmdir(folder.path)
+                throw error
+            }
+        } catch {
+            showError("Couldn’t create project", error)
+        }
+    }
+
+    private func attachProject() {
+        composer = .existingFolder
+        detail.compose(title: "", prompt: "Attach a folder", placeholder: "~/Projects/my-project",
                        fieldLabel: "Project folder path", button: "Add Project",
-                       submit: { [weak self] in self?.addFolder(at: $0) },
+                       submit: { [weak self] in self?.addFolder(at: $0.trimmingCharacters(in: .whitespacesAndNewlines)) },
                        cancel: { [weak self] in self?.cancelComposer() },
                        browse: { [weak self] in self?.browseForProject() })
     }
@@ -92,43 +128,33 @@ final class WorkspaceController: NSSplitViewController {
         panel.allowsMultipleSelection = false
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            self?.addFolder(at: url.path, fromPicker: true)
+            self?.addFolder(at: url.path)
         }
     }
 
-    private func addFolder(at input: String, fromPicker: Bool = false) {
-        let rawPath = fromPicker ? input : input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expanded = (rawPath as NSString).expandingTildeInPath
-        var isDirectory: ObjCBool = false
-        guard expanded.hasPrefix("/"),
-              FileManager.default.fileExists(atPath: expanded, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
-            showError("Couldn’t add project", CocoaError(.fileNoSuchFile))
-            return
-        }
+    private func addFolder(at input: String) {
+        do { try registerProject(ProjectDirectories.existing(input)) }
+        catch { showError("Couldn’t add project", error) }
+    }
 
-        let path = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().standardizedFileURL.path
+    private func registerProject(_ url: URL) throws {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let project: WorkspaceProject
         if let existing = projects.first(where: { $0.path == path }) {
-            isComposing = false
-            sidebar.update(projects, selecting: existing, expanding: existing)
-            render()
-            return
-        }
-        let project = WorkspaceProject(path: path)
-        do {
+            project = existing
+        } else {
+            project = WorkspaceProject(path: path)
             let updated = projects + [project]
             try store.save(updated)
             projects = updated
-            isComposing = false
-            sidebar.update(projects, selecting: project)
-            render()
-        } catch {
-            showError("Couldn’t add project", error)
         }
+        composer = nil
+        sidebar.update(projects, selecting: project, expanding: project)
+        render()
     }
 
     private func cancelComposer() {
-        isComposing = false
+        composer = nil
         render(focus: true)
     }
 
@@ -146,16 +172,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func newSession(in project: WorkspaceProject) {
         guard canSave, view.window?.attachedSheet == nil else { return }
-        isComposing = true
-        detail.compose(title: project.name, prompt: "New terminal session", placeholder: "Session name",
-                       fieldLabel: "Session name", button: "Open Terminal",
-                       submit: { [weak self] in self?.createSession(title: $0, in: project) },
-                       cancel: { [weak self] in self?.cancelComposer() })
-    }
-
-    private func createSession(title: String, in project: WorkspaceProject) {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let record = SessionRecord(title: title.isEmpty ? defaultTitle(in: project) : title)
+        let record = SessionRecord(title: defaultTitle(in: project))
         project.sessions.append(record)
         do {
             try store.save(projects)
@@ -164,7 +181,7 @@ final class WorkspaceController: NSSplitViewController {
             showError("Couldn’t save session", error)
             return
         }
-        isComposing = false
+        composer = nil
         sidebar.update(projects, selecting: record, expanding: project)
         launch(record, in: project)
     }
@@ -245,7 +262,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func render(focus: Bool = false) {
-        guard !isComposing else { return }
+        guard composer == nil else { return }
         if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
             let run = runs[record.id]
             if run?.unread == true {

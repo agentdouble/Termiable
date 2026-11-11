@@ -3,11 +3,16 @@ import AppKit
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var windows: [ObjectIdentifier: TerminalWindow] = [:]
     private var workspaceWindow: WorkspaceWindow?
+    private var settingsWindow: SettingsWindow?
+    private let settings = TermiaSettings()
+    private var shortcutItems: [ShortcutAction: NSMenuItem] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = makeMenu()
-        let window = WorkspaceWindow()
+        settings.onShortcutsChanged = { [weak self] in self?.applyShortcuts() }
+        applyShortcuts()
+        let window = WorkspaceWindow(settings: settings) { [weak self] in self?.showSettings(nil) }
         workspaceWindow = window
         window.showWindow(nil)
         window.workspace.loadProjects()
@@ -38,6 +43,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         for window in windows.values { window.stop() }
     }
 
+    @objc private func showSettings(_ sender: Any?) {
+        if settingsWindow == nil { settingsWindow = SettingsWindow(settings: settings) }
+        settingsWindow?.showWindow(sender)
+    }
+
     @objc private func showWorkspace(_ sender: Any?) { workspaceWindow?.showWindow(nil) }
 
     @objc private func addProject(_ sender: Any?) {
@@ -59,6 +69,20 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         controller.openShell()
     }
 
+    private func applyShortcuts() {
+        for (action, item) in shortcutItems {
+            let shortcut = settings.shortcut(for: action)
+            item.keyEquivalent = shortcut.key
+            item.keyEquivalentModifierMask = shortcut.modifiers
+        }
+    }
+
+    private func addShortcut(_ action: ShortcutAction, to menu: NSMenu, selector: Selector, target: AnyObject? = nil) {
+        let item = menu.addItem(withTitle: action.title, action: selector, keyEquivalent: "")
+        item.target = target
+        shortcutItems[action] = item
+    }
+
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
         func add(_ title: String) -> NSMenu {
@@ -70,16 +94,16 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         }
 
         let application = add("Termia")
+        application.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",").target = self
+        application.addItem(.separator())
         application.addItem(withTitle: "Quit Termia", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let shell = add("File")
-        shell.addItem(withTitle: "New Session", action: #selector(newSession(_:)), keyEquivalent: "n").target = self
-        shell.addItem(withTitle: "Add Project…", action: #selector(addProject(_:)), keyEquivalent: "o").target = self
-        let newShell = shell.addItem(withTitle: "New Shell Window", action: #selector(newWindow(_:)), keyEquivalent: "n")
-        newShell.keyEquivalentModifierMask = [.command, .shift]
-        newShell.target = self
+        addShortcut(.newSession, to: shell, selector: #selector(newSession(_:)), target: self)
+        addShortcut(.addProject, to: shell, selector: #selector(addProject(_:)), target: self)
+        addShortcut(.newShell, to: shell, selector: #selector(newWindow(_:)), target: self)
         shell.addItem(.separator())
-        shell.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        addShortcut(.closeWindow, to: shell, selector: #selector(NSWindow.performClose(_:)))
 
         let edit = add("Edit")
         edit.addItem(withTitle: "Copy", action: #selector(TerminalView.copy(_:)), keyEquivalent: "c")
@@ -87,8 +111,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
 
         let window = add("Window")
-        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        window.addItem(withTitle: "Projects", action: #selector(showWorkspace(_:)), keyEquivalent: "1").target = self
+        addShortcut(.minimizeWindow, to: window, selector: #selector(NSWindow.performMiniaturize(_:)))
+        addShortcut(.showProjects, to: window, selector: #selector(showWorkspace(_:)), target: self)
         NSApp.windowsMenu = window
         return menu
     }

@@ -1,0 +1,113 @@
+import AppKit
+
+struct Shortcut: Codable, Equatable {
+    let key: String
+    private let flags: UInt
+
+    var modifiers: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: flags) }
+
+    init(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command) {
+        self.key = key
+        flags = modifiers.rawValue
+    }
+
+    init?(event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard modifiers.contains(.command),
+              let key = event.charactersIgnoringModifiers?.lowercased(),
+              key.utf8.count == 1, let byte = key.utf8.first,
+              (97...122).contains(byte) || (48...57).contains(byte) else { return nil }
+        self.init(key, modifiers)
+    }
+
+    var label: String {
+        let symbols: [(NSEvent.ModifierFlags, String)] = [
+            (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘"),
+        ]
+        return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined() + key.uppercased()
+    }
+}
+
+enum ShortcutAction: String, CaseIterable {
+    case newSession, addProject, newShell, showProjects, closeWindow, minimizeWindow
+
+    var title: String {
+        switch self {
+        case .newSession: return "New Session"
+        case .addProject: return "Add Project"
+        case .newShell: return "New Shell Window"
+        case .showProjects: return "Show Projects"
+        case .closeWindow: return "Close Window"
+        case .minimizeWindow: return "Minimize Window"
+        }
+    }
+
+    var defaultShortcut: Shortcut {
+        switch self {
+        case .newSession: return Shortcut("n")
+        case .addProject: return Shortcut("o")
+        case .newShell: return Shortcut("n", [.command, .shift])
+        case .showProjects: return Shortcut("1")
+        case .closeWindow: return Shortcut("w")
+        case .minimizeWindow: return Shortcut("m")
+        }
+    }
+}
+
+final class TermiaSettings {
+    private let defaults: UserDefaults
+    private var shortcuts: [String: Shortcut]
+    private static let shortcutKey = "keyboardShortcuts"
+    private static let rootKey = "projectsRoot"
+    static let defaultRoot = "~/Projects"
+
+    var onShortcutsChanged: (() -> Void)?
+    var onProjectsRootChanged: (() -> Void)?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.shortcutKey),
+           let saved = try? JSONDecoder().decode([String: Shortcut].self, from: data) {
+            shortcuts = saved
+        } else {
+            shortcuts = [:]
+        }
+    }
+
+    var projectsRoot: String { defaults.string(forKey: Self.rootKey) ?? Self.defaultRoot }
+
+    func setProjectsRoot(_ path: String) throws {
+        let url = try ProjectDirectories.root(path)
+        defaults.set(url.path, forKey: Self.rootKey)
+        onProjectsRootChanged?()
+    }
+
+    func shortcut(for action: ShortcutAction) -> Shortcut {
+        shortcuts[action.rawValue] ?? action.defaultShortcut
+    }
+
+    /// Returns a label for the action that already uses the combination.
+    func conflict(for shortcut: Shortcut, excluding action: ShortcutAction) -> String? {
+        if let item = ShortcutAction.allCases.first(where: { $0 != action && self.shortcut(for: $0) == shortcut }) {
+            return item.title
+        }
+        let reserved = ["a": "Select All", "c": "Copy", "h": "Hide", "q": "Quit",
+                        "v": "Paste", "x": "Cut", "z": "Undo"]
+        if shortcut.modifiers == .command { return reserved[shortcut.key] }
+        if shortcut == Shortcut("z", [.command, .shift]) { return "Redo" }
+        if shortcut == Shortcut("h", [.command, .option]) { return "Hide Others" }
+        return nil
+    }
+
+    func setShortcut(_ shortcut: Shortcut, for action: ShortcutAction) {
+        shortcuts[action.rawValue] = shortcut
+        if let data = try? JSONEncoder().encode(shortcuts) { defaults.set(data, forKey: Self.shortcutKey) }
+        onShortcutsChanged?()
+    }
+
+    func resetShortcuts() {
+        shortcuts.removeAll()
+        defaults.removeObject(forKey: Self.shortcutKey)
+        onShortcutsChanged?()
+    }
+}
