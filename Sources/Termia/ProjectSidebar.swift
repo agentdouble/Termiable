@@ -1,18 +1,41 @@
 import AppKit
 
+/// Every left edge (header text, chevrons, footer icons) starts on `gutter`;
+/// every trailing action ends on `gutter` from the right.
 private enum SidebarLayout {
     static let gutter: CGFloat = 12
     static let buttonSize: CGFloat = 24
-    static let buttonGap: CGFloat = 8
+    static let buttonGap: CGFloat = 4
     static let indentation: CGFloat = 15
-    static let iconInset: CGFloat = 2
+    static let chevronWidth: CGFloat = 8
+    static let chevronGap: CGFloat = 5
+    static let contentInset = gutter + chevronWidth + chevronGap
     static let iconWidth: CGFloat = 17
     static let titleGap: CGFloat = 6
-    static let sessionTitleInset = iconInset + iconWidth + titleGap - indentation
+    static let sessionTitleInset = iconWidth + titleGap - indentation
+    /// Space between a symbol button's edge and its glyph.
+    static let symbolInset: CGFloat = 5
+}
+
+/// Places disclosure chevrons and rows on the sidebar's shared left axis.
+private final class SidebarOutlineView: NSOutlineView {
+    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
+        let frame = super.frameOfOutlineCell(atRow: row)
+        guard !frame.isEmpty else { return frame }
+        let glyphLeft = SidebarLayout.gutter + CGFloat(level(forRow: row)) * indentationPerLevel
+        return NSRect(x: glyphLeft - (frame.width - SidebarLayout.chevronWidth) / 2, y: frame.minY,
+                      width: frame.width, height: frame.height)
+    }
+
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        let frame = super.frameOfCell(atColumn: column, row: row)
+        let x = SidebarLayout.contentInset + CGFloat(level(forRow: row)) * indentationPerLevel
+        return NSRect(x: x, y: frame.minY, width: max(0, frame.maxX - x), height: frame.height)
+    }
 }
 
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
-    private let outline = NSOutlineView()
+    private let outline = SidebarOutlineView()
     private let add = WorkspaceButton(symbol: "plus", help: "Add Project or Space", emphasized: true)
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
@@ -98,7 +121,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             divider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             divider.heightAnchor.constraint(equalToConstant: 1),
             divider.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -9),
-            settings.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
+            settings.leadingAnchor.constraint(equalTo: view.leadingAnchor,
+                                              constant: SidebarLayout.gutter - SidebarLayout.symbolInset),
             settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -9),
             agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: SidebarLayout.buttonGap),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
@@ -360,7 +384,7 @@ private final class SidebarRow: NSTableCellView {
             icon.translatesAutoresizingMaskIntoConstraints = false
             addSubview(icon)
             NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarLayout.iconInset),
+                icon.leadingAnchor.constraint(equalTo: leadingAnchor),
                 icon.centerYAnchor.constraint(equalTo: centerYAnchor),
                 icon.widthAnchor.constraint(equalToConstant: SidebarLayout.iconWidth),
                 label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: SidebarLayout.titleGap),
