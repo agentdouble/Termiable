@@ -6,6 +6,8 @@ final class WorkspaceController: NSSplitViewController {
     private let sidebar = ProjectSidebar()
     private let detail: WorkspaceDetail
     private let store = WorkspaceStore()
+    private let codexTitles = CodexConversationStore()
+    private let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
     private let settings: TermiaSettings
     private var document = WorkspaceDocument()
     private var runs: [UUID: WorkspaceSession] = [:]
@@ -384,8 +386,14 @@ final class WorkspaceController: NSSplitViewController {
         guard pane.state == .running, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
         let wasAgent = pane.showsInAgentOverview
         let statusChanged = pane.program != program
+        let previousThreadID = pane.codexThreadID
         pane.program = program
+        if program?.application != "codex" { pane.codexThreadID = nil }
         let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
+        let mayHaveNewTitle = statusChanged && (program?.state == .working || program?.state == .done)
+        if let id = pane.codexThreadID, id != previousThreadID || (pane.conversationTitle == nil && mayHaveNewTitle) {
+            loadCodexTitle(id, for: pane, in: run)
+        }
         if statusChanged || titleChanged { sidebar.refresh(run.record) }
         if wasAgent != pane.showsInAgentOverview {
             refreshAgentOverview()
@@ -397,11 +405,42 @@ final class WorkspaceController: NSSplitViewController {
     private func updateConversationTitle(_ title: String, for pane: WorkspacePane, in run: WorkspaceSession) -> Bool {
         let conversation: String?
         switch pane.program?.application {
-        case "codex": conversation = CodexTerminalTitle.conversation(in: title, project: run.project.name)
+        case "codex":
+            switch CodexTerminalTitle.conversation(in: title, projectNames: run.codexProjectNames) {
+            case .name(let name):
+                pane.codexThreadID = nil
+                conversation = name
+            case .thread(let id):
+                if pane.codexThreadID != id { pane.conversationTitle = nil }
+                pane.codexThreadID = id
+                return false
+            case nil:
+                if title == "codex" { pane.codexThreadID = nil }
+                return false
+            }
         case "claude": conversation = ClaudeCodeIntegration.conversation(in: title)
         default: conversation = nil
         }
-        guard let conversation, pane.conversationTitle != conversation else { return false }
+        guard let conversation else { return false }
+        return saveConversationTitle(conversation, for: pane, in: run)
+    }
+
+    private func loadCodexTitle(_ id: UUID, for pane: WorkspacePane, in run: WorkspaceSession) {
+        let store = codexTitles
+        codexTitleQueue.async { [weak self, weak pane, weak run] in
+            guard let title = store.title(for: id) else { return }
+            DispatchQueue.main.async { [weak self, weak pane, weak run] in
+                guard let self, let pane, let run, pane.codexThreadID == id, pane.state == .running,
+                      runs[run.record.id] === run, run.panes[pane.id] === pane,
+                      saveConversationTitle(title, for: pane, in: run) else { return }
+                sidebar.refresh(run.record)
+                if activeTab == .agents { detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id) }
+            }
+        }
+    }
+
+    private func saveConversationTitle(_ conversation: String, for pane: WorkspacePane, in run: WorkspaceSession) -> Bool {
+        guard pane.conversationTitle != conversation else { return false }
         pane.conversationTitle = conversation
         if run.record.conversationTitle != conversation {
             run.record.conversationTitle = conversation

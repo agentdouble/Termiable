@@ -136,7 +136,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-ClaudeCodeIntegration.configureShellPath()
+AgentCommands.configureShellPath()
 let app = NSApplication.shared
 let delegate = ApplicationDelegate()
 app.setActivationPolicy(.regular)

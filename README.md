@@ -70,6 +70,11 @@ cours. Un **?** signale une réponse terminée, une question, une autorisation
 ou une connexion attendue. Avec le format de titre par défaut de Codex, Termia reprend le nom
 de conversation transmis et le garde dans la barre latérale.
 
+Lancez `termia-codex` pour afficher aussi un titre quand Codex transmet
+l’identifiant d’une conversation encore sans nom. Termia consulte alors
+uniquement les métadonnées locales de cette conversation. Les options de
+Codex, comme `resume --last`, restent disponibles.
+
 Pour Claude Code, lancez `termia-claude` dans un terminal Termia.
 Cette commande charge les hooks d’activité pour ce lancement et transmet
 les mêmes indicateurs à la barre latérale. Elle reprend le titre de session

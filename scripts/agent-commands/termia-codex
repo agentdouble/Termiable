@@ -1,0 +1,12 @@
+#!/bin/zsh -f
+
+real_codex="$(whence -p codex)" || {
+    print -u2 'Codex is not on PATH.'
+    exit 127
+}
+
+if [[ "$TERM_PROGRAM" == Termia && -t 0 && -t 1 ]]; then
+    exec "$real_codex" -c 'tui.terminal_title=["app-name","thread"]' "$@"
+fi
+
+exec "$real_codex" "$@"

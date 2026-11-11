@@ -21,7 +21,8 @@ targets += [
     .executableTarget(
         name: "Termia",
         dependencies: ["TerminalCore", "TerminalSession"],
-        swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))]
+        swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
+        linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .testTarget(name: "TerminalSessionTests", dependencies: ["TerminalCore", "TerminalSession"]),
     .testTarget(name: "TermiaTests", dependencies: ["Termia"]),

@@ -16,6 +16,7 @@ final class WorkspacePane {
     var state = State.running
     var program: TerminalProgramStatus?
     var conversationTitle: String?
+    var codexThreadID: UUID?
     var showsInAgentOverview: Bool { state == .running && program != nil }
 
     init(id: UUID = UUID(), number: Int, restartedAfterExit: Bool = false) {
@@ -28,6 +29,7 @@ final class WorkspacePane {
 final class WorkspaceSession {
     let record: SessionRecord
     let project: WorkspaceProject
+    lazy var codexProjectNames = CodexTerminalTitle.projectNames(for: project.path)
     let layout: TerminalSplitView
     private(set) var panes: [UUID: WorkspacePane]
     private var nextNumber = 2
