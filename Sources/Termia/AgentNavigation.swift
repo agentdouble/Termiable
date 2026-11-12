@@ -9,12 +9,16 @@ struct AgentNavigation {
 
     let targets: [Target]
 
-    init(sessions: [WorkspaceSession], index: WorkspaceSessionIndex) {
+    init(sessions: [WorkspaceSession], index: WorkspaceSessionIndex,
+         visibleSessionIDs: Set<UUID>? = nil, visiblePaneIDs: Set<UUID>? = nil) {
         targets = sessions.compactMap { session -> (Int, WorkspaceSession)? in
-            guard session.hasAgents, let location = index[session.record.id] else { return nil }
+            guard session.hasAgents, let location = index[session.record.id],
+                  visibleSessionIDs?.contains(session.record.id) != false else { return nil }
             return (location.order, session)
         }.sorted { $0.0 < $1.0 }.flatMap { _, session in
-            session.panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
+            session.panes.values.filter {
+                $0.showsInAgentOverview && visiblePaneIDs?.contains($0.id) != false
+            }.sorted { $0.number < $1.number }
                 .map { Target(session: session, pane: $0) }
         }
     }

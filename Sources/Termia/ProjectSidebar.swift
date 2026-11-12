@@ -75,6 +75,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         return row >= 0 ? outline.item(atRow: row) : nil
     }
 
+    var visibleSessionIDs: Set<UUID> {
+        Set((0..<outline.numberOfRows).compactMap { (outline.item(atRow: $0) as? SessionRecord)?.id })
+    }
+
     override func loadView() {
         view = NSView()
         // The sidebar is open sky: light text on blue, whichever the app's appearance.

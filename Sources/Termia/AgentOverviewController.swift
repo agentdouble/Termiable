@@ -26,6 +26,10 @@ final class AgentOverviewController: NSViewController {
     private var cards: [AgentTerminalCard] = []
     private var columns = 2
 
+    var visiblePaneIDs: Set<UUID> {
+        Set(entries.lazy.filter { !self.hidden.contains($0.id) }.map(\.id))
+    }
+
     override func loadView() {
         view = NSView()
         WorkspaceTheme.fill(view, color: WorkspaceTheme.canvas)
