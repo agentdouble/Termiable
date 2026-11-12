@@ -5,7 +5,7 @@ enum TerminalTheme: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .termia: return "Termia"
+        case .termia: return "Termish"
         case .midnight: return "Midnight"
         case .forest: return "Forest"
         case .amber: return "Amber"

@@ -1,4 +1,4 @@
-# Termia
+# Termish
 
 Terminal macOS écrit depuis zéro, sans dépendance tierce. Le moteur VT et la
 session shell sont accessibles séparément de la fenêtre AppKit pour servir de
@@ -8,13 +8,16 @@ base à une future application agentique.
 
 Avec Xcode et Swift 6, sur macOS 13 ou plus récent.
 
-```sh
-./scripts/build-app.sh
-open dist/Termia.app
-```
+- **Dev** (`dev`, icône orange) se lance avec `./scripts/run-dev.sh`. La
+  commande construit et relance `dist/Termish Dev.app`.
+- **Stable** (`prod`, icône bleue) est installée dans Applications.
+  Jeremy décide quand promouvoir un commit vers `prod`. Depuis un checkout
+  propre de cette branche, `./scripts/build-app.sh --prod --universal --install`
+  construit et installe `/Applications/Termish.app`.
 
-`./scripts/build-app.sh --universal` génère un bundle Apple Silicon et Intel.
-Le bundle est signé localement avec une signature ad hoc.
+Les deux versions ont des réglages et listes de projets séparés. La stable
+retrouve les données existantes de Termia. Les bundles universels Apple
+Silicon et Intel sont signés localement avec une signature ad hoc.
 
 Le défilement remonte dans l’historique.
 Sélectionner le texte à la souris, puis utiliser ⌘C et ⌘V.
@@ -26,7 +29,7 @@ Sélectionner le texte à la souris, puis utiliser ⌘C et ⌘V.
 - `TerminalSession` lance un shell de connexion, transmet les entrées et les
   sorties, et redimensionne le pseudo-terminal. Les appels POSIX sont isolés
   dans `TerminalPTY`.
-- `Termia` dessine avec Core Text dans une vue AppKit, à la demande. L’historique est borné à 2 000 lignes par défaut.
+- `Termish` dessine avec Core Text dans une vue AppKit, à la demande. L’historique est borné à 2 000 lignes par défaut.
 
 La première version couvre les séquences ANSI usuelles, les couleurs
 256 et RGB, l’écran alternatif et le collage encadré. La compatibilité VT
@@ -41,20 +44,20 @@ swift test
 Le **+** en haut de la barre latérale propose **Add Project**, **Existing Folder…** et **New Space**.
 Le **+** d’un espace ajoute un projet dans cet espace. Le menu contextuel
 d’un projet permet de choisir **Move to Space** pour le déplacer dans
-la barre latérale ou **Remove Project…** pour le retirer de Termia.
+la barre latérale ou **Remove Project…** pour le retirer de Termish.
 Le retrait ferme les terminaux du projet et conserve ses fichiers sur le disque.
 
 Choisir **Add Project** et saisir un nom pour créer un dossier sous la racine
 des projets. **Existing Folder…** rattache un dossier déjà présent. Coller son
 chemin complet (ou un chemin commençant par `~/`) ou le choisir avec **Browse…**.
 Le menu contextuel d’un espace permet aussi de rattacher un dossier à cet espace. Cliquer
-ensuite sur le **+** du projet pour ouvrir directement un shell. Termia nomme
+ensuite sur le **+** du projet pour ouvrir directement un shell. Termish nomme
 la session automatiquement. Le terminal démarre dans le dossier du
 projet. On peut y lancer les commandes et les agents de son choix.
 
 Chaque session garde son terminal quand on en sélectionne une autre.
 Sélectionner une session inactive ouvre son
-shell. Si le shell de la session affichée se ferme, Termia le relance dans le
+shell. Si le shell de la session affichée se ferme, Termish le relance dans le
 projet. Le menu contextuel permet de redémarrer le panneau actif ou d’arrêter
 les shells d’une session en arrière-plan. La poubelle retire la session de
 la liste et ferme ses shells. Par défaut, ⌘N crée une session et ⇧⌘N ouvre
@@ -66,21 +69,21 @@ dans **File** et le menu contextuel du terminal. Chaque panneau ouvre son
 shell dans le dossier du projet ou dans le dossier personnel pour une fenêtre
 autonome. Glisser le séparateur pour ajuster les tailles et utiliser
 **Close Pane** (⇧⌘K) pour fermer le panneau actif. La disposition reste
-attachée à la session pendant l’exécution de Termia.
+attachée à la session pendant l’exécution de Termish.
 
 Quand Codex transmet son état au terminal, une roue indique une réponse en
 cours. Un **?** signale une réponse terminée, une question, une autorisation
-ou une connexion attendue. Avec le format de titre par défaut de Codex, Termia reprend le nom
+ou une connexion attendue. Avec le format de titre par défaut de Codex, Termish reprend le nom
 de conversation transmis et le garde dans la barre latérale.
 
-Lancez `termia-codex` pour afficher aussi un titre quand Codex transmet
-l’identifiant d’une conversation encore sans nom. Termia consulte alors
+Lancez `termish-codex` pour afficher aussi un titre quand Codex transmet
+l’identifiant d’une conversation encore sans nom. Termish consulte alors
 uniquement les métadonnées locales de cette conversation. Les options de
 Codex, comme `resume --last`, restent disponibles.
 
 Claude Code 2.1.295 et versions ultérieures transmettent directement leurs
 états et leur titre avec la commande `claude`. Pour une version antérieure,
-`termia-claude` charge les hooks d’activité pour cette invocation.
+`termish-claude` charge les hooks d’activité pour cette invocation.
 Les options comme `--name` et `--resume` restent disponibles.
 
 L’onglet **Agents**, en bas de la barre latérale, regroupe les terminaux
@@ -89,7 +92,7 @@ y répondre. **Open** revient à la session et sélectionne le panneau de
 l’agent. **Hide** masque la carte
 sans arrêter l’agent et **Show Hidden** réaffiche les cartes masquées.
 
-Termia conserve les dossiers et les noms des sessions entre les lancements.
+Termish conserve les dossiers et les noms des sessions entre les lancements.
 Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal.

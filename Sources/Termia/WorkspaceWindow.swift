@@ -12,7 +12,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.contentViewController = workspace
         window.setContentSize(size)
-        window.title = "Termia"
+        window.title = AppIdentity.displayName
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentMinSize = NSSize(width: 640, height: 340)
         window.tabbingMode = .disallowed

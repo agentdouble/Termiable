@@ -17,7 +17,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         super.init(window: window)
-        window.title = "Termia"
+        window.title = AppIdentity.displayName
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 280, height: 160)
         window.backgroundColor = WorkspaceTheme.canvas
@@ -78,7 +78,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
 
     private func updateTitle(for id: UUID) {
         let title = panes[id]?.view.terminal.title ?? ""
-        window?.title = title.isEmpty ? "Termia" : title
+        window?.title = title.isEmpty ? AppIdentity.displayName : title
     }
 
     func stop() {

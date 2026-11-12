@@ -13,7 +13,7 @@ var targets: [Target] = [
 #if os(macOS)
 products += [
     .library(name: "TerminalSession", targets: ["TerminalSession"]),
-    .executable(name: "Termia", targets: ["Termia"]),
+    .executable(name: "Termish", targets: ["Termia"]),
 ]
 targets += [
     .target(name: "TerminalPTY"),
@@ -30,7 +30,7 @@ targets += [
 #endif
 
 let package = Package(
-    name: "Termia",
+    name: "Termish",
     platforms: [.macOS(.v13)],
     products: products,
     targets: targets,

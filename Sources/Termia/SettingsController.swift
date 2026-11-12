@@ -156,7 +156,7 @@ final class SettingsController: NSViewController {
             rootField.trailingAnchor.constraint(equalTo: fieldFrame.trailingAnchor, constant: -10),
             rootField.centerYAnchor.constraint(equalTo: fieldFrame.centerYAnchor),
         ])
-        let hint = WorkspaceTheme.label("Termia creates a folder here for each new project.", size: 11,
+        let hint = WorkspaceTheme.label("Termish creates a folder here for each new project.", size: 11,
                                         color: WorkspaceTheme.muted)
         personalization.addArrangedSubview(hint)
         let browse = WorkspaceButton(symbol: "folder", help: "Browse…", title: "Browse…")

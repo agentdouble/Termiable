@@ -128,7 +128,7 @@ final class TerminalStyleSettingsView: NSView {
         preview.terminal.feed((
             "\(esc)0m\(esc)?25l\(esc)2J\(esc)H$ git status --short\r\n"
             + "\(esc)32mA\(esc)0m  README.md\r\n"
-            + "\(esc)33mM\(esc)0m  Sources/Termia.swift\r\n"
+            + "\(esc)33mM\(esc)0m  Sources/Terminal.swift\r\n"
             + "\(esc)48;2;\(rgb)m selected text \(esc)0m"
         ).utf8)
         preview.needsDisplay = true

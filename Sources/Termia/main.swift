@@ -30,7 +30,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard workspaceWindow?.workspace.hasActiveSessions == true else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "Quit Termia and stop running sessions?"
+        alert.messageText = "Quit \(AppIdentity.displayName) and stop running sessions?"
         alert.informativeText = "Open shells will exit. Projects and session names are saved."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
@@ -105,10 +105,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
             return submenu
         }
 
-        let application = add("Termia")
+        let application = add(AppIdentity.displayName)
         application.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",").target = self
         application.addItem(.separator())
-        application.addItem(withTitle: "Quit Termia", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        application.addItem(withTitle: "Quit \(AppIdentity.displayName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let shell = add("File")
         addShortcut(.newSession, to: shell, selector: #selector(newSession(_:)), target: self)

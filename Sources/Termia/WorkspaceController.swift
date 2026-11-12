@@ -275,10 +275,10 @@ final class WorkspaceController: NSSplitViewController {
     private func confirmProjectRemoval(_ project: WorkspaceProject) {
         guard canSave, let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Remove “\(project.name)” from Termia?"
+        alert.messageText = "Remove “\(project.name)” from Termish?"
         alert.informativeText = project.sessions.isEmpty
             ? "Its folder and files will stay on disk."
-            : "Termia will remove its sessions and close any running shells. Its folder and files will stay on disk."
+            : "Termish will remove its sessions and close any running shells. Its folder and files will stay on disk."
         let remove = alert.addButton(withTitle: "Remove Project")
         remove.hasDestructiveAction = true
         remove.keyEquivalent = ""
@@ -508,7 +508,7 @@ final class WorkspaceController: NSSplitViewController {
             run.record.conversationTitle = conversation
             if canSave {
                 do { try store.save(document) }
-                catch { NSLog("Termia couldn’t save the session title: %@", error.localizedDescription) }
+                catch { NSLog("Termish couldn’t save the session title: %@", error.localizedDescription) }
             }
         }
         return true

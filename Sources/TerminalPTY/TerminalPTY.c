@@ -51,7 +51,7 @@ int termia_pty_open(const char *shell, const char *directory,
     env[next++] = shell_env;
     env[next++] = "TERM=xterm-256color";
     env[next++] = "COLORTERM=truecolor";
-    env[next++] = "TERM_PROGRAM=Termia";
+    env[next++] = "TERM_PROGRAM=Termish";
     if (!has_locale) env[next++] = "LANG=en_US.UTF-8";
 
     struct winsize size = { .ws_row = rows, .ws_col = columns };

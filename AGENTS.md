@@ -1,5 +1,5 @@
-# Termia
+# Termish
 
-- Sur le Mac principal, après chaque modification de Termia, exécuter les vérifications adaptées et construire le nouveau bundle avec `./scripts/build-app.sh --universal`.
-- Une fois le build réussi, quitter l’instance précédente de Termia, puis ouvrir `dist/Termia.app` depuis le checkout utilisé pour le développement.
-- Vérifier avant de terminer que le nouveau bundle tourne et que l’instance précédente est arrêtée. Laisser une seule instance à jour ouverte.
+- Développer sur `dev`. Après chaque modification, exécuter les vérifications adaptées, puis lancer `./scripts/run-dev.sh` sur le Mac principal. Cette commande compile, quitte l’ancienne instance Dev et vérifie que le nouveau build Dev tourne.
+- Réserver `prod` à la version stable. Seul Jeremy décide quand promouvoir un commit vers `prod` et mettre à jour `/Applications/Termish.app`. La commande d’installation est `./scripts/build-app.sh --prod --universal --install` depuis un checkout propre de `prod`.
+- Laisser une seule instance **Termish Dev** à jour ouverte. Les relances Dev visent uniquement son identifiant macOS et ses données.

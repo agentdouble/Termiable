@@ -6,7 +6,7 @@ real_claude="$(whence -p claude)" || {
     exit 127
 }
 
-if [[ "$TERM_PROGRAM" != Termia || ! -t 0 || ! -t 1 ]]; then
+if [[ ( "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
     exec "$real_claude" "$@"
 fi
 
