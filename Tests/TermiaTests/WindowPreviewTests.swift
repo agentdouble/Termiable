@@ -46,8 +46,10 @@ final class WindowPreviewTests: XCTestCase {
                               backing: .buffered, defer: false)
         window.title = "Termish Dev"
         window.isReleasedWhenClosed = false
-        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.sidebar)
+        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.skyTop, fullHeight: true)
         let split = NSSplitViewController()
+        split.splitView = SkySplitView()
+        split.splitView.isVertical = true
         split.splitView.dividerStyle = .thin
         let sidebar = ProjectSidebar()
         sidebar.presentation = { record in
@@ -59,7 +61,7 @@ final class WindowPreviewTests: XCTestCase {
             }
             return nil
         }
-        let sidebarItem = NSSplitViewItem(viewController: sidebar)  // the glass sidebar container does not cache offscreen
+        let sidebarItem = NSSplitViewItem(viewController: sidebar)
         sidebarItem.minimumThickness = 220
         sidebarItem.preferredThicknessFraction = 0.27
         split.addSplitViewItem(sidebarItem)
@@ -74,12 +76,14 @@ final class WindowPreviewTests: XCTestCase {
         switch scene {
         case "session":
             sidebar.update(document, selecting: refonte, expanding: termish)
+            detail.setPanelTitle(refonte.displayTitle)
             let terminal = Terminal(columns: 90, rows: 30)
             let view = TerminalView(terminal: terminal, appearance: settings.terminalAppearance)
             terminal.feed(Self.sample.utf8)
             detail.show(terminals: TerminalSplitView(id: UUID(), terminal: view))
         case "project":
             sidebar.update(document, selecting: brefgo)
+            detail.setPanelTitle(brefgo.name)
             detail.show(placeholder: "No sessions yet", button: "New Session")
         case "agents":
             sidebar.update(document)
@@ -92,10 +96,11 @@ final class WindowPreviewTests: XCTestCase {
             detail.showTab(.settings)
         default:
             sidebar.update(document)
+            detail.setPanelTitle("Termish")
             detail.show(button: "New Project", secondaryButton: "Existing Folder…")
         }
         window.layoutIfNeeded()
-        waitForPaintings(in: window.contentView!)
+        window.displayIfNeeded()
 
         let frame = try XCTUnwrap(window.contentView?.superview)
         frame.layoutSubtreeIfNeeded()
@@ -114,19 +119,6 @@ final class WindowPreviewTests: XCTestCase {
         let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         try data.write(to: output.appendingPathComponent("\(mode.rawValue)-\(scene).png"))
         window.close()
-    }
-
-    private func waitForPaintings(in root: NSView) {
-        func backdrops(_ view: NSView) -> [NocturneBackdrop] {
-            ((view as? NocturneBackdrop).map { [$0] } ?? []) + view.subviews.flatMap(backdrops)
-        }
-        let visible = backdrops(root).filter { !$0.isHiddenOrHasHiddenAncestor }
-        visible.forEach { $0.needsDisplay = true; $0.displayIfNeeded() }
-        let deadline = Date().addingTimeInterval(3)
-        while Date() < deadline, !visible.allSatisfy(\.hasPainting) {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.4))  // let the fade-in finish
     }
 
     private static let sample: String = {

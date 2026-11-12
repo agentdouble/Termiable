@@ -61,7 +61,7 @@ ln -s termia-codex "$resources/AgentCommands/termish-codex"
 ln -s termia-claude "$resources/AgentCommands/termish-claude"
 mkdir -p "$staging/icon"
 cp scripts/make-icon.swift "$staging/icon/main.swift"
-swiftc -O "$staging/icon/main.swift" Sources/Termia/NocturnePainting.swift -o "$staging/icon/make-icon" >&2
+swiftc -O "$staging/icon/main.swift" Sources/Termia/CumulusArt.swift -o "$staging/icon/make-icon" >&2
 "$staging/icon/make-icon" "$channel" "$staging/AppIcon.iconset"
 iconutil -c icns "$staging/AppIcon.iconset" -o "$resources/AppIcon.icns"
 install -m 755 "$binary_dir/Termish" "$candidate/Contents/MacOS/Termish"

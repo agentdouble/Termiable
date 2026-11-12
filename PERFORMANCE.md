@@ -108,12 +108,13 @@ colorées et un dossier distinct. Il contrôle la fin exacte de chaque sortie,
 l’historique borné et la libération des sessions, sans réseau ni agent distant.
 Voir [COMPATIBILITY.md](COMPATIBILITY.md) pour le périmètre des vérifications.
 
-Le nouveau fond Nocturne est plafonné à 2 048 pixels sur son plus grand côté.
-Sur une surface 6K Retina de 6 016 × 3 384 pixels, il est rendu en 2 048 × 1 152 :
-environ 9 Mio de pixels RGBA au lieu de 78 Mio, hors buffers et composition.
-Les dimensions ordinaires conservent leur définition ; l’icône n’est pas modifiée.
-Les rendus en file d’attente devenus obsolètes sont annulés. Le travail déjà
-commencé termine en arrière-plan, et son résultat périmé n’est pas affiché.
+Le décor Cumulus remplace le fond peint Nocturne et son plafond de 2 048 pixels :
+il n’alloue plus d’image à la taille de la fenêtre. Ciel, prairie et ombre sont
+des calques et dégradés ; le grain est une tuile partagée de 256 Kio ; la vignette
+des panneaux vides garde une taille fixe. Mesure sur le Mac principal, Termish Dev
+au lancement (fenêtre 1 040 × 640, panneau vide) : empreinte physique de 24,6 Mio,
+dont 2,6 Mio Core Animation et 432 Kio d’images CG (`vmmap -summary`), hors
+shells, agents et composition du WindowServer.
 
 Contrôle ponctuel du moteur inchangé : 32 historiques remplis de lignes courtes
 occupent un pic RSS de 35,75 Mio dans le processus de benchmark. Ce chiffre

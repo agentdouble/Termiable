@@ -8,9 +8,9 @@ base à une future application agentique.
 
 Avec Xcode et Swift 6, sur macOS 13 ou plus récent.
 
-- **Dev** (`dev`, icône au crépuscule orange) se lance avec `./scripts/run-dev.sh`. La
+- **Dev** (`dev`, icône au coucher de soleil orange) se lance avec `./scripts/run-dev.sh`. La
   commande construit et relance `dist/Termish Dev.app`.
-- **Stable** (`prod`, icône de nuit outremer) est installée dans Applications.
+- **Stable** (`prod`, icône au ciel pervenche) est installée dans Applications.
   Jeremy décide quand promouvoir un commit vers `prod`. Depuis un checkout
   propre de cette branche, `./scripts/build-app.sh --prod --universal --install`
   construit et installe `/Applications/Termish.app`.
@@ -136,11 +136,13 @@ Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal.
 **Personalization → Appearance → Day / Night** change immédiatement l’interface
-et conserve le choix après relance. L’ambiance **Nocturne** donne une nuit
-outremer, un texte crème et un curseur couleur de lampadaire ; le jour devient
-une encre outremer sur papier crème. Les écrans vides affichent un ciel peint
-en tourbillon autour d’un réverbère, calculé à la volée sans image embarquée
-et libéré dès qu’un terminal s’affiche. Le thème de terminal **Termish** suit ce mode ;
+et conserve le choix après relance. L’ambiance **Cumulus** place toute la
+fenêtre dans un ciel granuleux au-dessus d’une prairie : pervenche le jour,
+bleu sarcelle traversé d’un météore la nuit. Le terminal flotte comme un nuage,
+dans un panneau arrondi dont l’ombre tombe sur l’herbe ; sa barre, intégrée à
+la barre de titre, porte le nom de la session et déplace la fenêtre (double-clic :
+agrandir). Le curseur prend la couleur du météore. Le décor est dessiné par
+calques et dégradés, sans image embarquée. Le thème de terminal **Termish** suit ce mode ;
 les autres thèmes et les couleurs personnalisées restent disponibles.
 Dans **Personalization → Terminal appearance**, choisir un thème ou
 **Custom** pour régler le fond, le texte et la sélection. L’aperçu se met

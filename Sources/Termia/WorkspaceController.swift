@@ -24,6 +24,22 @@ final class WorkspaceController: NSSplitViewController {
         self.settings = settings
         detail = WorkspaceDetail(settings: settings)
         super.init(nibName: nil, bundle: nil)
+        // The custom split view needs its items before the controller sets it up.
+        let split = SkySplitView()
+        split.isVertical = true
+        split.dividerStyle = .thin
+        splitView = split
+        // A plain item: the sidebar paints its own sky instead of the system sidebar material.
+        let sidebarItem = NSSplitViewItem(viewController: sidebar)
+        sidebarItem.minimumThickness = 220
+        sidebarItem.maximumThickness = 380
+        sidebarItem.preferredThicknessFraction = 0.27
+        sidebarItem.canCollapse = false
+        sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
+        addSplitViewItem(sidebarItem)
+        let detailItem = NSSplitViewItem(viewController: detail)
+        detailItem.minimumThickness = 400
+        addSplitViewItem(detailItem)
         settings.onProjectsRootChanged = { [weak self] in
             guard let self, composer == .newProject else { return }
             detail.updateHeading(self.settings.projectsRoot)
@@ -36,17 +52,6 @@ final class WorkspaceController: NSSplitViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        splitView.dividerStyle = .thin
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-        sidebarItem.minimumThickness = 220
-        sidebarItem.maximumThickness = 380
-        sidebarItem.preferredThicknessFraction = 0.27
-        sidebarItem.canCollapse = false
-        addSplitViewItem(sidebarItem)
-
-        let detailItem = NSSplitViewItem(viewController: detail)
-        detailItem.minimumThickness = 400
-        addSplitViewItem(detailItem)
 
         sidebar.onAddProject = { [weak self] space in self?.addProject(in: space) }
         sidebar.onAttachProject = { [weak self] space in self?.attachProject(in: space) }
@@ -574,7 +579,10 @@ final class WorkspaceController: NSSplitViewController {
         if let id = pane.codexThreadID, id != previousThreadID || (pane.conversationTitle == nil && mayHaveNewTitle) {
             loadCodexTitle(id, for: pane, in: run)
         }
-        if statusChanged || titleChanged || agentChanged { sidebar.refresh(run.record) }
+        if statusChanged || titleChanged || agentChanged {
+            sidebar.refresh(run.record)
+            if isSelected(run.record) { refreshPanelTitle() }
+        }
         if wasAgent != pane.showsInAgentOverview {
             refreshAgentOverview()
         } else if titleChanged, activeTab == .agents {
@@ -615,6 +623,7 @@ final class WorkspaceController: NSSplitViewController {
                       runs[run.record.id] === run, run.panes[pane.id] === pane,
                       saveConversationTitle(title, for: pane, in: run) else { return }
                 sidebar.refresh(run.record)
+                if isSelected(run.record) { refreshPanelTitle() }
                 if activeTab == .agents { detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id) }
             }
         }
@@ -792,8 +801,20 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
+    /// The floating panel's bar names what it shows: the session, project or space.
+    private func refreshPanelTitle() {
+        guard composer == nil, activeTab == nil else { return }
+        switch sidebar.selection {
+        case let record as SessionRecord: detail.setPanelTitle(record.displayTitle)
+        case let project as WorkspaceProject: detail.setPanelTitle(project.name)
+        case let space as WorkspaceSpace: detail.setPanelTitle(space.name)
+        default: detail.setPanelTitle(AppIdentity.displayName)
+        }
+    }
+
     private func render(focus: Bool = false) {
         guard composer == nil, activeTab == nil else { return }
+        refreshPanelTitle()
         if let record = sidebar.selection as? SessionRecord, let location = sessionIndex[record.id] {
             guard let run = runs[record.id] else {
                 openShell(record, in: location.project)
@@ -804,7 +825,7 @@ final class WorkspaceController: NSSplitViewController {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
         } else if let space = sidebar.selection as? WorkspaceSpace {
-            detail.show(placeholder: space.name, button: "New Project",
+            detail.show(button: "New Project",
                         perform: { [weak self] in self?.addProject(in: space) },
                         secondaryButton: "Existing Folder…",
                         secondaryPerform: { [weak self] in self?.attachProject(in: space) })

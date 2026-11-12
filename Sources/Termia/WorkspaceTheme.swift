@@ -1,22 +1,32 @@
 import AppKit
 
-/// Nocturne: an ultramarine night lit by a lone street lamp. Day turns it into
-/// ultramarine ink on cream paper.
+/// Cumulus: a grainy flat sky over a meadow, with the terminal floating like a
+/// cloud. Periwinkle afternoon by day, teal evening crossed by a meteor by night.
 enum WorkspaceTheme {
-    /// Sidebar and title bar: the night sky, or sand by day.
-    static let sidebar = color(0x17237a, day: 0xece1c4)
-    /// Terminal and panel background.
-    static let canvas = color(0x0c1238, day: 0xf8f2e2)
-    static let border = color(0x2a3790, day: 0xd5c7a3)
-    static let text = color(0xf1e7cc, day: 0x161f5c)
-    static let muted = color(0x9ea6d8, day: 0x5a5e85)
-    /// Lamplight by night, ultramarine ink by day.
-    static let accent = color(0xf5d98e, day: 0x2438b0)
-    static let selected = color(0x2f3a88, day: 0xdfd2ae)
-    /// Agent questions and errors: a warmer flame than the accent.
-    static let attention = color(0xffb35c, day: 0xb4570f)
-    /// Translucent canvas for content floating over the night scene.
-    static let card = color(0x0c1238, day: 0xf8f2e2, alpha: 0.9)
+    static let skyTop = color(CumulusArt.Palette.night.skyTop, day: CumulusArt.Palette.day.skyTop)
+    static let skyHorizon = color(CumulusArt.Palette.night.skyHorizon, day: CumulusArt.Palette.day.skyHorizon)
+    static let meadowTop = color(CumulusArt.Palette.night.meadowTop, day: CumulusArt.Palette.day.meadowTop)
+    static let meadowBottom = color(CumulusArt.Palette.night.meadowBottom, day: CumulusArt.Palette.day.meadowBottom)
+    static let groundShadow = color(CumulusArt.Palette.night.shadow, day: CumulusArt.Palette.day.shadow)
+    /// Raised surfaces inside the panel: fields, agent cards.
+    static let sidebar = color(0x153a55, day: 0xefe9d8)
+    /// Terminal and panel body.
+    static let canvas = color(0x0c2030, day: 0xfaf7ee)
+    /// The floating panel's title bar.
+    static let bar = color(0x12324a, day: 0xefe9d8)
+    static let border = color(0x2c5876, day: 0xd3cde2)
+    static let panelEdge = color(0xffffff, 0.12, day: 0x23234f, 0.14)
+    static let text = color(0xf1ecdc, day: 0x20204e)
+    static let muted = color(0xa5c3d5, day: 0x2e2e66)
+    /// Meteor gold by night, deep indigo by day: readable on sky and panel.
+    static let accent = color(0xf2c35b, day: 0x3434b0)
+    /// The meteor's head: selection marks, focus rings and the cursor.
+    static let spark = color(0xf2c35b, day: 0xe0602c)
+    static let selected = color(0xf1ecdc, 0.15, day: 0xffffff, 0.42)
+    /// Agent questions and errors.
+    static let attention = color(0xff9b62, day: 0xa8360f)
+    /// Labels and icons standing on the meadow.
+    static let onMeadow = color(0xf1ecdc, day: 0xf4efe0)
     private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let borders = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let windows = NSMapTable<NSWindow, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
@@ -54,9 +64,15 @@ enum WorkspaceTheme {
     }
 
     /// Blends the title bar into the interface: the bar shows `color`, the native buttons stay.
-    static func style(_ window: NSWindow, titleBar color: NSColor) {
+    /// With `fullHeight`, content extends under the bar and draws it instead.
+    static func style(_ window: NSWindow, titleBar color: NSColor, fullHeight: Bool = false) {
         windows.setObject(color, forKey: window)
         window.titlebarAppearsTransparent = true
+        if fullHeight {
+            window.styleMask.insert(.fullSizeContentView)
+            window.titleVisibility = .hidden
+            window.titlebarSeparatorStyle = .none
+        }
         (NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!).performAsCurrentDrawingAppearance {
             window.backgroundColor = color
         }
@@ -82,7 +98,7 @@ enum WorkspaceTheme {
         for child in view.subviews { redraw(child) }
     }
 
-    /// Serif display face (New York) for the few titles set over the night scene.
+    /// Serif display face (New York) for the few titles of empty panels.
     static func display(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         let base = NSFont.systemFont(ofSize: size, weight: weight)
         return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
@@ -96,9 +112,13 @@ enum WorkspaceTheme {
         return field
     }
 
-    private static func color(_ night: UInt32, day: UInt32, alpha: CGFloat = 1) -> NSColor {
+    private static func color(_ night: UInt32, day: UInt32) -> NSColor {
+        color(night, 1, day: day, 1)
+    }
+
+    private static func color(_ night: UInt32, _ nightAlpha: CGFloat, day: UInt32, _ dayAlpha: CGFloat) -> NSColor {
         NSColor(name: nil) { appearance in
-            rgb(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day, alpha: alpha)
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? rgb(night, alpha: nightAlpha) : rgb(day, alpha: dayAlpha)
         }
     }
 
@@ -113,6 +133,8 @@ final class WorkspaceButton: NSButton {
     private let symbolName: String?
     private let symbolSize: CGFloat
     var emphasized: Bool { didSet { needsDisplay = true } }
+    /// Overrides the theme colors, e.g. for buttons standing on the meadow.
+    var tint: NSColor? { didSet { needsDisplay = true } }
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
@@ -181,7 +203,7 @@ final class WorkspaceButton: NSButton {
             WorkspaceTheme.border.setStroke()
             path.stroke()
         }
-        let foreground = isEnabled && (emphasized || hover) ? WorkspaceTheme.accent : WorkspaceTheme.muted
+        let foreground = tint ?? (isEnabled && (emphasized || hover) ? WorkspaceTheme.accent : WorkspaceTheme.muted)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font ?? WorkspaceTheme.ui(12),
             .foregroundColor: foreground,

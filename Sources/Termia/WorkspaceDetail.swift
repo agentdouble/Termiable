@@ -16,7 +16,9 @@ final class WorkspaceDetail: NSViewController {
     private let settingsPanel: SettingsController
     private let heading = WorkspaceTheme.label("", size: 13, weight: .semibold)
     private let placeholderTitle = WorkspaceTheme.label("", size: 17, weight: .medium)
-    private lazy var stage = NocturneStage(content: placeholder)
+    private let sky = SkyView()
+    let panel = FloatingPanel()
+    private let vignette = CumulusVignette()
     private let placeholderAction = WorkspaceButton(emphasized: true)
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
@@ -38,7 +40,18 @@ final class WorkspaceDetail: NSViewController {
 
     override func loadView() {
         view = NSView()
-        WorkspaceTheme.fill(view, color: WorkspaceTheme.canvas)
+        sky.frame = view.bounds
+        sky.autoresizingMask = [.width, .height]
+        view.addSubview(sky)
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(panel)
+        NSLayoutConstraint.activate([
+            // The panel's bar shares the window's title bar; its foot hovers over the meadow.
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
+            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            panel.topAnchor.constraint(equalTo: view.topAnchor, constant: 7),
+            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
+        ])
         heading.lineBreakMode = .byTruncatingTail
         heading.textColor = WorkspaceTheme.muted
         placeholderAction.target = self
@@ -66,6 +79,8 @@ final class WorkspaceDetail: NSViewController {
         placeholder.orientation = .vertical
         placeholder.alignment = .centerX
         placeholder.spacing = 14
+        placeholder.addArrangedSubview(vignette)
+        placeholder.setCustomSpacing(20, after: vignette)
         placeholder.addArrangedSubview(placeholderTitle)
         placeholder.addArrangedSubview(heading)
         let fieldFrame = NSView()
@@ -90,9 +105,26 @@ final class WorkspaceDetail: NSViewController {
         actions.spacing = 8
         placeholder.addArrangedSubview(actions)
 
-        stage.frame = view.bounds
-        stage.autoresizingMask = [.width, .height]
-        view.addSubview(stage)
+        let body = panel.body
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        body.addSubview(placeholder)
+        NSLayoutConstraint.activate([
+            placeholder.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            placeholder.centerYAnchor.constraint(equalTo: body.centerYAnchor),
+            placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: body.leadingAnchor, constant: 20),
+            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: body.trailingAnchor, constant: -20),
+        ])
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let frame = panel.frame
+        sky.shadowSpan = frame.width > 80 ? (frame.minX + 28)...(frame.maxX - 28) : nil
+    }
+
+    func setPanelTitle(_ title: String) {
+        _ = view
+        panel.title = title
     }
 
     func show(title: String = "", terminals: TerminalSplitView? = nil,
@@ -112,15 +144,13 @@ final class WorkspaceDetail: NSViewController {
         cancel.isHidden = true
         browse.title = secondaryButton ?? ""
         browse.isHidden = secondaryButton == nil
-        stage.isHidden = terminals != nil
+        placeholder.isHidden = terminals != nil
 
         if self.terminals !== terminals {
             self.terminals?.removeFromSuperview()
             self.terminals = terminals
             if let terminals {
-                terminals.frame = view.bounds
-                terminals.autoresizingMask = [.width, .height]
-                view.addSubview(terminals)
+                panel.embed(terminals)
                 terminals.mountTerminals()
             }
         }
@@ -131,21 +161,20 @@ final class WorkspaceDetail: NSViewController {
         _ = view
         terminals?.removeFromSuperview()
         terminals = nil
-        stage.isHidden = true
+        placeholder.isHidden = true
 
         let controller: NSViewController
         switch tab {
         case .settings:
             settingsPanel.prepareToShow()
             controller = settingsPanel
+            panel.title = "Settings"
         case .agents:
             controller = agentOverview
+            panel.title = "Agents"
         }
         if controller.parent == nil { addChild(controller) }
-        let panel = controller.view
-        panel.frame = view.bounds
-        panel.autoresizingMask = [.width, .height]
-        view.addSubview(panel)
+        panel.embed(controller.view)
     }
 
     func hideTab(_ tab: WorkspaceTab) {
@@ -170,7 +199,8 @@ final class WorkspaceDetail: NSViewController {
                  preferredFieldWidth: CGFloat? = nil,
                  submit: @escaping (String) -> Void, cancel: @escaping () -> Void,
                  browseTitle: String = "Browse…", browse: (() -> Void)? = nil) {
-        show(title: title, placeholder: prompt, button: button)
+        show(title: title, button: button)
+        panel.title = prompt
         onAction = { [weak self] in
             if let self { submit(nameField.stringValue) }
         }

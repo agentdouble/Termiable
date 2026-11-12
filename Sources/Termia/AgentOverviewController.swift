@@ -15,7 +15,12 @@ final class AgentOverviewController: NSViewController {
     private var scrollTop: NSLayoutConstraint?
     private let showHidden = WorkspaceButton(symbol: "eye", help: "Show Hidden", title: "0")
     private let empty = WorkspaceTheme.label("", size: 17, color: WorkspaceTheme.text)
-    private lazy var emptyStage = NocturneStage(content: empty)
+    private lazy var emptyState: NSStackView = {
+        let stack = NSStackView(views: [CumulusVignette(), empty])
+        stack.orientation = .vertical
+        stack.spacing = 20
+        return stack
+    }()
     private var entries: [AgentOverviewEntry] = []
     private var hidden = Set<UUID>()
     private var cards: [AgentTerminalCard] = []
@@ -42,7 +47,7 @@ final class AgentOverviewController: NSViewController {
         scroll.autohidesScrollers = true
         let clip = scroll.contentView
 
-        for child in [emptyStage, showHidden, scroll] as [NSView] {
+        for child in [emptyState, showHidden, scroll] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -62,10 +67,8 @@ final class AgentOverviewController: NSViewController {
             grid.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -14),
             grid.topAnchor.constraint(equalTo: document.topAnchor),
             grid.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -14),
-            emptyStage.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            emptyStage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            emptyStage.topAnchor.constraint(equalTo: view.topAnchor),
-            emptyStage.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            emptyState.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyState.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
     }
 
@@ -102,7 +105,7 @@ final class AgentOverviewController: NSViewController {
         showHidden.isHidden = hiddenCount == 0
         scrollTop?.constant = hiddenCount == 0 ? 14 : 44
         empty.stringValue = hiddenCount == 0 ? "No open agents" : "All agents hidden"
-        emptyStage.isHidden = !next.isEmpty
+        emptyState.isHidden = !next.isEmpty
         scroll.isHidden = next.isEmpty
 
         if !reflow, cards.count == next.count, zip(cards, next).allSatisfy({
@@ -182,7 +185,7 @@ private final class AgentTerminalCard: NSView {
         terminal.setAccessibilityLabel(entry.title)
         terminal.onFocusChanged = { [weak self] focused in
             guard let self else { return }
-            WorkspaceTheme.setBorder(self, color: focused ? WorkspaceTheme.accent : WorkspaceTheme.border)
+            WorkspaceTheme.setBorder(self, color: focused ? WorkspaceTheme.spark : WorkspaceTheme.border)
         }
 
         title.lineBreakMode = .byTruncatingTail

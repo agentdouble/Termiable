@@ -162,7 +162,7 @@ private final class TerminalSlot: NSView {
         self.terminal = terminal
         super.init(frame: .zero)
         wantsLayer = true
-        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.accent)
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.spark)
     }
 
     required init?(coder: NSCoder) { nil }

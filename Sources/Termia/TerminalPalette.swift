@@ -17,16 +17,16 @@ struct TerminalPalette {
         base = ansi.map { $0.map(Self.rgb) } ?? (colors.hasLightBackground ? Self.lightANSI : Self.darkANSI)
     }
 
-    /// Basic colors tuned for the ultramarine night: periwinkle blues stay readable on the deep background.
-    static let nocturneANSI: [UInt32] = [
-        0x232d6b, 0xf2877f, 0x9fd49a, 0xf5d98e, 0x8ea8ff, 0xd2a6f2, 0x86d3cc, 0xd8cfb6,
-        0x6f7ab4, 0xffa39c, 0xbbe8b2, 0xffe7a9, 0xaabdff, 0xe3c1ff, 0xa5e7e0, 0xf8f2e2,
+    /// Basic colors for the teal evening: meteor reds and golds, dinosaur greens.
+    static let meteorANSI: [UInt32] = [
+        0x1b3a50, 0xf07a5a, 0x7fd26f, 0xf2c35b, 0x84b6ff, 0xcfa2f7, 0x6fd6cf, 0xd8d2bf,
+        0x6f8ea3, 0xff9877, 0xa2e58f, 0xffdc8a, 0xa8ccff, 0xe2c2ff, 0x9ae8e2, 0xfaf6ea,
     ]
 
-    /// Basic colors for cream paper, inked around the same ultramarine.
-    static let inkANSI: [UInt32] = [
-        0x1b2260, 0xa3283a, 0x2d6a3f, 0x86580b, 0x2438b0, 0x7a3f95, 0x17666f, 0x5f5c55,
-        0x5a5e85, 0xbb3646, 0x357a45, 0x93650f, 0x3d52c6, 0x8b4fa6, 0x1d7682, 0x7f7a6c,
+    /// Basic colors for cloud-white paper, inked around the periwinkle sky and the meadow.
+    static let meadowANSI: [UInt32] = [
+        0x23234f, 0xb2401f, 0x2a7a2f, 0x8a6000, 0x3d3db8, 0x7a3d9c, 0x15707a, 0x5f5b52,
+        0x5d5d8a, 0xc84a26, 0x33893a, 0x9a6d05, 0x4f4fcc, 0x8c4fae, 0x1c7f8a, 0x7d786c,
     ]
 
     private static let darkANSI = [

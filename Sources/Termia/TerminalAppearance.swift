@@ -16,7 +16,7 @@ enum TerminalTheme: String, Codable, CaseIterable {
 
     var colors: TerminalThemeColors {
         switch self {
-        case .termia, .custom: return .init(background: 0x0c1238, text: 0xeee4c9, selection: 0x2b3d8f)
+        case .termia, .custom: return .init(background: 0x0c2030, text: 0xeee8d5, selection: 0x24506d)
         case .midnight: return .init(background: 0x101525, text: 0xdde7ff, selection: 0x344b76)
         case .forest: return .init(background: 0x101e17, text: 0xd8f3de, selection: 0x315943)
         case .amber: return .init(background: 0x1b140f, text: 0xffcb82, selection: 0x593c20)
@@ -26,8 +26,8 @@ enum TerminalTheme: String, Codable, CaseIterable {
 }
 
 extension TerminalTheme {
-    /// The Termish theme by day: ultramarine ink on cream paper.
-    static let dayColors = TerminalThemeColors(background: 0xf8f2e2, text: 0x1b2260, selection: 0xcfd6f2)
+    /// The Termish theme by day: indigo ink on cloud-white paper.
+    static let dayColors = TerminalThemeColors(background: 0xfaf7ee, text: 0x23234f, selection: 0xd5d5f8)
 }
 
 struct TerminalThemeColors: Codable, Equatable {
@@ -52,13 +52,13 @@ struct TerminalStyle: Codable, Equatable {
         theme == .termia && appearance == .day ? TerminalTheme.dayColors : colors
     }
 
-    /// The Termish theme carries its own ANSI colors and a lamplight cursor; other themes keep the defaults.
+    /// The Termish theme carries its own ANSI colors and a meteor cursor; other themes keep the defaults.
     func palette(for appearance: InterfaceAppearance) -> TerminalPalette {
         let colors = colors(for: appearance)
         guard theme == .termia else { return TerminalPalette(colors: colors) }
         return appearance == .day
-            ? TerminalPalette(colors: colors, ansi: TerminalPalette.inkANSI, cursor: 0x2438b0)
-            : TerminalPalette(colors: colors, ansi: TerminalPalette.nocturneANSI, cursor: 0xf5d98e)
+            ? TerminalPalette(colors: colors, ansi: TerminalPalette.meadowANSI, cursor: 0xe0602c)
+            : TerminalPalette(colors: colors, ansi: TerminalPalette.meteorANSI, cursor: 0xf2c35b)
     }
 }
 

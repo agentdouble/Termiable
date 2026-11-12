@@ -72,7 +72,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     override func loadView() {
         view = NSView()
-        WorkspaceTheme.fill(view, color: WorkspaceTheme.sidebar)
+        // The sidebar is open sky; its footer stands on the meadow.
+        let sky = SkyView(frame: view.bounds)
+        sky.autoresizingMask = [.width, .height]
+        view.addSubview(sky)
 
         add.target = self
         add.action = #selector(showAddMenu)
@@ -80,8 +83,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         settings.action = #selector(showSettings)
         agents.target = self
         agents.action = #selector(showAgents)
-        let divider = NSView()
-        WorkspaceTheme.fill(divider, color: WorkspaceTheme.border)
+        for button in [settings, agents] { button.tint = WorkspaceTheme.onMeadow }
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("project"))
         column.resizingMask = .autoresizingMask
@@ -110,26 +112,22 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        for child in [add, scroll, divider, settings, agents] as [NSView] {
+        for child in [add, scroll, settings, agents] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
         NSLayoutConstraint.activate([
             add.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
-            add.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
+            add.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             add.trailingAnchor.constraint(lessThanOrEqualTo: scroll.contentView.trailingAnchor, constant: -SidebarLayout.gutter),
             add.heightAnchor.constraint(equalToConstant: 28),
             scroll.topAnchor.constraint(equalTo: add.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -4),
-            divider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            divider.heightAnchor.constraint(equalToConstant: 1),
-            divider.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -9),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -SkyView.meadowHeight - 4),
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor,
                                               constant: SidebarLayout.gutter - SidebarLayout.symbolInset),
-            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -9),
+            settings.centerYAnchor.constraint(equalTo: view.bottomAnchor, constant: -SkyView.meadowHeight / 2),
             agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: SidebarLayout.buttonGap),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
         ])
@@ -647,8 +645,8 @@ private final class WorkspaceSelectionRow: NSTableRowView {
             .insetBy(dx: 6, dy: 1.5)
         WorkspaceTheme.selected.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
-        // A small flame of lamplight marks the open row.
-        WorkspaceTheme.accent.setFill()
+        // A spark of meteor marks the open row.
+        WorkspaceTheme.spark.setFill()
         NSBezierPath(roundedRect: NSRect(x: rect.minX + 1, y: rect.midY - 6, width: 3, height: 12),
                      xRadius: 1.5, yRadius: 1.5).fill()
     }
