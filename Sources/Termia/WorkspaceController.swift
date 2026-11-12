@@ -742,9 +742,9 @@ final class WorkspaceController: NSSplitViewController {
         case .working:
             return .init(label: "\(name) is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
         case .blocked:
-            return .init(label: "\(name) is waiting for input", symbol: "questionmark", color: .systemOrange)
+            return .init(label: "\(name) is waiting for input", symbol: "questionmark", color: WorkspaceTheme.attention)
         case .done:
-            return .init(label: "\(name) finished the response", symbol: "questionmark", color: .systemOrange)
+            return .init(label: "\(name) finished the response", symbol: "questionmark", color: WorkspaceTheme.attention)
         default:
             return nil
         }

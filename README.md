@@ -8,9 +8,9 @@ base à une future application agentique.
 
 Avec Xcode et Swift 6, sur macOS 13 ou plus récent.
 
-- **Dev** (`dev`, icône orange) se lance avec `./scripts/run-dev.sh`. La
+- **Dev** (`dev`, icône au crépuscule orange) se lance avec `./scripts/run-dev.sh`. La
   commande construit et relance `dist/Termish Dev.app`.
-- **Stable** (`prod`, icône bleue) est installée dans Applications.
+- **Stable** (`prod`, icône de nuit outremer) est installée dans Applications.
   Jeremy décide quand promouvoir un commit vers `prod`. Depuis un checkout
   propre de cette branche, `./scripts/build-app.sh --prod --universal --install`
   construit et installe `/Applications/Termish.app`.
@@ -46,6 +46,10 @@ compilation pour éviter de désactiver les couleurs dans l’app.
 ```sh
 swift test
 ```
+
+`TERMISH_PREVIEW_DIR=/un/dossier swift test --filter WindowPreviewTests` rend
+la fenêtre principale hors écran, de nuit et de jour, en PNG ; sans cette
+variable, ce test est ignoré.
 
 Les mesures reproductibles de débit et de mémoire et leurs limites sont dans
 [PERFORMANCE.md](PERFORMANCE.md).
@@ -128,7 +132,11 @@ Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal.
 **Personalization → Appearance → Day / Night** change immédiatement l’interface
-et conserve le choix après relance. Le thème de terminal **Termish** suit ce mode ;
+et conserve le choix après relance. L’ambiance **Nocturne** donne une nuit
+outremer, un texte crème et un curseur couleur de lampadaire ; le jour devient
+une encre outremer sur papier crème. Les écrans vides affichent un ciel peint
+en tourbillon autour d’un réverbère, calculé à la volée sans image embarquée
+et libéré dès qu’un terminal s’affiche. Le thème de terminal **Termish** suit ce mode ;
 les autres thèmes et les couleurs personnalisées restent disponibles.
 Dans **Personalization → Terminal appearance**, choisir un thème ou
 **Custom** pour régler le fond, le texte et la sélection. L’aperçu se met

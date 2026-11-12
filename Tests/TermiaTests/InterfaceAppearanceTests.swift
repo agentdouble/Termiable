@@ -13,7 +13,7 @@ final class InterfaceAppearanceTests: XCTestCase {
         settings.onInterfaceAppearanceChanged = { applied = $0 }
         settings.setInterfaceAppearance(.day)
         XCTAssertEqual(applied, .day)
-        XCTAssertEqual(settings.terminalAppearance.palette.background, TerminalPalette.rgb(TerminalTheme.paper.colors.background))
+        XCTAssertEqual(settings.terminalAppearance.palette.background, TerminalPalette.rgb(TerminalTheme.dayColors.background))
         let restored = TermiaSettings(defaults: defaults)
         XCTAssertEqual(restored.interfaceAppearance, .day)
         XCTAssertEqual(restored.terminalAppearance.palette.background, settings.terminalAppearance.palette.background)

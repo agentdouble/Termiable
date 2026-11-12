@@ -16,6 +16,7 @@ final class WorkspaceDetail: NSViewController {
     private let settingsPanel: SettingsController
     private let heading = WorkspaceTheme.label("", size: 13, weight: .semibold)
     private let placeholderTitle = WorkspaceTheme.label("", size: 17, weight: .medium)
+    private lazy var stage = NocturneStage(content: placeholder)
     private let placeholderAction = WorkspaceButton(emphasized: true)
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
@@ -61,6 +62,7 @@ final class WorkspaceDetail: NSViewController {
         nameField.action = #selector(performAction)
 
         placeholderTitle.lineBreakMode = .byTruncatingTail
+        placeholderTitle.font = WorkspaceTheme.display(20)
         placeholder.orientation = .vertical
         placeholder.alignment = .centerX
         placeholder.spacing = 14
@@ -70,7 +72,7 @@ final class WorkspaceDetail: NSViewController {
         WorkspaceTheme.fill(fieldFrame, color: WorkspaceTheme.sidebar)
         fieldFrame.layer?.borderWidth = 1
         WorkspaceTheme.setBorder(fieldFrame, color: WorkspaceTheme.border)
-        fieldFrame.layer?.cornerRadius = 3
+        fieldFrame.layer?.cornerRadius = 6
         nameField.translatesAutoresizingMaskIntoConstraints = false
         fieldFrame.addSubview(nameField)
         let preferredWidth = fieldFrame.widthAnchor.constraint(equalToConstant: Self.defaultFieldWidth)
@@ -88,14 +90,9 @@ final class WorkspaceDetail: NSViewController {
         actions.spacing = 8
         placeholder.addArrangedSubview(actions)
 
-        placeholder.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(placeholder)
-        NSLayoutConstraint.activate([
-            placeholder.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            placeholder.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 20),
-            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
-        ])
+        stage.frame = view.bounds
+        stage.autoresizingMask = [.width, .height]
+        view.addSubview(stage)
     }
 
     func show(title: String = "", terminals: TerminalSplitView? = nil,
@@ -115,7 +112,7 @@ final class WorkspaceDetail: NSViewController {
         cancel.isHidden = true
         browse.title = secondaryButton ?? ""
         browse.isHidden = secondaryButton == nil
-        placeholder.isHidden = terminals != nil
+        stage.isHidden = terminals != nil
 
         if self.terminals !== terminals {
             self.terminals?.removeFromSuperview()
@@ -134,7 +131,7 @@ final class WorkspaceDetail: NSViewController {
         _ = view
         terminals?.removeFromSuperview()
         terminals = nil
-        placeholder.isHidden = true
+        stage.isHidden = true
 
         let controller: NSViewController
         switch tab {

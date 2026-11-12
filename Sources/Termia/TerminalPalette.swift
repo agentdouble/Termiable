@@ -5,14 +5,29 @@ struct TerminalPalette {
     let background: CGColor
     let foreground: CGColor
     let selection: CGColor
+    /// Solid cursor color; `nil` inverts the cell under the cursor.
+    let cursor: CGColor?
     private let base: [CGColor]
 
-    init(colors: TerminalThemeColors) {
+    init(colors: TerminalThemeColors, ansi: [UInt32]? = nil, cursor: UInt32? = nil) {
         background = Self.rgb(colors.background)
         foreground = Self.rgb(colors.text)
         selection = Self.rgb(colors.selection)
-        base = colors.hasLightBackground ? Self.lightANSI : Self.darkANSI
+        self.cursor = cursor.map(Self.rgb)
+        base = ansi.map { $0.map(Self.rgb) } ?? (colors.hasLightBackground ? Self.lightANSI : Self.darkANSI)
     }
+
+    /// Basic colors tuned for the ultramarine night: periwinkle blues stay readable on the deep background.
+    static let nocturneANSI: [UInt32] = [
+        0x232d6b, 0xf2877f, 0x9fd49a, 0xf5d98e, 0x8ea8ff, 0xd2a6f2, 0x86d3cc, 0xd8cfb6,
+        0x6f7ab4, 0xffa39c, 0xbbe8b2, 0xffe7a9, 0xaabdff, 0xe3c1ff, 0xa5e7e0, 0xf8f2e2,
+    ]
+
+    /// Basic colors for cream paper, inked around the same ultramarine.
+    static let inkANSI: [UInt32] = [
+        0x1b2260, 0xa3283a, 0x2d6a3f, 0x86580b, 0x2438b0, 0x7a3f95, 0x17666f, 0x5f5c55,
+        0x5a5e85, 0xbb3646, 0x357a45, 0x93650f, 0x3d52c6, 0x8b4fa6, 0x1d7682, 0x7f7a6c,
+    ]
 
     private static let darkANSI = [
         0x20252d, 0xe27079, 0x90c78e, 0xe0ba7a, 0x7da9e4, 0xc697dd, 0x79c8ca, 0xc5cdd8,

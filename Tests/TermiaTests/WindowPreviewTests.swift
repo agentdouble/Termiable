@@ -1,0 +1,154 @@
+import AppKit
+import TerminalCore
+import XCTest
+@testable import Termia
+
+/// Writes PNG previews of the main window when TERMISH_PREVIEW_DIR is set; skipped otherwise.
+final class WindowPreviewTests: XCTestCase {
+    func testRenderPreviews() throws {
+        guard let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] else {
+            throw XCTSkip("Set TERMISH_PREVIEW_DIR to render previews.")
+        }
+        _ = NSApplication.shared
+        for mode in [InterfaceAppearance.night, .day] {
+            InterfaceAppearance.apply(mode)
+            for scene in ["session", "project", "agents", "settings", "empty"] {
+                try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
+            }
+        }
+        InterfaceAppearance.apply(.night)
+    }
+
+    private func render(scene: String, mode: InterfaceAppearance, to output: URL) throws {
+        let suite = "Termish.Preview.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TermiaSettings(defaults: defaults)
+        settings.setInterfaceAppearance(mode)
+
+        let space = try WorkspaceSpace(name: "Clients")
+        let termish = WorkspaceProject(path: "/tmp/termish", spaceID: space.id)
+        termish.displayName = "termish"
+        let refonte = SessionRecord(title: "Ambiance nocturne")
+        let review = SessionRecord(title: "Revue du moteur VT")
+        let zsh = SessionRecord(title: "zsh")
+        termish.sessions = [refonte, review, zsh]
+        let brefgo = WorkspaceProject(path: "/tmp/brefgo", spaceID: space.id)
+        let notes = WorkspaceProject(path: "/tmp/notes")
+        notes.sessions = [SessionRecord(title: "Journal")]
+        var document = WorkspaceDocument()
+        document.spaces = scene == "empty" ? [] : [space]
+        document.projects = scene == "empty" ? [] : [termish, brefgo, notes]
+        document.sessions = scene == "empty" ? [] : [SessionRecord(title: "~")]
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "Termish Dev"
+        window.isReleasedWhenClosed = false
+        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.sidebar)
+        let split = NSSplitViewController()
+        split.splitView.dividerStyle = .thin
+        let sidebar = ProjectSidebar()
+        sidebar.presentation = { record in
+            if record === refonte {
+                return .init(label: "Claude is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
+            }
+            if record === review {
+                return .init(label: "Codex is waiting", symbol: "questionmark", color: WorkspaceTheme.attention)
+            }
+            return nil
+        }
+        let sidebarItem = NSSplitViewItem(viewController: sidebar)  // the glass sidebar container does not cache offscreen
+        sidebarItem.minimumThickness = 220
+        sidebarItem.preferredThicknessFraction = 0.27
+        split.addSplitViewItem(sidebarItem)
+        let detail = WorkspaceDetail(settings: settings)
+        let detailItem = NSSplitViewItem(viewController: detail)
+        split.addSplitViewItem(detailItem)
+        window.contentViewController = split
+        split.view.wantsLayer = true
+        window.setContentSize(NSSize(width: 1040, height: 640))
+        split.splitView.setPosition(270, ofDividerAt: 0)
+
+        switch scene {
+        case "session":
+            sidebar.update(document, selecting: refonte, expanding: termish)
+            let terminal = Terminal(columns: 90, rows: 30)
+            let view = TerminalView(terminal: terminal, appearance: settings.terminalAppearance)
+            terminal.feed(Self.sample.utf8)
+            detail.show(terminals: TerminalSplitView(id: UUID(), terminal: view))
+        case "project":
+            sidebar.update(document, selecting: brefgo)
+            detail.show(placeholder: "No sessions yet", button: "New Session")
+        case "agents":
+            sidebar.update(document)
+            sidebar.selectTab(.agents)
+            detail.showTab(.agents)
+            detail.agentOverview.update([])
+        case "settings":
+            sidebar.update(document)
+            sidebar.selectTab(.settings)
+            detail.showTab(.settings)
+        default:
+            sidebar.update(document)
+            detail.show(button: "New Project", secondaryButton: "Existing Folder…")
+        }
+        window.layoutIfNeeded()
+        waitForPaintings(in: window.contentView!)
+
+        let frame = try XCTUnwrap(window.contentView?.superview)
+        frame.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+        frame.cacheDisplay(in: frame.bounds, to: bitmap)
+        // cacheDisplay skips layer contents (the painting); composite the content layer tree on top.
+        let content = try XCTUnwrap(window.contentView)
+        content.displayIfNeeded()
+        let graphics = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+        let scale = CGFloat(bitmap.pixelsWide) / frame.bounds.width
+        let origin = content.convert(NSPoint.zero, to: frame)
+        graphics.cgContext.scaleBy(x: scale, y: scale)
+        graphics.cgContext.translateBy(x: origin.x, y: origin.y - content.bounds.height)
+        content.layer?.render(in: graphics.cgContext)
+        graphics.flushGraphics()
+        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try data.write(to: output.appendingPathComponent("\(mode.rawValue)-\(scene).png"))
+        window.close()
+    }
+
+    private func waitForPaintings(in root: NSView) {
+        func backdrops(_ view: NSView) -> [NocturneBackdrop] {
+            ((view as? NocturneBackdrop).map { [$0] } ?? []) + view.subviews.flatMap(backdrops)
+        }
+        let visible = backdrops(root).filter { !$0.isHiddenOrHasHiddenAncestor }
+        visible.forEach { $0.needsDisplay = true; $0.displayIfNeeded() }
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, !visible.allSatisfy(\.hasPainting) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))  // let the fade-in finish
+    }
+
+    private static let sample: String = {
+        let esc = "\u{1b}["
+        return [
+            "\(esc)?25l\(esc)1m›\(esc)0m Donne une vraie ambiance nocturne à Termish",
+            "",
+            "\(esc)1m•\(esc)0m Explored",
+            "  \(esc)2m└ Read WorkspaceTheme.swift, ProjectSidebar.swift\(esc)22m",
+            "",
+            "\(esc)1m•\(esc)0m Ran \(esc)1mswift test -c release\(esc)0m",
+            "  \(esc)2m└ Executed 64 tests, with 0 failures (0 unexpected)\(esc)22m",
+            "",
+            "\(esc)1m•\(esc)0m Edited Sources/Termia/WorkspaceTheme.swift \(esc)32m(+14\(esc)0m \(esc)31m-8)\(esc)0m",
+            "    \(esc)2m12\(esc)22m \(esc)31m-    static let canvas = color(0x101516, day: 0xf8faf7)\(esc)0m",
+            "    \(esc)2m12\(esc)22m \(esc)32m+    static let canvas = color(0x0c1238, day: 0xf8f2e2)\(esc)0m",
+            "",
+            "\(esc)34mmain\(esc)0m \(esc)33m⇡2\(esc)0m \(esc)36m~/Projects/termish\(esc)0m \(esc)35m✦ swift 6.4\(esc)0m",
+            "",
+            "Le terminal est la lampe ; le reste de la nuit tourne autour.",
+            "",
+            "\(esc)1m›\(esc)0m \(esc)2mAsk Codex to do anything\(esc)22m\(esc)?25h",
+        ].joined(separator: "\r\n") + "\(esc)17;3H"
+    }()
+}

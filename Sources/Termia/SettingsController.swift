@@ -158,7 +158,7 @@ final class SettingsController: NSViewController {
         WorkspaceTheme.fill(fieldFrame, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(fieldFrame, color: WorkspaceTheme.border)
         fieldFrame.layer?.borderWidth = 1
-        fieldFrame.layer?.cornerRadius = 3
+        fieldFrame.layer?.cornerRadius = 6
         fieldFrame.addSubview(rootField)
         rootField.translatesAutoresizingMaskIntoConstraints = false
         personalization.addArrangedSubview(fieldFrame)
@@ -279,7 +279,7 @@ final class SettingsController: NSViewController {
             rootStatus.textColor = WorkspaceTheme.accent
             rootStatus.stringValue = "Saved."
         } catch {
-            rootStatus.textColor = .systemOrange
+            rootStatus.textColor = WorkspaceTheme.attention
             rootStatus.stringValue = error.localizedDescription
         }
     }
