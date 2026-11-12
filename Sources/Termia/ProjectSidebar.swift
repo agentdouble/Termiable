@@ -230,7 +230,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         guard row >= 0 else { return }
         let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarRow
         cell?.textField?.stringValue = record.displayTitle
-        cell?.setStatus(presentation?(record), workspace: record.workspace)
+        cell?.setStatus(presentation?(record), workspace: record.workspace, agent: record.agentLabel)
     }
 
     @objc private func showAddMenu() {
@@ -418,7 +418,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         }
         if let session = item as? SessionRecord {
             let row = SidebarRow(title: session.displayTitle)
-            row.setStatus(presentation?(session), workspace: session.workspace)
+            row.setStatus(presentation?(session), workspace: session.workspace, agent: session.agentLabel)
             row.onDelete = { [weak self, weak session] in
                 if let session { self?.onDeleteSession?(session) }
             }
@@ -438,9 +438,11 @@ private final class SidebarRow: NSTableCellView {
     var onDelete: (() -> Void)?
     private let indicator = NSImageView()
     private let isolationIndicator = NSImageView()
+    private let agentLabel = WorkspaceTheme.label("", size: 10, color: WorkspaceTheme.muted, weight: .medium)
     private let spinner = NSProgressIndicator()
     private var titleTrailing: NSLayoutConstraint?
     private var isolationTrailing: NSLayoutConstraint?
+    private var agentTrailing: NSLayoutConstraint?
     /// Shown only while the pointer is over the row.
     private var hoverActions: [WorkspaceButton] = []
     private var hoverTracking: NSTrackingArea?
@@ -533,6 +535,16 @@ private final class SidebarRow: NSTableCellView {
                 }
             }
             trailing.isActive = true
+            agentLabel.isHidden = true
+            agentLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            agentLabel.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(agentLabel)
+            let agentTrailing = agentLabel.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -SidebarLayout.titleGap)
+            self.agentTrailing = agentTrailing
+            NSLayoutConstraint.activate([
+                agentTrailing,
+                agentLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ])
         }
         if let symbol {
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
@@ -562,10 +574,15 @@ private final class SidebarRow: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func setStatus(_ status: SessionPresentation?, workspace: IsolatedWorkspace? = nil) {
+    func setStatus(_ status: SessionPresentation?, workspace: IsolatedWorkspace? = nil, agent: String? = nil) {
+        agentLabel.stringValue = agent ?? ""
+        agentLabel.isHidden = agent == nil
+        agentLabel.setAccessibilityLabel(agent.map { "Agent: \($0)" })
+        let agentWidth = agent == nil ? 0 : ceil(agentLabel.intrinsicContentSize.width) + SidebarLayout.titleGap
         let statusWidth = status == nil ? 0 : Self.statusSize + Self.statusGap
         let isolationWidth = workspace == nil ? 0 : Self.statusSize + Self.statusGap
-        titleTrailing?.constant = -SidebarLayout.titleGap - statusWidth - isolationWidth
+        titleTrailing?.constant = -SidebarLayout.titleGap - statusWidth - isolationWidth - agentWidth
+        agentTrailing?.constant = -SidebarLayout.titleGap - statusWidth - isolationWidth
         isolationTrailing?.constant = -Self.statusGap - statusWidth
         isolationIndicator.isHidden = workspace == nil
         isolationIndicator.toolTip = workspace.map { "Isolated copy\n\($0.branch)\n\($0.path)" }
@@ -583,7 +600,7 @@ private final class SidebarRow: NSTableCellView {
         }
         indicator.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         indicator.contentTintColor = status?.color
-        toolTip = [textField?.stringValue, status?.label, workspace == nil ? nil : "Isolated copy", workspace?.branch, workspace?.path]
+        toolTip = [textField?.stringValue, agent, status?.label, workspace == nil ? nil : "Isolated copy", workspace?.branch, workspace?.path]
             .compactMap { $0 }.joined(separator: "\n")
     }
 

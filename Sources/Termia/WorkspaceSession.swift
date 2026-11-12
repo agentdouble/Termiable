@@ -51,6 +51,19 @@ final class WorkspaceSession {
     var hasActiveShell: Bool { panes.values.contains { $0.state.isActive } }
     var hasAgents: Bool { panes.values.contains { $0.showsInAgentOverview } }
 
+    /// Keep the last detected identities with the conversation, including after a relaunch.
+    @discardableResult
+    func rememberAgentIdentities() -> Bool {
+        let detected = Set(panes.values.filter { $0.state == .running }.compactMap {
+            $0.program.flatMap { SessionAgent(application: $0.application) }
+        })
+        guard !detected.isEmpty else { return false }
+        let applications = SessionAgent.allCases.filter { detected.contains($0) }.map(\.rawValue)
+        guard record.agentApplications != applications else { return false }
+        record.agentApplications = applications
+        return true
+    }
+
     func move(to project: WorkspaceProject?) {
         self.project = project
         codexProjectNames = CodexTerminalTitle.projectNames(for: workingDirectory)

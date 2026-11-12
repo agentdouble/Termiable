@@ -142,6 +142,10 @@ sont personnalisables dans **Shortcuts**.
 Une icône de branche repère les terminaux ouverts dans une copie isolée via
 le petit **+** ; elle reste visible à côté de l’état de l’agent. Son survol
 affiche la branche et le dossier de la copie.
+Le nom **Codex** ou **Claude** apparaît à côté du titre dès que l’agent est
+détecté, puis reste associé à la conversation après relance. Une session avec
+les deux agents affiche les deux noms. Les terminaux sans agent détecté n’ont
+pas de libellé supplémentaire.
 Dans **Personalization**, **Projects folder** définit la racine des nouveaux
 projets et vaut `~/Projects` par défaut. Par exemple, avec `~/projets`, le
 projet `Démo` ouvre ses shells dans `~/projets/Démo`.

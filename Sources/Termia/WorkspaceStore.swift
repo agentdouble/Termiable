@@ -4,11 +4,16 @@ final class SessionRecord: Codable {
     let id: UUID
     let title: String
     var conversationTitle: String?
+    var agentApplications: [String]?
     let workspace: IsolatedWorkspace?
     var spaceID: UUID?
     var directory: String?
 
     var displayTitle: String { conversationTitle ?? title }
+    var agentLabel: String? {
+        let agents = SessionAgent.allCases.filter { agentApplications?.contains($0.rawValue) == true }
+        return agents.isEmpty ? nil : agents.map(\.title).joined(separator: " · ")
+    }
 
     init(id: UUID = UUID(), title: String, workspace: IsolatedWorkspace? = nil) {
         self.id = id

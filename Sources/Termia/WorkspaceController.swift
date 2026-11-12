@@ -567,13 +567,18 @@ final class WorkspaceController: NSSplitViewController {
         let statusChanged = pane.program != program
         let previousThreadID = pane.codexThreadID
         pane.program = program
+        let agentChanged = run.rememberAgentIdentities()
+        if agentChanged, canSave {
+            do { try store.save(document) }
+            catch { NSLog("Termish couldn’t save the session agent: %@", error.localizedDescription) }
+        }
         if program?.application != "codex" { pane.codexThreadID = nil }
         let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
         let mayHaveNewTitle = statusChanged && (program?.state == .working || program?.state == .done)
         if let id = pane.codexThreadID, id != previousThreadID || (pane.conversationTitle == nil && mayHaveNewTitle) {
             loadCodexTitle(id, for: pane, in: run)
         }
-        if statusChanged || titleChanged { sidebar.refresh(run.record) }
+        if statusChanged || titleChanged || agentChanged { sidebar.refresh(run.record) }
         if wasAgent != pane.showsInAgentOverview {
             refreshAgentOverview()
         } else if titleChanged, activeTab == .agents {
