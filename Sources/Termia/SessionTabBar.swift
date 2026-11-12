@@ -1,0 +1,144 @@
+import AppKit
+
+/// Content-neutral tab strip; browser content can use the same selection and close actions later.
+final class SessionTabBar: NSView {
+    struct Item: Equatable {
+        let id: UUID
+        let title: String
+        var symbol = "terminal"
+    }
+
+    var onSelect: ((UUID) -> Void)?
+    var onClose: ((UUID) -> Void)?
+    var onNewTerminal: (() -> Void)?
+    private let scroll = NSScrollView()
+    private let tabs = NSStackView()
+    let addButton = WorkspaceButton(symbol: "plus", help: "New Tab")
+    private var items: [Item] = []
+    private var selectedID: UUID?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
+        tabs.orientation = .horizontal
+        tabs.spacing = 4
+        tabs.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.documentView = tabs
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        addButton.target = self
+        addButton.action = #selector(showCreationMenu)
+        addButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(addButton)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -4),
+            tabs.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            tabs.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            tabs.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor),
+            addButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            addButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            addButton.widthAnchor.constraint(equalToConstant: 28),
+            addButton.heightAnchor.constraint(equalToConstant: 28),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func update(_ items: [Item], selectedID: UUID) {
+        guard self.items != items || self.selectedID != selectedID else { return }
+        self.items = items
+        self.selectedID = selectedID
+        for view in tabs.arrangedSubviews { tabs.removeArrangedSubview(view); view.removeFromSuperview() }
+        for item in items {
+            let tab = SessionTabControl(item: item, selected: item.id == selectedID, canClose: items.count > 1)
+            tab.onSelect = { [weak self] in self?.onSelect?(item.id) }
+            tab.onClose = { [weak self] in self?.onClose?(item.id) }
+            tabs.addArrangedSubview(tab)
+        }
+        layoutSubtreeIfNeeded()
+        if let index = items.firstIndex(where: { $0.id == selectedID }), index < tabs.arrangedSubviews.count {
+            tabs.arrangedSubviews[index].scrollToVisible(tabs.arrangedSubviews[index].bounds)
+        }
+    }
+
+    func creationMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let terminal = menu.addItem(withTitle: "Terminal", action: #selector(newTerminal), keyEquivalent: "")
+        terminal.target = self
+        terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        let browser = menu.addItem(withTitle: "Browser", action: nil, keyEquivalent: "")
+        browser.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        browser.isEnabled = false
+        browser.toolTip = "Browser tabs will be available in a future update."
+        return menu
+    }
+
+    @objc private func showCreationMenu() {
+        creationMenu().popUp(positioning: nil, at: NSPoint(x: addButton.frame.minX, y: bounds.minY), in: self)
+    }
+
+    @objc private func newTerminal() { onNewTerminal?() }
+}
+
+private final class SessionTabControl: NSView {
+    var onSelect: (() -> Void)?
+    var onClose: (() -> Void)?
+    private let select: NSButton
+    private let close = WorkspaceButton(symbol: "xmark", help: "Close Tab", symbolSize: 10)
+
+    init(item: SessionTabBar.Item, selected: Bool, canClose: Bool) {
+        select = NSButton(title: item.title, target: nil, action: nil)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        WorkspaceTheme.fill(self, color: selected ? WorkspaceTheme.canvas : .clear)
+        select.isBordered = false
+        select.setButtonType(.momentaryPushIn)
+        select.font = WorkspaceTheme.ui(12, weight: selected ? .medium : .regular)
+        select.contentTintColor = selected ? WorkspaceTheme.text : WorkspaceTheme.muted
+        select.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
+        select.imagePosition = .imageLeading
+        select.imageScaling = .scaleProportionallyDown
+        select.cell?.lineBreakMode = .byTruncatingTail
+        select.setAccessibilityLabel(item.title)
+        select.setAccessibilityValue(selected ? "Selected" : "")
+        select.toolTip = item.title
+        select.target = self
+        select.action = #selector(selectTab)
+        close.target = self
+        close.action = #selector(closeTab)
+        close.setAccessibilityLabel("Close \(item.title)")
+        close.toolTip = "Close \(item.title)"
+        close.isHidden = !canClose
+        for view in [select, close] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 148),
+            heightAnchor.constraint(equalToConstant: 28),
+            select.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            select.topAnchor.constraint(equalTo: topAnchor),
+            select.bottomAnchor.constraint(equalTo: bottomAnchor),
+            select.trailingAnchor.constraint(equalTo: trailingAnchor, constant: canClose ? -28 : -8),
+            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            close.centerYAnchor.constraint(equalTo: centerYAnchor),
+            close.widthAnchor.constraint(equalToConstant: 24),
+            close.heightAnchor.constraint(equalToConstant: 24),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+    @objc private func selectTab() { onSelect?() }
+    @objc private func closeTab() { onClose?() }
+}

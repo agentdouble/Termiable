@@ -76,6 +76,9 @@ final class WorkspaceController: NSSplitViewController {
         detail.agentOverview.onOpenPane = { [weak self] sessionID, paneID in
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
+        detail.terminalTabs.onNewTerminal = { [weak self] in self?.newTerminalTab() }
+        detail.terminalTabs.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
+        detail.terminalTabs.onClose = { [weak self] id in self?.closeTerminalTab(id) }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
@@ -140,6 +143,7 @@ final class WorkspaceController: NSSplitViewController {
         leaveTab(restoreSelection: false)
         composer = nil
         sidebar.select(run.record, expanding: run.project)
+        if let tab = run.tab(containing: paneID) { run.selectTab(tab.id) }
         render()
         run.layout.focus(paneID)
     }
@@ -539,16 +543,51 @@ final class WorkspaceController: NSSplitViewController {
         guard !isShuttingDown, runs[record.id] == nil else { return }
         let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance)
         runs[record.id] = run
-        run.layout.onSplit = { [weak self, weak run] id, direction in
+        configureLayout(run.layout, in: run)
+        refresh(record, focus: true)
+        if let pane = run.focusedPane { launch(pane, in: run) }
+    }
+
+    private func configureLayout(_ layout: TerminalSplitView, in run: WorkspaceSession) {
+        layout.onSplit = { [weak self, weak run] id, direction in
             guard let self, let run, let pane = run.addPane(beside: id, direction: direction) else { return }
             launch(pane, in: run)
         }
-        run.layout.onClosePane = { [weak self, weak run] id in
+        layout.onClosePane = { [weak self, weak run] id in
             guard let self, let run, let pane = run.panes[id] else { return }
             removePane(pane, from: run)
         }
-        refresh(record, focus: true)
-        if let pane = run.focusedPane { launch(pane, in: run) }
+    }
+
+    private var selectedRun: WorkspaceSession? {
+        guard activeTab == nil, composer == nil, let record = sidebar.selection as? SessionRecord else { return nil }
+        return runs[record.id]
+    }
+
+    private func newTerminalTab() {
+        guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
+        let pane = run.addTerminalTab()
+        configureLayout(run.layout, in: run)
+        render(focus: true)
+        launch(pane, in: run)
+    }
+
+    private func selectTerminalTab(_ id: UUID) {
+        guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
+        render(focus: true)
+    }
+
+    private func closeTerminalTab(_ id: UUID) {
+        guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
+        let removed = run.removeTab(id)
+        guard !removed.isEmpty else { return }
+        for pane in removed {
+            pane.terminal.onExit = nil
+            pane.terminal.stop()
+            detail.agentOverview.forgetHiddenPane(pane.id)
+        }
+        refreshAgentOverview()
+        refresh(run.record, focus: true)
     }
 
     private func launch(_ pane: WorkspacePane, in run: WorkspaceSession) {
@@ -813,6 +852,8 @@ final class WorkspaceController: NSSplitViewController {
                 openShell(record, in: location.project)
                 return
             }
+            detail.terminalTabs.update(run.terminalTabs.map { .init(id: $0.id, title: $0.title) },
+                                       selectedID: run.selectedTabID)
             detail.show(terminals: run.layout, focus: focus)
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",

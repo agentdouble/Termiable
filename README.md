@@ -1,5 +1,13 @@
 # Termish
 
+Dans une session, le **+** en haut à droite ouvre le menu des onglets.
+**Terminal** ajoute un shell indépendant dans le dossier de la session ; les
+autres onglets gardent leurs processus, leur historique et leurs panneaux divisés.
+La croix ferme uniquement l’onglet concerné et ses shells. Le dernier onglet
+reste ouvert. Les onglets, comme les panneaux divisés, vivent pendant l’exécution
+de la session. **Browser** réserve l’emplacement du futur navigateur et reste
+désactivé pour le moment.
+
 Terminal macOS écrit depuis zéro, sans dépendance tierce. Le moteur VT et la
 session shell sont accessibles séparément de la fenêtre AppKit pour servir de
 base à une future application agentique.

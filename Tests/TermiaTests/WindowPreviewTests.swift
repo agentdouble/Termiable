@@ -86,6 +86,9 @@ final class WindowPreviewTests: XCTestCase {
             let terminal = Terminal(columns: 90, rows: 30)
             let view = TerminalView(terminal: terminal, appearance: settings.terminalAppearance)
             terminal.feed(Self.sample.utf8)
+            let firstTab = UUID()
+            detail.terminalTabs.update([.init(id: firstTab, title: "Terminal"),
+                                        .init(id: UUID(), title: "Terminal 2")], selectedID: firstTab)
             detail.show(terminals: TerminalSplitView(id: UUID(), terminal: view))
         case "project":
             sidebar.update(document, selecting: brefgo)

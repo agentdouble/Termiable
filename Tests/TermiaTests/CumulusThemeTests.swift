@@ -84,7 +84,7 @@ final class CumulusThemeTests: XCTestCase {
         }
     }
 
-    func testPanelShowsOnlyItsContent() throws {
+    func testPanelKeepsTheTabStripAboveItsTerminalContent() throws {
         _ = NSApplication.shared
         let suite = "Termish.PanelTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -94,9 +94,14 @@ final class CumulusThemeTests: XCTestCase {
         let terminals = TerminalSplitView(id: UUID(), terminal: TerminalView(terminal: Terminal(columns: 20, rows: 5)))
         detail.show(terminals: terminals)
         detail.view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(detail.panel.subviews, [detail.panel.body], "no title bar above the terminal")
+        XCTAssertEqual(detail.panel.subviews, [detail.panel.body])
         XCTAssertEqual(detail.panel.body.frame, detail.panel.bounds)
-        XCTAssertEqual(terminals.frame, detail.panel.body.bounds)
+        let terminalFrame = terminals.convert(terminals.bounds, to: detail.panel.body)
+        let tabsFrame = detail.terminalTabs.convert(detail.terminalTabs.bounds, to: detail.panel.body)
+        XCTAssertEqual(terminalFrame.minY, 0)
+        XCTAssertEqual(terminalFrame.width, detail.panel.body.bounds.width)
+        XCTAssertEqual(terminalFrame.maxY, tabsFrame.minY)
+        XCTAssertEqual(tabsFrame.maxY, detail.panel.body.bounds.maxY)
     }
 
     func testSettingsListEveryShortcutInSectionsAndSwitchPanes() throws {

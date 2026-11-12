@@ -18,6 +18,9 @@ final class WorkspaceDetail: NSViewController {
     private let placeholderTitle = WorkspaceTheme.label("", size: 17, weight: .medium)
     private let sky = SkyView()
     let panel = FloatingPanel()
+    let terminalTabs = SessionTabBar()
+    private let terminalContainer = NSView()
+    private let terminalBody = NSView()
     private let vignette = CumulusVignette()
     private let placeholderAction = WorkspaceButton(emphasized: true)
     private let cancel = WorkspaceButton("Cancel")
@@ -51,6 +54,22 @@ final class WorkspaceDetail: NSViewController {
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             panel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
             panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -26),
+        ])
+        panel.embed(terminalContainer)
+        terminalContainer.isHidden = true
+        terminalTabs.translatesAutoresizingMaskIntoConstraints = false
+        terminalBody.translatesAutoresizingMaskIntoConstraints = false
+        terminalContainer.addSubview(terminalTabs)
+        terminalContainer.addSubview(terminalBody)
+        NSLayoutConstraint.activate([
+            terminalTabs.leadingAnchor.constraint(equalTo: terminalContainer.leadingAnchor),
+            terminalTabs.trailingAnchor.constraint(equalTo: terminalContainer.trailingAnchor),
+            terminalTabs.topAnchor.constraint(equalTo: terminalContainer.topAnchor),
+            terminalTabs.heightAnchor.constraint(equalToConstant: 36),
+            terminalBody.leadingAnchor.constraint(equalTo: terminalContainer.leadingAnchor),
+            terminalBody.trailingAnchor.constraint(equalTo: terminalContainer.trailingAnchor),
+            terminalBody.topAnchor.constraint(equalTo: terminalTabs.bottomAnchor),
+            terminalBody.bottomAnchor.constraint(equalTo: terminalContainer.bottomAnchor),
         ])
         heading.lineBreakMode = .byTruncatingTail
         heading.textColor = WorkspaceTheme.muted
@@ -136,12 +155,20 @@ final class WorkspaceDetail: NSViewController {
         browse.title = secondaryButton ?? ""
         browse.isHidden = secondaryButton == nil
         placeholder.isHidden = terminals != nil
+        terminalContainer.isHidden = terminals == nil
 
         if self.terminals !== terminals {
             self.terminals?.removeFromSuperview()
             self.terminals = terminals
             if let terminals {
-                panel.embed(terminals)
+                terminals.translatesAutoresizingMaskIntoConstraints = false
+                terminalBody.addSubview(terminals)
+                NSLayoutConstraint.activate([
+                    terminals.leadingAnchor.constraint(equalTo: terminalBody.leadingAnchor),
+                    terminals.trailingAnchor.constraint(equalTo: terminalBody.trailingAnchor),
+                    terminals.topAnchor.constraint(equalTo: terminalBody.topAnchor),
+                    terminals.bottomAnchor.constraint(equalTo: terminalBody.bottomAnchor),
+                ])
                 terminals.mountTerminals()
             }
         }
@@ -153,6 +180,7 @@ final class WorkspaceDetail: NSViewController {
         terminals?.removeFromSuperview()
         terminals = nil
         placeholder.isHidden = true
+        terminalContainer.isHidden = true
 
         let controller: NSViewController
         switch tab {
