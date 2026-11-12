@@ -115,7 +115,7 @@ final class TerminalView: NSView {
         drawBackgrounds(cells, row: row, y: y, focusedColumn: focusedColumn, palette: palette, in: context)
         if let cursorColumn, focusedColumn == nil, cells.indices.contains(cursorColumn) {
             let rect = CGRect(x: x(for: cursorColumn), y: y, width: cellWidth, height: cellHeight)
-            context.setStrokeColor(palette.foreground)
+            context.setStrokeColor(palette.cursor ?? palette.foreground)
             context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
         }
 
@@ -160,13 +160,14 @@ final class TerminalView: NSView {
     }
 
     private enum Background: Equatable {
-        case color(TerminalColor), foreground, selection
+        case color(TerminalColor), foreground, selection, cursor
 
         func fill(from palette: TerminalPalette) -> CGColor {
             switch self {
             case .color(let color): return palette.color(color)
             case .foreground: return palette.foreground
             case .selection: return palette.selection
+            case .cursor: return palette.cursor ?? palette.foreground
             }
         }
     }
@@ -181,7 +182,9 @@ final class TerminalView: NSView {
             var next: Background?
             if column < cells.count {
                 let style = cells[column].style
-                if column == focusedColumn || style.inverse {
+                if column == focusedColumn, palette.cursor != nil {
+                    next = .cursor
+                } else if column == focusedColumn || style.inverse {
                     next = style.foreground.map(Background.color) ?? .foreground
                 } else if selection?.contains(rowStart + column) == true {
                     next = .selection

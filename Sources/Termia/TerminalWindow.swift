@@ -20,7 +20,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
         window.title = AppIdentity.displayName
         window.appearance = nil
         window.minSize = NSSize(width: 280, height: 160)
-        window.backgroundColor = WorkspaceTheme.canvas
+        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.canvas)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.delegate = self

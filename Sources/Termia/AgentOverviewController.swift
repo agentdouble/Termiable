@@ -14,7 +14,8 @@ final class AgentOverviewController: NSViewController {
     private let grid = NSStackView()
     private var scrollTop: NSLayoutConstraint?
     private let showHidden = WorkspaceButton(symbol: "eye", help: "Show Hidden", title: "0")
-    private let empty = WorkspaceTheme.label("", size: 14, color: WorkspaceTheme.muted)
+    private let empty = WorkspaceTheme.label("", size: 17, color: WorkspaceTheme.text)
+    private lazy var emptyStage = NocturneStage(content: empty)
     private var entries: [AgentOverviewEntry] = []
     private var hidden = Set<UUID>()
     private var cards: [AgentTerminalCard] = []
@@ -23,6 +24,7 @@ final class AgentOverviewController: NSViewController {
     override func loadView() {
         view = NSView()
         WorkspaceTheme.fill(view, color: WorkspaceTheme.canvas)
+        empty.font = WorkspaceTheme.display(17)
         showHidden.target = self
         showHidden.action = #selector(restoreHidden)
 
@@ -40,7 +42,7 @@ final class AgentOverviewController: NSViewController {
         scroll.autohidesScrollers = true
         let clip = scroll.contentView
 
-        for child in [showHidden, scroll, empty] as [NSView] {
+        for child in [emptyStage, showHidden, scroll] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -60,8 +62,10 @@ final class AgentOverviewController: NSViewController {
             grid.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -14),
             grid.topAnchor.constraint(equalTo: document.topAnchor),
             grid.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -14),
-            empty.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            empty.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            emptyStage.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            emptyStage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            emptyStage.topAnchor.constraint(equalTo: view.topAnchor),
+            emptyStage.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
 
@@ -98,7 +102,7 @@ final class AgentOverviewController: NSViewController {
         showHidden.isHidden = hiddenCount == 0
         scrollTop?.constant = hiddenCount == 0 ? 14 : 44
         empty.stringValue = hiddenCount == 0 ? "No open agents" : "All agents hidden"
-        empty.isHidden = !next.isEmpty
+        emptyStage.isHidden = !next.isEmpty
         scroll.isHidden = next.isEmpty
 
         if !reflow, cards.count == next.count, zip(cards, next).allSatisfy({
@@ -172,7 +176,7 @@ private final class AgentTerminalCard: NSView {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
         layer?.borderWidth = 1
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 10
         layer?.masksToBounds = true
         terminal.removeFromSuperview()
         terminal.setAccessibilityLabel(entry.title)

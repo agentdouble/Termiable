@@ -1,15 +1,16 @@
 import AppKit
 
+// Compiled together with Sources/Termia/NocturnePainting.swift by build-app.sh:
+// the icon is the same night scene as the app, painted with a bolder brush.
 let arguments = CommandLine.arguments
 let isProd = arguments[1] == "prod"
 let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
 let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
-func color(_ hex: UInt32) -> CGColor {
-    CGColor(srgbRed: CGFloat((hex >> 16) & 255) / 255,
-            green: CGFloat((hex >> 8) & 255) / 255,
-            blue: CGFloat(hex & 255) / 255, alpha: 1)
-}
+/// Stable keeps the ultramarine night; Dev paints the same scene at dusk.
+let palette = isProd ? NocturnePainting.Palette.night
+    : NocturnePainting.Palette(sky: 0xe8843a, deepSky: 0x6e2412, stroke: 0xffefd0, ink: 0x1c0a07,
+                               glow: 0xfff3d2, moon: 0xfff6e6)
 
 func icon(size: Int) -> Data {
     let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
@@ -17,32 +18,17 @@ func icon(size: Int) -> Data {
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     let scale = CGFloat(size) / 1024
     context.scaleBy(x: scale, y: scale)
-    let tile = CGPath(roundedRect: CGRect(x: 88, y: 88, width: 848, height: 848),
-                      cornerWidth: 192, cornerHeight: 192, transform: nil)
+    let tile = CGRect(x: 88, y: 88, width: 848, height: 848)
+    let shape = CGPath(roundedRect: tile, cornerWidth: 192, cornerHeight: 192, transform: nil)
     context.saveGState()
-    context.addPath(tile)
+    context.addPath(shape)
     context.clip()
-    let top = color(isProd ? 0x399dff : 0xf78b36)
-    let bottom = color(isProd ? 0x173da7 : 0x9c3920)
-    let gradient = CGGradient(colorsSpace: rgb, colors: [top, bottom] as CFArray, locations: [0, 1])!
-    context.drawLinearGradient(gradient, start: CGPoint(x: 250, y: 960),
-                               end: CGPoint(x: 750, y: 90), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    context.translateBy(x: tile.minX, y: tile.minY)
+    NocturnePainting(palette: palette, composition: .icon).draw(in: context, size: tile.size)
     context.restoreGState()
-
-    let panel = CGPath(roundedRect: CGRect(x: 193, y: 271, width: 638, height: 482),
-                       cornerWidth: 112, cornerHeight: 112, transform: nil)
-    context.addPath(panel)
-    context.setFillColor(color(isProd ? 0x102650 : 0x351b22))
-    context.fillPath()
-    context.setStrokeColor(color(0xffffff))
-    context.setLineWidth(55)
-    context.setLineCap(.round)
-    context.setLineJoin(.round)
-    context.move(to: CGPoint(x: 324, y: 601))
-    context.addLine(to: CGPoint(x: 439, y: 507))
-    context.addLine(to: CGPoint(x: 324, y: 413))
-    context.move(to: CGPoint(x: 528, y: 413))
-    context.addLine(to: CGPoint(x: 694, y: 413))
+    context.addPath(shape)
+    context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.12))
+    context.setLineWidth(4)
     context.strokePath()
     return NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
 }

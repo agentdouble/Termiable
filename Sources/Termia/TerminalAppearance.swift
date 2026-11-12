@@ -16,13 +16,18 @@ enum TerminalTheme: String, Codable, CaseIterable {
 
     var colors: TerminalThemeColors {
         switch self {
-        case .termia, .custom: return .init(background: 0x101516, text: 0xdee5ee, selection: 0x2f4257)
+        case .termia, .custom: return .init(background: 0x0c1238, text: 0xeee4c9, selection: 0x2b3d8f)
         case .midnight: return .init(background: 0x101525, text: 0xdde7ff, selection: 0x344b76)
         case .forest: return .init(background: 0x101e17, text: 0xd8f3de, selection: 0x315943)
         case .amber: return .init(background: 0x1b140f, text: 0xffcb82, selection: 0x593c20)
         case .paper: return .init(background: 0xf8f4e9, text: 0x2b2926, selection: 0xd6e2ef)
         }
     }
+}
+
+extension TerminalTheme {
+    /// The Termish theme by day: ultramarine ink on cream paper.
+    static let dayColors = TerminalThemeColors(background: 0xf8f2e2, text: 0x1b2260, selection: 0xcfd6f2)
 }
 
 struct TerminalThemeColors: Codable, Equatable {
@@ -44,7 +49,16 @@ struct TerminalStyle: Codable, Equatable {
     var colors: TerminalThemeColors { theme == .custom ? customColors ?? theme.colors : theme.colors }
 
     func colors(for appearance: InterfaceAppearance) -> TerminalThemeColors {
-        theme == .termia && appearance == .day ? TerminalTheme.paper.colors : colors
+        theme == .termia && appearance == .day ? TerminalTheme.dayColors : colors
+    }
+
+    /// The Termish theme carries its own ANSI colors and a lamplight cursor; other themes keep the defaults.
+    func palette(for appearance: InterfaceAppearance) -> TerminalPalette {
+        let colors = colors(for: appearance)
+        guard theme == .termia else { return TerminalPalette(colors: colors) }
+        return appearance == .day
+            ? TerminalPalette(colors: colors, ansi: TerminalPalette.inkANSI, cursor: 0x2438b0)
+            : TerminalPalette(colors: colors, ansi: TerminalPalette.nocturneANSI, cursor: 0xf5d98e)
     }
 }
 
@@ -58,7 +72,7 @@ final class TerminalAppearance {
     init(style: TerminalStyle = TerminalStyle(), interfaceAppearance: InterfaceAppearance = .night) {
         self.style = style
         self.interfaceAppearance = interfaceAppearance
-        palette = TerminalPalette(colors: style.colors(for: interfaceAppearance))
+        palette = style.palette(for: interfaceAppearance)
     }
 
     func attach(_ view: TerminalView) {
@@ -78,7 +92,7 @@ final class TerminalAppearance {
     }
 
     private func refreshPalette() {
-        palette = TerminalPalette(colors: style.colors(for: interfaceAppearance))
+        palette = style.palette(for: interfaceAppearance)
         for view in views.allObjects { view.needsDisplay = true }
     }
 }

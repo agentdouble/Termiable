@@ -1,16 +1,25 @@
 import AppKit
 
+/// Nocturne: an ultramarine night lit by a lone street lamp. Day turns it into
+/// ultramarine ink on cream paper.
 enum WorkspaceTheme {
-    static let chrome = color(0x14191a, day: 0xe9eee9)
-    static let sidebar = color(0x171d1f, day: 0xeef2ee)
-    static let canvas = color(0x101516, day: 0xf8faf7)
-    static let border = color(0x2b3638, day: 0xcbd5ce)
-    static let text = color(0xdce5e2, day: 0x1f2d25)
-    static let muted = color(0x92a4a1, day: 0x596c61)
-    static let accent = color(0xa7e6b2, day: 0x22673f)
-    static let selected = color(0x25352f, day: 0xd9e8dc)
+    /// Sidebar and title bar: the night sky, or sand by day.
+    static let sidebar = color(0x17237a, day: 0xece1c4)
+    /// Terminal and panel background.
+    static let canvas = color(0x0c1238, day: 0xf8f2e2)
+    static let border = color(0x2a3790, day: 0xd5c7a3)
+    static let text = color(0xf1e7cc, day: 0x161f5c)
+    static let muted = color(0x9ea6d8, day: 0x5a5e85)
+    /// Lamplight by night, ultramarine ink by day.
+    static let accent = color(0xf5d98e, day: 0x2438b0)
+    static let selected = color(0x2f3a88, day: 0xdfd2ae)
+    /// Agent questions and errors: a warmer flame than the accent.
+    static let attention = color(0xffb35c, day: 0xb4570f)
+    /// Translucent canvas for content floating over the night scene.
+    static let card = color(0x0c1238, day: 0xf8f2e2, alpha: 0.9)
     private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let borders = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
+    private static let windows = NSMapTable<NSWindow, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
 
     static func mono(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         NSFont.monospacedSystemFont(ofSize: size, weight: weight)
@@ -44,6 +53,15 @@ enum WorkspaceTheme {
         }
     }
 
+    /// Blends the title bar into the interface: the bar shows `color`, the native buttons stay.
+    static func style(_ window: NSWindow, titleBar color: NSColor) {
+        windows.setObject(color, forKey: window)
+        window.titlebarAppearsTransparent = true
+        (NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!).performAsCurrentDrawingAppearance {
+            window.backgroundColor = color
+        }
+    }
+
     static func refresh() {
         NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
             for view in fills.keyEnumerator().allObjects.compactMap({ $0 as? NSView }) {
@@ -53,7 +71,7 @@ enum WorkspaceTheme {
                 view.layer?.borderColor = borders.object(forKey: view)?.cgColor
             }
             for window in NSApp.windows {
-                window.backgroundColor = canvas
+                window.backgroundColor = windows.object(forKey: window) ?? canvas
                 if let content = window.contentView { redraw(content) }
             }
         }
@@ -64,6 +82,12 @@ enum WorkspaceTheme {
         for child in view.subviews { redraw(child) }
     }
 
+    /// Serif display face (New York) for the few titles set over the night scene.
+    static func display(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+    }
+
     static func label(_ value: String, size: CGFloat = 12, color: NSColor = text,
                       weight: NSFont.Weight = .regular) -> NSTextField {
         let field = NSTextField(labelWithString: value)
@@ -72,15 +96,15 @@ enum WorkspaceTheme {
         return field
     }
 
-    private static func color(_ night: UInt32, day: UInt32) -> NSColor {
+    private static func color(_ night: UInt32, day: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(name: nil) { appearance in
-            rgb(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day)
+            rgb(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day, alpha: alpha)
         }
     }
 
-    private static func rgb(_ hex: UInt32) -> NSColor {
+    private static func rgb(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
-                blue: CGFloat(hex & 0xff) / 255, alpha: 1)
+                blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
     }
 }
 
@@ -147,7 +171,7 @@ final class WorkspaceButton: NSButton {
     override func mouseExited(with event: NSEvent) { hover = false }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
         if isEnabled && (emphasized || hover || isHighlighted) {
             (hover || isHighlighted ? WorkspaceTheme.selected.blended(withFraction: 0.15, of: WorkspaceTheme.accent)
                                     ?? WorkspaceTheme.selected : WorkspaceTheme.selected).setFill()

@@ -456,6 +456,11 @@ private final class SidebarRow: NSTableCellView {
                                          weight: isSpace || symbol != nil ? .semibold : .regular)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        if isSpace {
+            label.attributedStringValue = NSAttributedString(string: title, attributes: [
+                .font: WorkspaceTheme.ui(10.5, weight: .semibold), .foregroundColor: WorkspaceTheme.muted, .kern: 1.1,
+            ])
+        }
         textField = label
 
         let action: WorkspaceButton
@@ -636,11 +641,13 @@ private final class WorkspaceSelectionRow: NSTableRowView {
         guard selectionHighlightStyle != .none else { return }
         let visibleWidth = min(bounds.width, enclosingScrollView?.contentSize.width ?? bounds.width)
         let rect = NSRect(x: bounds.minX, y: bounds.minY, width: visibleWidth, height: bounds.height)
-            .insetBy(dx: 5, dy: 1)
+            .insetBy(dx: 6, dy: 1.5)
         WorkspaceTheme.selected.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+        NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
+        // A small flame of lamplight marks the open row.
         WorkspaceTheme.accent.setFill()
-        NSBezierPath(rect: NSRect(x: rect.minX, y: rect.minY + 4, width: 2, height: rect.height - 8)).fill()
+        NSBezierPath(roundedRect: NSRect(x: rect.minX + 1, y: rect.midY - 6, width: 3, height: 12),
+                     xRadius: 1.5, yRadius: 1.5).fill()
     }
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
