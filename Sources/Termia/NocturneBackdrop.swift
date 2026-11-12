@@ -11,6 +11,7 @@ final class NocturneBackdrop: NSView {
     }
     private var rendered: Key?
     private var pending: Key?
+    private var renderTask: DispatchWorkItem?
     private var generation = 0
     /// AppKit owns the view's own layer contents, so the painting lives in a sublayer.
     private let painting = CALayer()
@@ -54,8 +55,9 @@ final class NocturneBackdrop: NSView {
     }
 
     private func currentKey() -> Key? {
-        guard let window, !isHiddenOrHasHiddenAncestor, bounds.width >= 1, bounds.height >= 1 else { return nil }
-        let scale = window.backingScaleFactor
+        guard let window, !isHiddenOrHasHiddenAncestor, bounds.width.isFinite, bounds.height.isFinite,
+              bounds.width >= 1, bounds.height >= 1 else { return nil }
+        let scale = Self.rasterScale(for: bounds.size, backingScale: window.backingScaleFactor)
         return Key(pixels: CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded()),
                    night: isNight)
     }
@@ -71,22 +73,31 @@ final class NocturneBackdrop: NSView {
     }
 
     private func render(_ key: Key) {
+        renderTask?.cancel()
         generation += 1
         let ticket = generation
         pending = key
         let painting = NocturnePainting(palette: key.night ? .night : .day)
         let size = bounds.size
-        let scale = window?.backingScaleFactor ?? 2
-        Self.queue.async { [weak self] in
+        let scale = Self.rasterScale(for: size, backingScale: window?.backingScaleFactor ?? 2)
+        let task = DispatchWorkItem { [weak self] in
             let image = painting.render(size: size, scale: scale)
             DispatchQueue.main.async {
                 guard let self, ticket == self.generation else { return }
+                self.renderTask = nil
                 self.pending = nil
                 guard !self.isHiddenOrHasHiddenAncestor, self.window != nil else { return }
                 self.rendered = key
                 self.painting.contents = image
             }
         }
+        renderTask = task
+        Self.queue.async(execute: task)
+    }
+
+    /// A decorative backdrop needs at most 16 MiB of RGBA pixels, even on a 6K display.
+    static func rasterScale(for size: CGSize, backingScale: CGFloat) -> CGFloat {
+        min(backingScale, 2_048 / max(1, max(size.width, size.height)))
     }
 
     override func viewDidEndLiveResize() {
@@ -117,6 +128,8 @@ final class NocturneBackdrop: NSView {
     /// Drops the bitmap; the next display paints it again.
     private func release() {
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(renderCurrentSize), object: nil)
+        renderTask?.cancel()
+        renderTask = nil
         generation += 1
         pending = nil
         rendered = nil

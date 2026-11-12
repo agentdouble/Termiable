@@ -53,6 +53,8 @@ variable, ce test est ignoré.
 
 Les mesures reproductibles de débit et de mémoire et leurs limites sont dans
 [PERFORMANCE.md](PERFORMANCE.md).
+Le périmètre des machines, comptes et usages vérifiés est dans
+[COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Projets et sessions
 

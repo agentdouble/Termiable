@@ -4,6 +4,91 @@ import TerminalSession
 import XCTest
 
 final class PTYSessionTests: XCTestCase {
+    func testSixteenConcurrentShellsKeepUnicodeOutputAndReleaseTheirSessions() throws {
+        let script = try makeScript("""
+        #!/bin/sh
+        printf '\\033[32m'
+        i=0
+        while [ "$i" -lt 2000 ]; do
+            printf 'Résumé 界 %04d\\n' "$i"
+            i=$((i + 1))
+        done
+        printf '\\033[0mEND:%s\\n' "${PWD##*/}"
+        """)
+        var references: [WeakSession] = []
+        var sessions: [PTYSession] = []
+        for number in 0..<16 {
+            let folder = script.deletingLastPathComponent().appendingPathComponent("Équipe \(number)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let session = try PTYSession(shell: script.path, directory: folder.path, columns: 80, rows: 12)
+            let terminal = Terminal(columns: 80, rows: 12, historyLimit: 32)
+            var byteCount = 0
+            let exited = expectation(description: "shell \(number) completed")
+            session.onOutput = { chunk in
+                byteCount += chunk.count
+                terminal.feed(chunk)
+            }
+            session.onExit = { status in
+                XCTAssertEqual(status, 0)
+                XCTAssertGreaterThan(byteCount, 20_000)
+                XCTAssertEqual(terminal.historyCount, 32)
+                let visible = (0..<terminal.rows).map { terminal.line(at: $0).map(\.text).joined() }
+                XCTAssertTrue(visible.contains("Résumé 界 1999"), "\(visible)")
+                XCTAssertTrue(visible.contains("END:\(folder.lastPathComponent)"), "\(visible)")
+                exited.fulfill()
+            }
+            sessions.append(session)
+            references.append(WeakSession(session))
+        }
+        waitForExpectations(timeout: 15)
+        for session in sessions {
+            session.onOutput = nil
+            session.onExit = nil
+        }
+        sessions.removeAll()
+        // Let the final exit callback and queued dispatch cancellations finish first.
+        let released = expectation(description: "completed sessions released")
+        DispatchQueue.main.async {
+            XCTAssertTrue(references.allSatisfy { $0.value == nil },
+                          "Sessions still retained: \(references.compactMap { $0.value?.pid })")
+            released.fulfill()
+        }
+        wait(for: [released], timeout: 5)
+    }
+
+    func testEmptyLocaleVariablesUseUTF8AndExplicitLocalesArePreserved() throws {
+        let script = try makeScript("""
+        #!/bin/sh
+        printf 'lang=%s all=%s ctype=%s\\n' "${LANG-unset}" "${LC_ALL-unset}" "${LC_CTYPE-unset}"
+        /usr/bin/locale charmap
+        """)
+        for (environment, expected, charset) in [
+            (["LANG": "", "LC_ALL": "", "LC_CTYPE": ""],
+             "lang=en_US.UTF-8 all=unset ctype=unset", "UTF-8"),
+            (["LANG": "C", "LC_ALL": nil, "LC_CTYPE": nil],
+             "lang=C all=unset ctype=unset", "US-ASCII"),
+            (["LANG": nil, "LC_ALL": nil, "LC_CTYPE": "C"],
+             "lang=unset all=unset ctype=C", "US-ASCII"),
+        ] as [([String: String?], String, String)] {
+            let session = try withEnvironment(environment) {
+                try PTYSession(shell: script.path, directory: script.deletingLastPathComponent().path,
+                               columns: 80, rows: 24)
+            }
+            let exited = expectation(description: expected)
+            var output = Data()
+            session.onOutput = { output.append($0) }
+            session.onExit = { status in
+                let text = String(decoding: output, as: UTF8.self)
+                XCTAssertEqual(status, 0)
+                XCTAssertTrue(text.contains(expected), text)
+                XCTAssertTrue(text.contains(charset), text)
+                exited.fulfill()
+            }
+            wait(for: [exited], timeout: 5)
+            session.onOutput = nil
+        }
+    }
+
     func testFileListingUsesColorsOnTheTTYButNotInPipes() throws {
         let script = try makeScript("""
         #!/bin/sh
@@ -180,6 +265,11 @@ final class PTYSessionTests: XCTestCase {
             return session
         }
         withExtendedLifetime(sessions) { waitForExpectations(timeout: 5) }
+    }
+
+    private final class WeakSession {
+        weak var value: PTYSession?
+        init(_ session: PTYSession) { value = session }
     }
 
     private func withEnvironment<T>(_ values: [String: String?], perform: () throws -> T) rethrows -> T {

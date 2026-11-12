@@ -13,6 +13,7 @@ Sur le Mac principal, en dehors d’une compilation ou d’une autre charge impo
 ./scripts/benchmark-terminal.sh short-memory
 ./scripts/benchmark-terminal.sh --measure-memory short-memory
 swift test -c release
+./scripts/benchmark-workspace.sh
 ```
 
 Le script compile le moteur en Release dans un module séparé, comme dans l’app,
@@ -74,3 +75,46 @@ AppKit et la comparaison du rendu d’historique.
 Le binaire universel passe de 1 426 576 à 1 459 552 octets (+32 Kio).
 Ces changements réduisent la mémoire et le travail du moteur, avec ce léger
 coût de code supplémentaire ; ils n’ajoutent aucune dépendance.
+
+## Index des sessions et montée en charge — 12 novembre 2026
+
+L’index reconstruisait l’ordre des sessions en parcourant tous les projets et
+terminaux pour chaque espace. Il regroupe maintenant leurs références une fois
+par espace et réserve la capacité du dictionnaire de résultats. Le coût devient
+linéaire dans le nombre d’espaces, de projets et de sessions. L’ordre visible et
+le traitement des membres sans espace ou pointant vers un espace absent restent
+identiques. Les groupes temporaires partagent les objets existants.
+
+`scripts/benchmark-workspace.sh` mesure uniquement la reconstruction de cet index,
+avec 10 000 projets contenant chacun une session et 10 000 terminaux autonomes.
+Il ne crée ni vue AppKit ni shell. Comparaison contre `fc65607`, Swift 6.4.2,
+Mac M5 Pro, compilation `-O` : médianes de trois passages alternés, chaque passage
+contenant neuf reconstructions ; les contrôles d’ordre concordent.
+
+| Espaces / 20 000 sessions enregistrées | Avant | Après |
+| --- | ---: | ---: |
+| 1 | 2,06 ms | 2,01 ms |
+| 100 | 34,57 ms | 2,41 ms |
+| 1 000 | 337,53 ms | 2,81 ms |
+
+Le gain à 1 000 espaces est d’environ 120 fois pour cette opération. Il ne
+représente pas le coût de l’affichage de 20 000 lignes ni celui de 20 000 shells.
+Les sauvegardes JSON complètes et la reconstruction de la barre latérale restent
+des opérations proportionnelles au document ; une volumétrie extrême doit être
+mesurée sur les parcours complets avant de promettre leur fluidité.
+
+Un test lance aussi 16 vrais PTY simultanément, chacun avec 2 000 lignes Unicode
+colorées et un dossier distinct. Il contrôle la fin exacte de chaque sortie,
+l’historique borné et la libération des sessions, sans réseau ni agent distant.
+Voir [COMPATIBILITY.md](COMPATIBILITY.md) pour le périmètre des vérifications.
+
+Le nouveau fond Nocturne est plafonné à 2 048 pixels sur son plus grand côté.
+Sur une surface 6K Retina de 6 016 × 3 384 pixels, il est rendu en 2 048 × 1 152 :
+environ 9 Mio de pixels RGBA au lieu de 78 Mio, hors buffers et composition.
+Les dimensions ordinaires conservent leur définition ; l’icône n’est pas modifiée.
+Les rendus en file d’attente devenus obsolètes sont annulés. Le travail déjà
+commencé termine en arrière-plan, et son résultat périmé n’est pas affiché.
+
+Contrôle ponctuel du moteur inchangé : 32 historiques remplis de lignes courtes
+occupent un pic RSS de 35,75 Mio dans le processus de benchmark. Ce chiffre
+n’inclut ni AppKit, ni shells, ni agents externes.

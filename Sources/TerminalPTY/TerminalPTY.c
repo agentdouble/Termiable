@@ -37,7 +37,11 @@ int termia_pty_open(const char *shell, const char *directory,
         if (!strncmp(value, "CLICOLOR=", 9) ||
             (!strncmp(value, "NO_COLOR=", 9) && value[9] != '\0')) has_color_preference = 1;
         if (!strncmp(value, "LANG=", 5) || !strncmp(value, "LC_ALL=", 7) ||
-            !strncmp(value, "LC_CTYPE=", 9)) has_locale = 1;
+            !strncmp(value, "LC_CTYPE=", 9)) {
+            // Empty launch environments must not suppress the UTF-8 fallback.
+            if (!strchr(value, '=')[1]) continue;
+            has_locale = 1;
+        }
         if (!strncmp(value, "TERM=", 5) || !strncmp(value, "COLORTERM=", 10) ||
             !strncmp(value, "TERM_PROGRAM=", 13) || !strncmp(value, "TERM_PROGRAM_VERSION=", 21) ||
             !strncmp(value, "SHELL=", 6)) continue;

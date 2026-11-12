@@ -10,6 +10,9 @@ struct WorkspaceSessionIndex {
     private var locations: [UUID: Location] = [:]
 
     init(projects: [WorkspaceProject] = [], sessions: [SessionRecord] = [], spaces: [WorkspaceSpace] = []) {
+        locations.reserveCapacity(projects.reduce(sessions.count) { $0 + $1.sessions.count })
+        let projectsBySpace = Dictionary(grouping: projects, by: \.spaceID)
+        let sessionsBySpace = Dictionary(grouping: sessions, by: \.spaceID)
         var order = 0
         func append(_ project: WorkspaceProject) {
             for record in project.sessions {
@@ -22,8 +25,8 @@ struct WorkspaceSessionIndex {
             order += 1
         }
         for space in spaces {
-            for project in projects where project.spaceID == space.id { append(project) }
-            for record in sessions where record.spaceID == space.id { append(record) }
+            for project in projectsBySpace[space.id] ?? [] { append(project) }
+            for record in sessionsBySpace[space.id] ?? [] { append(record) }
         }
         let spaceIDs = Set(spaces.map(\.id))
         for project in projects where project.spaceID == nil || !spaceIDs.contains(project.spaceID!) { append(project) }
