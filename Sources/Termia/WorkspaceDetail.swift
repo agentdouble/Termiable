@@ -100,18 +100,21 @@ final class WorkspaceDetail: NSViewController {
 
     func show(title: String = "", terminals: TerminalSplitView? = nil,
               placeholder text: String = "", button: String? = nil,
-              perform: (() -> Void)? = nil, focus: Bool = false) {
+              perform: (() -> Void)? = nil, secondaryButton: String? = nil,
+              secondaryPerform: (() -> Void)? = nil, focus: Bool = false) {
         _ = view
         updateHeading(title)
         onAction = perform
         onCancel = nil
-        onBrowse = nil
+        onBrowse = secondaryPerform
         placeholderTitle.stringValue = text
+        placeholderTitle.isHidden = text.isEmpty
         placeholderAction.title = button ?? ""
         placeholderAction.isHidden = button == nil
         nameField.superview?.isHidden = true
         cancel.isHidden = true
-        browse.isHidden = true
+        browse.title = secondaryButton ?? ""
+        browse.isHidden = secondaryButton == nil
         placeholder.isHidden = terminals != nil
 
         if self.terminals !== terminals {

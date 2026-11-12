@@ -41,13 +41,15 @@ swift test
 
 ## Projets et sessions
 
-Le **+** en haut de la barre latérale propose **Add Project**, **Existing Folder…** et **New Space**.
-Le **+** d’un espace ajoute un projet dans cet espace. Le menu contextuel
+L’écran vide et le **+** en haut de la barre latérale permettent de choisir
+**New Project** ou **Existing Folder…**, sans créer d’espace au préalable.
+Le menu **+** propose aussi **New Space** pour regrouper les projets ensuite.
+Le **+** d’un espace propose les deux choix directement dans cet espace. Le menu contextuel
 d’un projet permet de choisir **Move to Space** pour le déplacer dans
 la barre latérale ou **Remove Project…** pour le retirer de Termish.
 Le retrait ferme les terminaux du projet et conserve ses fichiers sur le disque.
 
-Choisir **Add Project** et saisir un nom pour créer un dossier sous la racine
+Choisir **New Project** et saisir un nom pour créer un dossier sous la racine
 des projets. **Existing Folder…** rattache un dossier déjà présent. Coller son
 chemin complet (ou un chemin commençant par `~/`) ou le choisir avec **Browse…**.
 Le menu contextuel d’un espace permet aussi de rattacher un dossier à cet espace. Cliquer

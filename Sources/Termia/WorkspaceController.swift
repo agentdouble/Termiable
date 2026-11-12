@@ -76,7 +76,7 @@ final class WorkspaceController: NSSplitViewController {
     func loadProjects() {
         do {
             document = try store.load()
-            let initial = document.projects.first.map { $0 as AnyObject } ?? document.spaces.first
+            let initial = document.projects.first.map { $0 as AnyObject }
             updateSidebar(selecting: initial)
         } catch {
             canSave = false
@@ -713,11 +713,15 @@ final class WorkspaceController: NSSplitViewController {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
         } else if let space = sidebar.selection as? WorkspaceSpace {
-            detail.show(placeholder: space.name, button: "Add Project",
-                        perform: { [weak self] in self?.addProject(in: space) })
+            detail.show(placeholder: space.name, button: "New Project",
+                        perform: { [weak self] in self?.addProject(in: space) },
+                        secondaryButton: "Existing Folder…",
+                        secondaryPerform: { [weak self] in self?.attachProject(in: space) })
         } else {
-            detail.show(title: "", placeholder: canSave ? "Add a project to get started" : "Projects unavailable",
-                        button: canSave ? "Add Project" : nil, perform: { [weak self] in self?.addProject() })
+            detail.show(placeholder: canSave ? "" : "Projects unavailable",
+                        button: canSave ? "New Project" : nil, perform: { [weak self] in self?.addProject() },
+                        secondaryButton: canSave ? "Existing Folder…" : nil,
+                        secondaryPerform: { [weak self] in self?.attachProject(in: nil) })
         }
     }
 

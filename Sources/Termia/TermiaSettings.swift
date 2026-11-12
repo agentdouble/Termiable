@@ -34,7 +34,7 @@ enum ShortcutAction: String, CaseIterable {
     var title: String {
         switch self {
         case .newSession: return "New Session"
-        case .addProject: return "Add Project"
+        case .addProject: return "New Project"
         case .newShell: return "New Shell Window"
         case .splitRight: return "Split Right"
         case .splitDown: return "Split Down"

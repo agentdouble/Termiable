@@ -212,7 +212,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     @objc private func showAddMenu() {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Add Project", action: #selector(addProject), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Project", action: #selector(addProject), keyEquivalent: "").target = self
         addExistingFolderItem(to: menu)
         menu.addItem(withTitle: "New Space", action: #selector(newSpace), keyEquivalent: "").target = self
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.minY - 4), in: add)
@@ -233,12 +233,30 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         onAttachProject?(sender.representedObject as? WorkspaceSpace)
     }
 
+    private func addNewProjectItem(to menu: NSMenu, in space: WorkspaceSpace) {
+        let item = menu.addItem(withTitle: "New Project", action: #selector(createProjectInSpace(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = space
+    }
+
+    @objc private func createProjectInSpace(_ sender: NSMenuItem) {
+        onAddProject?(sender.representedObject as? WorkspaceSpace)
+    }
+
+    private func showProjectMenu(in space: WorkspaceSpace, from row: NSView) {
+        let menu = NSMenu()
+        addNewProjectItem(to: menu, in: space)
+        addExistingFolderItem(to: menu, in: space)
+        menu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - SidebarLayout.gutter, y: row.bounds.minY), in: row)
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let row = outline.clickedRow
         guard row >= 0 else { return }
         switch outline.item(atRow: row) {
         case let space as WorkspaceSpace:
+            addNewProjectItem(to: menu, in: space)
             addExistingFolderItem(to: menu, in: space)
         case let record as SessionRecord:
             guard let label = sessionActionLabel?(record) else { return }
@@ -309,14 +327,30 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        WorkspaceSelectionRow()
+        let row = WorkspaceSelectionRow()
+        // Outline rows coalesce their cell buttons; expose both actions to assistive input.
+        if let project = item as? WorkspaceProject {
+            row.setAccessibilityCustomActions([
+                NSAccessibilityCustomAction(name: "New Session", handler: { [weak self, weak project] in
+                    guard let self, let project else { return false }
+                    onNewSession?(project)
+                    return true
+                }),
+                NSAccessibilityCustomAction(name: "New Isolated Terminal", handler: { [weak self, weak project] in
+                    guard let self, let project, isPreparingWorktree?(project) != true else { return false }
+                    onNewIsolatedSession?(project)
+                    return true
+                }),
+            ])
+        }
+        return row
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         if let space = item as? WorkspaceSpace {
-            let row = SidebarRow(title: space.name, symbol: "square.stack", addLabel: "Add Project in \(space.name)")
-            row.onNew = { [weak self, weak space] in
-                if let space { self?.onAddProject?(space) }
+            let row = SidebarRow(title: space.name.uppercased(), addLabel: "Add Project in \(space.name)", isSpace: true)
+            row.onNew = { [weak self, weak space, weak row] in
+                if let space, let row { self?.showProjectMenu(in: space, from: row) }
             }
             return row
         }
@@ -360,9 +394,11 @@ private final class SidebarRow: NSTableCellView {
     private var hoverTracking: NSTrackingArea?
 
     init(title: String, symbol: String? = nil, addLabel: String? = nil,
-         isolatedLabel: String? = nil, preparingIsolation: Bool = false) {
+         isolatedLabel: String? = nil, preparingIsolation: Bool = false, isSpace: Bool = false) {
         super.init(frame: .zero)
-        let label = WorkspaceTheme.label(title, size: 12, weight: symbol != nil ? .semibold : .regular)
+        let label = WorkspaceTheme.label(title, size: isSpace ? 10.5 : 12,
+                                         color: isSpace ? WorkspaceTheme.muted : WorkspaceTheme.text,
+                                         weight: isSpace || symbol != nil ? .semibold : .regular)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField = label
@@ -432,7 +468,8 @@ private final class SidebarRow: NSTableCellView {
                 label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: SidebarLayout.titleGap),
             ])
         } else {
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarLayout.sessionTitleInset).isActive = true
+            label.leadingAnchor.constraint(equalTo: leadingAnchor,
+                                            constant: isSpace ? 0 : SidebarLayout.sessionTitleInset).isActive = true
         }
         NSLayoutConstraint.activate([
             action.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
