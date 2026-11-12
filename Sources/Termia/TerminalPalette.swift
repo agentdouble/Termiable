@@ -17,16 +17,16 @@ struct TerminalPalette {
         base = ansi.map { $0.map(Self.rgb) } ?? (colors.hasLightBackground ? Self.lightANSI : Self.darkANSI)
     }
 
-    /// Basic colors for the teal evening: meteor reds and golds, dinosaur greens.
-    static let meteorANSI: [UInt32] = [
-        0x1b3a50, 0xf07a5a, 0x7fd26f, 0xf2c35b, 0x84b6ff, 0xcfa2f7, 0x6fd6cf, 0xd8d2bf,
-        0x6f8ea3, 0xff9877, 0xa2e58f, 0xffdc8a, 0xa8ccff, 0xe2c2ff, 0x9ae8e2, 0xfaf6ea,
+    /// Basic colors for the blue hour: periwinkle blues and sunlit yellows stay readable on deep navy.
+    static let blueHourANSI: [UInt32] = [
+        0x1a2c4f, 0xff7b7b, 0x7ed69a, 0xffd77a, 0x7fb0ff, 0xc9a6ff, 0x6fd8e6, 0xd5ddec,
+        0x6e82a8, 0xff9a9a, 0xa0e8b4, 0xffe6a0, 0xa6c8ff, 0xdcc2ff, 0x9ce8f2, 0xf6f9ff,
     ]
 
-    /// Basic colors for cloud-white paper, inked around the periwinkle sky and the meadow.
-    static let meadowANSI: [UInt32] = [
-        0x23234f, 0xb2401f, 0x2a7a2f, 0x8a6000, 0x3d3db8, 0x7a3d9c, 0x15707a, 0x5f5b52,
-        0x5d5d8a, 0xc84a26, 0x33893a, 0x9a6d05, 0x4f4fcc, 0x8c4fae, 0x1c7f8a, 0x7d786c,
+    /// Basic colors for cloud white, inked around the azure sky.
+    static let skyInkANSI: [UInt32] = [
+        0x15284d, 0xc0362c, 0x1f7a45, 0x8a5a00, 0x1f5fcf, 0x7a3db8, 0x0f7285, 0x5a6478,
+        0x5f6f8f, 0xd64a3e, 0x2a8a52, 0x9c6a00, 0x3a78e0, 0x8c52c8, 0x178499, 0x7a8499,
     ]
 
     private static let darkANSI = [

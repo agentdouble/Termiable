@@ -46,11 +46,11 @@ final class WorkspaceDetail: NSViewController {
         panel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panel)
         NSLayoutConstraint.activate([
-            // The panel's bar shares the window's title bar; its foot hovers over the meadow.
+            // The panel's bar shares the window's title bar; clouds peek out below and to the right.
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
-            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             panel.topAnchor.constraint(equalTo: view.topAnchor, constant: 7),
-            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14),
+            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -26),
         ])
         heading.lineBreakMode = .byTruncatingTail
         heading.textColor = WorkspaceTheme.muted
@@ -114,12 +114,6 @@ final class WorkspaceDetail: NSViewController {
             placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: body.leadingAnchor, constant: 20),
             placeholder.trailingAnchor.constraint(lessThanOrEqualTo: body.trailingAnchor, constant: -20),
         ])
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        let frame = panel.frame
-        sky.shadowSpan = frame.width > 80 ? (frame.minX + 28)...(frame.maxX - 28) : nil
     }
 
     func setPanelTitle(_ title: String) {

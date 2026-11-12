@@ -72,7 +72,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     override func loadView() {
         view = NSView()
-        // The sidebar is open sky; its footer stands on the meadow.
+        // The sidebar is open sky: light text on blue, whichever the app's appearance.
+        view.appearance = NSAppearance(named: .darkAqua)
         let sky = SkyView(frame: view.bounds)
         sky.autoresizingMask = [.width, .height]
         view.addSubview(sky)
@@ -83,7 +84,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         settings.action = #selector(showSettings)
         agents.target = self
         agents.action = #selector(showAgents)
-        for button in [settings, agents] { button.tint = WorkspaceTheme.onMeadow }
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("project"))
         column.resizingMask = .autoresizingMask
@@ -124,10 +124,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             scroll.topAnchor.constraint(equalTo: add.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -SkyView.meadowHeight - 4),
+            scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor,
                                               constant: SidebarLayout.gutter - SidebarLayout.symbolInset),
-            settings.centerYAnchor.constraint(equalTo: view.bottomAnchor, constant: -SkyView.meadowHeight / 2),
+            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
             agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: SidebarLayout.buttonGap),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
         ])
@@ -247,6 +247,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let terminal = menu.addItem(withTitle: "Terminal", action: #selector(newTerminal), keyEquivalent: "")
         terminal.target = self
         terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        menu.appearance = NSApp.effectiveAppearance  // menus follow Day / Night, not the sidebar's sky
+
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.minY - 4), in: add)
     }
 
@@ -280,10 +282,13 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let menu = NSMenu()
         addNewProjectItem(to: menu, in: space)
         addExistingFolderItem(to: menu, in: space)
+        menu.appearance = NSApp.effectiveAppearance
+
         menu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - SidebarLayout.gutter, y: row.bounds.minY), in: row)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.appearance = NSApp.effectiveAppearance
         let row = outline.clickedRow
         guard row >= 0, let item = outline.item(atRow: row) else { menu.removeAllItems(); return }
         configure(menu, for: item)
@@ -292,6 +297,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private func showOptions(for item: AnyObject, from row: NSView) {
         let menu = NSMenu()
         configure(menu, for: item)
+        menu.appearance = NSApp.effectiveAppearance
+
         menu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - SidebarLayout.gutter, y: row.bounds.minY), in: row)
     }
 
@@ -645,7 +652,7 @@ private final class WorkspaceSelectionRow: NSTableRowView {
             .insetBy(dx: 6, dy: 1.5)
         WorkspaceTheme.selected.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
-        // A spark of meteor marks the open row.
+        // A spark of sunlight marks the open row.
         WorkspaceTheme.spark.setFill()
         NSBezierPath(roundedRect: NSRect(x: rect.minX + 1, y: rect.midY - 6, width: 3, height: 12),
                      xRadius: 1.5, yRadius: 1.5).fill()

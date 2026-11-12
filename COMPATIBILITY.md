@@ -47,10 +47,11 @@ l’interface. Aucun framework tiers ni runtime serveur n’est embarqué.
 - Rendu à la demande, sans timer de rafraîchissement permanent. Les glyphes sont
   mutualisés entre sessions, avec des caches limités à 512 entrées normales et
   256 entrées grasses. Les historiques et files d’entrée sont bornés.
-- Le décor Cumulus (ciel, prairie, ombre du panneau) est composé de calques,
-  de dégradés et d’une seule tuile de grain partagée de 256 Kio. Aucune image
-  ne grandit avec la fenêtre, y compris sur un écran 6K. Seule la vignette des
-  panneaux vides est dessinée, à taille fixe (236 × 136 points).
+- Le décor Cumulus (ciel et voile de soleil) est composé de calques et de
+  dégradés, avec une tuile de grain partagée de 256 Kio et un banc de nuages
+  peint une fois à taille fixe (900 × 130 points, environ 1,8 Mio), partagé et
+  mis à l’échelle. Aucune image ne grandit avec la fenêtre, y compris sur un
+  écran 6K. La vignette des panneaux vides garde une taille fixe (236 × 136 points).
 - Historique : 2 000 lignes par terminal par défaut, au plus 20 000 via l’API.
   Dimensions du moteur : au plus 512 colonnes et 512 lignes. File de saisie :
   au plus 1 Mio par PTY. Le parseur borne les séquences CSI et OSC.

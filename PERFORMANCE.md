@@ -109,12 +109,16 @@ l’historique borné et la libération des sessions, sans réseau ni agent dist
 Voir [COMPATIBILITY.md](COMPATIBILITY.md) pour le périmètre des vérifications.
 
 Le décor Cumulus remplace le fond peint Nocturne et son plafond de 2 048 pixels :
-il n’alloue plus d’image à la taille de la fenêtre. Ciel, prairie et ombre sont
-des calques et dégradés ; le grain est une tuile partagée de 256 Kio ; la vignette
-des panneaux vides garde une taille fixe. Mesure sur le Mac principal, Termish Dev
-au lancement (fenêtre 1 040 × 640, panneau vide) : empreinte physique de 24,6 Mio,
-dont 2,6 Mio Core Animation et 432 Kio d’images CG (`vmmap -summary`), hors
-shells, agents et composition du WindowServer.
+il n’alloue plus d’image à la taille de la fenêtre. Ciel et voile sont des calques
+et dégradés ; le grain est une tuile partagée de 256 Kio ; le banc de nuages est
+peint une fois à 900 × 130 points (environ 1,8 Mio) puis mis à l’échelle ; la
+vignette des panneaux vides garde une taille fixe. Le grain est une tuile répétée par des
+`CAReplicatorLayer` : une couleur motif (`NSColor(patternImage:)`) en fond de calque
+était rasterisée sur toute la surface. Mesure sur le Mac principal, Termish Dev
+fenêtre affichée et active (1 040 × 640, panneau vide, aucun shell), `vmmap -summary` :
+avec la couleur motif, 57 à 59 Mio d’empreinte et un pic de 224,6 Mio ; avec les
+réplicateurs, 29,8 Mio et un pic de 30,1 Mio, dont 4,3 Mio Core Animation. Une
+mesure prise avant l’affichage de la fenêtre sous-estime ce coût.
 
 Contrôle ponctuel du moteur inchangé : 32 historiques remplis de lignes courtes
 occupent un pic RSS de 35,75 Mio dans le processus de benchmark. Ce chiffre

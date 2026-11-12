@@ -28,9 +28,11 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(views.filter { $0 is SkyView }.count, 2, "sidebar and detail share the sky")
         let panel = try XCTUnwrap(views.first { $0 is FloatingPanel })
         let frame = panel.convert(panel.bounds, to: nil)
-        // The panel bar shares the title bar band and its foot hovers over the meadow.
+        // The panel bar shares the title bar band; the sky shows below and beside the panel.
         XCTAssertGreaterThan(frame.maxY, window.contentLayoutRect.maxY)
-        XCTAssertGreaterThan(frame.minY, 0)
-        XCTAssertLessThan(frame.minY, SkyView.meadowHeight)
+        XCTAssertGreaterThan(frame.minY, 8)
+        XCTAssertLessThan(frame.maxX, window.contentLayoutRect.maxX - 8)
+        let sidebar = try XCTUnwrap(controller.workspace.splitViewItems.first?.viewController.view)
+        XCTAssertEqual(sidebar.appearance?.name, .darkAqua, "light text on the sky in Day and Night")
     }
 }

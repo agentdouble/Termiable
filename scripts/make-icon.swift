@@ -1,21 +1,16 @@
 import AppKit
 
 // Compiled together with Sources/Termia/CumulusArt.swift by build-app.sh:
-// the icon is the app's own scene, a cloud floating over the meadow.
+// the icon is the app's own sky, with clouds rising from the bottom right.
 let arguments = CommandLine.arguments
 let isProd = arguments[1] == "prod"
 let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
 let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
-/// Stable keeps the periwinkle afternoon; Dev shows the same meadow at sunset.
-var palette = CumulusArt.Palette.day
-if !isProd {
-    palette.skyTop = 0xe0703a
-    palette.skyHorizon = 0xf5b26b
-    palette.cloudLight = 0xfff1dc
-    palette.cloudShade = 0xd9a77d
-}
-let scene = CumulusArt.Scene(palette: palette, showsMeteor: true, horizon: 0.3, cloudWidth: 0.66, cloudCenterY: 0.56)
+/// Stable keeps the azure afternoon; Dev shows the same sky at golden hour.
+let palette = isProd ? CumulusArt.Palette.day
+    : CumulusArt.Palette(skyDeep: 0xd9653a, skyMid: 0xee9752, skyPale: 0xffd6a0, haze: 0xfff4e0, hazeAlpha: 0.65,
+                         cloudLight: 0xfff6ea, cloudShade: 0xdcae90, cloudCore: 0xbd896c)
 
 func icon(size: Int) -> Data {
     let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
@@ -29,12 +24,13 @@ func icon(size: Int) -> Data {
     context.addPath(shape)
     context.clip()
     context.translateBy(x: tile.minX, y: tile.minY)
-    // Coarser grain than the interface, so the paper texture survives in the Dock.
-    CumulusArt.draw(scene, in: context, size: tile.size,
-                    grain: size >= 256 ? CumulusArt.grainTile(pixels: 512, intensity: 0.09) : nil)
+    // Coarser grain than the interface, so the film texture survives in the Dock.
+    CumulusArt.drawScene(context, size: tile.size, palette: palette,
+                         grain: size >= 256 ? CumulusArt.grainTile(pixels: 512, intensity: 0.05) : nil,
+                         cloudHeight: 0.5, cloudWidth: 0.95)
     context.restoreGState()
     context.addPath(shape)
-    context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14))
+    context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16))
     context.setLineWidth(4)
     context.strokePath()
     return NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!

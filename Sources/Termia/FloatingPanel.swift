@@ -1,7 +1,7 @@
 import AppKit
 
-/// The main panel floats over the meadow like a cloud: rounded, lifted by a soft
-/// shadow and topped by its own title bar, which also moves the window.
+/// The main panel floats in the sky: rounded, lifted by a soft blue shadow and
+/// topped by its own title bar, which also moves the window.
 final class FloatingPanel: NSView {
     static let barHeight: CGFloat = 34
     static let cornerRadius: CGFloat = 12
@@ -23,8 +23,8 @@ final class FloatingPanel: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.3
+        layer?.shadowColor = CGColor(srgbRed: 0.03, green: 0.12, blue: 0.35, alpha: 1)
+        layer?.shadowOpacity = 0.35
         layer?.shadowRadius = 18
         layer?.shadowOffset = CGSize(width: 0, height: -8)
 

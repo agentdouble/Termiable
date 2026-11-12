@@ -1,32 +1,29 @@
 import AppKit
 
-/// Cumulus: a grainy flat sky over a meadow, with the terminal floating like a
-/// cloud. Periwinkle afternoon by day, teal evening crossed by a meteor by night.
+/// Cumulus: the window is an azure film-photo sky with a sun haze and a bank of
+/// clouds; the terminal floats in it on a cloud-white panel by day, a deep blue
+/// one by night. The sidebar sits on the sky, so it always uses the light-on-blue
+/// (night) variant of these colors.
 enum WorkspaceTheme {
-    static let skyTop = color(CumulusArt.Palette.night.skyTop, day: CumulusArt.Palette.day.skyTop)
-    static let skyHorizon = color(CumulusArt.Palette.night.skyHorizon, day: CumulusArt.Palette.day.skyHorizon)
-    static let meadowTop = color(CumulusArt.Palette.night.meadowTop, day: CumulusArt.Palette.day.meadowTop)
-    static let meadowBottom = color(CumulusArt.Palette.night.meadowBottom, day: CumulusArt.Palette.day.meadowBottom)
-    static let groundShadow = color(CumulusArt.Palette.night.shadow, day: CumulusArt.Palette.day.shadow)
+    /// Title band behind the native buttons, before the sky is laid out.
+    static let skyTop = color(CumulusArt.Palette.night.skyMid, day: CumulusArt.Palette.day.skyMid)
     /// Raised surfaces inside the panel: fields, agent cards.
-    static let sidebar = color(0x153a55, day: 0xefe9d8)
+    static let sidebar = color(0x132a52, day: 0xeaf1fc)
     /// Terminal and panel body.
-    static let canvas = color(0x0c2030, day: 0xfaf7ee)
+    static let canvas = color(0x0b1830, day: 0xf8fafe)
     /// The floating panel's title bar.
-    static let bar = color(0x12324a, day: 0xefe9d8)
-    static let border = color(0x2c5876, day: 0xd3cde2)
-    static let panelEdge = color(0xffffff, 0.12, day: 0x23234f, 0.14)
-    static let text = color(0xf1ecdc, day: 0x20204e)
-    static let muted = color(0xa5c3d5, day: 0x2e2e66)
-    /// Meteor gold by night, deep indigo by day: readable on sky and panel.
-    static let accent = color(0xf2c35b, day: 0x3434b0)
-    /// The meteor's head: selection marks, focus rings and the cursor.
-    static let spark = color(0xf2c35b, day: 0xe0602c)
-    static let selected = color(0xf1ecdc, 0.15, day: 0xffffff, 0.42)
+    static let bar = color(0x10254a, day: 0xeef3fc)
+    static let border = color(0x2c4b80, day: 0xcfdbf0)
+    static let panelEdge = color(0xffffff, 0.14, day: 0xffffff, 0.75)
+    static let text = color(0xf0f5ff, day: 0x15284d)
+    static let muted = color(0xcddcf6, day: 0x55637f)
+    /// Sunlight on the sky, azure on the panel by day.
+    static let accent = color(0xffe6a0, day: 0x2463d1)
+    /// Selection marks, focus rings and the cursor.
+    static let spark = color(0xffd77a, day: 0x2f6fd6)
+    static let selected = color(0xffffff, 0.18, day: 0x2f6fd6, 0.1)
     /// Agent questions and errors.
-    static let attention = color(0xff9b62, day: 0xa8360f)
-    /// Labels and icons standing on the meadow.
-    static let onMeadow = color(0xf1ecdc, day: 0xf4efe0)
+    static let attention = color(0xffb070, day: 0xc2410c)
     private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let borders = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let windows = NSMapTable<NSWindow, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
@@ -133,8 +130,6 @@ final class WorkspaceButton: NSButton {
     private let symbolName: String?
     private let symbolSize: CGFloat
     var emphasized: Bool { didSet { needsDisplay = true } }
-    /// Overrides the theme colors, e.g. for buttons standing on the meadow.
-    var tint: NSColor? { didSet { needsDisplay = true } }
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
@@ -203,7 +198,7 @@ final class WorkspaceButton: NSButton {
             WorkspaceTheme.border.setStroke()
             path.stroke()
         }
-        let foreground = tint ?? (isEnabled && (emphasized || hover) ? WorkspaceTheme.accent : WorkspaceTheme.muted)
+        let foreground = isEnabled && (emphasized || hover) ? WorkspaceTheme.accent : WorkspaceTheme.muted
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font ?? WorkspaceTheme.ui(12),
             .foregroundColor: foreground,

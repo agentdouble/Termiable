@@ -4,23 +4,22 @@ import XCTest
 @testable import Termia
 
 final class CumulusThemeTests: XCTestCase {
-    func testSceneIsDeterministicWithSkyAboveMeadowAndAMeteorOnlyWhenAsked() throws {
+    func testSkyIsDeterministicPalesTowardTheSunAndHoldsCloudsBottomRight() throws {
         let size = CGSize(width: 240, height: 140)
         let grain = try XCTUnwrap(CumulusArt.grainTile())
-        let night = CumulusArt.Scene(palette: .night, showsMeteor: true, showsMountains: true)
-        let first = try render(night, size: size, grain: grain)
-        XCTAssertEqual(try png(first), try png(try render(night, size: size, grain: grain)))
-        var calm = night
-        calm.showsMeteor = false
-        XCTAssertNotEqual(try png(first), try png(try render(calm, size: size, grain: grain)))
+        let first = try render(.day, size: size, grain: grain)
+        XCTAssertEqual(try png(first), try png(try render(.day, size: size, grain: grain)))
+        XCTAssertNotEqual(try png(first), try png(try render(.night, size: size, grain: grain)))
 
-        let day = NSBitmapImageRep(cgImage: try render(.init(palette: .day), size: size, grain: nil))
-        let sky = try XCTUnwrap(day.colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB))
-        let meadow = try XCTUnwrap(day.colorAt(x: 4, y: Int(size.height) - 4)?.usingColorSpace(.sRGB))
-        let cloud = try XCTUnwrap(day.colorAt(x: Int(size.width / 2), y: Int(size.height * 0.35))?.usingColorSpace(.sRGB))
-        XCTAssertGreaterThan(sky.blueComponent, sky.greenComponent, "periwinkle sky")
-        XCTAssertGreaterThan(meadow.greenComponent, meadow.blueComponent, "green meadow")
-        XCTAssertGreaterThan(cloud.brightnessComponent, 0.8, "cream cloud")
+        let day = NSBitmapImageRep(cgImage: try render(.day, size: size, grain: nil))
+        func pixel(_ x: Int, _ y: Int) throws -> NSColor { try XCTUnwrap(day.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)) }
+        let deep = try pixel(2, Int(size.height) / 2), sun = try pixel(Int(size.width) - 2, 2)
+        let cloud = try pixel(Int(size.width) - 20, Int(size.height) - 8)
+        XCTAssertGreaterThan(deep.blueComponent, deep.redComponent + 0.4, "azure sky")
+        XCTAssertGreaterThan(sun.brightnessComponent + sun.redComponent, deep.brightnessComponent + deep.redComponent,
+                             "paler toward the sun")
+        XCTAssertGreaterThan(cloud.redComponent, 0.7, "white cloud in the bottom-right corner")
+        XCTAssertLessThan(try pixel(4, Int(size.height) - 4).redComponent, 0.4, "open sky in the bottom-left corner")
     }
 
     func testGrainIsSparseAndStable() throws {
@@ -29,7 +28,8 @@ final class CumulusThemeTests: XCTestCase {
         let rep = NSBitmapImageRep(cgImage: tile)
         let alphas = (0..<64).flatMap { y in (0..<64).map { x in rep.colorAt(x: x, y: y)?.alphaComponent ?? 0 } }
         XCTAssertGreaterThan(alphas.filter { $0 > 0.02 }.count, 64, "visible specks")
-        XCTAssertLessThan(alphas.max() ?? 1, 0.2, "grain never hides the color underneath")
+        XCTAssertLessThan(alphas.filter { $0 > 0.3 }.count, 64 * 64 / 100, "dust stays rare")
+        XCTAssertLessThan(alphas.max() ?? 1, 0.75, "grain never hides the color underneath")
     }
 
     /// Replaces the painted backdrop's 2 048-pixel cap: the sky allocates no image
@@ -37,18 +37,29 @@ final class CumulusThemeTests: XCTestCase {
     func testDecorStaysBoundedOnLargeDisplays() throws {
         _ = NSApplication.shared
         let sky = SkyView(frame: NSRect(x: 0, y: 0, width: 3_008, height: 1_692))
-        sky.shadowSpan = 40...2_900
         sky.layoutSubtreeIfNeeded()
-        sky.displayIfNeeded()
+        sky.updateLayer()
         let layers = try XCTUnwrap(sky.layer?.sublayers)
         XCTAssertEqual(layers.count, 4)
-        XCTAssertTrue(layers.allSatisfy { $0.contents == nil }, "gradients, shadow path and tiled grain only")
+        let images = layers.compactMap { $0.contents }.map { $0 as! CGImage }
+        XCTAssertEqual(images.count, 1, "only the cloud bank is a bitmap; sky and haze are gradients")
+        let clouds = try XCTUnwrap(images.first)
+        XCTAssertLessThanOrEqual(clouds.bytesPerRow * clouds.height, 3 * 1_048_576, "fixed-size cloud bank")
+        XCTAssertTrue(clouds === SkyView.cloudImage(night: SkyView.isNight), "shared by every sky")
+        XCTAssertEqual(SkyView.cloudFrame(in: sky.bounds).width, SkyView.cloudSize.width, "scaled, never re-rendered")
+        // A pattern color would be rasterized over the whole layer (about +28 MiB measured on a 1 040 × 640 window).
+        XCTAssertTrue(layers.allSatisfy { $0.backgroundColor?.pattern == nil }, "no pattern-filled layer")
+        let rows = try XCTUnwrap(layers.last as? CAReplicatorLayer)
+        let row = try XCTUnwrap(rows.sublayers?.first as? CAReplicatorLayer)
+        XCTAssertTrue(row.sublayers?.first?.contents.map { ($0 as! CGImage) === SkyView.grain } == true, "one shared grain tile")
+        XCTAssertGreaterThanOrEqual(CGFloat(row.instanceCount) * SkyView.grainTileSize, sky.bounds.width)
+        XCTAssertGreaterThanOrEqual(CGFloat(rows.instanceCount) * SkyView.grainTileSize, sky.bounds.height)
         let tile = try XCTUnwrap(SkyView.grain)
         XCTAssertLessThanOrEqual(tile.bytesPerRow * tile.height, 256 * 1_024, "one shared grain tile")
         XCTAssertEqual(CumulusVignette().intrinsicContentSize, NSSize(width: 236, height: 136))
     }
 
-    func testTermishThemeUsesAMeteorCursorWhileOtherThemesKeepTheirs() throws {
+    func testTermishThemeUsesASkyCursorWhileOtherThemesKeepTheirs() throws {
         _ = NSApplication.shared
         let termish = TerminalStyle(theme: .termia)
         XCTAssertNotNil(termish.palette(for: .night).cursor)
@@ -58,7 +69,7 @@ final class CumulusThemeTests: XCTestCase {
                           TerminalStyle(theme: .midnight).palette(for: .night).color(.indexed(4)))
         XCTAssertEqual(termish.palette(for: .day).background, TerminalPalette.rgb(TerminalTheme.dayColors.background))
 
-        for (theme, expected) in [(TerminalTheme.termia, 0xf2c35b as UInt32), (.midnight, TerminalTheme.midnight.colors.text)] {
+        for (theme, expected) in [(TerminalTheme.termia, 0xffd77a as UInt32), (.midnight, TerminalTheme.midnight.colors.text)] {
             let terminal = Terminal(columns: 4, rows: 2)
             let view = TerminalView(terminal: terminal, appearance: TerminalAppearance(style: .init(theme: theme)),
                                     interactive: false)
@@ -101,12 +112,12 @@ final class CumulusThemeTests: XCTestCase {
         XCTAssertLessThanOrEqual(detail.panel.body.frame.maxY, detail.panel.bounds.height - FloatingPanel.barHeight)
     }
 
-    private func render(_ scene: CumulusArt.Scene, size: CGSize, grain: CGImage?) throws -> CGImage {
+    private func render(_ palette: CumulusArt.Palette, size: CGSize, grain: CGImage?) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height),
                                               bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        CumulusArt.draw(scene, in: context, size: size, grain: grain)
+        CumulusArt.drawScene(context, size: size, palette: palette, grain: grain)
         return try XCTUnwrap(context.makeImage())
     }
 

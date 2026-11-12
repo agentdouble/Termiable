@@ -1,192 +1,161 @@
 import CoreGraphics
 import Foundation
 
-/// Termish's illustrated world: a grainy flat sky over a meadow, a cloud floating
-/// above its own shadow and, at night, a meteor. Pure Core Graphics and
-/// deterministic, shared by the interface and the app icon.
+/// Termish's sky, as on an old film photo: saturated azure that pales toward a
+/// sun haze in the top-right corner, fine grain with specks of dust, and a bank
+/// of cumulus rising from the bottom right. Pure Core Graphics and deterministic,
+/// shared by the interface and the app icon.
 enum CumulusArt {
     struct Palette {
-        var skyTop: UInt32
-        var skyHorizon: UInt32
-        var meadowTop: UInt32
-        var meadowBottom: UInt32
+        /// Bottom-left, where the sky is deepest.
+        var skyDeep: UInt32
+        var skyMid: UInt32
+        /// Top-right, toward the sun.
+        var skyPale: UInt32
+        var haze: UInt32
+        var hazeAlpha: CGFloat
         var cloudLight: UInt32
         var cloudShade: UInt32
-        var shadow: UInt32
-        var meteorTail: UInt32
-        var meteorHead: UInt32
-        var mountain: UInt32
+        var cloudCore: UInt32
 
-        /// Periwinkle afternoon over a green meadow.
-        static let day = Palette(skyTop: 0x8b8cf0, skyHorizon: 0xa9aaf6, meadowTop: 0x2f8d36, meadowBottom: 0x1f6e27,
-                                 cloudLight: 0xf4efe0, cloudShade: 0xc7bd9f, shadow: 0x0d3b12,
-                                 meteorTail: 0xf6d27a, meteorHead: 0xe0602c, mountain: 0xe7b59b)
-        /// Teal-blue evening sky crossed by a meteor.
-        static let night = Palette(skyTop: 0x133f5c, skyHorizon: 0x23658c, meadowTop: 0x1f5d2a, meadowBottom: 0x123c19,
-                                   cloudLight: 0xdcd6c6, cloudShade: 0x8e98a1, shadow: 0x05140a,
-                                   meteorTail: 0xf2c35b, meteorHead: 0xec6a3c, mountain: 0xc99a86)
+        static let day = Palette(skyDeep: 0x2560cf, skyMid: 0x3a77dc, skyPale: 0x8eaeee, haze: 0xffffff, hazeAlpha: 0.6,
+                                 cloudLight: 0xffffff, cloudShade: 0xb3c1de, cloudCore: 0x8d9fc6)
+        static let night = Palette(skyDeep: 0x0a1a40, skyMid: 0x132d64, skyPale: 0x2c4c8e, haze: 0xbccbff, hazeAlpha: 0.22,
+                                   cloudLight: 0xc9d4ec, cloudShade: 0x6a7ca6, cloudCore: 0x4b5d88)
     }
 
-    struct Scene {
-        var palette: Palette
-        var showsMeteor = false
-        var showsMountains = false
-        /// Fraction of the height taken by the meadow.
-        var horizon: CGFloat = 0.32
-        /// Cloud width as a fraction of the canvas width, centered above the meadow.
-        var cloudWidth: CGFloat = 0.46
-        var cloudCenterY: CGFloat = 0.6
+    // MARK: - Sky
+
+    /// The diagonal sky and its sun haze, laid out over `window` so that separate
+    /// views painting parts of the same window line up.
+    static func drawSky(_ context: CGContext, window: CGRect, palette: Palette) {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)
+        if let gradient = CGGradient(colorsSpace: space,
+                                     colors: [color(palette.skyDeep), color(palette.skyMid), color(palette.skyPale)] as CFArray,
+                                     locations: [0, 0.55, 1]) {
+            context.drawLinearGradient(gradient, start: CGPoint(x: window.minX, y: window.minY),
+                                       end: CGPoint(x: window.maxX, y: window.maxY),
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        if let haze = CGGradient(colorsSpace: space,
+                                 colors: [color(palette.haze, alpha: palette.hazeAlpha), color(palette.haze, alpha: 0)] as CFArray,
+                                 locations: [0, 1]) {
+            let corner = CGPoint(x: window.maxX, y: window.maxY)
+            context.drawRadialGradient(haze, startCenter: corner, startRadius: 0, endCenter: corner,
+                                       endRadius: max(window.width, window.height) * 0.55, options: [])
+        }
+    }
+
+    // MARK: - Clouds
+
+    /// A bank of cumulus filling `size`: tall on the right, thinning to flat wisps on the left.
+    /// Each billow is a shaded disc under a sunlit one; later, lower billows overlap earlier
+    /// ones, which leaves blue-grey hollows between them like on a photo.
+    static func drawCloudBank(_ context: CGContext, size: CGSize, palette: Palette, seed: UInt64 = 0xc10d_ba4c_51e7_0001) {
+        var random = Random(seed: seed)
+        struct Billow { var x, y, r, stretch: CGFloat }
+        var billows: [Billow] = []
+        let count = max(10, Int(size.width / 14))
+        for _ in 0..<count {
+            let u = pow(random.next(), 0.5)
+            let envelope = smoothstep(0.05, 0.85, u)
+            let r = size.height * (0.07 + 0.3 * envelope) * (0.65 + 0.55 * random.next())
+            let top = size.height * (0.1 + 0.85 * envelope) * (0.78 + 0.27 * random.next())
+            let billow = Billow(x: size.width * u, y: max(r * 0.2, top - r), r: r, stretch: 1 + (1 - envelope) * 1.2)
+            billows.append(billow)
+            // Cauliflower crowns along the upper edge of the larger billows.
+            if envelope > 0.35 {
+                for _ in 0..<2 {
+                    let angle = CGFloat.pi * (0.2 + 0.6 * random.next())
+                    let child = r * (0.32 + 0.2 * random.next())
+                    billows.append(Billow(x: billow.x + cos(angle) * r * 0.72, y: billow.y + sin(angle) * r * 0.72,
+                                          r: child, stretch: 1))
+                }
+            }
+        }
+        // A solid base so the bank never shows sky along the bottom edge on the right.
+        for index in 0..<8 {
+            let u = 0.45 + 0.08 * CGFloat(index)
+            billows.append(Billow(x: size.width * u, y: 0, r: size.height * 0.3, stretch: 1.4))
+        }
+        // Far (higher) billows first; nearer, lower ones overlap them with a faint shaded rim.
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        for billow in billows.sorted(by: { $0.y > $1.y }) {
+            context.saveGState()
+            context.translateBy(x: billow.x, y: billow.y)
+            context.scaleBy(x: billow.stretch, y: 1)
+            let r = billow.r
+            soft(context, CGPoint(x: r * 0.06, y: -r * 0.1), radius: r, color: palette.cloudShade, alpha: 0.9, core: 0.62)
+            soft(context, CGPoint(x: -r * 0.05, y: r * 0.07), radius: r * 0.93, color: palette.cloudLight, alpha: 1, core: 0.66)
+            context.restoreGState()
+        }
+        // Light comes from above: undersides turn blue-grey, with irregular hollows inside the mass.
+        context.setBlendMode(.sourceAtop)
+        if let underside = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                      colors: [color(palette.cloudShade, alpha: 0.85), color(palette.cloudShade, alpha: 0)] as CFArray,
+                                      locations: [0, 1]) {
+            context.drawLinearGradient(underside, start: .zero, end: CGPoint(x: 0, y: size.height * 0.62), options: [])
+        }
+        for _ in 0..<max(4, count / 3) {
+            let u = 0.35 + 0.65 * random.next()
+            let center = CGPoint(x: size.width * u, y: size.height * (0.15 + 0.45 * random.next() * u))
+            soft(context, center, radius: size.height * (0.12 + 0.16 * random.next()), color: palette.cloudCore,
+                 alpha: 0.28, core: 0.1)
+        }
+        context.endTransparencyLayer()
+    }
+
+    /// A puff with a soft edge: solid up to `core`, fading out at `radius`.
+    private static func soft(_ context: CGContext, _ center: CGPoint, radius: CGFloat, color hex: UInt32,
+                             alpha: CGFloat, core: CGFloat) {
+        guard radius > 0.5, let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                                      colors: [color(hex, alpha: alpha), color(hex, alpha: alpha),
+                                                               color(hex, alpha: 0)] as CFArray,
+                                                      locations: [0, core, 1]) else { return }
+        context.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center,
+                                   endRadius: radius, options: [])
     }
 
     // MARK: - Scene
 
-    static func draw(_ scene: Scene, in context: CGContext, size: CGSize, grain: CGImage? = nil) {
-        let palette = scene.palette
-        let horizon = (size.height * scene.horizon).rounded()
-        fillVertical(context, CGRect(x: 0, y: horizon, width: size.width, height: size.height - horizon),
-                     top: palette.skyTop, bottom: palette.skyHorizon)
-        if scene.showsMountains { drawMountains(context, size: size, horizon: horizon, color: palette.mountain) }
-        fillVertical(context, CGRect(x: 0, y: 0, width: size.width, height: horizon),
-                     top: palette.meadowTop, bottom: palette.meadowBottom)
-
-        let cloudWidth = size.width * scene.cloudWidth
-        let cloudCenter = CGPoint(x: size.width / 2, y: size.height * scene.cloudCenterY)
-        drawGroundShadow(context, center: CGPoint(x: cloudCenter.x, y: horizon * 0.5),
-                         width: cloudWidth * 0.82, height: max(4, horizon * 0.22), color: palette.shadow, alpha: 0.55)
-        drawCloud(context, center: cloudCenter, width: cloudWidth, palette: palette)
-        if scene.showsMeteor {
-            drawMeteor(context, from: CGPoint(x: size.width * 0.98, y: size.height * 0.97),
-                       to: CGPoint(x: size.width * 0.8, y: size.height * 0.86),
-                       width: max(1.5, size.width * 0.012), palette: palette)
-        }
+    /// A small photo of the sky: haze, a cloud bank in the bottom-right corner and grain.
+    static func drawScene(_ context: CGContext, size: CGSize, palette: Palette, grain: CGImage?,
+                          cloudHeight: CGFloat = 0.42, cloudWidth: CGFloat = 0.78) {
+        let frame = CGRect(origin: .zero, size: size)
+        drawSky(context, window: frame, palette: palette)
+        let bank = CGSize(width: size.width * cloudWidth, height: size.height * cloudHeight)
+        context.saveGState()
+        context.translateBy(x: size.width - bank.width, y: 0)
+        drawCloudBank(context, size: bank, palette: palette)
+        context.restoreGState()
         if let grain {
             let tile = CGFloat(grain.width) / 2
             context.draw(grain, in: CGRect(x: 0, y: 0, width: tile, height: tile), byTiling: true)
         }
     }
 
-    /// A soft elliptical shadow, like a cloud's on the grass.
-    static func drawGroundShadow(_ context: CGContext, center: CGPoint, width: CGFloat, height: CGFloat,
-                                 color hex: UInt32, alpha: CGFloat) {
-        guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                        colors: [color(hex, alpha: alpha), color(hex, alpha: 0)] as CFArray,
-                                        locations: [0.35, 1]) else { return }
-        context.saveGState()
-        context.translateBy(x: center.x, y: center.y)
-        context.scaleBy(x: 1, y: height / width)
-        context.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0, endCenter: .zero,
-                                   endRadius: width / 2, options: [])
-        context.restoreGState()
-    }
-
-    /// A cumulus: puffy lobes over a flat base, lit from above.
-    static func drawCloud(_ context: CGContext, center: CGPoint, width: CGFloat, palette: Palette) {
-        let height = width * 0.42
-        let base = center.y - height * 0.4
-        // Outline lobes from left to right, then the body that fills them.
-        let lobes: [(x: CGFloat, y: CGFloat, r: CGFloat)] = [
-            (-0.45, 0.26, 0.08), (-0.37, 0.40, 0.11), (-0.26, 0.55, 0.14), (-0.12, 0.70, 0.16),
-            (0.03, 0.78, 0.15), (0.15, 0.68, 0.14), (0.27, 0.56, 0.12), (0.37, 0.44, 0.1), (0.45, 0.3, 0.07),
-            (0.0, 0.36, 0.28), (-0.24, 0.3, 0.17), (0.24, 0.3, 0.17), (-0.06, 0.48, 0.24),
-        ]
-        let shape = CGMutablePath()
-        // A rounded base keeps the underside flat without steps at the ends.
-        shape.addRoundedRect(in: CGRect(x: center.x - width * 0.44, y: base, width: width * 0.88, height: height * 0.42),
-                             cornerWidth: height * 0.2, cornerHeight: height * 0.2)
-        for lobe in lobes {
-            let radius = lobe.r * width
-            shape.addEllipse(in: CGRect(x: center.x + lobe.x * width - radius, y: base + lobe.y * height - radius,
-                                        width: radius * 2, height: radius * 2))
-        }
-        context.saveGState()
-        context.clip(to: CGRect(x: center.x - width, y: base + height * 0.1, width: width * 2, height: height * 3))
-        context.addPath(shape)
-        context.clip(using: .winding)
-        context.setFillColor(color(palette.cloudLight))
-        context.fill(CGRect(x: center.x - width, y: base, width: width * 2, height: height * 3))
-        // Shaded underside, then a highlight on each lobe.
-        if let shade = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                  colors: [color(palette.cloudShade, alpha: 0.95), color(palette.cloudShade, alpha: 0)] as CFArray,
-                                  locations: [0, 1]) {
-            context.drawLinearGradient(shade, start: CGPoint(x: center.x, y: base + height * 0.1),
-                                       end: CGPoint(x: center.x, y: base + height * 0.62), options: [])
-        }
-        if let light = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                  colors: [color(0xffffff, alpha: 0.5), color(0xffffff, alpha: 0)] as CFArray,
-                                  locations: [0, 1]) {
-            for lobe in lobes.prefix(9) where lobe.y > 0.3 {
-                let radius = lobe.r * width
-                let point = CGPoint(x: center.x + lobe.x * width - radius * 0.3, y: base + lobe.y * height + radius * 0.35)
-                context.drawRadialGradient(light, startCenter: point, startRadius: 0, endCenter: point,
-                                           endRadius: radius * 0.9, options: [])
-            }
-        }
-        context.restoreGState()
-    }
-
-    /// A tapered streak whose glowing head points down and to the left.
-    static func drawMeteor(_ context: CGContext, from tail: CGPoint, to head: CGPoint, width: CGFloat, palette: Palette) {
-        let dx = head.x - tail.x, dy = head.y - tail.y
-        let length = max(hypot(dx, dy), 1)
-        let nx = -dy / length * width / 2, ny = dx / length * width / 2
-        let streak = CGMutablePath()
-        streak.move(to: tail)
-        streak.addLine(to: CGPoint(x: head.x + nx, y: head.y + ny))
-        streak.addLine(to: CGPoint(x: head.x - nx, y: head.y - ny))
-        streak.closeSubpath()
-        context.saveGState()
-        context.addPath(streak)
-        context.clip()
-        if let trail = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                  colors: [color(palette.meteorTail, alpha: 0), color(palette.meteorTail)] as CFArray,
-                                  locations: [0, 1]) {
-            context.drawLinearGradient(trail, start: tail, end: head, options: [.drawsAfterEndLocation])
-        }
-        context.restoreGState()
-        let radius = width * 0.9
-        context.saveGState()
-        context.setShadow(offset: .zero, blur: radius * 3, color: color(palette.meteorTail, alpha: 0.9))
-        context.setFillColor(color(palette.meteorHead))
-        context.fillEllipse(in: CGRect(x: head.x - radius, y: head.y - radius, width: radius * 2, height: radius * 2))
-        context.restoreGState()
-    }
-
-    private static func drawMountains(_ context: CGContext, size: CGSize, horizon: CGFloat, color hex: UInt32) {
-        let peaks: [(x: CGFloat, w: CGFloat, h: CGFloat)] = [(0.02, 0.22, 0.13), (0.14, 0.16, 0.08), (0.84, 0.2, 0.07)]
-        for peak in peaks {
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: size.width * (peak.x - peak.w / 2), y: horizon))
-            path.addLine(to: CGPoint(x: size.width * peak.x, y: horizon + size.height * peak.h))
-            path.addLine(to: CGPoint(x: size.width * (peak.x + peak.w / 2), y: horizon))
-            path.closeSubpath()
-            context.addPath(path)
-            context.setFillColor(color(hex))
-            context.fillPath()
-        }
-    }
-
     // MARK: - Grain
 
-    /// Film grain: sparse light and dark specks, tiled over flat color.
-    static func grainTile(pixels: Int = 256, intensity: CGFloat = 0.07, seed: UInt64 = 0x51ee_d0c1_0ad5_9a1d) -> CGImage? {
+    /// Film grain with a few specks of dust, tiled over the sky.
+    static func grainTile(pixels: Int = 256, intensity: CGFloat = 0.09, seed: UInt64 = 0x51ee_d0c1_0ad5_9a1d) -> CGImage? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         var bytes = [UInt8](repeating: 0, count: pixels * pixels * 4)
-        var state = seed
+        var random = Random(seed: seed)
         for index in stride(from: 0, to: bytes.count, by: 4) {
-            state &+= 0x9e37_79b9_7f4a_7c15
-            var value = state
-            value = (value ^ (value >> 30)) &* 0xbf58_476d_1ce4_e5b9
-            value = (value ^ (value >> 27)) &* 0x94d0_49bb_1331_11eb
-            value ^= value >> 31
-            let level = CGFloat(value & 0xffff) / 0xffff
-            let alpha = UInt8(min(255, (pow(level, 3) * intensity * 255 * 2.2).rounded()))
-            let light: UInt8 = (value >> 20) & 1 == 0 ? 255 : 0
-            // Premultiplied RGBA.
-            let channel = light == 255 ? alpha : 0
+            let level = random.next()
+            var alpha = pow(level, 3) * intensity * 2.2
+            var light = random.next() < 0.55
+            // Rare dust: a bright speck.
+            if random.next() < 0.0012 {
+                alpha = 0.45 + random.next() * 0.25
+                light = true
+            }
+            let a = UInt8(min(255, (alpha * 255).rounded()))
+            let channel = light ? a : 0
             bytes[index] = channel
             bytes[index + 1] = channel
             bytes[index + 2] = channel
-            bytes[index + 3] = alpha
+            bytes[index + 3] = a
         }
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(width: pixels, height: pixels, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: pixels * 4,
@@ -201,12 +170,23 @@ enum CumulusArt {
                 blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
     }
 
-    private static func fillVertical(_ context: CGContext, _ rect: CGRect, top: UInt32, bottom: UInt32) {
-        guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                        colors: [color(bottom), color(top)] as CFArray, locations: [0, 1]) else { return }
-        context.saveGState()
-        context.clip(to: rect)
-        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: rect.minY), end: CGPoint(x: 0, y: rect.maxY), options: [])
-        context.restoreGState()
+    private static func smoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
+        let t = min(1, max(0, (x - edge0) / (edge1 - edge0)))
+        return t * t * (3 - 2 * t)
+    }
+
+    /// SplitMix64, so the clouds and grain never change between launches.
+    struct Random {
+        private var state: UInt64
+        init(seed: UInt64) { state = seed }
+
+        mutating func next() -> CGFloat {
+            state &+= 0x9e37_79b9_7f4a_7c15
+            var value = state
+            value = (value ^ (value >> 30)) &* 0xbf58_476d_1ce4_e5b9
+            value = (value ^ (value >> 27)) &* 0x94d0_49bb_1331_11eb
+            value ^= value >> 31
+            return CGFloat(value >> 11) / CGFloat(1 << 53)
+        }
     }
 }
