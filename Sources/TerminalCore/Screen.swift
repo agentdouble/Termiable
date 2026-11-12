@@ -6,14 +6,14 @@ struct Cursor {
 }
 
 final class Screen {
-    var lines: [[Cell]]
+    var lines: ScreenLines
     var cursor = Cursor()
     var savedCursor = Cursor()
     var top = 0
     var bottom: Int
 
     init(rows: Int, columns: Int) {
-        lines = Array(repeating: Self.blank(columns: columns), count: rows)
+        lines = ScreenLines(Array(repeating: Self.blank(columns: columns), count: rows))
         bottom = rows - 1
     }
 
@@ -22,6 +22,7 @@ final class Screen {
     }
 
     func resize(rows: Int, columns: Int) -> ArraySlice<[Cell]> {
+        var lines = self.lines.ordered
         let removedCount = max(0, cursor.row - rows + 1)
         let removed = lines.prefix(removedCount)
         lines.removeFirst(removedCount)
@@ -45,6 +46,7 @@ final class Screen {
         clamp(&savedCursor, rows: rows, columns: columns)
         top = 0
         bottom = rows - 1
+        self.lines = ScreenLines(lines)
         return removed
     }
 
@@ -56,22 +58,22 @@ final class Screen {
 }
 
 struct History {
-    private var lines: [[Cell]] = []
+    private var lines: [HistoryLine] = []
     private var oldest = 0
     let capacity: Int
 
     var count: Int { lines.count }
 
     subscript(index: Int) -> [Cell] {
-        lines[(oldest + index) % lines.count]
+        lines[(oldest + index) % lines.count].expanded()
     }
 
     mutating func append(_ line: [Cell]) {
         guard capacity > 0 else { return }
         if lines.count < capacity {
-            lines.append(line)
+            lines.append(HistoryLine(line))
         } else {
-            lines[oldest] = line
+            lines[oldest] = HistoryLine(line)
             oldest = (oldest + 1) % capacity
         }
     }

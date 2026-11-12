@@ -48,7 +48,9 @@ final class TerminalPane {
     private func receive(_ data: Data) {
         let previousTitle = terminal.title
         let previousStatus = terminal.programStatus
-        let replies = terminal.feed(data)
+        let replies = data.withUnsafeBytes { bytes in
+            terminal.feed(bytes.bindMemory(to: UInt8.self))
+        }
         if !replies.isEmpty { session?.send(Data(replies)) }
         let titleChanged = terminal.title != previousTitle
         let status = terminal.programStatus

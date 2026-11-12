@@ -2,6 +2,39 @@ import XCTest
 import TerminalCore
 
 final class TerminalTests: XCTestCase {
+    func testContiguousBytesMatchSequenceInputAcrossFragmentedProtocols() {
+        let reference = Terminal(columns: 40, rows: 6, historyLimit: 12)
+        let contiguous = Terminal(columns: 40, rows: 6, historyLimit: 12)
+        let bytes = Array((String(repeating: "é界e\u{301}\r\n", count: 24)
+            + "\u{1b}[1;2;4;7;38;2;0;120;255;48;5;240mstyled\u{1b}[0m"
+            + "\u{1b}[?1049h\u{1b}[2Jalternate\u{1b}[?1049l\u{1b}[6n\u{1b}[?1;2004h"
+            + "\u{1b}]7501;?\u{7}\u{1b}]2;Conversation\u{1b}\\"
+            + "\u{1b}]7501;state=working:app=codex\u{7}").utf8)
+            + [0xf4, 0x90, 0x80, 0x80, 0xe2, 0x82, 0x41]
+        for size in [1, 7, 4_096] {
+            for start in stride(from: 0, to: bytes.count, by: size) {
+                let chunk = Array(bytes[start..<min(start + size, bytes.count)])
+                let replies = chunk.withUnsafeBufferPointer { contiguous.feed($0) }
+                XCTAssertEqual(replies, reference.feed(chunk))
+                XCTAssertEqual(contiguous.consumeDamage(), reference.consumeDamage())
+                XCTAssertEqual(contiguous.title, reference.title)
+                XCTAssertEqual(contiguous.programStatus, reference.programStatus)
+                XCTAssertEqual(contiguous.cursorRow, reference.cursorRow)
+                XCTAssertEqual(contiguous.cursorColumn, reference.cursorColumn)
+                XCTAssertEqual(contiguous.historyCount, reference.historyCount)
+                XCTAssertEqual(contiguous.applicationCursor, reference.applicationCursor)
+                XCTAssertEqual(contiguous.bracketedPaste, reference.bracketedPaste)
+                for offset in [0, reference.historyCount] {
+                    for row in 0..<reference.rows {
+                        XCTAssertEqual(contiguous.line(at: row, scrollback: offset), reference.line(at: row, scrollback: offset))
+                    }
+                }
+            }
+        }
+        let empty: [UInt8] = []
+        XCTAssertEqual(empty.withUnsafeBufferPointer { contiguous.feed($0) }, [])
+    }
+
     func testDimmedToolOutputResetsWithoutLeakingIntoTheAnswer() {
         let terminal = Terminal(columns: 40, rows: 4)
         feed("\u{1b}[1mRan\u{1b}[22m\r\n\u{1b}[", to: terminal)

@@ -58,6 +58,17 @@ public final class Terminal {
     /// Consumes PTY output and returns any protocol replies to send to the PTY.
     @discardableResult
     public func feed(_ bytes: some Sequence<UInt8>) -> [UInt8] {
+        process(bytes)
+    }
+
+    /// Keeps the contiguous PTY path specialized inside TerminalCore, across module boundaries.
+    /// The buffer is consumed synchronously and is never retained.
+    @discardableResult
+    public func feed(_ bytes: UnsafeBufferPointer<UInt8>) -> [UInt8] {
+        process(bytes)
+    }
+
+    private func process(_ bytes: some Sequence<UInt8>) -> [UInt8] {
         var replies: [UInt8] = []
         let previousRow = cursorRow
         var iterator = bytes.makeIterator()
@@ -130,22 +141,8 @@ public final class Terminal {
         let amount = min(count, bottom - top + 1)
         // Inline TUIs (including Codex) keep a prompt below a top-anchored scroll region.
         let recordsHistory = saveHistory && alternate == nil && top == 0
-        if amount == 1 {
-            if up {
-                let line = position.lines.remove(at: top)
-                if recordsHistory { history.append(line) }
-                position.lines.insert(blank, at: bottom)
-            } else {
-                position.lines.remove(at: bottom)
-                position.lines.insert(blank, at: top)
-            }
-        } else {
-            let removed = up ? top..<(top + amount) : (bottom + 1 - amount)..<(bottom + 1)
-            if up && recordsHistory {
-                for line in position.lines[removed] { history.append(line) }
-            }
-            position.lines.removeSubrange(removed)
-            position.lines.insert(contentsOf: repeatElement(blank, count: amount), at: up ? bottom + 1 - amount : top)
+        position.lines.scroll(up: up, top: top, bottom: bottom, count: amount, blank: blank) { line in
+            if recordsHistory { history.append(line) }
         }
         invalidate(top...bottom)
     }

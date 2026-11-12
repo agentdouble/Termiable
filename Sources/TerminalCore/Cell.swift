@@ -87,6 +87,11 @@ public struct Cell: Equatable {
 
     public var width: Int { Int(attributes >> Self.widthShift) }
 
+    /// Empty padding has no Unicode comparison or color decoding to perform.
+    func isEmpty(matching other: Cell) -> Bool {
+        attributes == other.attributes && text.isEmpty
+    }
+
     init(text: String = "", style: CellStyle = CellStyle(), width: UInt8 = 1) {
         self.text = text
         attributes = style.packed | (UInt64(width) << Self.widthShift)

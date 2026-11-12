@@ -39,6 +39,9 @@ complète, les graphèmes complexes et la saisie IME restent à couvrir.
 swift test
 ```
 
+Les mesures reproductibles de débit et de mémoire et leurs limites sont dans
+[PERFORMANCE.md](PERFORMANCE.md).
+
 ## Projets et sessions
 
 Le bouton **New** en haut de la barre latérale propose **Space**, **Project**
