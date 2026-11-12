@@ -128,7 +128,8 @@ public final class Terminal {
         let position = screen
         let blank = Screen.blank(columns: columns, style: position.cursor.style)
         let amount = min(count, bottom - top + 1)
-        let recordsHistory = saveHistory && alternate == nil && top == 0 && bottom == rows - 1
+        // Inline TUIs (including Codex) keep a prompt below a top-anchored scroll region.
+        let recordsHistory = saveHistory && alternate == nil && top == 0
         if amount == 1 {
             if up {
                 let line = position.lines.remove(at: top)

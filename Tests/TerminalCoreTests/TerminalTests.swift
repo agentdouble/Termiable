@@ -77,6 +77,24 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(text(terminal, row: 1), "5")
     }
 
+    func testInlineAgentHistorySurvivesScrollingAboveThePrompt() {
+        let terminal = Terminal(columns: 20, rows: 6)
+        feed("line 1\r\nline 2\r\nline 3\r\nprompt\r\nstatus", to: terminal)
+        // Codex inserts finalized messages above its composer using DECSTBM and CRLF.
+        feed("\u{1b}[1;3r\u{1b}[3;1H\r\nline 4\r\nline 5\r\nline 6\u{1b}[r", to: terminal)
+        XCTAssertEqual(terminal.historyCount, 3)
+        XCTAssertEqual((0..<3).map { text(terminal, row: $0, history: 3) }, ["line 1", "line 2", "line 3"])
+        XCTAssertEqual((0..<5).map { text(terminal, row: $0) }, ["line 4", "line 5", "line 6", "prompt", "status"])
+
+        feed("\u{1b}[1;3r\u{1b}[2S\u{1b}[r", to: terminal)
+        XCTAssertEqual(terminal.historyCount, 5)
+        XCTAssertEqual(text(terminal, row: 0, history: 2), "line 4")
+        XCTAssertEqual(text(terminal, row: 3), "prompt")
+
+        feed("\u{1b}[?1049h\u{1b}[1;3r\u{1b}[3;1Halt\r\nnext\u{1b}[?1049l", to: terminal)
+        XCTAssertEqual(terminal.historyCount, 5, "Alternate-screen apps must not add primary history")
+    }
+
     func testASCIIRunsRespectWideCellsWrappingAndInsertMode() {
         let terminal = Terminal(columns: 5, rows: 2)
         feed("a界d\u{1b}[1G123456\u{1b}[31m7", to: terminal)
