@@ -56,6 +56,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onRenameProject = { [weak self] project in self?.renameProject(project) }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
+        sidebar.onDrop = { [weak self] drop in self?.performDrop(drop) == true }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onNewIsolatedSession = { [weak self] project in self?.newIsolatedSession(in: project) }
         sidebar.isPreparingWorktree = { [weak self] project in self?.preparingWorktrees.contains(project.id) == true }
@@ -100,7 +101,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
-        sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions)
+        sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions, spaces: document.spaces)
         sidebar.update(document, selecting: item, expanding: project)
     }
 
@@ -312,6 +313,34 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
+    private func performDrop(_ drop: WorkspaceDrop) -> Bool {
+        guard canSave, view.window?.attachedSheet == nil, !isShuttingDown else { return false }
+        let selected = sidebar.selection as AnyObject?
+        do {
+            let undo = try WorkspaceMove.apply(drop, to: &document)
+            do { try store.save(document) }
+            catch { undo.apply(to: &document); throw error }
+            if drop.item.kind == .session, let run = runs[drop.item.id] {
+                let project = document.projects.first { $0.sessions.contains { $0.id == run.record.id } }
+                run.move(to: project)
+            }
+            let moved = WorkspaceMove.object(drop.item, in: document)
+            let selection = selected ?? moved
+            let project = (selection as? WorkspaceProject) ?? document.projects.first { project in
+                project.sessions.contains { $0 === selection }
+            }
+            updateSidebar(selecting: selection, expanding: project)
+            sidebar.reveal(drop.destination)
+            if let activeTab { sidebar.selectTab(activeTab) }
+            refreshAgentOverview()
+            render(focus: false)
+            return true
+        } catch {
+            showError("Couldn’t move item", error)
+            return false
+        }
+    }
+
     private func assign(_ project: WorkspaceProject, to space: WorkspaceSpace?) throws {
         let previous = project.spaceID
         guard previous != space?.id else { return }
@@ -453,6 +482,8 @@ final class WorkspaceController: NSSplitViewController {
         let project = location.project
         let siblings = project?.sessions ?? document.sessions
         guard let index = siblings.firstIndex(where: { $0.id == record.id }) else { return }
+        let visibleSiblings = project?.sessions ?? document.sessions.filter { $0.spaceID == record.spaceID }
+        let selectionIndex = visibleSiblings.firstIndex { $0.id == record.id } ?? 0
         let wasSelected = isSelected(record)
         let previousSelection = sidebar.selection as AnyObject?
         if let project { project.sessions.remove(at: index) }
@@ -470,8 +501,10 @@ final class WorkspaceController: NSSplitViewController {
         discardSession(record)
         let selection: AnyObject?
         if wasSelected {
-            let remaining = project?.sessions ?? document.sessions
-            selection = remaining.isEmpty ? project : remaining[min(index, remaining.count - 1)]
+            let remaining = project?.sessions ?? document.sessions.filter { $0.spaceID == record.spaceID }
+            selection = remaining.isEmpty
+                ? project.map { $0 as AnyObject } ?? document.space(withID: record.spaceID)
+                : remaining[min(selectionIndex, remaining.count - 1)]
         } else {
             selection = previousSelection
         }

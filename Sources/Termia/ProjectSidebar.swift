@@ -35,14 +35,15 @@ private final class SidebarOutlineView: NSOutlineView {
 }
 
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
-    private let outline = SidebarOutlineView()
+    let outline: NSOutlineView = SidebarOutlineView()
     private let add = WorkspaceButton(symbol: "plus", help: "New", title: "New", emphasized: true)
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
     private var selectionBeforeTab: AnyObject?
-    private var document = WorkspaceDocument()
+    private(set) var document = WorkspaceDocument()
     private var rootItems: [AnyObject] = []
     private var projectsBySpace: [UUID: [WorkspaceProject]] = [:]
+    private var sessionsBySpace: [UUID: [SessionRecord]] = [:]
     private var isUpdating = false
 
     var onAddProject: ((WorkspaceSpace?) -> Void)?
@@ -53,6 +54,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onRemoveProject: ((WorkspaceProject) -> Void)?
     var onRenameProject: ((WorkspaceProject) -> Void)?
     var onRenameSpace: ((WorkspaceSpace) -> Void)?
+    var onDrop: ((WorkspaceDrop) -> Bool)?
     var onSettings: (() -> Void)?
     var onAgents: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
@@ -98,6 +100,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         outline.allowsEmptySelection = true
         outline.dataSource = self
         outline.delegate = self
+        configureDragging()
         outline.setAccessibilityLabel("Spaces, Projects and Sessions")
         let contextMenu = NSMenu()
         contextMenu.delegate = self
@@ -150,6 +153,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         self.document = document
         rootItems = document.spaces.map { $0 as AnyObject }
         projectsBySpace.removeAll(keepingCapacity: true)
+        sessionsBySpace.removeAll(keepingCapacity: true)
         let spaceIDs = Set(document.spaces.map(\.id))
         for project in document.projects {
             if let spaceID = project.spaceID, spaceIDs.contains(spaceID) {
@@ -158,7 +162,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
                 rootItems.append(project)
             }
         }
-        rootItems.append(contentsOf: document.sessions)
+        for record in document.sessions {
+            if let spaceID = record.spaceID, spaceIDs.contains(spaceID) {
+                sessionsBySpace[spaceID, default: []].append(record)
+            } else { rootItems.append(record) }
+        }
         outline.reloadData()
         for space in expandedSpaces { outline.expandItem(space) }
         for project in expandedProjects { outline.expandItem(project) }
@@ -171,8 +179,22 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         selectRow(for: item, expanding: project)
     }
 
+    func reveal(_ container: WorkspaceContainer) {
+        switch container {
+        case .root: break
+        case .space(let id):
+            if let space = document.space(withID: id) { outline.expandItem(space) }
+        case .project(let id):
+            if let project = document.projects.first(where: { $0.id == id }) {
+                if let space = document.space(withID: project.spaceID) { outline.expandItem(space) }
+                outline.expandItem(project)
+            }
+        }
+    }
+
     private func selectRow(for item: AnyObject?, expanding project: WorkspaceProject?) {
-        if let space = document.space(withID: (project ?? (item as? WorkspaceProject))?.spaceID) {
+        let spaceID = (project ?? (item as? WorkspaceProject))?.spaceID ?? (item as? SessionRecord)?.spaceID
+        if let space = document.space(withID: spaceID) {
             outline.expandItem(space)
         }
         if let project { outline.expandItem(project) }
@@ -347,13 +369,19 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        if let space = item as? WorkspaceSpace { return projectsBySpace[space.id]?.count ?? 0 }
+        if let space = item as? WorkspaceSpace {
+            return (projectsBySpace[space.id]?.count ?? 0) + (sessionsBySpace[space.id]?.count ?? 0)
+        }
         if let project = item as? WorkspaceProject { return project.sessions.count }
         return item == nil ? rootItems.count : 0
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        if let space = item as? WorkspaceSpace, let projects = projectsBySpace[space.id] { return projects[index] }
+        if let space = item as? WorkspaceSpace {
+            let projects = projectsBySpace[space.id] ?? []
+            if index < projects.count { return projects[index] }
+            return sessionsBySpace[space.id]![index - projects.count]
+        }
         if let project = item as? WorkspaceProject { return project.sessions[index] }
         return rootItems[index]
     }

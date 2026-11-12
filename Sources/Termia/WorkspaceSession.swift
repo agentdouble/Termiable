@@ -29,7 +29,7 @@ final class WorkspacePane {
 
 final class WorkspaceSession {
     let record: SessionRecord
-    let project: WorkspaceProject?
+    private(set) var project: WorkspaceProject?
     var workingDirectory: String { record.workingDirectory(in: project) }
     lazy var codexProjectNames = CodexTerminalTitle.projectNames(for: workingDirectory)
         .union(project.map { CodexTerminalTitle.projectNames(for: $0.path) } ?? [])
@@ -50,6 +50,12 @@ final class WorkspaceSession {
     var focusedPane: WorkspacePane? { panes[layout.activeID] }
     var hasActiveShell: Bool { panes.values.contains { $0.state.isActive } }
     var hasAgents: Bool { panes.values.contains { $0.showsInAgentOverview } }
+
+    func move(to project: WorkspaceProject?) {
+        self.project = project
+        codexProjectNames = CodexTerminalTitle.projectNames(for: workingDirectory)
+            .union(project.map { CodexTerminalTitle.projectNames(for: $0.path) } ?? [])
+    }
 
     func addPane(beside sourceID: UUID, direction: TerminalSplitDirection) -> WorkspacePane? {
         let pane = WorkspacePane(number: nextNumber, appearance: appearance)

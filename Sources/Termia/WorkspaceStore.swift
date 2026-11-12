@@ -5,6 +5,8 @@ final class SessionRecord: Codable {
     let title: String
     var conversationTitle: String?
     let workspace: IsolatedWorkspace?
+    var spaceID: UUID?
+    var directory: String?
 
     var displayTitle: String { conversationTitle ?? title }
 
@@ -14,7 +16,9 @@ final class SessionRecord: Codable {
         self.workspace = workspace
     }
 
-    func workingDirectory(in project: WorkspaceProject?) -> String { workspace?.path ?? project?.path ?? NSHomeDirectory() }
+    func workingDirectory(in project: WorkspaceProject?) -> String {
+        workspace?.path ?? directory ?? project?.path ?? NSHomeDirectory()
+    }
 }
 
 final class WorkspaceProject: Codable {
