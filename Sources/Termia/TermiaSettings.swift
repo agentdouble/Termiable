@@ -30,6 +30,11 @@ struct Shortcut: Codable, Equatable {
 
 enum ShortcutAction: String, CaseIterable {
     case newSession, addProject, newShell, splitRight, splitDown, closePane, showProjects, closeWindow, minimizeWindow
+    case agent1, agent2, agent3, agent4, agent5, agent6, agent7, agent8, agent9
+
+    static let agentActions: [ShortcutAction] = [.agent1, .agent2, .agent3, .agent4, .agent5,
+                                                .agent6, .agent7, .agent8, .agent9]
+    var agentNumber: Int? { Self.agentActions.firstIndex(of: self).map { $0 + 1 } }
 
     var title: String {
         switch self {
@@ -42,6 +47,8 @@ enum ShortcutAction: String, CaseIterable {
         case .showProjects: return "Show Projects"
         case .closeWindow: return "Close Window"
         case .minimizeWindow: return "Minimize Window"
+        case .agent1, .agent2, .agent3, .agent4, .agent5, .agent6, .agent7, .agent8, .agent9:
+            return "Agent \(agentNumber!)"
         }
     }
 
@@ -56,6 +63,8 @@ enum ShortcutAction: String, CaseIterable {
         case .showProjects: return Shortcut("1")
         case .closeWindow: return Shortcut("w")
         case .minimizeWindow: return Shortcut("m")
+        case .agent1, .agent2, .agent3, .agent4, .agent5, .agent6, .agent7, .agent8, .agent9:
+            return Shortcut(String(agentNumber!), [.command, .option])
         }
     }
 
@@ -117,7 +126,7 @@ final class TermiaSettings {
     func shortcut(for action: ShortcutAction) -> Shortcut? {
         if let saved = shortcuts[action.rawValue] { return saved }
         let suggested = action.defaultShortcut
-        if action.isPaneAction, shortcuts.values.contains(suggested) { return nil }
+        if action.isPaneAction || action.agentNumber != nil, shortcuts.values.contains(suggested) { return nil }
         return suggested
     }
 

@@ -59,6 +59,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow?.workspace.showProjects()
     }
 
+    @objc private func showAgent(_ sender: NSMenuItem) {
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.showAgent(number: sender.tag)
+    }
+
     @objc private func addProject(_ sender: Any?) {
         showWorkspace(nil)
         workspaceWindow?.workspace.addProject()
@@ -91,10 +96,12 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func addShortcut(_ action: ShortcutAction, to menu: NSMenu, selector: Selector, target: AnyObject? = nil) {
+    @discardableResult
+    private func addShortcut(_ action: ShortcutAction, to menu: NSMenu, selector: Selector, target: AnyObject? = nil) -> NSMenuItem {
         let item = menu.addItem(withTitle: action.title, action: selector, keyEquivalent: "")
         item.target = target
         shortcutItems[action] = item
+        return item
     }
 
     private func makeMenu() -> NSMenu {
@@ -133,6 +140,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         addShortcut(.minimizeWindow, to: window, selector: #selector(NSWindow.performMiniaturize(_:)))
         addShortcut(.showProjects, to: window, selector: #selector(showWorkspace(_:)), target: self)
         window.addItem(withTitle: "Agents", action: #selector(showAgents(_:)), keyEquivalent: "").target = self
+        window.addItem(.separator())
+        for action in ShortcutAction.agentActions {
+            addShortcut(action, to: window, selector: #selector(showAgent(_:)), target: self).tag = action.agentNumber!
+        }
         NSApp.windowsMenu = window
         return menu
     }

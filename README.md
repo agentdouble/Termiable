@@ -135,6 +135,13 @@ Dans **Personalization → Terminal appearance**, choisir un thème ou
 à jour avant **Apply**, qui enregistre le style et l’applique aux terminaux ouverts.
 Cliquer sur un raccourci, puis saisir une combinaison avec ⌘ et une lettre ou
 un chiffre. Les changements prennent effet immédiatement.
+**Agent 1** à **Agent 9** (⌘⌥1 à ⌘⌥9 par défaut) ouvrent les agents actifs
+dans l’ordre de la barre latérale, puis des panneaux de chaque session, comme
+dans l’onglet Agents. Les agents masqués restent accessibles. Ces raccourcis
+sont personnalisables dans **Shortcuts**.
+Une icône de branche repère les terminaux ouverts dans une copie isolée via
+le petit **+** ; elle reste visible à côté de l’état de l’agent. Son survol
+affiche la branche et le dossier de la copie.
 Dans **Personalization**, **Projects folder** définit la racine des nouveaux
 projets et vaut `~/Projects` par défaut. Par exemple, avec `~/projets`, le
 projet `Démo` ouvre ses shells dans `~/projets/Démo`.

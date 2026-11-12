@@ -106,19 +106,20 @@ final class WorkspaceController: NSSplitViewController {
 
     private func refreshAgentOverview() {
         guard activeTab == .agents else { return }
-        let active = runs.values.compactMap { run -> (order: Int, session: WorkspaceSession)? in
-            guard run.hasAgents, let location = sessionIndex[run.record.id] else { return nil }
-            return (location.order, run)
-        }.sorted { $0.order < $1.order }
-        var entries: [AgentOverviewEntry] = []
-        for (_, run) in active {
-            let agents = run.panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
-            for pane in agents {
-                entries.append(.init(id: pane.id, sessionID: run.record.id, title: run.agentTitle(for: pane),
-                                     terminal: pane.terminal.view))
-            }
+        let entries = agentNavigation.targets.map { target in
+            AgentOverviewEntry(id: target.pane.id, sessionID: target.session.record.id,
+                               title: target.session.agentTitle(for: target.pane), terminal: target.pane.terminal.view)
         }
         detail.agentOverview.update(entries)
+    }
+
+    private var agentNavigation: AgentNavigation {
+        AgentNavigation(sessions: Array(runs.values), index: sessionIndex)
+    }
+
+    func showAgent(number: Int) {
+        guard let target = agentNavigation[number] else { return }
+        openAgentPane(sessionID: target.session.record.id, paneID: target.pane.id)
     }
 
     private func openAgentPane(sessionID: UUID, paneID: UUID) {

@@ -437,8 +437,10 @@ private final class SidebarRow: NSTableCellView {
     var onMore: (() -> Void)?
     var onDelete: (() -> Void)?
     private let indicator = NSImageView()
+    private let isolationIndicator = NSImageView()
     private let spinner = NSProgressIndicator()
     private var titleTrailing: NSLayoutConstraint?
+    private var isolationTrailing: NSLayoutConstraint?
     /// Shown only while the pointer is over the row.
     private var hoverActions: [WorkspaceButton] = []
     private var hoverTracking: NSTrackingArea?
@@ -511,17 +513,26 @@ private final class SidebarRow: NSTableCellView {
         let labelTrailing = label.trailingAnchor.constraint(equalTo: firstAction.leadingAnchor, constant: -SidebarLayout.titleGap)
         if addLabel == nil {
             titleTrailing = labelTrailing
-            for child in [indicator, spinner] as [NSView] {
+            isolationIndicator.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: "Isolated copy")
+            isolationIndicator.symbolConfiguration = .init(pointSize: 11, weight: .medium)
+            isolationIndicator.contentTintColor = WorkspaceTheme.accent
+            isolationIndicator.setAccessibilityLabel("Isolated copy")
+            let trailing = isolationIndicator.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -Self.statusGap)
+            isolationTrailing = trailing
+            for child in [isolationIndicator, indicator, spinner] as [NSView] {
                 child.isHidden = true
                 child.translatesAutoresizingMaskIntoConstraints = false
                 addSubview(child)
                 NSLayoutConstraint.activate([
-                    child.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -Self.statusGap),
                     child.centerYAnchor.constraint(equalTo: centerYAnchor),
                     child.widthAnchor.constraint(equalToConstant: Self.statusSize),
                     child.heightAnchor.constraint(equalToConstant: Self.statusSize),
                 ])
+                if child !== isolationIndicator {
+                    child.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -Self.statusGap).isActive = true
+                }
             }
+            trailing.isActive = true
         }
         if let symbol {
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
@@ -552,7 +563,12 @@ private final class SidebarRow: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     func setStatus(_ status: SessionPresentation?, workspace: IsolatedWorkspace? = nil) {
-        titleTrailing?.constant = -SidebarLayout.titleGap - (status == nil ? 0 : Self.statusSize + Self.statusGap)
+        let statusWidth = status == nil ? 0 : Self.statusSize + Self.statusGap
+        let isolationWidth = workspace == nil ? 0 : Self.statusSize + Self.statusGap
+        titleTrailing?.constant = -SidebarLayout.titleGap - statusWidth - isolationWidth
+        isolationTrailing?.constant = -Self.statusGap - statusWidth
+        isolationIndicator.isHidden = workspace == nil
+        isolationIndicator.toolTip = workspace.map { "Isolated copy\n\($0.branch)\n\($0.path)" }
         let animates = status?.animates == true
         let wasAnimating = !spinner.isHidden
         if animates != wasAnimating {
@@ -567,7 +583,7 @@ private final class SidebarRow: NSTableCellView {
         }
         indicator.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         indicator.contentTintColor = status?.color
-        toolTip = [textField?.stringValue, status?.label, workspace?.branch, workspace?.path]
+        toolTip = [textField?.stringValue, status?.label, workspace == nil ? nil : "Isolated copy", workspace?.branch, workspace?.path]
             .compactMap { $0 }.joined(separator: "\n")
     }
 
