@@ -60,11 +60,11 @@ enum ShortcutAction: String, CaseIterable {
         case .splitRight: return Shortcut("d")
         case .splitDown: return Shortcut("d", [.command, .shift])
         case .closePane: return Shortcut("k", [.command, .shift])
-        case .showProjects: return Shortcut("1")
+        case .showProjects: return Shortcut("0")
         case .closeWindow: return Shortcut("w")
         case .minimizeWindow: return Shortcut("m")
         case .agent1, .agent2, .agent3, .agent4, .agent5, .agent6, .agent7, .agent8, .agent9:
-            return Shortcut(String(agentNumber!), [.command, .option])
+            return Shortcut(String(agentNumber!))
         }
     }
 
