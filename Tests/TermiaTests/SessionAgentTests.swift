@@ -29,6 +29,11 @@ final class SessionAgentTests: XCTestCase {
         first.program = nil
         XCTAssertTrue(run.rememberAgentIdentities())
         XCTAssertEqual(record.agentLabel, "Claude")
+        first.program = try status("codex", state: "working")
+        XCTAssertTrue(run.rememberAgentIdentities())
+        run.removePane(first)
+        XCTAssertTrue(run.rememberAgentIdentities())
+        XCTAssertEqual(record.agentLabel, "Claude")
         second.program = nil
         XCTAssertFalse(run.rememberAgentIdentities())
 

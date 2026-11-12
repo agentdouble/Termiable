@@ -567,11 +567,7 @@ final class WorkspaceController: NSSplitViewController {
         let statusChanged = pane.program != program
         let previousThreadID = pane.codexThreadID
         pane.program = program
-        let agentChanged = run.rememberAgentIdentities()
-        if agentChanged, canSave {
-            do { try store.save(document) }
-            catch { NSLog("Termish couldn’t save the session agent: %@", error.localizedDescription) }
-        }
+        let agentChanged = rememberAgentIdentities(in: run)
         if program?.application != "codex" { pane.codexThreadID = nil }
         let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
         let mayHaveNewTitle = statusChanged && (program?.state == .working || program?.state == .done)
@@ -728,8 +724,19 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func refresh(_ record: SessionRecord, focus: Bool = false) {
+        if let run = runs[record.id] { rememberAgentIdentities(in: run) }
         sidebar.refresh(record)
         if isSelected(record) { render(focus: focus) }
+    }
+
+    @discardableResult
+    private func rememberAgentIdentities(in run: WorkspaceSession) -> Bool {
+        guard run.rememberAgentIdentities() else { return false }
+        if canSave {
+            do { try store.save(document) }
+            catch { NSLog("Termish couldn’t save the session agent: %@", error.localizedDescription) }
+        }
+        return true
     }
 
     private func isSelected(_ record: SessionRecord) -> Bool {
