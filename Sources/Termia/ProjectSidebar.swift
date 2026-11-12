@@ -50,7 +50,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onAttachProject: ((WorkspaceSpace?) -> Void)?
     var onNewSpace: (() -> Void)?
     var onNewTerminal: (() -> Void)?
-    var onMoveProject: ((WorkspaceProject, WorkspaceSpace?) -> Void)?
     var onRemoveProject: ((WorkspaceProject) -> Void)?
     var onRenameProject: ((WorkspaceProject) -> Void)?
     var onRenameSpace: ((WorkspaceSpace) -> Void)?
@@ -318,38 +317,12 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             rename.target = self
             rename.representedObject = project
             menu.addItem(.separator())
-            if !document.spaces.isEmpty {
-                let destinations = NSMenu()
-                addDestination(nil, project: project, to: destinations)
-                for space in document.spaces { addDestination(space, project: project, to: destinations) }
-                let move = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
-                move.submenu = destinations
-                menu.addItem(move)
-                menu.addItem(.separator())
-            }
             let remove = menu.addItem(withTitle: "Remove Project…", action: #selector(removeProject(_:)), keyEquivalent: "")
             remove.target = self
             remove.representedObject = project
         default:
             break
         }
-    }
-
-    private struct MoveDestination {
-        let project: WorkspaceProject
-        let space: WorkspaceSpace?
-    }
-
-    private func addDestination(_ space: WorkspaceSpace?, project: WorkspaceProject, to menu: NSMenu) {
-        let item = menu.addItem(withTitle: space?.name ?? "No Space", action: #selector(moveProject(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = MoveDestination(project: project, space: space)
-        item.state = document.space(withID: project.spaceID)?.id == space?.id ? .on : .off
-    }
-
-    @objc private func moveProject(_ sender: NSMenuItem) {
-        guard let destination = sender.representedObject as? MoveDestination else { return }
-        onMoveProject?(destination.project, destination.space)
     }
 
     @objc private func removeProject(_ sender: NSMenuItem) {
@@ -467,7 +440,7 @@ private final class SidebarRow: NSTableCellView {
     private let spinner = NSProgressIndicator()
     private var titleTrailing: NSLayoutConstraint?
     /// Shown only while the pointer is over the row.
-    private var hoverAction: WorkspaceButton?
+    private var hoverActions: [WorkspaceButton] = []
     private var hoverTracking: NSTrackingArea?
 
     init(title: String, symbol: String? = nil, addLabel: String? = nil,
@@ -488,35 +461,18 @@ private final class SidebarRow: NSTableCellView {
         } else {
             action = WorkspaceButton(symbol: "trash", help: "Delete Session")
             action.action = #selector(deleteSession)
-            action.alphaValue = 0
-            hoverAction = action
             spinner.style = .spinning
             spinner.controlSize = .small
             spinner.isDisplayedWhenStopped = false
             spinner.isHidden = true
         }
         action.target = self
+        action.alphaValue = 0
+        hoverActions.append(action)
 
         for child in [label, action] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
-        }
-        let actionTrailing: NSLayoutConstraint
-        if let moreLabel {
-            let more = WorkspaceButton(symbol: "ellipsis", help: moreLabel)
-            more.target = self
-            more.action = #selector(performMore)
-            more.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(more)
-            NSLayoutConstraint.activate([
-                more.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter),
-                more.centerYAnchor.constraint(equalTo: centerYAnchor),
-                more.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
-                more.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
-            ])
-            actionTrailing = action.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -2)
-        } else {
-            actionTrailing = action.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter)
         }
         var firstAction = action
         if let isolatedLabel {
@@ -524,7 +480,8 @@ private final class SidebarRow: NSTableCellView {
             isolated.target = self
             isolated.action = #selector(performIsolatedAdd)
             isolated.isEnabled = !preparingIsolation
-            isolated.alphaValue = preparingIsolation ? 0.4 : 1
+            isolated.alphaValue = 0
+            hoverActions.append(isolated)
             isolated.translatesAutoresizingMaskIntoConstraints = false
             addSubview(isolated)
             NSLayoutConstraint.activate([
@@ -534,6 +491,22 @@ private final class SidebarRow: NSTableCellView {
                 isolated.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
             ])
             firstAction = isolated
+        }
+        if let moreLabel {
+            let more = WorkspaceButton(symbol: "ellipsis", help: moreLabel)
+            more.target = self
+            more.action = #selector(performMore)
+            more.alphaValue = 0
+            hoverActions.append(more)
+            more.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(more)
+            NSLayoutConstraint.activate([
+                more.trailingAnchor.constraint(equalTo: firstAction.leadingAnchor, constant: -2),
+                more.centerYAnchor.constraint(equalTo: centerYAnchor),
+                more.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+                more.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+            ])
+            firstAction = more
         }
         let labelTrailing = label.trailingAnchor.constraint(equalTo: firstAction.leadingAnchor, constant: -SidebarLayout.titleGap)
         if addLabel == nil {
@@ -571,7 +544,7 @@ private final class SidebarRow: NSTableCellView {
             action.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             labelTrailing,
-            actionTrailing,
+            action.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter),
             action.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -600,7 +573,7 @@ private final class SidebarRow: NSTableCellView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        guard hoverAction != nil else { return }
+        guard !hoverActions.isEmpty else { return }
         if let hoverTracking { removeTrackingArea(hoverTracking) }
         let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInActiveApp],
                                   owner: self)
@@ -616,7 +589,7 @@ private final class SidebarRow: NSTableCellView {
     override func mouseExited(with event: NSEvent) { setHovered(false) }
 
     private func setHovered(_ hovered: Bool) {
-        hoverAction?.alphaValue = hovered ? 1 : 0
+        for action in hoverActions { action.alphaValue = hovered ? (action.isEnabled ? 1 : 0.4) : 0 }
     }
 
     @objc private func performAdd() { onNew?() }

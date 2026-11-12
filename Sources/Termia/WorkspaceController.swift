@@ -52,7 +52,6 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAttachProject = { [weak self] space in self?.attachProject(in: space) }
         sidebar.onNewSpace = { [weak self] in self?.newSpace() }
         sidebar.onNewTerminal = { [weak self] in self?.newTerminal() }
-        sidebar.onMoveProject = { [weak self] project, space in self?.moveProject(project, to: space) }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onRenameProject = { [weak self] project in self?.renameProject(project) }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
@@ -301,16 +300,6 @@ final class WorkspaceController: NSSplitViewController {
         composer = nil
         updateSidebar(selecting: project, expanding: project)
         render()
-    }
-
-    private func moveProject(_ project: WorkspaceProject, to space: WorkspaceSpace?) {
-        guard canSave, view.window?.attachedSheet == nil, project.spaceID != space?.id else { return }
-        do {
-            try assign(project, to: space)
-            updateSidebar(selecting: sidebar.selection as AnyObject?, expanding: project)
-        } catch {
-            showError("Couldn’t move project", error)
-        }
     }
 
     private func performDrop(_ drop: WorkspaceDrop) -> Bool {
