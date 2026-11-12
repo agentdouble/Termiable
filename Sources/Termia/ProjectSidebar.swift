@@ -36,7 +36,7 @@ private final class SidebarOutlineView: NSOutlineView {
 
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline: NSOutlineView = SidebarOutlineView()
-    /// Sits in the title band, level with the window buttons, at the sidebar's trailing edge.
+    /// Shares the title band in windowed mode and stays above the list in full screen.
     private let add = WorkspaceButton(symbol: "plus", help: "New", symbolSize: 15)
     private var addCenterY: NSLayoutConstraint?
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
@@ -128,6 +128,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         }
         let addCenterY = add.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 16)
         self.addCenterY = addCenterY
+        let scrollTop = scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4)
+        scrollTop.priority = .defaultHigh
         NSLayoutConstraint.activate([
             // Same column as the + of each space and project below.
             add.centerXAnchor.constraint(equalTo: scroll.contentView.trailingAnchor,
@@ -135,7 +137,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             addCenterY,
             add.widthAnchor.constraint(equalToConstant: 28),
             add.heightAnchor.constraint(equalToConstant: 26),
-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+            scrollTop,
+            scroll.topAnchor.constraint(greaterThanOrEqualTo: add.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
@@ -160,10 +163,15 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        // Level the New button with the native window buttons.
-        guard let close = view.window?.standardWindowButton(.closeButton), let bar = close.superview else { return }
-        let center = view.convert(NSPoint(x: close.frame.midX, y: close.frame.midY), from: bar)
-        let fromTop = view.isFlipped ? center.y : view.bounds.height - center.y
+        // Full-screen traffic lights live in an auto-hidden title bar; their coordinates
+        // can fall outside our content. Keep New in its own visible header instead.
+        var fromTop: CGFloat = 16
+        if let window = view.window, !window.styleMask.contains(.fullScreen),
+           let close = window.standardWindowButton(.closeButton), !close.isHiddenOrHasHiddenAncestor,
+           let bar = close.superview {
+            let center = view.convert(NSPoint(x: close.frame.midX, y: close.frame.midY), from: bar)
+            fromTop = view.isFlipped ? center.y : view.bounds.height - center.y
+        }
         if abs((addCenterY?.constant ?? 0) - fromTop) > 0.5 { addCenterY?.constant = fromTop }
     }
 

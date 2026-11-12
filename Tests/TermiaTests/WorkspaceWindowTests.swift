@@ -44,4 +44,26 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertGreaterThan(newFrame.minX, closeFrame.maxX + 40)
         XCTAssertLessThan(newFrame.maxX, sidebar.convert(sidebar.bounds, to: nil).maxX)
     }
+
+    func testNewButtonKeepsAVisibleHeaderWhenTheTitleBarIsAbsent() throws {
+        _ = NSApplication.shared
+        let sidebar = ProjectSidebar()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 640),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = sidebar
+        defer { window.close() }
+        window.layoutIfNeeded()
+        sidebar.view.layoutSubtreeIfNeeded()
+
+        let new = try XCTUnwrap(sidebar.view.subviews.compactMap { $0 as? WorkspaceButton }
+            .first { $0.toolTip == "New" })
+        let scroll = try XCTUnwrap(sidebar.outline.enclosingScrollView)
+        let newFrame = new.convert(new.bounds, to: nil)
+        let scrollFrame = scroll.convert(scroll.bounds, to: nil)
+        let sidebarFrame = sidebar.view.convert(sidebar.view.bounds, to: nil)
+        XCTAssertTrue(sidebarFrame.contains(newFrame), "New stays inside the visible sidebar")
+        XCTAssertGreaterThanOrEqual(newFrame.minY - scrollFrame.maxY, 4,
+                                   "The list reserves a header even without a title-bar safe area")
+    }
 }
