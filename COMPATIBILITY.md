@@ -8,8 +8,8 @@ l’interface. Aucun framework tiers ni runtime serveur n’est embarqué.
 - Le paquet et le bundle ciblent **macOS 13 ou plus récent**. Le build universel
   contient les tranches Apple Silicon et Intel. Les API plus récentes utilisées
   dans l’interface ont un garde de disponibilité.
-- Revue du 12 novembre 2026 : **79 tests Release** réussis en ARM natif et les
-  mêmes **79 tests x86_64 exécutés sous Rosetta**, sur un Mac M5 Pro en macOS
+- Revue du 12 novembre 2026 : **84 tests Release** réussis en ARM natif et les
+  mêmes **84 tests x86_64 exécutés sous Rosetta**, sur un Mac M5 Pro en macOS
   26.6.2 avec Swift 6.4.2. Cela inclut les vrais shells, le rendu AppKit, les
   caractères Unicode, le clavier, les panneaux et la persistance du modèle.
 - L’exécution sur un Mac Intel physique et sur macOS 13 n’a pas été vérifiée
@@ -36,6 +36,11 @@ l’interface. Aucun framework tiers ni runtime serveur n’est embarqué.
   Un choix explicite comme `LC_CTYPE=C` reste prioritaire.
 - Les préférences de couleurs explicites sont conservées par le PTY. Le lanceur
   Dev enlève le `NO_COLOR` des outils de compilation avant d’ouvrir l’app.
+- La molette suit les modes souris xterm 1000/1002/1003 et l’encodage SGR 1006,
+  utilisés par Codex plein écran. Le mode 1007 transmet des flèches sur l’écran
+  alternatif quand la capture souris est inactive. Maj conserve le défilement
+  local ; les fractions du trackpad sont accumulées et chaque événement produit
+  au plus 64 rapports souris, sans file ni timer supplémentaires.
 
 ## Ressources et usages
 

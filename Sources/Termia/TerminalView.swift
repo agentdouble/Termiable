@@ -18,6 +18,7 @@ final class TerminalView: NSView {
     private let cellWidth: CGFloat = 8
     private let cellHeight: CGFloat = 18
     private var scrollback = 0
+    private var scrollInput = TerminalScrollInput()
     private var anchor: Int?
     private var selection: ClosedRange<Int>?
 
@@ -255,9 +256,22 @@ final class TerminalView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let delta = event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? cellHeight / 2 : 1)
-        guard delta != 0 else { return }
-        let steps = delta > 0 ? max(1, Int(delta)) : min(-1, Int(delta))
+        guard interactive else { return }
+        // AppKit maps Shift + vertical wheel to the horizontal axis.
+        let delta = event.modifierFlags.contains(.shift) && event.scrollingDeltaY == 0
+            ? event.scrollingDeltaX : event.scrollingDeltaY
+        let steps = scrollInput.steps(delta: delta, precise: event.hasPreciseScrollingDeltas,
+                                      beginsGesture: event.phase.contains(.began), rowHeight: cellHeight)
+        guard steps != 0 else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let column = min(terminal.columns, max(1, Int(floor((point.x - inset) / cellWidth)) + 1))
+        let row = min(terminal.rows, max(1, Int(floor((bounds.maxY - inset - point.y) / cellHeight)) + 1))
+        if let report = TerminalScrollInput.report(steps: steps, column: column, row: row,
+                                                  flags: event.modifierFlags, terminal: terminal) {
+            // Wheel reports must not reset local scrollback as typing does.
+            onInput?(report)
+            return
+        }
         let offset = min(terminal.historyCount, max(0, scrollback + steps))
         guard scrollback != offset else {
             super.scrollWheel(with: event)

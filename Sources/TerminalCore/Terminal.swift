@@ -8,6 +8,10 @@ public final class Terminal {
     public private(set) var applicationCursor = false
     public private(set) var bracketedPaste = false
     public private(set) var cursorVisible = true
+    public private(set) var mouseTrackingMode = MouseTrackingMode.disabled
+    public private(set) var sgrMouseReporting = false
+    public private(set) var alternateScroll = false
+    public var isAlternateScreen: Bool { alternate != nil }
     public var cursorRow: Int { screen.cursor.row }
     public var cursorColumn: Int { screen.cursor.column }
     public var historyCount: Int { alternate == nil ? history.count : 0 }
@@ -175,6 +179,9 @@ public final class Terminal {
             applicationCursor = false
             bracketedPaste = false
             cursorVisible = true
+            mouseTrackingMode = .disabled
+            sgrMouseReporting = false
+            alternateScroll = false
             autowrap = true
             insertMode = false
             originMode = false
@@ -279,6 +286,11 @@ public final class Terminal {
         case 1048:
             if enabled { screen.savedCursor = screen.cursor }
             else { restoreCursor() }
+        case 1000, 1002, 1003:
+            if enabled { mouseTrackingMode = MouseTrackingMode(rawValue: mode)! }
+            else if mouseTrackingMode.rawValue == mode { mouseTrackingMode = .disabled }
+        case 1006: sgrMouseReporting = enabled
+        case 1007: alternateScroll = enabled
         case 2004: bracketedPaste = enabled
         default: break
         }
