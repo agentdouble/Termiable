@@ -48,6 +48,7 @@ enum WorkspaceTheme {
 final class WorkspaceButton: NSButton {
     private let compact: Bool
     private let symbolName: String?
+    private let symbolSize: CGFloat
     var emphasized: Bool { didSet { needsDisplay = true } }
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
@@ -56,6 +57,7 @@ final class WorkspaceButton: NSButton {
         self.compact = compact
         self.emphasized = emphasized
         symbolName = nil
+        symbolSize = 13
         super.init(frame: .zero)
         self.title = title
         font = WorkspaceTheme.ui(compact ? 15 : 12, weight: .medium)
@@ -64,10 +66,11 @@ final class WorkspaceButton: NSButton {
     }
 
     /// Icon button with an optional short title; `help` becomes the tooltip and accessibility label.
-    init(symbol: String, help: String, title: String = "", emphasized: Bool = false) {
+    init(symbol: String, help: String, title: String = "", emphasized: Bool = false, symbolSize: CGFloat = 13) {
         compact = title.isEmpty
         self.emphasized = emphasized
         symbolName = symbol
+        self.symbolSize = symbolSize
         super.init(frame: .zero)
         self.title = title
         font = WorkspaceTheme.ui(12, weight: .medium)
@@ -123,7 +126,7 @@ final class WorkspaceButton: NSButton {
         let label = title as NSString
         let size = label.size(withAttributes: attributes)
         var x = (bounds.width - size.width) / 2
-        if let symbolName, let image = WorkspaceTheme.symbol(symbolName, size: 13, color: foreground) {
+        if let symbolName, let image = WorkspaceTheme.symbol(symbolName, size: symbolSize, color: foreground) {
             let gap: CGFloat = title.isEmpty ? 0 : 6
             let start = ((bounds.width - image.size.width - gap - size.width) / 2).rounded()
             image.draw(in: NSRect(x: start, y: ((bounds.height - image.size.height) / 2).rounded(),

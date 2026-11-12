@@ -8,6 +8,8 @@ final class WorkspaceController: NSSplitViewController {
     private let store = WorkspaceStore()
     private let codexTitles = CodexConversationStore()
     private let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
+    private let worktreeQueue = DispatchQueue(label: "Termish.Worktrees", qos: .userInitiated)
+    private var preparingWorktrees: Set<UUID> = []
     private let settings: TermiaSettings
     private var document = WorkspaceDocument()
     private var sessionIndex = WorkspaceSessionIndex()
@@ -52,6 +54,8 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onMoveProject = { [weak self] project, space in self?.moveProject(project, to: space) }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
+        sidebar.onNewIsolatedSession = { [weak self] project in self?.newIsolatedSession(in: project) }
+        sidebar.isPreparingWorktree = { [weak self] project in self?.preparingWorktrees.contains(project.id) == true }
         sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
             guard let self else { return }
@@ -342,16 +346,50 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    private func newSession(in project: WorkspaceProject) {
-        guard canSave, view.window?.attachedSheet == nil else { return }
+    private func newIsolatedSession(in project: WorkspaceProject) {
+        guard canSave, view.window?.attachedSheet == nil, !preparingWorktrees.contains(project.id) else { return }
+        let id = UUID()
+        let path = project.path
+        let projectID = project.id
+        let root = store.url.deletingLastPathComponent().appendingPathComponent("Worktrees", isDirectory: true)
+        preparingWorktrees.insert(projectID)
+        updateSidebar(selecting: sidebar.selection as AnyObject?)
+        worktreeQueue.async { [weak self] in
+            let result = Result { try GitWorktree.create(projectPath: path, projectID: projectID,
+                                                        sessionID: id, under: root) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                preparingWorktrees.remove(projectID)
+                updateSidebar(selecting: sidebar.selection as AnyObject?)
+                guard !isShuttingDown else { return }
+                switch result {
+                case .success(let creation):
+                    guard document.projects.contains(where: { $0.id == projectID }) else {
+                        showError("Isolated copy retained", GitWorktree.Failure(message: creation.workspace.path))
+                        return
+                    }
+                    newSession(in: project, id: id, workspace: creation.workspace)
+                    if creation.sourceHasChanges {
+                        runs[id]?.focusedPane?.terminal.showMessage("This copy starts at \(creation.workspace.baseCommit.prefix(7)). Uncommitted files and changes were not copied.")
+                    }
+                case .failure(let error): showError("Couldn’t create isolated terminal", error)
+                }
+            }
+        }
+    }
+
+    private func newSession(in project: WorkspaceProject, id: UUID = UUID(), workspace: IsolatedWorkspace? = nil) {
+        guard canSave, workspace != nil || view.window?.attachedSheet == nil else { return }
         leaveTab()
-        let record = SessionRecord(title: defaultTitle(in: project))
+        let record = SessionRecord(id: id, title: defaultTitle(in: project, isolated: workspace != nil), workspace: workspace)
         project.sessions.append(record)
         do {
             try store.save(document)
         } catch {
             project.sessions.removeLast()
-            showError("Couldn’t save session", error)
+            if let workspace {
+                showError("Couldn’t save session", GitWorktree.Failure(message: "\(error.localizedDescription)\nThe isolated copy is retained at \(workspace.path)."))
+            } else { showError("Couldn’t save session", error) }
             return
         }
         composer = nil
@@ -396,12 +434,13 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    private func defaultTitle(in project: WorkspaceProject) -> String {
+    private func defaultTitle(in project: WorkspaceProject, isolated: Bool = false) -> String {
         let titles = Set(project.sessions.map(\.title))
-        if !titles.contains("Terminal") { return "Terminal" }
+        let base = isolated ? "Isolated Terminal" : "Terminal"
+        if !titles.contains(base) { return base }
         var index = 2
-        while titles.contains("Terminal \(index)") { index += 1 }
-        return "Terminal \(index)"
+        while titles.contains("\(base) \(index)") { index += 1 }
+        return "\(base) \(index)"
     }
 
     private func openShell(_ record: SessionRecord, in project: WorkspaceProject) {
@@ -432,9 +471,9 @@ final class WorkspaceController: NSSplitViewController {
 
         do {
             var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: run.project.path, isDirectory: &isDirectory),
+            guard FileManager.default.fileExists(atPath: run.workingDirectory, isDirectory: &isDirectory),
                   isDirectory.boolValue else { throw CocoaError(.fileNoSuchFile) }
-            try pane.terminal.launch(shell: TerminalPane.loginShell, directory: run.project.path)
+            try pane.terminal.launch(shell: TerminalPane.loginShell, directory: run.workingDirectory)
         } catch {
             pane.state = .failed
             pane.terminal.showMessage("Couldn’t open a shell: \(error.localizedDescription)")

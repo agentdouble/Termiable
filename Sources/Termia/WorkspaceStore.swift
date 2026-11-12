@@ -4,13 +4,17 @@ final class SessionRecord: Codable {
     let id: UUID
     let title: String
     var conversationTitle: String?
+    let workspace: IsolatedWorkspace?
 
     var displayTitle: String { conversationTitle ?? title }
 
-    init(title: String) {
-        id = UUID()
+    init(id: UUID = UUID(), title: String, workspace: IsolatedWorkspace? = nil) {
+        self.id = id
         self.title = title
+        self.workspace = workspace
     }
+
+    func workingDirectory(in project: WorkspaceProject) -> String { workspace?.path ?? project.path }
 }
 
 final class WorkspaceProject: Codable {

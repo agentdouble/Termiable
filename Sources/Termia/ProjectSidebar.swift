@@ -53,6 +53,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onSettings: (() -> Void)?
     var onAgents: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
+    var onNewIsolatedSession: ((WorkspaceProject) -> Void)?
+    var isPreparingWorktree: ((WorkspaceProject) -> Bool)?
     var onDeleteSession: ((SessionRecord) -> Void)?
     var onSelection: ((Any?) -> Void)?
     var presentation: ((SessionRecord) -> SessionPresentation?)?
@@ -205,7 +207,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         guard row >= 0 else { return }
         let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarRow
         cell?.textField?.stringValue = record.displayTitle
-        cell?.setStatus(presentation?(record))
+        cell?.setStatus(presentation?(record), workspace: record.workspace)
     }
 
     @objc private func showAddMenu() {
@@ -319,16 +321,21 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             return row
         }
         if let project = item as? WorkspaceProject {
-            let row = SidebarRow(title: project.name, symbol: "folder", addLabel: "New Session in \(project.name)")
+            let row = SidebarRow(title: project.name, symbol: "folder", addLabel: "New Session in \(project.name)",
+                                 isolatedLabel: "New Isolated Terminal in \(project.name)",
+                                 preparingIsolation: isPreparingWorktree?(project) == true)
             row.toolTip = project.path
             row.onNew = { [weak self, weak project] in
                 if let project { self?.onNewSession?(project) }
+            }
+            row.onNewIsolated = { [weak self, weak project] in
+                if let project { self?.onNewIsolatedSession?(project) }
             }
             return row
         }
         if let session = item as? SessionRecord {
             let row = SidebarRow(title: session.displayTitle)
-            row.setStatus(presentation?(session))
+            row.setStatus(presentation?(session), workspace: session.workspace)
             row.onDelete = { [weak self, weak session] in
                 if let session { self?.onDeleteSession?(session) }
             }
@@ -343,6 +350,7 @@ private final class SidebarRow: NSTableCellView {
     private static let statusGap: CGFloat = 4
 
     var onNew: (() -> Void)?
+    var onNewIsolated: (() -> Void)?
     var onDelete: (() -> Void)?
     private let indicator = NSImageView()
     private let spinner = NSProgressIndicator()
@@ -351,7 +359,8 @@ private final class SidebarRow: NSTableCellView {
     private var hoverAction: WorkspaceButton?
     private var hoverTracking: NSTrackingArea?
 
-    init(title: String, symbol: String? = nil, addLabel: String? = nil) {
+    init(title: String, symbol: String? = nil, addLabel: String? = nil,
+         isolatedLabel: String? = nil, preparingIsolation: Bool = false) {
         super.init(frame: .zero)
         let label = WorkspaceTheme.label(title, size: 12, weight: symbol != nil ? .semibold : .regular)
         label.lineBreakMode = .byTruncatingTail
@@ -378,7 +387,24 @@ private final class SidebarRow: NSTableCellView {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
         }
-        let labelTrailing = label.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -SidebarLayout.titleGap)
+        var firstAction = action
+        if let isolatedLabel {
+            let isolated = WorkspaceButton(symbol: "plus", help: isolatedLabel, symbolSize: 9)
+            isolated.target = self
+            isolated.action = #selector(performIsolatedAdd)
+            isolated.isEnabled = !preparingIsolation
+            isolated.alphaValue = preparingIsolation ? 0.4 : 1
+            isolated.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(isolated)
+            NSLayoutConstraint.activate([
+                isolated.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -2),
+                isolated.centerYAnchor.constraint(equalTo: centerYAnchor),
+                isolated.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+                isolated.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+            ])
+            firstAction = isolated
+        }
+        let labelTrailing = label.trailingAnchor.constraint(equalTo: firstAction.leadingAnchor, constant: -SidebarLayout.titleGap)
         if addLabel == nil {
             titleTrailing = labelTrailing
             for child in [indicator, spinner] as [NSView] {
@@ -420,7 +446,7 @@ private final class SidebarRow: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func setStatus(_ status: SessionPresentation?) {
+    func setStatus(_ status: SessionPresentation?, workspace: IsolatedWorkspace? = nil) {
         titleTrailing?.constant = -SidebarLayout.titleGap - (status == nil ? 0 : Self.statusSize + Self.statusGap)
         let animates = status?.animates == true
         let wasAnimating = !spinner.isHidden
@@ -436,7 +462,8 @@ private final class SidebarRow: NSTableCellView {
         }
         indicator.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         indicator.contentTintColor = status?.color
-        toolTip = [textField?.stringValue, status?.label].compactMap { $0 }.joined(separator: " · ")
+        toolTip = [textField?.stringValue, status?.label, workspace?.branch, workspace?.path]
+            .compactMap { $0 }.joined(separator: "\n")
     }
 
     override func updateTrackingAreas() {
@@ -461,6 +488,7 @@ private final class SidebarRow: NSTableCellView {
     }
 
     @objc private func performAdd() { onNew?() }
+    @objc private func performIsolatedAdd() { onNewIsolated?() }
     @objc private func deleteSession() { onDelete?() }
 }
 

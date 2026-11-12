@@ -56,6 +56,12 @@ la session automatiquement. Le terminal démarre dans le dossier du
 projet. On peut y lancer les commandes et les agents de son choix.
 
 Chaque session garde son terminal quand on en sélectionne une autre.
+Le petit **+**, à gauche du **+** d’un projet, ouvre directement un terminal
+dans une copie isolée du dépôt Git, sur une nouvelle branche locale. La copie
+part du dernier commit local ; les modifications non commitées et les fichiers
+locaux non suivis ne sont pas repris. Le chemin et la branche sont visibles au
+survol de la session. Les panneaux créés dans cette session utilisent la même
+copie, qui reste disponible après relance et après retrait de la session.
 Sélectionner une session inactive ouvre son
 shell. Si le shell de la session affichée se ferme, Termish le relance dans le
 projet. Le menu contextuel permet de redémarrer le panneau actif ou d’arrêter

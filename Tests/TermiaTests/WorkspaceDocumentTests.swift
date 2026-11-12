@@ -20,6 +20,7 @@ final class WorkspaceDocumentTests: XCTestCase {
         XCTAssertEqual(project.path, "/tmp/legacy")
         XCTAssertEqual(project.sessions.first?.id, sessionID)
         XCTAssertEqual(project.sessions.first?.displayTitle, "Named conversation")
+        XCTAssertNil(project.sessions.first?.workspace)
     }
 
     func testSpaceAndProjectMembershipSurviveSaving() throws {

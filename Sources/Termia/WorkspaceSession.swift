@@ -30,7 +30,9 @@ final class WorkspacePane {
 final class WorkspaceSession {
     let record: SessionRecord
     let project: WorkspaceProject
-    lazy var codexProjectNames = CodexTerminalTitle.projectNames(for: project.path)
+    var workingDirectory: String { record.workingDirectory(in: project) }
+    lazy var codexProjectNames = CodexTerminalTitle.projectNames(for: workingDirectory)
+        .union(CodexTerminalTitle.projectNames(for: project.path))
     let layout: TerminalSplitView
     private let appearance: TerminalAppearance
     private(set) var panes: [UUID: WorkspacePane]
