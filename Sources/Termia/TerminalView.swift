@@ -233,35 +233,13 @@ final class TerminalView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        let cursorPrefix = terminal.applicationCursor ? "\u{1b}O" : "\u{1b}["
-        let text: String?
-        switch event.keyCode {
-        case 123: text = cursorPrefix + "D"
-        case 124: text = cursorPrefix + "C"
-        case 125: text = cursorPrefix + "B"
-        case 126: text = cursorPrefix + "A"
-        case 115: text = cursorPrefix + "H"
-        case 119: text = cursorPrefix + "F"
-        case 116: text = "\u{1b}[5~"
-        case 121: text = "\u{1b}[6~"
-        case 117: text = "\u{1b}[3~"
-        case 51: text = "\u{7f}"
-        case 36, 76: text = "\r"
-        case 48: text = event.modifierFlags.contains(.shift) ? "\u{1b}[Z" : "\t"
-        default: text = Self.functionKeys[event.keyCode] ?? event.characters
-        }
-        guard !event.modifierFlags.contains(.command), let text, !text.isEmpty else {
+        guard let text = TerminalKeyboard.text(for: event, applicationCursor: terminal.applicationCursor),
+              !text.isEmpty else {
             super.keyDown(with: event)
             return
         }
         send(text)
     }
-
-    private static let functionKeys: [UInt16: String] = [
-        122: "\u{1b}OP", 120: "\u{1b}OQ", 99: "\u{1b}OR", 118: "\u{1b}OS",
-        96: "\u{1b}[15~", 97: "\u{1b}[17~", 98: "\u{1b}[18~", 100: "\u{1b}[19~",
-        101: "\u{1b}[20~", 109: "\u{1b}[21~", 103: "\u{1b}[23~", 111: "\u{1b}[24~",
-    ]
 
     private func send(_ text: String) {
         if scrollback != 0 || selection != nil {

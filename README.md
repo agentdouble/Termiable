@@ -21,6 +21,8 @@ Silicon et Intel sont signés localement avec une signature ad hoc.
 
 Le défilement remonte dans l’historique.
 Sélectionner le texte à la souris, puis utiliser ⌘C et ⌘V.
+Les flèches, les touches de navigation et F1–F12 transmettent les modificateurs
+Maj, Option et Ctrl aux applications du terminal, dont **⇧←** dans Codex.
 
 ## Modules
 
