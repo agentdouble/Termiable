@@ -10,8 +10,11 @@ final class SessionRecord: Codable {
     var directory: String?
 
     var displayTitle: String { conversationTitle ?? title }
+    var agentKinds: [SessionAgent] {
+        SessionAgent.allCases.filter { agentApplications?.contains($0.rawValue) == true }
+    }
     var agentLabel: String? {
-        let agents = SessionAgent.allCases.filter { agentApplications?.contains($0.rawValue) == true }
+        let agents = agentKinds
         return agents.isEmpty ? nil : agents.map(\.title).joined(separator: " · ")
     }
 
