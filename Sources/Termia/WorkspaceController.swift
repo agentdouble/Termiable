@@ -33,7 +33,6 @@ final class WorkspaceController: NSSplitViewController {
     required init?(coder: NSCoder) { nil }
 
     var hasActiveSessions: Bool { runs.values.contains { $0.hasActiveShell } }
-    var onNewTerminal: (() -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -52,7 +51,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAddProject = { [weak self] space in self?.addProject(in: space) }
         sidebar.onAttachProject = { [weak self] space in self?.attachProject(in: space) }
         sidebar.onNewSpace = { [weak self] in self?.newSpace() }
-        sidebar.onNewTerminal = { [weak self] in self?.onNewTerminal?() }
+        sidebar.onNewTerminal = { [weak self] in self?.newTerminal() }
         sidebar.onMoveProject = { [weak self] project, space in self?.moveProject(project, to: space) }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
@@ -78,7 +77,7 @@ final class WorkspaceController: NSSplitViewController {
     func loadProjects() {
         do {
             document = try store.load()
-            let initial = document.projects.first.map { $0 as AnyObject }
+            let initial = document.projects.first.map { $0 as AnyObject } ?? document.sessions.first
             updateSidebar(selecting: initial)
         } catch {
             canSave = false
@@ -99,7 +98,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
-        sessionIndex = WorkspaceSessionIndex(projects: document.projects)
+        sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions)
         sidebar.update(document, selecting: item, expanding: project)
     }
 
@@ -335,18 +334,20 @@ final class WorkspaceController: NSSplitViewController {
         leaveTab()
         if let project = sidebar.selection as? WorkspaceProject {
             newSession(in: project)
-        } else if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
-            newSession(in: project)
+        } else if let record = sidebar.selection as? SessionRecord {
+            newSession(in: project(containing: record))
         } else if let space = sidebar.selection as? WorkspaceSpace {
             let projects = document.projects.filter { $0.spaceID == space.id }
             if projects.count == 1, let project = projects.first { newSession(in: project) }
             else if projects.isEmpty { addProject(in: space) }
         } else if document.projects.count == 1, let project = document.projects.first {
             newSession(in: project)
-        } else if document.projects.isEmpty {
-            addProject()
+        } else {
+            newTerminal()
         }
     }
+
+    private func newTerminal() { newSession(in: nil) }
 
     private func newIsolatedSession(in project: WorkspaceProject) {
         guard canSave, view.window?.attachedSheet == nil, !preparingWorktrees.contains(project.id) else { return }
@@ -380,15 +381,17 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    private func newSession(in project: WorkspaceProject, id: UUID = UUID(), workspace: IsolatedWorkspace? = nil) {
+    private func newSession(in project: WorkspaceProject?, id: UUID = UUID(), workspace: IsolatedWorkspace? = nil) {
         guard canSave, workspace != nil || view.window?.attachedSheet == nil else { return }
         leaveTab()
         let record = SessionRecord(id: id, title: defaultTitle(in: project, isolated: workspace != nil), workspace: workspace)
-        project.sessions.append(record)
+        if let project { project.sessions.append(record) }
+        else { document.sessions.append(record) }
         do {
             try store.save(document)
         } catch {
-            project.sessions.removeLast()
+            if let project { project.sessions.removeLast() }
+            else { document.sessions.removeLast() }
             if let workspace {
                 showError("Couldn’t save session", GitWorktree.Failure(message: "\(error.localizedDescription)\nThe isolated copy is retained at \(workspace.path)."))
             } else { showError("Couldn’t save session", error) }
@@ -400,15 +403,19 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func deleteSession(_ record: SessionRecord) {
-        guard canSave, let project = project(containing: record),
-              let index = project.sessions.firstIndex(where: { $0.id == record.id }) else { return }
+        guard canSave, let location = sessionIndex[record.id] else { return }
+        let project = location.project
+        let siblings = project?.sessions ?? document.sessions
+        guard let index = siblings.firstIndex(where: { $0.id == record.id }) else { return }
         let wasSelected = isSelected(record)
         let previousSelection = sidebar.selection as AnyObject?
-        project.sessions.remove(at: index)
+        if let project { project.sessions.remove(at: index) }
+        else { document.sessions.remove(at: index) }
         do {
             try store.save(document)
         } catch {
-            project.sessions.insert(record, at: index)
+            if let project { project.sessions.insert(record, at: index) }
+            else { document.sessions.insert(record, at: index) }
             showError("Couldn’t delete session", error)
             return
         }
@@ -417,7 +424,8 @@ final class WorkspaceController: NSSplitViewController {
         discardSession(record)
         let selection: AnyObject?
         if wasSelected {
-            selection = project.sessions.isEmpty ? project : project.sessions[min(index, project.sessions.count - 1)]
+            let remaining = project?.sessions ?? document.sessions
+            selection = remaining.isEmpty ? project : remaining[min(index, remaining.count - 1)]
         } else {
             selection = previousSelection
         }
@@ -436,8 +444,8 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    private func defaultTitle(in project: WorkspaceProject, isolated: Bool = false) -> String {
-        let titles = Set(project.sessions.map(\.title))
+    private func defaultTitle(in project: WorkspaceProject?, isolated: Bool = false) -> String {
+        let titles = Set((project?.sessions ?? document.sessions).map(\.title))
         let base = isolated ? "Isolated Terminal" : "Terminal"
         if !titles.contains(base) { return base }
         var index = 2
@@ -445,7 +453,7 @@ final class WorkspaceController: NSSplitViewController {
         return "\(base) \(index)"
     }
 
-    private func openShell(_ record: SessionRecord, in project: WorkspaceProject) {
+    private func openShell(_ record: SessionRecord, in project: WorkspaceProject?) {
         guard !isShuttingDown, runs[record.id] == nil else { return }
         let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance)
         runs[record.id] = run
@@ -617,7 +625,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func performSessionAction(_ record: SessionRecord) {
         guard let run = runs[record.id] else {
-            if let project = project(containing: record) { openShell(record, in: project) }
+            if let location = sessionIndex[record.id] { openShell(record, in: location.project) }
             return
         }
         if isSelected(record), composer == nil, let pane = run.focusedPane {
@@ -705,9 +713,9 @@ final class WorkspaceController: NSSplitViewController {
 
     private func render(focus: Bool = false) {
         guard composer == nil, activeTab == nil else { return }
-        if let record = sidebar.selection as? SessionRecord, let project = project(containing: record) {
+        if let record = sidebar.selection as? SessionRecord, let location = sessionIndex[record.id] {
             guard let run = runs[record.id] else {
-                openShell(record, in: project)
+                openShell(record, in: location.project)
                 return
             }
             detail.show(terminals: run.layout, focus: focus)

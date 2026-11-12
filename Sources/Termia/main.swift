@@ -12,7 +12,6 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         settings.onShortcutsChanged = { [weak self] in self?.applyShortcuts() }
         applyShortcuts()
         let window = WorkspaceWindow(settings: settings)
-        window.workspace.onNewTerminal = { [weak self] in self?.newWindow(nil) }
         workspaceWindow = window
         window.showWindow(nil)
         window.workspace.loadProjects()

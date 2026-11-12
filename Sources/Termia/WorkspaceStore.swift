@@ -14,7 +14,7 @@ final class SessionRecord: Codable {
         self.workspace = workspace
     }
 
-    func workingDirectory(in project: WorkspaceProject) -> String { workspace?.path ?? project.path }
+    func workingDirectory(in project: WorkspaceProject?) -> String { workspace?.path ?? project?.path ?? NSHomeDirectory() }
 }
 
 final class WorkspaceProject: Codable {
@@ -54,8 +54,9 @@ final class WorkspaceSpace: Codable {
 struct WorkspaceDocument: Codable {
     var projects: [WorkspaceProject] = []
     var spaces: [WorkspaceSpace] = []
+    var sessions: [SessionRecord] = []
 
-    private enum CodingKeys: String, CodingKey { case projects, spaces }
+    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions }
 
     init() {}
 
@@ -66,6 +67,7 @@ struct WorkspaceDocument: Codable {
             let document = try decoder.container(keyedBy: CodingKeys.self)
             projects = try document.decode([WorkspaceProject].self, forKey: .projects)
             spaces = try document.decode([WorkspaceSpace].self, forKey: .spaces)
+            sessions = try document.decodeIfPresent([SessionRecord].self, forKey: .sessions) ?? []
         }
     }
 

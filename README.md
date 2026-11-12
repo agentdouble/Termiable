@@ -43,7 +43,9 @@ swift test
 
 Le bouton **New** en haut de la barre latérale propose **Space**, **Project**
 et **Terminal**. **Project → Create…** crée un projet ; **Existing Folder…**
-rattache un dossier. **Terminal** ouvre une fenêtre shell autonome.
+rattache un dossier. **Terminal** ouvre un terminal dans la fenêtre principale,
+à la racine de la barre latérale, dans le dossier personnel. Son nom est conservé
+entre les lancements ; il propose les mêmes commandes de panneaux qu’une session de projet.
 L’écran vide permet aussi de créer ou rattacher un projet directement,
 sans créer d’espace au préalable.
 Le **+** d’un espace propose les deux choix directement dans cet espace. Le menu contextuel

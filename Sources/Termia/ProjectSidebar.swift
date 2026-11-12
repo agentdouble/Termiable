@@ -156,13 +156,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
                 rootItems.append(project)
             }
         }
+        rootItems.append(contentsOf: document.sessions)
         outline.reloadData()
         for space in expandedSpaces { outline.expandItem(space) }
         for project in expandedProjects { outline.expandItem(project) }
         selectRow(for: item, expanding: project)
     }
 
-    func select(_ item: AnyObject, expanding project: WorkspaceProject) {
+    func select(_ item: AnyObject, expanding project: WorkspaceProject?) {
         isUpdating = true
         defer { isUpdating = false }
         selectRow(for: item, expanding: project)
@@ -173,7 +174,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             outline.expandItem(space)
         }
         if let project { outline.expandItem(project) }
-        guard let item else { return }
+        guard let item else { outline.deselectAll(nil); return }
         let row = outline.row(forItem: item)
         guard row >= 0 else { return }
         outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)

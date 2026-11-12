@@ -29,16 +29,16 @@ final class WorkspacePane {
 
 final class WorkspaceSession {
     let record: SessionRecord
-    let project: WorkspaceProject
+    let project: WorkspaceProject?
     var workingDirectory: String { record.workingDirectory(in: project) }
     lazy var codexProjectNames = CodexTerminalTitle.projectNames(for: workingDirectory)
-        .union(CodexTerminalTitle.projectNames(for: project.path))
+        .union(project.map { CodexTerminalTitle.projectNames(for: $0.path) } ?? [])
     let layout: TerminalSplitView
     private let appearance: TerminalAppearance
     private(set) var panes: [UUID: WorkspacePane]
     private var nextNumber = 2
 
-    init(record: SessionRecord, project: WorkspaceProject, appearance: TerminalAppearance) {
+    init(record: SessionRecord, project: WorkspaceProject?, appearance: TerminalAppearance) {
         self.record = record
         self.project = project
         self.appearance = appearance
@@ -75,6 +75,7 @@ final class WorkspaceSession {
 
     func agentTitle(for pane: WorkspacePane) -> String {
         let fallback = panes.count == 1 ? record.displayTitle : "\(record.title) · Pane \(pane.number)"
-        return "\(project.name) · \(pane.conversationTitle ?? fallback)"
+        let title = pane.conversationTitle ?? fallback
+        return project.map { "\($0.name) · \(title)" } ?? title
     }
 }

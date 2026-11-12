@@ -3,6 +3,34 @@ import XCTest
 @testable import Termia
 
 final class WorkspaceDocumentTests: XCTestCase {
+    func testStandaloneTerminalsPersistWithoutAProjectAndRemainAvailableToAgents() throws {
+        let project = WorkspaceProject(path: "/tmp/project")
+        project.sessions.append(SessionRecord(title: "Project terminal"))
+        let terminal = SessionRecord(title: "Terminal")
+        terminal.conversationTitle = "Independent conversation"
+        var document = WorkspaceDocument()
+        document.projects = [project]
+        document.sessions = [terminal]
+
+        let restored = try JSONDecoder().decode(WorkspaceDocument.self, from: JSONEncoder().encode(document))
+        let record = try XCTUnwrap(restored.sessions.first)
+        XCTAssertEqual(record.id, terminal.id)
+        XCTAssertEqual(record.displayTitle, "Independent conversation")
+        XCTAssertEqual(record.workingDirectory(in: nil), NSHomeDirectory())
+        XCTAssertEqual(restored.projects.first?.sessions.first?.title, "Project terminal")
+
+        let index = WorkspaceSessionIndex(projects: restored.projects, sessions: restored.sessions)
+        let location = try XCTUnwrap(index[record.id])
+        XCTAssertNil(location.project)
+        XCTAssertEqual(location.order, 1)
+        let run = WorkspaceSession(record: record, project: nil, appearance: TerminalAppearance())
+        XCTAssertEqual(run.workingDirectory, NSHomeDirectory())
+        XCTAssertEqual(run.agentTitle(for: try XCTUnwrap(run.focusedPane)), "Independent conversation")
+
+        let legacy = Data("{\"projects\":[],\"spaces\":[]}".utf8)
+        XCTAssertTrue(try JSONDecoder().decode(WorkspaceDocument.self, from: legacy).sessions.isEmpty)
+    }
+
     func testLegacyProjectsKeepTheirIDsPathsAndSessionTitles() throws {
         let projectID = UUID()
         let sessionID = UUID()
