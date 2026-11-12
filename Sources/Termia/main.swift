@@ -8,6 +8,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        InterfaceAppearance.apply(settings.interfaceAppearance)
+        settings.onInterfaceAppearanceChanged = { InterfaceAppearance.apply($0) }
         NSApp.mainMenu = makeMenu()
         settings.onShortcutsChanged = { [weak self] in self?.applyShortcuts() }
         applyShortcuts()

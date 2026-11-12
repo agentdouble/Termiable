@@ -48,11 +48,11 @@ rattache un dossier. **Terminal** ouvre un terminal dans la fenêtre principale,
 entre les lancements ; il propose les mêmes commandes de panneaux qu’une session de projet.
 L’écran vide permet aussi de créer ou rattacher un projet directement,
 sans créer d’espace au préalable.
-Le **+** d’un espace propose les deux choix directement dans cet espace. Le menu contextuel
-d’un projet permet de choisir **Move to Space** pour le déplacer dans
-la barre latérale ou **Remove Project…** pour le retirer de Termish.
+Le **+** d’un espace propose les deux choix directement dans cet espace.
+Le menu contextuel d’un projet propose **Remove Project…** pour le retirer de Termish.
 Le retrait ferme les terminaux du projet et conserve ses fichiers sur le disque.
-Le bouton **…** à côté des + d’un espace ou d’un projet propose **Rename…**.
+Au survol d’un espace ou d’un projet, le bouton **…** apparaît à gauche des +
+et propose **Rename…**. Ces actions gardent leur place lorsqu’elles sont masquées.
 Le nom est conservé dans Termish ; renommer un projet ne déplace ni ne renomme
 son dossier sur le disque et conserve ses sessions.
 Glisser une ligne dans la barre latérale pour déplacer un projet dans un espace,
@@ -116,6 +116,9 @@ Termish conserve les dossiers et les noms des sessions entre les lancements.
 Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal.
+**Personalization → Appearance → Day / Night** change immédiatement l’interface
+et conserve le choix après relance. Le thème de terminal **Termish** suit ce mode ;
+les autres thèmes et les couleurs personnalisées restent disponibles.
 Dans **Personalization → Terminal appearance**, choisir un thème ou
 **Custom** pour régler le fond, le texte et la sélection. L’aperçu se met
 à jour avant **Apply**, qui enregistre le style et l’applique aux terminaux ouverts.

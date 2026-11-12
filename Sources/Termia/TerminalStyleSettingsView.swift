@@ -75,10 +75,12 @@ final class TerminalStyleSettingsView: NSView {
         refreshControls()
     }
 
+    func refreshAppearance() { updatePreview() }
+
     @objc private func chooseTheme() {
         let index = themes.indexOfSelectedItem
         guard TerminalTheme.allCases.indices.contains(index) else { return }
-        let previousColors = draft.colors
+        let previousColors = draft.colors(for: settings.interfaceAppearance)
         draft.theme = TerminalTheme.allCases[index]
         if draft.theme == .custom && draft.customColors == nil { draft.customColors = previousColors }
         refreshControls()
@@ -120,9 +122,10 @@ final class TerminalStyleSettingsView: NSView {
     }
 
     private func updatePreview() {
+        previewAppearance.setInterfaceAppearance(settings.interfaceAppearance)
         previewAppearance.apply(draft)
         applyButton.isEnabled = draft != settings.terminalAppearance.style
-        let color = draft.colors.selection
+        let color = draft.colors(for: settings.interfaceAppearance).selection
         let rgb = "\((color >> 16) & 0xff);\((color >> 8) & 0xff);\(color & 0xff)"
         let esc = "\u{1b}["
         preview.terminal.feed((

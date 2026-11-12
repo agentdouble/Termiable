@@ -69,7 +69,7 @@ final class WorkspaceDetail: NSViewController {
         let fieldFrame = NSView()
         WorkspaceTheme.fill(fieldFrame, color: WorkspaceTheme.sidebar)
         fieldFrame.layer?.borderWidth = 1
-        fieldFrame.layer?.borderColor = WorkspaceTheme.border.cgColor
+        WorkspaceTheme.setBorder(fieldFrame, color: WorkspaceTheme.border)
         fieldFrame.layer?.cornerRadius = 3
         nameField.translatesAutoresizingMaskIntoConstraints = false
         fieldFrame.addSubview(nameField)

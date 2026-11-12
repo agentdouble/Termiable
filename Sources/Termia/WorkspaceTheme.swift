@@ -1,14 +1,16 @@
 import AppKit
 
 enum WorkspaceTheme {
-    static let chrome = color(0x14191a)
-    static let sidebar = color(0x171d1f)
-    static let canvas = color(0x101516)
-    static let border = color(0x2b3638)
-    static let text = color(0xdce5e2)
-    static let muted = color(0x92a4a1)
-    static let accent = color(0xa7e6b2)
-    static let selected = color(0x25352f)
+    static let chrome = color(0x14191a, day: 0xe9eee9)
+    static let sidebar = color(0x171d1f, day: 0xeef2ee)
+    static let canvas = color(0x101516, day: 0xf8faf7)
+    static let border = color(0x2b3638, day: 0xcbd5ce)
+    static let text = color(0xdce5e2, day: 0x1f2d25)
+    static let muted = color(0x92a4a1, day: 0x596c61)
+    static let accent = color(0xa7e6b2, day: 0x22673f)
+    static let selected = color(0x25352f, day: 0xd9e8dc)
+    private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
+    private static let borders = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
 
     static func mono(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         NSFont.monospacedSystemFont(ofSize: size, weight: weight)
@@ -28,7 +30,38 @@ enum WorkspaceTheme {
 
     static func fill(_ view: NSView, color: NSColor) {
         view.wantsLayer = true
-        view.layer?.backgroundColor = color.cgColor
+        fills.setObject(color, forKey: view)
+        (NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!).performAsCurrentDrawingAppearance {
+            view.layer?.backgroundColor = color.cgColor
+        }
+    }
+
+    static func setBorder(_ view: NSView, color: NSColor) {
+        view.wantsLayer = true
+        borders.setObject(color, forKey: view)
+        (NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!).performAsCurrentDrawingAppearance {
+            view.layer?.borderColor = color.cgColor
+        }
+    }
+
+    static func refresh() {
+        NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+            for view in fills.keyEnumerator().allObjects.compactMap({ $0 as? NSView }) {
+                view.layer?.backgroundColor = fills.object(forKey: view)?.cgColor
+            }
+            for view in borders.keyEnumerator().allObjects.compactMap({ $0 as? NSView }) {
+                view.layer?.borderColor = borders.object(forKey: view)?.cgColor
+            }
+            for window in NSApp.windows {
+                window.backgroundColor = canvas
+                if let content = window.contentView { redraw(content) }
+            }
+        }
+    }
+
+    private static func redraw(_ view: NSView) {
+        view.needsDisplay = true
+        for child in view.subviews { redraw(child) }
     }
 
     static func label(_ value: String, size: CGFloat = 12, color: NSColor = text,
@@ -39,7 +72,13 @@ enum WorkspaceTheme {
         return field
     }
 
-    private static func color(_ hex: UInt32) -> NSColor {
+    private static func color(_ night: UInt32, day: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            rgb(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day)
+        }
+    }
+
+    private static func rgb(_ hex: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
                 blue: CGFloat(hex & 0xff) / 255, alpha: 1)
     }

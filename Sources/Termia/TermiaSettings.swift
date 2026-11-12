@@ -68,17 +68,20 @@ final class TermiaSettings {
     private static let shortcutKey = "keyboardShortcuts"
     private static let rootKey = "projectsRoot"
     private static let terminalStyleKey = "terminalStyle"
+    private static let interfaceAppearanceKey = "interfaceAppearance"
     let terminalAppearance: TerminalAppearance
     static let defaultRoot = "~/Projects"
 
     var onShortcutsChanged: (() -> Void)?
     var onProjectsRootChanged: (() -> Void)?
+    var onInterfaceAppearanceChanged: ((InterfaceAppearance) -> Void)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let style = defaults.data(forKey: Self.terminalStyleKey)
             .flatMap { try? JSONDecoder().decode(TerminalStyle.self, from: $0) }
-        terminalAppearance = TerminalAppearance(style: style ?? TerminalStyle())
+        let mode = InterfaceAppearance(rawValue: defaults.string(forKey: Self.interfaceAppearanceKey) ?? "") ?? .night
+        terminalAppearance = TerminalAppearance(style: style ?? TerminalStyle(), interfaceAppearance: mode)
         if let data = defaults.data(forKey: Self.shortcutKey),
            let saved = try? JSONDecoder().decode([String: Shortcut].self, from: data) {
             shortcuts = saved
@@ -91,6 +94,16 @@ final class TermiaSettings {
         guard let data = try? JSONEncoder().encode(style) else { return }
         defaults.set(data, forKey: Self.terminalStyleKey)
         terminalAppearance.apply(style)
+    }
+
+    var interfaceAppearance: InterfaceAppearance {
+        InterfaceAppearance(rawValue: defaults.string(forKey: Self.interfaceAppearanceKey) ?? "") ?? .night
+    }
+
+    func setInterfaceAppearance(_ appearance: InterfaceAppearance) {
+        defaults.set(appearance.rawValue, forKey: Self.interfaceAppearanceKey)
+        terminalAppearance.setInterfaceAppearance(appearance)
+        onInterfaceAppearanceChanged?(appearance)
     }
 
     var projectsRoot: String { defaults.string(forKey: Self.rootKey) ?? Self.defaultRoot }

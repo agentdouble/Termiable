@@ -42,6 +42,10 @@ struct TerminalStyle: Codable, Equatable {
     var theme: TerminalTheme = .termia
     var customColors: TerminalThemeColors?
     var colors: TerminalThemeColors { theme == .custom ? customColors ?? theme.colors : theme.colors }
+
+    func colors(for appearance: InterfaceAppearance) -> TerminalThemeColors {
+        theme == .termia && appearance == .day ? TerminalTheme.paper.colors : colors
+    }
 }
 
 /// Shares the active palette across panes. The preview uses its own instance.
@@ -49,10 +53,12 @@ final class TerminalAppearance {
     private let views = NSHashTable<TerminalView>.weakObjects()
     private(set) var style: TerminalStyle
     private(set) var palette: TerminalPalette
+    private var interfaceAppearance: InterfaceAppearance
 
-    init(style: TerminalStyle = TerminalStyle()) {
+    init(style: TerminalStyle = TerminalStyle(), interfaceAppearance: InterfaceAppearance = .night) {
         self.style = style
-        palette = TerminalPalette(colors: style.colors)
+        self.interfaceAppearance = interfaceAppearance
+        palette = TerminalPalette(colors: style.colors(for: interfaceAppearance))
     }
 
     func attach(_ view: TerminalView) {
@@ -62,7 +68,17 @@ final class TerminalAppearance {
     func apply(_ style: TerminalStyle) {
         guard style != self.style else { return }
         self.style = style
-        palette = TerminalPalette(colors: style.colors)
+        refreshPalette()
+    }
+
+    func setInterfaceAppearance(_ appearance: InterfaceAppearance) {
+        guard interfaceAppearance != appearance else { return }
+        interfaceAppearance = appearance
+        refreshPalette()
+    }
+
+    private func refreshPalette() {
+        palette = TerminalPalette(colors: style.colors(for: interfaceAppearance))
         for view in views.allObjects { view.needsDisplay = true }
     }
 }

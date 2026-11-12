@@ -170,14 +170,15 @@ private final class AgentTerminalCard: NSView {
         self.hide = hide
         super.init(frame: .zero)
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
-        layer?.borderColor = WorkspaceTheme.border.cgColor
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
         layer?.borderWidth = 1
         layer?.cornerRadius = 6
         layer?.masksToBounds = true
         terminal.removeFromSuperview()
         terminal.setAccessibilityLabel(entry.title)
         terminal.onFocusChanged = { [weak self] focused in
-            self?.layer?.borderColor = (focused ? WorkspaceTheme.accent : WorkspaceTheme.border).cgColor
+            guard let self else { return }
+            WorkspaceTheme.setBorder(self, color: focused ? WorkspaceTheme.accent : WorkspaceTheme.border)
         }
 
         title.lineBreakMode = .byTruncatingTail

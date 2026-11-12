@@ -13,6 +13,7 @@ final class SettingsController: NSViewController {
     private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let rootField = NSTextField()
+    private let appearanceChoice = NSSegmentedControl()
     private var shortcutButtons: [WorkspaceButton] = []
     private var monitor: Any?
     private var recording: ShortcutAction?
@@ -75,6 +76,7 @@ final class SettingsController: NSViewController {
         _ = view
         rootField.stringValue = settings.projectsRoot
         rootStatus.stringValue = ""
+        appearanceChoice.selectedSegment = settings.interfaceAppearance == .day ? 0 : 1
         terminalStyleSettings.resetDraft()
     }
 
@@ -130,6 +132,17 @@ final class SettingsController: NSViewController {
         personalization.orientation = .vertical
         personalization.alignment = .leading
         personalization.spacing = 12
+        appearanceChoice.segmentCount = 2
+        appearanceChoice.setLabel("Day", forSegment: 0)
+        appearanceChoice.setLabel("Night", forSegment: 1)
+        appearanceChoice.trackingMode = .selectOne
+        appearanceChoice.selectedSegment = settings.interfaceAppearance == .day ? 0 : 1
+        appearanceChoice.setAccessibilityLabel("Appearance")
+        appearanceChoice.target = self
+        appearanceChoice.action = #selector(changeAppearance)
+        let appearanceRow = NSStackView(views: [WorkspaceTheme.label("Appearance", weight: .semibold), appearanceChoice])
+        appearanceRow.spacing = 12
+        personalization.addArrangedSubview(appearanceRow)
         personalization.addArrangedSubview(WorkspaceTheme.label("Projects folder", weight: .semibold))
         rootField.font = WorkspaceTheme.mono(13)
         rootField.textColor = WorkspaceTheme.text
@@ -143,7 +156,7 @@ final class SettingsController: NSViewController {
         rootField.action = #selector(saveRoot)
         let fieldFrame = NSView()
         WorkspaceTheme.fill(fieldFrame, color: WorkspaceTheme.sidebar)
-        fieldFrame.layer?.borderColor = WorkspaceTheme.border.cgColor
+        WorkspaceTheme.setBorder(fieldFrame, color: WorkspaceTheme.border)
         fieldFrame.layer?.borderWidth = 1
         fieldFrame.layer?.cornerRadius = 3
         fieldFrame.addSubview(rootField)
@@ -269,6 +282,11 @@ final class SettingsController: NSViewController {
             rootStatus.textColor = .systemOrange
             rootStatus.stringValue = error.localizedDescription
         }
+    }
+
+    @objc private func changeAppearance() {
+        settings.setInterfaceAppearance(appearanceChoice.selectedSegment == 0 ? .day : .night)
+        terminalStyleSettings.refreshAppearance()
     }
 }
 

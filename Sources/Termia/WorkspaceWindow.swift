@@ -13,7 +13,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window.contentViewController = workspace
         window.setContentSize(size)
         window.title = AppIdentity.displayName
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = nil
         window.contentMinSize = NSSize(width: 640, height: 340)
         window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false

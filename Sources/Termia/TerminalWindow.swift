@@ -18,7 +18,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
                               backing: .buffered, defer: false)
         super.init(window: window)
         window.title = AppIdentity.displayName
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = nil
         window.minSize = NSSize(width: 280, height: 160)
         window.backgroundColor = WorkspaceTheme.canvas
         window.isReleasedWhenClosed = false
