@@ -52,6 +52,13 @@ final class WindowPreviewTests: XCTestCase {
         split.splitView.isVertical = true
         split.splitView.dividerStyle = .thin
         let sidebar = ProjectSidebar()
+        _ = sidebar.view
+        for button in sidebar.view.subviews.compactMap({ $0 as? AgentUsageButton }) {
+            button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
+                AgentUsageWindow(title: "7 days", usedPercent: button.agent == .codex ? 11 : 38,
+                                 resetsAt: Date().addingTimeInterval(3600)),
+            ], capturedAt: Date())))
+        }
         sidebar.presentation = { record in
             if record === refonte {
                 return .init(label: "Claude is working", symbol: "", color: WorkspaceTheme.accent, animates: true)

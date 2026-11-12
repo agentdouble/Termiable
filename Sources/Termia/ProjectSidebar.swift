@@ -41,6 +41,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private var addCenterY: NSLayoutConstraint?
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
+    private let usageMonitor = AgentUsageMonitor()
+    private let codexUsage = AgentUsageButton(agent: .codex)
+    private let claudeUsage = AgentUsageButton(agent: .claude)
     private var selectionBeforeTab: AnyObject?
     private(set) var document = WorkspaceDocument()
     private var rootItems: [AnyObject] = []
@@ -114,7 +117,12 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        for child in [add, scroll, settings, agents] as [NSView] {
+        usageMonitor.onUpdate = { [weak self] agent, state in
+            (agent == .codex ? self?.codexUsage : self?.claudeUsage)?.update(state)
+        }
+        codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
+        claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }
+        for child in [add, scroll, settings, agents, codexUsage, claudeUsage] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -136,6 +144,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
             agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: SidebarLayout.buttonGap),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
+            codexUsage.leadingAnchor.constraint(equalTo: agents.trailingAnchor, constant: 10),
+            codexUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
+            claudeUsage.leadingAnchor.constraint(equalTo: codexUsage.trailingAnchor, constant: 4),
+            claudeUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
+            claudeUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
         ])
         for button in [settings, agents] {
             NSLayoutConstraint.activate([
@@ -152,6 +165,16 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let center = view.convert(NSPoint(x: close.frame.midX, y: close.frame.midY), from: bar)
         let fromTop = view.isFlipped ? center.y : view.bounds.height - center.y
         if abs((addCenterY?.constant ?? 0) - fromTop) > 0.5 { addCenterY?.constant = fromTop }
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        usageMonitor.start()
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        usageMonitor.stop()
     }
 
     func update(_ document: WorkspaceDocument, selecting item: AnyObject? = nil,
