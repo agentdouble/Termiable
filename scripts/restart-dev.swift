@@ -27,6 +27,8 @@ while old.contains(where: { !$0.isTerminated }) {
 }
 
 let config = NSWorkspace.OpenConfiguration()
+// Log capture disables colors in build tools; do not pass that setting to the GUI shell.
+config.environment = ProcessInfo.processInfo.environment.filter { $0.key != "NO_COLOR" }
 var launched: NSRunningApplication?
 var failure: Error?
 NSWorkspace.shared.openApplication(at: url, configuration: config) { app, error in

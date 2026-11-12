@@ -24,15 +24,18 @@ int termia_pty_open(const char *shell, const char *directory,
 
     size_t count = 0;
     while (environ[count]) count++;
-    char **env = calloc(count + 6, sizeof(char *));
+    char **env = calloc(count + 7, sizeof(char *));
     if (!env) {
         free(login_name);
         return ENOMEM;
     }
     size_t next = 0;
     int has_locale = 0;
+    int has_color_preference = 0;
     for (size_t index = 0; index < count; index++) {
         char *value = environ[index];
+        if (!strncmp(value, "CLICOLOR=", 9) ||
+            (!strncmp(value, "NO_COLOR=", 9) && value[9] != '\0')) has_color_preference = 1;
         if (!strncmp(value, "LANG=", 5) || !strncmp(value, "LC_ALL=", 7) ||
             !strncmp(value, "LC_CTYPE=", 9)) has_locale = 1;
         if (!strncmp(value, "TERM=", 5) || !strncmp(value, "COLORTERM=", 10) ||
@@ -52,6 +55,8 @@ int termia_pty_open(const char *shell, const char *directory,
     env[next++] = "TERM=xterm-256color";
     env[next++] = "COLORTERM=truecolor";
     env[next++] = "TERM_PROGRAM=Termish";
+    // BSD tools opt into automatic TTY colors separately from terminal capability.
+    if (!has_color_preference) env[next++] = "CLICOLOR=1";
     if (!has_locale) env[next++] = "LANG=en_US.UTF-8";
 
     struct winsize size = { .ws_row = rows, .ws_col = columns };

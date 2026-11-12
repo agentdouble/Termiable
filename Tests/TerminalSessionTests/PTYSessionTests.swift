@@ -4,6 +4,65 @@ import TerminalSession
 import XCTest
 
 final class PTYSessionTests: XCTestCase {
+    func testFileListingUsesColorsOnTheTTYButNotInPipes() throws {
+        let script = try makeScript("""
+        #!/bin/sh
+        printf 'clicolor=%s\\n' "$CLICOLOR"
+        printf 'tty-start\\n'
+        /bin/ls -d .
+        printf 'pipe-start\\n'
+        /bin/ls -d . | /bin/cat
+        printf 'pipe-end\\n'
+        """)
+        let session = try withEnvironment(["CLICOLOR": nil, "CLICOLOR_FORCE": nil, "NO_COLOR": nil]) {
+            try PTYSession(shell: script.path, directory: script.deletingLastPathComponent().path,
+                           columns: 80, rows: 24)
+        }
+        let exited = expectation(description: "colored listing completed")
+        var output = Data()
+        session.onOutput = { output.append($0) }
+        session.onExit = { status in
+            let text = String(decoding: output, as: UTF8.self)
+            XCTAssertEqual(status, 0)
+            XCTAssertTrue(text.contains("clicolor=1"), text)
+            let sections = text.components(separatedBy: "pipe-start")
+            XCTAssertEqual(sections.count, 2, text)
+            XCTAssertTrue(sections.first?.contains("\u{1b}[") == true, text)
+            XCTAssertFalse(sections.last?.contains("\u{1b}[") == true, text)
+            XCTAssertTrue(text.contains("pipe-end"), text)
+            exited.fulfill()
+        }
+        wait(for: [exited], timeout: 5)
+        session.onOutput = nil
+    }
+
+    func testExplicitShellColorPreferencesArePreserved() throws {
+        let script = try makeScript("""
+        #!/bin/sh
+        printf 'clicolor=%s no_color=%s\\n' "${CLICOLOR-unset}" "${NO_COLOR-unset}"
+        """)
+        for (environment, expected) in [
+            (["CLICOLOR": "0", "NO_COLOR": nil], "clicolor=0 no_color=unset"),
+            (["CLICOLOR": "", "NO_COLOR": nil], "clicolor= no_color=unset"),
+            (["CLICOLOR": nil, "NO_COLOR": "1"], "clicolor=unset no_color=1"),
+        ] as [([String: String?], String)] {
+            let session = try withEnvironment(environment) {
+                try PTYSession(shell: script.path, directory: script.deletingLastPathComponent().path,
+                               columns: 80, rows: 24)
+            }
+            let exited = expectation(description: expected)
+            var output = Data()
+            session.onOutput = { output.append($0) }
+            session.onExit = { status in
+                XCTAssertEqual(status, 0)
+                XCTAssertTrue(String(decoding: output, as: UTF8.self).contains(expected))
+                exited.fulfill()
+            }
+            wait(for: [exited], timeout: 5)
+            session.onOutput = nil
+        }
+    }
+
     func testTTYInputOutputResizeAndExit() throws {
         let script = try makeScript("""
         #!/bin/sh
@@ -121,6 +180,17 @@ final class PTYSessionTests: XCTestCase {
             return session
         }
         withExtendedLifetime(sessions) { waitForExpectations(timeout: 5) }
+    }
+
+    private func withEnvironment<T>(_ values: [String: String?], perform: () throws -> T) rethrows -> T {
+        let saved = values.map { key, _ in (key, getenv(key).map { String(cString: $0) }) }
+        func apply(_ key: String, _ value: String?) {
+            if let value { setenv(key, value, 1) }
+            else { unsetenv(key) }
+        }
+        defer { for (key, value) in saved { apply(key, value) } }
+        for (key, value) in values { apply(key, value) }
+        return try perform()
     }
 
     private func makeScript(_ source: String) throws -> URL {

@@ -35,6 +35,12 @@ La première version couvre les séquences ANSI usuelles, les couleurs
 256 et RGB, l’écran alternatif et le collage encadré. La compatibilité VT
 complète, les graphèmes complexes et la saisie IME restent à couvrir.
 
+Les nouveaux shells activent les couleurs automatiques des commandes macOS
+(`CLICOLOR=1`), sans les forcer dans les fichiers ou les pipes. Les préférences
+`CLICOLOR` et `NO_COLOR` héritées sont conservées ; les fichiers de configuration
+du shell restent prioritaires. Le lanceur Dev écarte le `NO_COLOR` des outils de
+compilation pour éviter de désactiver les couleurs dans l’app.
+
 ```sh
 swift test
 ```
