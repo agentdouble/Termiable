@@ -104,6 +104,7 @@ final class TerminalView: NSView {
     }
 
     private func draw(row: Int, focused: Bool, palette: TerminalPalette, in context: CGContext) {
+        context.setAlpha(1)
         let line = terminal.line(at: row, scrollback: scrollback)
         let y = rowRect(row).minY
         let baseline = y + (cellHeight - Self.font.ascender - Self.font.descender) / 2
@@ -120,6 +121,7 @@ final class TerminalView: NSView {
 
         var lastColor: TerminalColor?
         var lastInverted = false
+        var lastDim = false
         context.setFillColor(palette.foreground)
         for (column, cell) in cells.enumerated() {
             let columns = cell.width
@@ -133,6 +135,11 @@ final class TerminalView: NSView {
             let width = cellWidth * CGFloat(columns)
             let inverted = column == focusedColumn || style.inverse
             let color = inverted ? style.background : style.foreground
+            if style.dim != lastDim {
+                // SGR 2 affects text and decorations, never the cell background.
+                context.setAlpha(style.dim ? 0.65 : 1)
+                lastDim = style.dim
+            }
             if color != lastColor || inverted != lastInverted {
                 let fallback = inverted ? palette.background : palette.foreground
                 context.setFillColor(color.map(palette.color) ?? fallback)

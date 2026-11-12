@@ -27,12 +27,13 @@ public enum TerminalColor: Equatable {
 }
 
 public struct CellStyle: Equatable {
-    // Two 25-bit colors and three flags fit beside the cell width in one word.
+    // Colors and flags fit beside the cell width in one word.
     fileprivate var packed: UInt64 = 0
     private static let backgroundShift = 25
     private static let boldFlag: UInt64 = 1 << 50
     private static let inverseFlag: UInt64 = 1 << 51
     private static let underlineFlag: UInt64 = 1 << 52
+    private static let dimFlag: UInt64 = 1 << 53
 
     public internal(set) var foreground: TerminalColor? {
         get { TerminalColor(packed: packed & TerminalColor.mask) }
@@ -50,6 +51,11 @@ public struct CellStyle: Equatable {
     public internal(set) var bold: Bool {
         get { packed & Self.boldFlag != 0 }
         set { set(Self.boldFlag, enabled: newValue) }
+    }
+
+    public internal(set) var dim: Bool {
+        get { packed & Self.dimFlag != 0 }
+        set { set(Self.dimFlag, enabled: newValue) }
     }
 
     public internal(set) var inverse: Bool {

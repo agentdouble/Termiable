@@ -462,9 +462,12 @@ public final class Terminal {
             switch code {
             case 0: style = CellStyle()
             case 1: style.bold = true
+            case 2: style.dim = true
             case 4: style.underline = true
             case 7: style.inverse = true
-            case 22: style.bold = false
+            case 22:
+                style.bold = false
+                style.dim = false
             case 24: style.underline = false
             case 27: style.inverse = false
             case 30...37: style.foreground = .indexed(UInt8(code - 30))

@@ -2,6 +2,26 @@ import XCTest
 import TerminalCore
 
 final class TerminalTests: XCTestCase {
+    func testDimmedToolOutputResetsWithoutLeakingIntoTheAnswer() {
+        let terminal = Terminal(columns: 40, rows: 4)
+        feed("\u{1b}[1mRan\u{1b}[22m\r\n\u{1b}[", to: terminal)
+        feed("2;38;2;120;180;240moutput\u{1b}[22m answer\r\n", to: terminal)
+        feed("\u{1b}[1;2mB\u{1b}[22mN\u{1b}[2mD\u{1b}[0mR", to: terminal)
+
+        XCTAssertTrue(terminal.line(at: 0)[0].style.bold)
+        let output = terminal.line(at: 1)
+        XCTAssertTrue(output.prefix(6).allSatisfy { $0.style.dim })
+        XCTAssertTrue(output[6...12].allSatisfy { !$0.style.dim })
+        XCTAssertEqual(output[7].style.foreground, .rgb(120, 180, 240))
+        let intensity = terminal.line(at: 2)
+        XCTAssertTrue(intensity[0].style.bold && intensity[0].style.dim)
+        XCTAssertFalse(intensity[1].style.bold || intensity[1].style.dim)
+        XCTAssertTrue(intensity[2].style.dim)
+        XCTAssertFalse(intensity[3].style.dim)
+        XCTAssertNil(intensity[3].style.foreground)
+        XCTAssertEqual(MemoryLayout<Cell>.stride, 24)
+    }
+
     func testSplitUTF8AndEscapeSequences() {
         let terminal = Terminal(columns: 12, rows: 3)
         feed("\u{1b}[38;2;10;20", to: terminal)
