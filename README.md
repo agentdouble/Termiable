@@ -156,10 +156,12 @@ sont personnalisables dans **Shortcuts**.
 Une icône de branche repère les terminaux ouverts dans une copie isolée via
 le petit **+** ; elle reste visible à côté de l’état de l’agent. Son survol
 affiche la branche et le dossier de la copie.
-Un petit logo **Codex** ou **Claude** apparaît à gauche du titre dès que l’agent
-est détecté, puis reste associé à la conversation après relance. Le nom est
-disponible au survol. Une session avec les deux agents affiche les deux logos ;
-les terminaux sans agent détecté gardent leur titre seul.
+Un petit logo **Codex** ou **Claude** apparaît à gauche du titre tant que l’agent
+est ouvert, y compris lorsqu’il attend une réponse. Le nom est disponible au
+survol. À sa sortie, son logo et son titre disparaissent : la session retrouve
+son nom de terminal. Une session avec deux agents conserve le logo et le titre
+de celui qui reste ouvert. Un nouveau shell ou une relance de Termish ne reprend
+pas les titres et logos d’agents des processus précédents.
 Dans **Personalization**, **Projects folder** définit la racine des nouveaux
 projets et vaut `~/Projects` par défaut. Par exemple, avec `~/projets`, le
 projet `Démo` ouvre ses shells dans `~/projets/Démo`.

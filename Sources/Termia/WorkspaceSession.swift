@@ -51,16 +51,25 @@ final class WorkspaceSession {
     var hasActiveShell: Bool { panes.values.contains { $0.state.isActive } }
     var hasAgents: Bool { panes.values.contains { $0.showsInAgentOverview } }
 
-    /// Keep the last detected identities with the conversation, including after a relaunch.
+    /// Agent titles and identities describe live panes, never a previous conversation.
     @discardableResult
-    func rememberAgentIdentities() -> Bool {
-        let detected = Set(panes.values.filter { $0.state == .running }.compactMap {
+    func refreshAgentMetadata() -> Bool {
+        for pane in panes.values where !pane.showsInAgentOverview {
+            pane.conversationTitle = nil
+            pane.codexThreadID = nil
+        }
+        let active = panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
+        let detected = Set(active.compactMap {
             $0.program.flatMap { SessionAgent(application: $0.application) }
         })
-        guard !detected.isEmpty else { return false }
+        guard !active.isEmpty else { return record.clearAgentMetadata() }
         let applications = SessionAgent.allCases.filter { detected.contains($0) }.map(\.rawValue)
-        guard record.agentApplications != applications else { return false }
-        record.agentApplications = applications
+        let titles = active.compactMap(\.conversationTitle)
+        let title = record.conversationTitle.flatMap { titles.contains($0) ? $0 : nil } ?? titles.first
+        let agents = applications.isEmpty ? nil : applications
+        guard record.agentApplications != agents || record.conversationTitle != title else { return false }
+        record.agentApplications = agents
+        record.conversationTitle = title
         return true
     }
 

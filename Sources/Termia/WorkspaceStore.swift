@@ -24,6 +24,14 @@ final class SessionRecord: Codable {
         self.workspace = workspace
     }
 
+    @discardableResult
+    func clearAgentMetadata() -> Bool {
+        guard conversationTitle != nil || agentApplications != nil else { return false }
+        conversationTitle = nil
+        agentApplications = nil
+        return true
+    }
+
     func workingDirectory(in project: WorkspaceProject?) -> String {
         workspace?.path ?? directory ?? project?.path ?? NSHomeDirectory()
     }

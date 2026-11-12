@@ -84,6 +84,12 @@ final class WorkspaceController: NSSplitViewController {
     func loadProjects() {
         do {
             document = try store.load()
+            // Shells are opened afresh; saved agent metadata belongs to exited processes.
+            var clearedAgents = false
+            for record in document.sessions + document.projects.flatMap(\.sessions) {
+                if record.clearAgentMetadata() { clearedAgents = true }
+            }
+            if clearedAgents { try store.save(document) }
             let initial = document.projects.first.map { $0 as AnyObject } ?? document.sessions.first
             updateSidebar(selecting: initial)
         } catch {
@@ -572,20 +578,20 @@ final class WorkspaceController: NSSplitViewController {
         let statusChanged = pane.program != program
         let previousThreadID = pane.codexThreadID
         pane.program = program
-        let agentChanged = rememberAgentIdentities(in: run)
+        let metadataChanged = refreshAgentMetadata(in: run)
         if program?.application != "codex" { pane.codexThreadID = nil }
         let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
         let mayHaveNewTitle = statusChanged && (program?.state == .working || program?.state == .done)
         if let id = pane.codexThreadID, id != previousThreadID || (pane.conversationTitle == nil && mayHaveNewTitle) {
             loadCodexTitle(id, for: pane, in: run)
         }
-        if statusChanged || titleChanged || agentChanged {
+        if statusChanged || titleChanged || metadataChanged {
             sidebar.refresh(run.record)
             if isSelected(run.record) { refreshPanelTitle() }
         }
         if wasAgent != pane.showsInAgentOverview {
             refreshAgentOverview()
-        } else if titleChanged, activeTab == .agents {
+        } else if titleChanged || metadataChanged, activeTab == .agents {
             detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id)
         }
     }
@@ -620,6 +626,7 @@ final class WorkspaceController: NSSplitViewController {
             guard let title = store.title(for: id) else { return }
             DispatchQueue.main.async { [weak self, weak pane, weak run] in
                 guard let self, let pane, let run, pane.codexThreadID == id, pane.state == .running,
+                      pane.program?.application == "codex",
                       runs[run.record.id] === run, run.panes[pane.id] === pane,
                       saveConversationTitle(title, for: pane, in: run) else { return }
                 sidebar.refresh(run.record)
@@ -733,17 +740,17 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func refresh(_ record: SessionRecord, focus: Bool = false) {
-        if let run = runs[record.id] { rememberAgentIdentities(in: run) }
+        if let run = runs[record.id] { refreshAgentMetadata(in: run) }
         sidebar.refresh(record)
         if isSelected(record) { render(focus: focus) }
     }
 
     @discardableResult
-    private func rememberAgentIdentities(in run: WorkspaceSession) -> Bool {
-        guard run.rememberAgentIdentities() else { return false }
+    private func refreshAgentMetadata(in run: WorkspaceSession) -> Bool {
+        guard run.refreshAgentMetadata() else { return false }
         if canSave {
             do { try store.save(document) }
-            catch { NSLog("Termish couldn’t save the session agent: %@", error.localizedDescription) }
+            catch { NSLog("Termish couldn’t save the session agent metadata: %@", error.localizedDescription) }
         }
         return true
     }

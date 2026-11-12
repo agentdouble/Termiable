@@ -35,6 +35,7 @@ final class TerminalPane {
         session.onExit = { [weak self] status in
             guard let self else { return }
             self.session = nil
+            onProgramUpdate?(nil, nil)
             onExit?(status)
         }
     }
