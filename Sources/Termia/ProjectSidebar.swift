@@ -36,7 +36,9 @@ private final class SidebarOutlineView: NSOutlineView {
 
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline: NSOutlineView = SidebarOutlineView()
-    private let add = WorkspaceButton(symbol: "plus", help: "New", title: "New", emphasized: true)
+    /// Sits in the title band, level with the window buttons, at the sidebar's trailing edge.
+    private let add = WorkspaceButton(symbol: "plus", help: "New", symbolSize: 15)
+    private var addCenterY: NSLayoutConstraint?
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
     private var selectionBeforeTab: AnyObject?
@@ -116,12 +118,16 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
+        let addCenterY = add.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 16)
+        self.addCenterY = addCenterY
         NSLayoutConstraint.activate([
-            add.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
-            add.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-            add.trailingAnchor.constraint(lessThanOrEqualTo: scroll.contentView.trailingAnchor, constant: -SidebarLayout.gutter),
-            add.heightAnchor.constraint(equalToConstant: 28),
-            scroll.topAnchor.constraint(equalTo: add.bottomAnchor, constant: 4),
+            // Same column as the + of each space and project below.
+            add.centerXAnchor.constraint(equalTo: scroll.contentView.trailingAnchor,
+                                         constant: -SidebarLayout.gutter - SidebarLayout.buttonSize / 2),
+            addCenterY,
+            add.widthAnchor.constraint(equalToConstant: 28),
+            add.heightAnchor.constraint(equalToConstant: 26),
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
@@ -137,6 +143,15 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
                 button.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
             ])
         }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // Level the New button with the native window buttons.
+        guard let close = view.window?.standardWindowButton(.closeButton), let bar = close.superview else { return }
+        let center = view.convert(NSPoint(x: close.frame.midX, y: close.frame.midY), from: bar)
+        let fromTop = view.isFlipped ? center.y : view.bounds.height - center.y
+        if abs((addCenterY?.constant ?? 0) - fromTop) > 0.5 { addCenterY?.constant = fromTop }
     }
 
     func update(_ document: WorkspaceDocument, selecting item: AnyObject? = nil,

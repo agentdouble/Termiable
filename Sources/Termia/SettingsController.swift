@@ -1,11 +1,12 @@
 import AppKit
 
+/// Settings share one layout: a pill to switch panes, then titled sections of
+/// rounded cards with evenly spaced rows, centered in the panel.
 final class SettingsController: NSViewController {
+    enum Pane: Int { case shortcuts, personalization }
+
     private let settings: TermiaSettings
-    private let keyboardTab = WorkspaceButton(symbol: "keyboard", help: "Shortcuts", title: "Shortcuts",
-                                                emphasized: true)
-    private let personalizationTab = WorkspaceButton(symbol: "paintbrush", help: "Personalization",
-                                                       title: "Personalization")
+    private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush")], label: "Settings")
     private let scroll = NSScrollView()
     private let content = SettingsDocumentView()
     private let keyboard = NSStackView()
@@ -13,10 +14,19 @@ final class SettingsController: NSViewController {
     private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let rootField = NSTextField()
-    private let appearanceChoice = NSSegmentedControl()
-    private var shortcutButtons: [WorkspaceButton] = []
+    private let rootStatus = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
+    private let appearanceChoice = SegmentedPill([("Day", "sun.max"), ("Night", "moon")], label: "Appearance")
+    private var shortcutButtons: [ShortcutAction: WorkspaceButton] = [:]
     private var monitor: Any?
     private var recording: ShortcutAction?
+
+    /// Shortcut groups, in display order; actions added later land in the last group.
+    private static let shortcutGroups: [(title: String, actions: [ShortcutAction])] = [
+        ("Sessions", [.newSession, .addProject, .newShell, .showProjects]),
+        ("Panes", [.splitRight, .splitDown, .closePane]),
+        ("Window", [.closeWindow, .minimizeWindow]),
+        ("Agents", ShortcutAction.agentActions),
+    ]
 
     init(settings: TermiaSettings) {
         self.settings = settings
@@ -32,14 +42,8 @@ final class SettingsController: NSViewController {
     override func loadView() {
         view = NSView()
         WorkspaceTheme.fill(view, color: WorkspaceTheme.canvas)
-        keyboardTab.target = self
-        keyboardTab.action = #selector(showShortcuts)
-        personalizationTab.target = self
-        personalizationTab.action = #selector(showPersonalization)
-        let tabs = NSStackView(views: [keyboardTab, personalizationTab])
-        tabs.spacing = 8
-        let separator = NSView()
-        WorkspaceTheme.fill(separator, color: WorkspaceTheme.border)
+        tabs.onChange = { [weak self] index in self?.select(Pane(rawValue: index) ?? .shortcuts) }
+        appearanceChoice.onChange = { [weak self] _ in self?.changeAppearance() }
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -48,35 +52,31 @@ final class SettingsController: NSViewController {
         content.translatesAutoresizingMaskIntoConstraints = false
         let clip = scroll.contentView
 
-        for child in [tabs, separator, scroll] {
+        for child in [tabs, scroll] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
         NSLayoutConstraint.activate([
-            tabs.topAnchor.constraint(equalTo: view.topAnchor, constant: 15),
-            tabs.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            separator.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 14),
-            separator.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1),
-            scroll.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 15),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -15),
+            tabs.topAnchor.constraint(equalTo: view.topAnchor, constant: 18),
+            tabs.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            scroll.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 18),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             content.topAnchor.constraint(equalTo: clip.topAnchor),
             content.widthAnchor.constraint(equalTo: clip.widthAnchor),
         ])
         makeKeyboardPane()
         makePersonalizationPane()
-        showShortcuts()
+        select(.shortcuts)
     }
 
     func prepareToShow() {
         _ = view
         rootField.stringValue = settings.projectsRoot
         rootStatus.stringValue = ""
-        appearanceChoice.selectedSegment = settings.interfaceAppearance == .day ? 0 : 1
+        appearanceChoice.selectedIndex = settings.interfaceAppearance == .day ? 0 : 1
         terminalStyleSettings.resetDraft()
     }
 
@@ -88,131 +88,96 @@ final class SettingsController: NSViewController {
         updateShortcutLabels()
     }
 
+    func select(_ pane: Pane) {
+        _ = view
+        if pane != .shortcuts { cancelRecording() }
+        tabs.selectedIndex = pane.rawValue
+        display(pane == .shortcuts ? keyboard : personalization)
+    }
+
     private func makeKeyboardPane() {
-        keyboard.orientation = .vertical
-        keyboard.alignment = .leading
-        keyboard.spacing = 8
-        for (index, shortcut) in ShortcutAction.allCases.enumerated() {
-            let button = WorkspaceButton()
-            button.tag = index
-            button.target = self
-            button.action = #selector(recordShortcut(_:))
-            shortcutButtons.append(button)
-            let label = WorkspaceTheme.label(shortcut.title)
-            let row = NSView()
-            for child in [label, button] as [NSView] {
-                child.translatesAutoresizingMaskIntoConstraints = false
-                row.addSubview(child)
+        Self.configure(keyboard)
+        var groups = Self.shortcutGroups
+        let listed = Set(groups.flatMap(\.actions))
+        groups[groups.count - 1].actions += ShortcutAction.allCases.filter { !listed.contains($0) }
+        for group in groups {
+            let rows = group.actions.map { action -> NSView in
+                let button = WorkspaceButton()
+                button.font = WorkspaceTheme.ui(12, weight: .medium)
+                button.tag = ShortcutAction.allCases.firstIndex(of: action) ?? 0
+                button.target = self
+                button.action = #selector(recordShortcut(_:))
+                button.widthAnchor.constraint(equalToConstant: 128).isActive = true
+                shortcutButtons[action] = button
+                return SettingsLayout.row(action.title, button)
             }
-            keyboard.addArrangedSubview(row)
-            NSLayoutConstraint.activate([
-                row.widthAnchor.constraint(equalTo: keyboard.widthAnchor),
-                row.heightAnchor.constraint(equalToConstant: 29),
-                label.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-                label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                label.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -8),
-                button.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-                button.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                button.widthAnchor.constraint(equalToConstant: 150),
-            ])
+            add(SettingsLayout.section(group.title, rows: rows), to: keyboard)
         }
-        let reset = WorkspaceButton(symbol: "arrow.counterclockwise", help: "Reset Shortcuts",
-                                    title: "Reset")
+        let reset = WorkspaceButton(symbol: "arrow.counterclockwise", help: "Reset Shortcuts", title: "Reset")
         reset.target = self
         reset.action = #selector(resetShortcuts)
-        keyboard.addArrangedSubview(reset)
-        keyboard.addArrangedSubview(status)
         status.lineBreakMode = .byWordWrapping
         status.maximumNumberOfLines = 2
-        status.widthAnchor.constraint(lessThanOrEqualTo: keyboard.widthAnchor).isActive = true
+        let footer = NSStackView(views: [reset, status])
+        footer.spacing = 12
+        add(footer, to: keyboard, fullWidth: false)
         updateShortcutLabels()
     }
 
     private func makePersonalizationPane() {
-        personalization.orientation = .vertical
-        personalization.alignment = .leading
-        personalization.spacing = 12
-        appearanceChoice.segmentCount = 2
-        appearanceChoice.setLabel("Day", forSegment: 0)
-        appearanceChoice.setLabel("Night", forSegment: 1)
-        appearanceChoice.trackingMode = .selectOne
-        appearanceChoice.selectedSegment = settings.interfaceAppearance == .day ? 0 : 1
-        appearanceChoice.setAccessibilityLabel("Appearance")
-        appearanceChoice.target = self
-        appearanceChoice.action = #selector(changeAppearance)
-        let appearanceRow = NSStackView(views: [WorkspaceTheme.label("Appearance", weight: .semibold), appearanceChoice])
-        appearanceRow.spacing = 12
-        personalization.addArrangedSubview(appearanceRow)
-        personalization.addArrangedSubview(WorkspaceTheme.label("Projects folder", weight: .semibold))
-        rootField.font = WorkspaceTheme.mono(13)
-        rootField.textColor = WorkspaceTheme.text
-        rootField.drawsBackground = true
-        rootField.backgroundColor = WorkspaceTheme.sidebar
-        rootField.isBordered = false
-        rootField.isBezeled = false
-        rootField.focusRingType = .none
-        rootField.setAccessibilityLabel("Projects folder")
+        Self.configure(personalization)
+        appearanceChoice.selectedIndex = settings.interfaceAppearance == .day ? 0 : 1
+        add(SettingsLayout.section("Appearance", rows: [SettingsLayout.row("Interface", appearanceChoice)]),
+            to: personalization)
+        add(terminalStyleSettings, to: personalization)
+
         rootField.target = self
         rootField.action = #selector(saveRoot)
-        let fieldFrame = NSView()
-        WorkspaceTheme.fill(fieldFrame, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(fieldFrame, color: WorkspaceTheme.border)
-        fieldFrame.layer?.borderWidth = 1
-        fieldFrame.layer?.cornerRadius = 6
-        fieldFrame.addSubview(rootField)
-        rootField.translatesAutoresizingMaskIntoConstraints = false
-        personalization.addArrangedSubview(fieldFrame)
-        NSLayoutConstraint.activate([
-            fieldFrame.widthAnchor.constraint(equalTo: personalization.widthAnchor),
-            fieldFrame.heightAnchor.constraint(equalToConstant: 34),
-            rootField.leadingAnchor.constraint(equalTo: fieldFrame.leadingAnchor, constant: 10),
-            rootField.trailingAnchor.constraint(equalTo: fieldFrame.trailingAnchor, constant: -10),
-            rootField.centerYAnchor.constraint(equalTo: fieldFrame.centerYAnchor),
-        ])
-        let hint = WorkspaceTheme.label("Termish creates a folder here for each new project.", size: 11,
-                                        color: WorkspaceTheme.muted)
-        personalization.addArrangedSubview(hint)
+        let field = SettingsLayout.field(rootField, label: "Projects folder")
         let browse = WorkspaceButton(symbol: "folder", help: "Browse…", title: "Browse…")
         browse.target = self
         browse.action = #selector(chooseRoot)
         let save = WorkspaceButton("Save", emphasized: true)
         save.target = self
         save.action = #selector(saveRoot)
-        let buttons = NSStackView(views: [browse, save])
-        buttons.spacing = 8
-        personalization.addArrangedSubview(buttons)
-        personalization.addArrangedSubview(rootStatus)
-        personalization.addArrangedSubview(terminalStyleSettings)
-        terminalStyleSettings.widthAnchor.constraint(equalTo: personalization.widthAnchor).isActive = true
+        let controls = NSStackView(views: [field, browse, save])
+        controls.spacing = 8
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        add(SettingsLayout.section("Projects folder", rows: [SettingsLayout.wide(controls)], footer: rootStatus),
+            to: personalization)
+        rootStatus.leadingAnchor.constraint(equalTo: personalization.leadingAnchor, constant: SettingsLayout.inset)
+            .isActive = true
     }
 
-    private let rootStatus = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
+    private static func configure(_ pane: NSStackView) {
+        pane.orientation = .vertical
+        pane.alignment = .leading
+        pane.spacing = 22
+        pane.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 24, right: 0)
+    }
+
+    private func add(_ section: NSView, to pane: NSStackView, fullWidth: Bool = true) {
+        pane.addArrangedSubview(section)
+        if fullWidth { section.widthAnchor.constraint(equalTo: pane.widthAnchor).isActive = true }
+    }
 
     private func display(_ pane: NSView) {
         content.subviews.forEach { $0.removeFromSuperview() }
         pane.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(pane)
+        // A readable column, centered in wide panels.
+        let preferred = pane.widthAnchor.constraint(equalToConstant: SettingsLayout.maximumWidth)
+        preferred.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            pane.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            pane.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            preferred,
+            pane.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            pane.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 24),
+            pane.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
             pane.topAnchor.constraint(equalTo: content.topAnchor),
             pane.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
-    }
-
-    @objc private func showShortcuts() {
-        keyboardTab.emphasized = true
-        personalizationTab.emphasized = false
-        display(keyboard)
-    }
-
-    @objc private func showPersonalization() {
-        cancelRecording()
-        keyboardTab.emphasized = false
-        personalizationTab.emphasized = true
-        display(personalization)
     }
 
     @objc private func recordShortcut(_ sender: NSButton) {
@@ -242,7 +207,7 @@ final class SettingsController: NSViewController {
     }
 
     private func updateShortcutLabels() {
-        for (action, button) in zip(ShortcutAction.allCases, shortcutButtons) {
+        for (action, button) in shortcutButtons {
             let label = recording == action ? "Press shortcut…" : (settings.shortcut(for: action)?.label ?? "—")
             button.title = label
             button.setAccessibilityLabel("\(action.title): \(label)")
@@ -284,8 +249,8 @@ final class SettingsController: NSViewController {
         }
     }
 
-    @objc private func changeAppearance() {
-        settings.setInterfaceAppearance(appearanceChoice.selectedSegment == 0 ? .day : .night)
+    private func changeAppearance() {
+        settings.setInterfaceAppearance(appearanceChoice.selectedIndex == 0 ? .day : .night)
         terminalStyleSettings.refreshAppearance()
     }
 }

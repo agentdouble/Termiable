@@ -28,11 +28,20 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(views.filter { $0 is SkyView }.count, 2, "sidebar and detail share the sky")
         let panel = try XCTUnwrap(views.first { $0 is FloatingPanel })
         let frame = panel.convert(panel.bounds, to: nil)
-        // The panel bar shares the title bar band; the sky shows below and beside the panel.
-        XCTAssertGreaterThan(frame.maxY, window.contentLayoutRect.maxY)
+        // Only the terminal floats in the sky: the title band above it stays free for moving the window.
+        XCTAssertLessThanOrEqual(frame.maxY, window.contentLayoutRect.maxY)
         XCTAssertGreaterThan(frame.minY, 8)
         XCTAssertLessThan(frame.maxX, window.contentLayoutRect.maxX - 8)
         let sidebar = try XCTUnwrap(controller.workspace.splitViewItems.first?.viewController.view)
         XCTAssertEqual(sidebar.appearance?.name, .darkAqua, "light text on the sky in Day and Night")
+
+        // New is a + level with the window buttons, in the column of the rows' + buttons.
+        let new = try XCTUnwrap(views.compactMap { $0 as? WorkspaceButton }.first { $0.toolTip == "New" })
+        let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
+        let newFrame = new.convert(new.bounds, to: nil)
+        let closeFrame = close.convert(close.bounds, to: nil)
+        XCTAssertEqual(newFrame.midY, closeFrame.midY, accuracy: 1)
+        XCTAssertGreaterThan(newFrame.minX, closeFrame.maxX + 40)
+        XCTAssertLessThan(newFrame.maxX, sidebar.convert(sidebar.bounds, to: nil).maxX)
     }
 }

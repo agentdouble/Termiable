@@ -76,14 +76,12 @@ final class WindowPreviewTests: XCTestCase {
         switch scene {
         case "session":
             sidebar.update(document, selecting: refonte, expanding: termish)
-            detail.setPanelTitle(refonte.displayTitle)
             let terminal = Terminal(columns: 90, rows: 30)
             let view = TerminalView(terminal: terminal, appearance: settings.terminalAppearance)
             terminal.feed(Self.sample.utf8)
             detail.show(terminals: TerminalSplitView(id: UUID(), terminal: view))
         case "project":
             sidebar.update(document, selecting: brefgo)
-            detail.setPanelTitle(brefgo.name)
             detail.show(placeholder: "No sessions yet", button: "New Session")
         case "agents":
             sidebar.update(document)
@@ -94,9 +92,9 @@ final class WindowPreviewTests: XCTestCase {
             sidebar.update(document)
             sidebar.selectTab(.settings)
             detail.showTab(.settings)
+            if mode == .day { detail.settingsPanel.select(.personalization) }
         default:
             sidebar.update(document)
-            detail.setPanelTitle("Termish")
             detail.show(button: "New Project", secondaryButton: "Existing Folder…")
         }
         window.layoutIfNeeded()

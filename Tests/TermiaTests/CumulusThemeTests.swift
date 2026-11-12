@@ -84,32 +84,49 @@ final class CumulusThemeTests: XCTestCase {
         }
     }
 
-    func testPanelBarNamesTheTabsAndTheSelection() throws {
+    func testPanelShowsOnlyItsContent() throws {
         _ = NSApplication.shared
         let suite = "Termish.PanelTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let detail = WorkspaceDetail(settings: TermiaSettings(defaults: defaults))
-        detail.setPanelTitle("brefgo")
-        XCTAssertEqual(detail.panel.title, "brefgo")
-        detail.showTab(.settings)
-        XCTAssertEqual(detail.panel.title, "Settings")
-        detail.hideTab(.settings)
-        detail.showTab(.agents)
-        XCTAssertEqual(detail.panel.title, "Agents")
-        detail.hideTab(.agents)
-        detail.compose(title: "~/Projects", prompt: "New project", placeholder: "Project name", fieldLabel: "Project name",
-                       button: "Create Project", submit: { _ in }, cancel: {})
-        XCTAssertEqual(detail.panel.title, "New project")
-
-        // Terminals stay inside the body: they never cover the bar's title.
-        let terminals = TerminalSplitView(id: UUID(), terminal: TerminalView(terminal: Terminal(columns: 20, rows: 5)))
         detail.view.setFrameSize(NSSize(width: 600, height: 400))
+        let terminals = TerminalSplitView(id: UUID(), terminal: TerminalView(terminal: Terminal(columns: 20, rows: 5)))
         detail.show(terminals: terminals)
         detail.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(detail.panel.subviews, [detail.panel.body], "no title bar above the terminal")
+        XCTAssertEqual(detail.panel.body.frame, detail.panel.bounds)
         XCTAssertEqual(terminals.frame, detail.panel.body.bounds)
-        XCTAssertGreaterThan(detail.panel.body.frame.height, 0)
-        XCTAssertLessThanOrEqual(detail.panel.body.frame.maxY, detail.panel.bounds.height - FloatingPanel.barHeight)
+    }
+
+    func testSettingsListEveryShortcutInSectionsAndSwitchPanes() throws {
+        _ = NSApplication.shared
+        let suite = "Termish.SettingsTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsController(settings: TermiaSettings(defaults: defaults))
+        settings.view.setFrameSize(NSSize(width: 700, height: 500))
+        settings.select(.shortcuts)
+        settings.view.layoutSubtreeIfNeeded()
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let shortcuts = descendants(settings.view).compactMap { $0 as? WorkspaceButton }
+            .filter { button in ShortcutAction.allCases.contains { button.accessibilityLabel()?.hasPrefix("\($0.title):") == true } }
+        XCTAssertEqual(shortcuts.count, ShortcutAction.allCases.count)
+        let headings = descendants(settings.view).compactMap { ($0 as? NSTextField)?.stringValue }
+        XCTAssertTrue(["SESSIONS", "PANES", "WINDOW", "AGENTS"].allSatisfy(headings.contains))
+
+        settings.select(.personalization)
+        settings.view.layoutSubtreeIfNeeded()
+        let visible = descendants(settings.view).compactMap { ($0 as? NSTextField)?.stringValue }
+        XCTAssertTrue(["APPEARANCE", "TERMINAL", "PROJECTS FOLDER"].allSatisfy(visible.contains))
+        XCTAssertFalse(visible.contains("SESSIONS"))
+        // Controls sharing a row never overlap.
+        let theme = try XCTUnwrap(descendants(settings.view).compactMap { $0 as? WorkspaceButton }
+            .first { $0.toolTip == "Terminal theme" })
+        let apply = try XCTUnwrap(descendants(settings.view).compactMap { $0 as? WorkspaceButton }
+            .first { $0.title == "Apply" })
+        XCTAssertLessThanOrEqual(theme.convert(theme.bounds, to: nil).maxX, apply.convert(apply.bounds, to: nil).minX)
+        XCTAssertGreaterThan(theme.intrinsicContentSize.width, 60)
     }
 
     private func render(_ palette: CumulusArt.Palette, size: CGSize, grain: CGImage?) throws -> CGImage {

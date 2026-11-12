@@ -11,8 +11,6 @@ enum WorkspaceTheme {
     static let sidebar = color(0x132a52, day: 0xeaf1fc)
     /// Terminal and panel body.
     static let canvas = color(0x0b1830, day: 0xf8fafe)
-    /// The floating panel's title bar.
-    static let bar = color(0x10254a, day: 0xeef3fc)
     static let border = color(0x2c4b80, day: 0xcfdbf0)
     static let panelEdge = color(0xffffff, 0.14, day: 0xffffff, 0.75)
     static let text = color(0xf0f5ff, day: 0x15284d)
@@ -101,6 +99,15 @@ enum WorkspaceTheme {
         return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
     }
 
+    /// Small tracked capitals for group headings: sidebar spaces and settings sections.
+    static func heading(_ value: String) -> NSTextField {
+        let field = NSTextField(labelWithString: value.uppercased())
+        field.attributedStringValue = NSAttributedString(string: value.uppercased(), attributes: [
+            .font: ui(10.5, weight: .semibold), .foregroundColor: muted, .kern: 1.1,
+        ])
+        return field
+    }
+
     static func label(_ value: String, size: CGFloat = 12, color: NSColor = text,
                       weight: NSFont.Weight = .regular) -> NSTextField {
         let field = NSTextField(labelWithString: value)
@@ -130,6 +137,8 @@ final class WorkspaceButton: NSButton {
     private let symbolName: String?
     private let symbolSize: CGFloat
     var emphasized: Bool { didSet { needsDisplay = true } }
+    /// Titled buttons draw an outline unless they sit inside a segmented pill.
+    var outlined = true { didSet { needsDisplay = true } }
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
@@ -194,7 +203,7 @@ final class WorkspaceButton: NSButton {
                                     ?? WorkspaceTheme.selected : WorkspaceTheme.selected).setFill()
             path.fill()
         }
-        if !compact {
+        if !compact && outlined {
             WorkspaceTheme.border.setStroke()
             path.stroke()
         }

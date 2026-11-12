@@ -60,7 +60,7 @@ Le périmètre des machines, comptes et usages vérifiés est dans
 
 ## Projets et sessions
 
-Le bouton **New** en haut de la barre latérale propose **Space**, **Project**
+Le bouton **+** en haut de la barre latérale, à hauteur des boutons de la fenêtre, propose **Space**, **Project**
 et **Terminal**. **Project → Create…** crée un projet ; **Existing Folder…**
 rattache un dossier. **Terminal** ouvre un terminal dans la fenêtre principale,
 à la racine de la barre latérale, dans le dossier personnel. Son nom est conservé
@@ -134,15 +134,16 @@ sans arrêter l’agent et **Show Hidden** réaffiche les cartes masquées.
 Termish conserve les dossiers et les noms des sessions entre les lancements.
 Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
-L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal.
+L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal,
+en sections homogènes : raccourcis par Sessions, Panes, Window et Agents ; Appearance, Terminal et Projects folder.
 **Personalization → Appearance → Day / Night** change immédiatement l’interface
 et conserve le choix après relance. L’ambiance **Cumulus** place toute la
 fenêtre dans un ciel de photo argentique : azur avec un voile de soleil en haut
 à droite le jour, bleu nuit la nuit, du grain, quelques poussières et des nuages
-qui montent en bas à droite. Le terminal flotte dans un panneau arrondi, blanc
-nuage le jour et bleu nuit la nuit ; sa barre, intégrée à la barre de titre, porte
-le nom de la session et déplace la fenêtre (double-clic : agrandir). Le décor est
-dessiné par calques et dégradés, sans image embarquée. Le thème de terminal **Termish** suit ce mode ;
+qui montent en bas à droite. Le terminal flotte seul dans un panneau arrondi,
+blanc nuage le jour et bleu nuit la nuit ; la bande du haut reste libre pour
+déplacer la fenêtre. Le décor est dessiné par calques et dégradés, sans image
+embarquée. Le thème de terminal **Termish** suit ce mode ;
 les autres thèmes et les couleurs personnalisées restent disponibles.
 Dans **Personalization → Terminal appearance**, choisir un thème ou
 **Custom** pour régler le fond, le texte et la sélection. L’aperçu se met

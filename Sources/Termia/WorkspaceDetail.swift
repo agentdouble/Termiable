@@ -13,7 +13,7 @@ enum WorkspaceTab {
 
 final class WorkspaceDetail: NSViewController {
     let agentOverview = AgentOverviewController()
-    private let settingsPanel: SettingsController
+    let settingsPanel: SettingsController
     private let heading = WorkspaceTheme.label("", size: 13, weight: .semibold)
     private let placeholderTitle = WorkspaceTheme.label("", size: 17, weight: .medium)
     private let sky = SkyView()
@@ -46,10 +46,10 @@ final class WorkspaceDetail: NSViewController {
         panel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panel)
         NSLayoutConstraint.activate([
-            // The panel's bar shares the window's title bar; clouds peek out below and to the right.
+            // The title band above stays open sky for moving the window; clouds peek out below.
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            panel.topAnchor.constraint(equalTo: view.topAnchor, constant: 7),
+            panel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
             panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -26),
         ])
         heading.lineBreakMode = .byTruncatingTail
@@ -116,10 +116,7 @@ final class WorkspaceDetail: NSViewController {
         ])
     }
 
-    func setPanelTitle(_ title: String) {
-        _ = view
-        panel.title = title
-    }
+
 
     func show(title: String = "", terminals: TerminalSplitView? = nil,
               placeholder text: String = "", button: String? = nil,
@@ -162,10 +159,8 @@ final class WorkspaceDetail: NSViewController {
         case .settings:
             settingsPanel.prepareToShow()
             controller = settingsPanel
-            panel.title = "Settings"
         case .agents:
             controller = agentOverview
-            panel.title = "Agents"
         }
         if controller.parent == nil { addChild(controller) }
         panel.embed(controller.view)
@@ -193,8 +188,7 @@ final class WorkspaceDetail: NSViewController {
                  preferredFieldWidth: CGFloat? = nil,
                  submit: @escaping (String) -> Void, cancel: @escaping () -> Void,
                  browseTitle: String = "Browse…", browse: (() -> Void)? = nil) {
-        show(title: title, button: button)
-        panel.title = prompt
+        show(title: title, placeholder: prompt, button: button)
         onAction = { [weak self] in
             if let self { submit(nameField.stringValue) }
         }

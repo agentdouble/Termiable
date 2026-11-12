@@ -585,10 +585,7 @@ final class WorkspaceController: NSSplitViewController {
         if let id = pane.codexThreadID, id != previousThreadID || (pane.conversationTitle == nil && mayHaveNewTitle) {
             loadCodexTitle(id, for: pane, in: run)
         }
-        if statusChanged || titleChanged || metadataChanged {
-            sidebar.refresh(run.record)
-            if isSelected(run.record) { refreshPanelTitle() }
-        }
+        if statusChanged || titleChanged || metadataChanged { sidebar.refresh(run.record) }
         if wasAgent != pane.showsInAgentOverview {
             refreshAgentOverview()
         } else if titleChanged || metadataChanged, activeTab == .agents {
@@ -630,8 +627,7 @@ final class WorkspaceController: NSSplitViewController {
                       runs[run.record.id] === run, run.panes[pane.id] === pane,
                       saveConversationTitle(title, for: pane, in: run) else { return }
                 sidebar.refresh(run.record)
-                if isSelected(run.record) { refreshPanelTitle() }
-                if activeTab == .agents { detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id) }
+                    if activeTab == .agents { detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id) }
             }
         }
     }
@@ -808,20 +804,8 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    /// The floating panel's bar names what it shows: the session, project or space.
-    private func refreshPanelTitle() {
-        guard composer == nil, activeTab == nil else { return }
-        switch sidebar.selection {
-        case let record as SessionRecord: detail.setPanelTitle(record.displayTitle)
-        case let project as WorkspaceProject: detail.setPanelTitle(project.name)
-        case let space as WorkspaceSpace: detail.setPanelTitle(space.name)
-        default: detail.setPanelTitle(AppIdentity.displayName)
-        }
-    }
-
     private func render(focus: Bool = false) {
         guard composer == nil, activeTab == nil else { return }
-        refreshPanelTitle()
         if let record = sidebar.selection as? SessionRecord, let location = sessionIndex[record.id] {
             guard let run = runs[record.id] else {
                 openShell(record, in: location.project)
@@ -832,7 +816,7 @@ final class WorkspaceController: NSSplitViewController {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
         } else if let space = sidebar.selection as? WorkspaceSpace {
-            detail.show(button: "New Project",
+            detail.show(placeholder: space.name, button: "New Project",
                         perform: { [weak self] in self?.addProject(in: space) },
                         secondaryButton: "Existing Folder…",
                         secondaryPerform: { [weak self] in self?.attachProject(in: space) })

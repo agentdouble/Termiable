@@ -1,12 +1,15 @@
 import AppKit
 import TerminalCore
 
+/// The "Terminal" settings section: theme, custom colors and a live preview.
 final class TerminalStyleSettingsView: NSView {
     private let settings: TermiaSettings
     private var draft: TerminalStyle
     private let previewAppearance = TerminalAppearance()
     private let preview: TerminalView
-    private let themes = NSPopUpButton()
+    /// Created with a title so it keeps its outlined, labeled shape; the title follows the draft.
+    private let themeButton = WorkspaceButton(symbol: "chevron.up.chevron.down", help: "Terminal theme",
+                                              title: TerminalTheme.termia.title)
     private let applyButton = WorkspaceButton("Apply", emphasized: true)
     private let colorRow = NSStackView()
     private let colorFields: [(label: String, key: WritableKeyPath<TerminalThemeColors, UInt32>, well: NSColorWell)] = [
@@ -21,43 +24,47 @@ final class TerminalStyleSettingsView: NSView {
         preview = TerminalView(terminal: Terminal(), appearance: previewAppearance, interactive: false)
         super.init(frame: .zero)
 
-        let heading = WorkspaceTheme.label("Terminal appearance", weight: .semibold)
-        themes.addItems(withTitles: TerminalTheme.allCases.map(\.title))
-        themes.setAccessibilityLabel("Terminal theme")
-        themes.target = self
-        themes.action = #selector(chooseTheme)
-
+        themeButton.target = self
+        themeButton.action = #selector(showThemes)
         applyButton.target = self
         applyButton.action = #selector(apply)
-        let actions = NSStackView(views: [themes, applyButton])
-        actions.spacing = 8
+        let themeControls = NSStackView(views: [themeButton, applyButton])
+        themeControls.spacing = 8
 
-        colorRow.spacing = 16
+        colorRow.spacing = 18
         for (label, _, well) in colorFields {
             well.colorWellStyle = .minimal
             if #available(macOS 14, *) { well.supportsAlpha = false }
             well.setAccessibilityLabel(label)
             well.target = self
             well.action = #selector(changeColor(_:))
-            let field = NSStackView(views: [WorkspaceTheme.label(label), well])
+            let field = NSStackView(views: [WorkspaceTheme.label(label, size: 12, color: WorkspaceTheme.muted), well])
             field.spacing = 6
             colorRow.addArrangedSubview(field)
         }
 
-        let stack = NSStackView(views: [heading, actions, colorRow, preview])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.detachesHiddenViews = true
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        preview.wantsLayer = true
+        preview.layer?.cornerRadius = 8
+        preview.layer?.masksToBounds = true
+        let previewStack = NSStackView(views: [colorRow, preview])
+        previewStack.orientation = .vertical
+        previewStack.alignment = .leading
+        previewStack.spacing = 10
+        previewStack.detachesHiddenViews = true
+        preview.widthAnchor.constraint(equalTo: previewStack.widthAnchor).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 96).isActive = true
+
+        let section = SettingsLayout.section("Terminal", rows: [
+            SettingsLayout.row("Theme", themeControls),
+            SettingsLayout.wide(previewStack, verticalInset: 12),
+        ])
+        section.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(section)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            preview.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            preview.heightAnchor.constraint(equalToConstant: 96),
+            section.leadingAnchor.constraint(equalTo: leadingAnchor),
+            section.trailingAnchor.constraint(equalTo: trailingAnchor),
+            section.topAnchor.constraint(equalTo: topAnchor),
+            section.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         resetDraft()
     }
@@ -71,17 +78,27 @@ final class TerminalStyleSettingsView: NSView {
 
     func resetDraft() {
         draft = settings.terminalAppearance.style
-        themes.selectItem(withTitle: draft.theme.title)
         refreshControls()
     }
 
     func refreshAppearance() { updatePreview() }
 
-    @objc private func chooseTheme() {
-        let index = themes.indexOfSelectedItem
-        guard TerminalTheme.allCases.indices.contains(index) else { return }
+    @objc private func showThemes() {
+        let menu = NSMenu()
+        menu.appearance = NSApp.effectiveAppearance
+        for theme in TerminalTheme.allCases {
+            let item = menu.addItem(withTitle: theme.title, action: #selector(chooseTheme(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = theme.rawValue
+            item.state = theme == draft.theme ? .on : .off
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: themeButton.bounds.minY - 4), in: themeButton)
+    }
+
+    @objc private func chooseTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let theme = TerminalTheme(rawValue: raw) else { return }
         let previousColors = draft.colors(for: settings.interfaceAppearance)
-        draft.theme = TerminalTheme.allCases[index]
+        draft.theme = theme
         if draft.theme == .custom && draft.customColors == nil { draft.customColors = previousColors }
         refreshControls()
     }
@@ -106,6 +123,8 @@ final class TerminalStyleSettingsView: NSView {
     }
 
     private func refreshControls() {
+        themeButton.title = draft.theme.title
+        themeButton.setAccessibilityLabel("Terminal theme: \(draft.theme.title)")
         let custom = draft.theme == .custom
         if !custom { deactivateColorWells() }
         colorRow.isHidden = !custom
