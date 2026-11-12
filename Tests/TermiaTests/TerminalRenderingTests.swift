@@ -4,6 +4,37 @@ import XCTest
 @testable import Termia
 
 final class TerminalRenderingTests: XCTestCase {
+    func testWheelCanReadEarlierAgentMessagesAndReturnToThePrompt() throws {
+        _ = NSApplication.shared
+        let terminal = Terminal(columns: 20, rows: 6)
+        let view = TerminalView(terminal: terminal)
+        view.setFrameSize(NSSize(width: 180, height: 128))
+        terminal.feed("\u{1b}[?25lline 1\r\nline 2\r\nline 3\r\nprompt\r\nstatus".utf8)
+        terminal.feed("\u{1b}[1;3r\u{1b}[3;1H\r\nline 4\r\nline 5\r\nline 6\u{1b}[r".utf8)
+        let live = try raster(view)
+        let up = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                       wheel1: 3, wheel2: 0, wheel3: 0))
+        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: up)))
+
+        let expected = Terminal(columns: 20, rows: 6)
+        let expectedView = TerminalView(terminal: expected)
+        expectedView.setFrameSize(view.frame.size)
+        expected.feed("\u{1b}[?25lline 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6".utf8)
+        XCTAssertEqual(try raster(view), try raster(expectedView))
+        XCTAssertNotEqual(try raster(view), live)
+
+        let down = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                         wheel1: -3, wheel2: 0, wheel3: 0))
+        view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: down)))
+        XCTAssertEqual(try raster(view), live)
+    }
+
+    private func raster(_ view: TerminalView) throws -> Data {
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
     func testDimmedTextIsDistinctAndResetRestoresNormalRendering() throws {
         _ = NSApplication.shared
         for theme in [TerminalTheme.termia, .paper] {
