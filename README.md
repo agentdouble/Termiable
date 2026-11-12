@@ -41,9 +41,11 @@ swift test
 
 ## Projets et sessions
 
-L’écran vide et le **+** en haut de la barre latérale permettent de choisir
-**New Project** ou **Existing Folder…**, sans créer d’espace au préalable.
-Le menu **+** propose aussi **New Space** pour regrouper les projets ensuite.
+Le bouton **New** en haut de la barre latérale propose **Space**, **Project**
+et **Terminal**. **Project → Create…** crée un projet ; **Existing Folder…**
+rattache un dossier. **Terminal** ouvre une fenêtre shell autonome.
+L’écran vide permet aussi de créer ou rattacher un projet directement,
+sans créer d’espace au préalable.
 Le **+** d’un espace propose les deux choix directement dans cet espace. Le menu contextuel
 d’un projet permet de choisir **Move to Space** pour le déplacer dans
 la barre latérale ou **Remove Project…** pour le retirer de Termish.

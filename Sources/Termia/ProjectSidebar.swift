@@ -36,7 +36,7 @@ private final class SidebarOutlineView: NSOutlineView {
 
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     private let outline = SidebarOutlineView()
-    private let add = WorkspaceButton(symbol: "plus", help: "Add Project or Space", emphasized: true)
+    private let add = WorkspaceButton(symbol: "plus", help: "New", title: "New", emphasized: true)
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
     private var selectionBeforeTab: AnyObject?
@@ -48,6 +48,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onAddProject: ((WorkspaceSpace?) -> Void)?
     var onAttachProject: ((WorkspaceSpace?) -> Void)?
     var onNewSpace: (() -> Void)?
+    var onNewTerminal: (() -> Void)?
     var onMoveProject: ((WorkspaceProject, WorkspaceSpace?) -> Void)?
     var onRemoveProject: ((WorkspaceProject) -> Void)?
     var onSettings: (() -> Void)?
@@ -70,7 +71,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         view = NSView()
         WorkspaceTheme.fill(view, color: WorkspaceTheme.sidebar)
 
-        let title = WorkspaceTheme.label("PROJECTS", size: 11, color: WorkspaceTheme.muted, weight: .semibold)
         add.target = self
         add.action = #selector(showAddMenu)
         settings.target = self
@@ -106,16 +106,15 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        for child in [title, add, scroll, divider, settings, agents] as [NSView] {
+        for child in [add, scroll, divider, settings, agents] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: add.leadingAnchor, constant: -SidebarLayout.buttonGap),
-            add.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            add.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
             add.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
-            add.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor, constant: -SidebarLayout.gutter),
+            add.trailingAnchor.constraint(lessThanOrEqualTo: scroll.contentView.trailingAnchor, constant: -SidebarLayout.gutter),
+            add.heightAnchor.constraint(equalToConstant: 28),
             scroll.topAnchor.constraint(equalTo: add.bottomAnchor, constant: 4),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -130,7 +129,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: SidebarLayout.buttonGap),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
         ])
-        for button in [add, settings, agents] {
+        for button in [settings, agents] {
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
                 button.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
@@ -212,14 +211,26 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     @objc private func showAddMenu() {
         let menu = NSMenu()
-        menu.addItem(withTitle: "New Project", action: #selector(addProject), keyEquivalent: "").target = self
-        addExistingFolderItem(to: menu)
-        menu.addItem(withTitle: "New Space", action: #selector(newSpace), keyEquivalent: "").target = self
+        let space = menu.addItem(withTitle: "Space", action: #selector(newSpace), keyEquivalent: "")
+        space.target = self
+        space.image = NSImage(systemSymbolName: "square.stack", accessibilityDescription: nil)
+
+        let project = menu.addItem(withTitle: "Project", action: nil, keyEquivalent: "")
+        project.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        let projectMenu = NSMenu()
+        projectMenu.addItem(withTitle: "Create…", action: #selector(addProject), keyEquivalent: "").target = self
+        addExistingFolderItem(to: projectMenu)
+        project.submenu = projectMenu
+
+        let terminal = menu.addItem(withTitle: "Terminal", action: #selector(newTerminal), keyEquivalent: "")
+        terminal.target = self
+        terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.minY - 4), in: add)
     }
 
     @objc private func addProject() { onAddProject?(nil) }
     @objc private func newSpace() { onNewSpace?() }
+    @objc private func newTerminal() { onNewTerminal?() }
     @objc private func showSettings() { onSettings?() }
     @objc private func showAgents() { onAgents?() }
 

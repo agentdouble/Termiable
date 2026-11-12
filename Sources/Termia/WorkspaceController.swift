@@ -33,6 +33,7 @@ final class WorkspaceController: NSSplitViewController {
     required init?(coder: NSCoder) { nil }
 
     var hasActiveSessions: Bool { runs.values.contains { $0.hasActiveShell } }
+    var onNewTerminal: (() -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -51,6 +52,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAddProject = { [weak self] space in self?.addProject(in: space) }
         sidebar.onAttachProject = { [weak self] space in self?.attachProject(in: space) }
         sidebar.onNewSpace = { [weak self] in self?.newSpace() }
+        sidebar.onNewTerminal = { [weak self] in self?.onNewTerminal?() }
         sidebar.onMoveProject = { [weak self] project, space in self?.moveProject(project, to: space) }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
