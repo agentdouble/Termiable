@@ -52,6 +52,9 @@ Le **+** d’un espace propose les deux choix directement dans cet espace. Le me
 d’un projet permet de choisir **Move to Space** pour le déplacer dans
 la barre latérale ou **Remove Project…** pour le retirer de Termish.
 Le retrait ferme les terminaux du projet et conserve ses fichiers sur le disque.
+Le bouton **…** à côté des + d’un espace ou d’un projet propose **Rename…**.
+Le nom est conservé dans Termish ; renommer un projet ne déplace ni ne renomme
+son dossier sur le disque et conserve ses sessions.
 
 Choisir **New Project** et saisir un nom pour créer un dossier sous la racine
 des projets. **Existing Folder…** rattache un dossier déjà présent. Coller son

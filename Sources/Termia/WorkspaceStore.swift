@@ -22,8 +22,9 @@ final class WorkspaceProject: Codable {
     let path: String
     var sessions: [SessionRecord]
     var spaceID: UUID?
+    var displayName: String?
 
-    var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    var name: String { displayName ?? URL(fileURLWithPath: path).lastPathComponent }
 
     init(path: String, spaceID: UUID? = nil) {
         id = UUID()
@@ -35,19 +36,11 @@ final class WorkspaceProject: Codable {
 
 final class WorkspaceSpace: Codable {
     let id: UUID
-    let name: String
+    var name: String
 
     init(name: String) throws {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
-            throw InvalidName()
-        }
         id = UUID()
-        self.name = name
-    }
-
-    private struct InvalidName: LocalizedError {
-        var errorDescription: String? { "Enter a space name without control characters." }
+        self.name = try WorkspaceName.validated(name)
     }
 }
 

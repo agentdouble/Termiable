@@ -54,6 +54,8 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onNewTerminal = { [weak self] in self?.newTerminal() }
         sidebar.onMoveProject = { [weak self] project, space in self?.moveProject(project, to: space) }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
+        sidebar.onRenameProject = { [weak self] project in self?.renameProject(project) }
+        sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onNewIsolatedSession = { [weak self] project in self?.newIsolatedSession(in: project) }
         sidebar.isPreparingWorktree = { [weak self] project in self?.preparingWorktrees.contains(project.id) == true }
@@ -167,6 +169,50 @@ final class WorkspaceController: NSSplitViewController {
                        fieldLabel: "Space name", button: "Create Space",
                        submit: { [weak self] in self?.createSpace(named: $0) },
                        cancel: { [weak self] in self?.cancelComposer() })
+    }
+
+    private func renameProject(_ project: WorkspaceProject) {
+        promptForName(title: "Rename Project", name: project.name) { [weak self] name in
+            guard let self else { return }
+            let previous = project.displayName
+            project.displayName = name
+            do { try store.save(document) }
+            catch { project.displayName = previous; throw error }
+        }
+    }
+
+    private func renameSpace(_ space: WorkspaceSpace) {
+        promptForName(title: "Rename Space", name: space.name) { [weak self] name in
+            guard let self else { return }
+            let previous = space.name
+            space.name = name
+            do { try store.save(document) }
+            catch { space.name = previous; throw error }
+        }
+    }
+
+    private func promptForName(title: String, name: String, save: @escaping (String) throws -> Void) {
+        guard canSave, let window = view.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: name)
+        field.font = WorkspaceTheme.ui(13)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        field.setAccessibilityLabel("Name")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            do {
+                try save(WorkspaceName.validated(field.stringValue))
+                updateSidebar(selecting: sidebar.selection as AnyObject?)
+                refreshAgentOverview()
+                render()
+            } catch { showError("Couldn’t rename", error) }
+        }
+        field.selectText(nil)
     }
 
     private func createSpace(named name: String) {

@@ -3,6 +3,36 @@ import XCTest
 @testable import Termia
 
 final class WorkspaceDocumentTests: XCTestCase {
+    func testRenamedProjectAndSpaceKeepTheirPathsIDsAndSessionsAfterReload() throws {
+        let space = try WorkspaceSpace(name: "Original space")
+        let project = WorkspaceProject(path: "/tmp/original-folder", spaceID: space.id)
+        let session = SessionRecord(title: "Running terminal")
+        project.sessions.append(session)
+        project.displayName = try WorkspaceName.validated("  Projet renommé  ")
+        space.name = try WorkspaceName.validated("  Équipe principale  ")
+        var document = WorkspaceDocument()
+        document.projects = [project]
+        document.spaces = [space]
+
+        let restored = try JSONDecoder().decode(WorkspaceDocument.self, from: JSONEncoder().encode(document))
+        let saved = try XCTUnwrap(restored.projects.first)
+        XCTAssertEqual(saved.id, project.id)
+        XCTAssertEqual(saved.name, "Projet renommé")
+        XCTAssertEqual(saved.path, "/tmp/original-folder")
+        XCTAssertEqual(saved.sessions.first?.id, session.id)
+        XCTAssertEqual(saved.spaceID, space.id)
+        XCTAssertEqual(restored.spaces.first?.id, space.id)
+        XCTAssertEqual(restored.spaces.first?.name, "Équipe principale")
+        XCTAssertEqual(saved.sessions.first?.workingDirectory(in: saved), "/tmp/original-folder")
+    }
+
+    func testWorkspaceNamesRejectEmptyAndControlCharacters() throws {
+        XCTAssertEqual(try WorkspaceName.validated("  Équipe / R&D  "), "Équipe / R&D")
+        for invalid in ["", "   ", "bad\nname", "bad\u{7}name", "bad\u{7f}name"] {
+            XCTAssertThrowsError(try WorkspaceName.validated(invalid))
+        }
+    }
+
     func testStandaloneTerminalsPersistWithoutAProjectAndRemainAvailableToAgents() throws {
         let project = WorkspaceProject(path: "/tmp/project")
         project.sessions.append(SessionRecord(title: "Project terminal"))
@@ -46,6 +76,7 @@ final class WorkspaceDocumentTests: XCTestCase {
         XCTAssertNil(project.spaceID)
         XCTAssertEqual(project.id, projectID)
         XCTAssertEqual(project.path, "/tmp/legacy")
+        XCTAssertEqual(project.name, "legacy")
         XCTAssertEqual(project.sessions.first?.id, sessionID)
         XCTAssertEqual(project.sessions.first?.displayTitle, "Named conversation")
         XCTAssertNil(project.sessions.first?.workspace)
