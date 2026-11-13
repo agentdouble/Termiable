@@ -1,33 +1,5 @@
 import AppKit
 
-struct Shortcut: Codable, Equatable {
-    let key: String
-    private let flags: UInt
-
-    var modifiers: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: flags) }
-
-    init(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command) {
-        self.key = key
-        flags = modifiers.rawValue
-    }
-
-    init?(event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        guard modifiers.contains(.command),
-              let key = event.charactersIgnoringModifiers?.lowercased(),
-              key.utf8.count == 1, let byte = key.utf8.first,
-              (97...122).contains(byte) || (48...57).contains(byte) else { return nil }
-        self.init(key, modifiers)
-    }
-
-    var label: String {
-        let symbols: [(NSEvent.ModifierFlags, String)] = [
-            (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘"),
-        ]
-        return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined() + key.uppercased()
-    }
-}
-
 enum ShortcutAction: String, CaseIterable {
     case newSession, addProject, newShell, splitRight, splitDown, closePane, showProjects, closeWindow, minimizeWindow
     case agent1, agent2, agent3, agent4, agent5, agent6, agent7, agent8, agent9
