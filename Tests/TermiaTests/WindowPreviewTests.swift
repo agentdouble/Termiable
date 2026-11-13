@@ -20,31 +20,31 @@ final class WindowPreviewTests: XCTestCase {
     }
 
     private func render(scene: String, mode: InterfaceAppearance, to output: URL) throws {
-        let suite = "Termish.Preview.\(UUID())"
+        let suite = "Mimpli.Preview.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = TermiaSettings(defaults: defaults)
         settings.setInterfaceAppearance(mode)
 
         let space = try WorkspaceSpace(name: "Clients")
-        let termish = WorkspaceProject(path: "/tmp/termish", spaceID: space.id)
-        termish.displayName = "termish"
+        let mimpli = WorkspaceProject(path: "/tmp/mimpli", spaceID: space.id)
+        mimpli.displayName = "mimpli"
         let refonte = SessionRecord(title: "Ambiance nocturne")
         let review = SessionRecord(title: "Revue du moteur VT")
         let zsh = SessionRecord(title: "zsh")
-        termish.sessions = [refonte, review, zsh]
+        mimpli.sessions = [refonte, review, zsh]
         let brefgo = WorkspaceProject(path: "/tmp/brefgo", spaceID: space.id)
         let notes = WorkspaceProject(path: "/tmp/notes")
         notes.sessions = [SessionRecord(title: "Journal")]
         var document = WorkspaceDocument()
         document.spaces = scene == "empty" ? [] : [space]
-        document.projects = scene == "empty" ? [] : [termish, brefgo, notes]
+        document.projects = scene == "empty" ? [] : [mimpli, brefgo, notes]
         document.sessions = scene == "empty" ? [] : [SessionRecord(title: "~")]
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "Termish Dev"
+        window.title = "Mimpli Dev"
         window.isReleasedWhenClosed = false
         WorkspaceTheme.style(window, titleBar: WorkspaceTheme.skyTop, fullHeight: true)
         let split = NSSplitViewController()
@@ -82,7 +82,7 @@ final class WindowPreviewTests: XCTestCase {
 
         switch scene {
         case "session":
-            sidebar.update(document, selecting: refonte, expanding: termish)
+            sidebar.update(document, selecting: refonte, expanding: mimpli)
             let terminal = Terminal(columns: 90, rows: 30)
             let view = TerminalView(terminal: terminal, appearance: settings.terminalAppearance)
             terminal.feed(Self.sample.utf8)
@@ -132,7 +132,7 @@ final class WindowPreviewTests: XCTestCase {
     private static let sample: String = {
         let esc = "\u{1b}["
         return [
-            "\(esc)?25l\(esc)1m›\(esc)0m Donne une vraie ambiance nocturne à Termish",
+            "\(esc)?25l\(esc)1m›\(esc)0m Donne une vraie ambiance nocturne à Mimpli",
             "",
             "\(esc)1m•\(esc)0m Explored",
             "  \(esc)2m└ Read WorkspaceTheme.swift, ProjectSidebar.swift\(esc)22m",
@@ -144,7 +144,7 @@ final class WindowPreviewTests: XCTestCase {
             "    \(esc)2m12\(esc)22m \(esc)31m-    static let canvas = color(0x101516, day: 0xf8faf7)\(esc)0m",
             "    \(esc)2m12\(esc)22m \(esc)32m+    static let canvas = color(0x0c1238, day: 0xf8f2e2)\(esc)0m",
             "",
-            "\(esc)34mmain\(esc)0m \(esc)33m⇡2\(esc)0m \(esc)36m~/Projects/termish\(esc)0m \(esc)35m✦ swift 6.4\(esc)0m",
+            "\(esc)34mmain\(esc)0m \(esc)33m⇡2\(esc)0m \(esc)36m~/Projects/mimpli\(esc)0m \(esc)35m✦ swift 6.4\(esc)0m",
             "",
             "Le terminal est la lampe ; le reste de la nuit tourne autour.",
             "",

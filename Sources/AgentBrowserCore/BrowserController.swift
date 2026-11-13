@@ -57,8 +57,8 @@ public actor BrowserController {
         _ = try await pipe.call("Browser.getVersion")
         let loaded: [String: Any]
         do { loaded = try await pipe.call("Extensions.loadUnpacked", ["path": BrowserResources.extensionDirectory.path]) }
-        catch { throw BrowserFailure("Chrome could not load the Termish extension. Update Google Chrome and try again. \(error.localizedDescription)") }
-        guard let id = loaded["id"] as? String else { throw BrowserFailure("Chrome did not return the Termish extension id.") }
+        catch { throw BrowserFailure("Chrome could not load the Mimpli extension. Update Google Chrome and try again. \(error.localizedDescription)") }
+        guard let id = loaded["id"] as? String else { throw BrowserFailure("Chrome did not return the Mimpli extension id.") }
         for _ in 0..<40 {
             try Task.checkCancellation()
             let result = try await pipe.call("Target.getTargets")
@@ -71,7 +71,7 @@ public actor BrowserController {
             }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        throw BrowserFailure("The Termish Chrome extension did not start.")
+        throw BrowserFailure("The Mimpli Chrome extension did not start.")
     }
 
     private func extensionCall(_ method: String, _ args: [Any]) async throws -> Any {
@@ -133,7 +133,7 @@ public actor BrowserController {
         let tree = try await chrome.call("Page.getFrameTree", session: page)
         guard let frameTree = tree["frameTree"] as? [String: Any], let frame = frameTree["frame"] as? [String: Any],
               let frameID = frame["id"] as? String else { throw BrowserFailure("Page frame is unavailable.") }
-        let result = try await chrome.call("Page.createIsolatedWorld", ["frameId": frameID, "worldName": "Termish"], session: page)
+        let result = try await chrome.call("Page.createIsolatedWorld", ["frameId": frameID, "worldName": "Mimpli"], session: page)
         guard let context = result["executionContextId"] as? Int else { throw BrowserFailure("Page context is unavailable.") }
         _ = try await evaluate(BrowserResources.pageScript, session: page, context: context)
         return context
@@ -220,7 +220,7 @@ public actor BrowserController {
         }
     }
 
-    /// The only operation allowed to activate Chrome is a direct click in Termish.
+    /// The only operation allowed to activate Chrome is a direct click in Mimpli.
     public func show(session: String, label: String) async throws {
         await acquire()
         defer { release() }

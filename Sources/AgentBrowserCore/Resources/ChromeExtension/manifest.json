@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Termish Agents",
+  "name": "Mimpli Agents",
   "version": "1.0.0",
   "permissions": ["tabs", "tabGroups", "debugger", "storage"],
   "background": {"service_worker": "worker.js"}

@@ -115,7 +115,7 @@ private final class BrowserFixture {
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args): pass
             def do_GET(self):
-                page = b'''<!doctype html><html><head><title>Termish browser test</title></head><body><h1>Agent fixture</h1><label>Name <input id="name"></label><button onclick="document.querySelector('output').textContent='Saved: '+document.querySelector('input').value">Save</button><output></output><p><a href="/popup" target="_blank">Open child</a></p><button onclick="window.open('/script-popup')">Script popup</button></body></html>'''
+                page = b'''<!doctype html><html><head><title>Mimpli browser test</title></head><body><h1>Agent fixture</h1><label>Name <input id="name"></label><button onclick="document.querySelector('output').textContent='Saved: '+document.querySelector('input').value">Save</button><output></output><p><a href="/popup" target="_blank">Open child</a></p><button onclick="window.open('/script-popup')">Script popup</button></body></html>'''
                 self.send_response(200); self.send_header('Content-Type','text/html'); self.send_header('Content-Length',str(len(page))); self.end_headers(); self.wfile.write(page)
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         print(server.server_port, flush=True)

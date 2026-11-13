@@ -10,11 +10,11 @@ if [[ -z "$real_claude" ]]; then
     exit 127
 fi
 
-if [[ ( "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
+if [[ ( "$TERM_PROGRAM" != Mimpli && "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
     exec "$real_claude" "$@"
 fi
 
-browser_helper="${wrapper_directory:h:h}/MacOS/TermishBrowser"
+browser_helper="${wrapper_directory:h:h}/MacOS/MimpliBrowser"
 if [[ -n "$TERMISH_BROWSER_CONFIG" && -f "$TERMISH_BROWSER_CONFIG" && -x "$browser_helper" ]]; then
     "$browser_helper" agent claude "$TERMISH_BROWSER_CONFIG" -- "$real_claude" --plugin-dir "${wrapper_directory:h}/ClaudeCode" "$@"
 else

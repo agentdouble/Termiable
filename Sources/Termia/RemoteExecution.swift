@@ -149,6 +149,8 @@ enum RemoteSessionResources {
                      "zsh/.zshenv", "zsh/.zprofile", "zsh/.zshrc", "zsh/.zlogin"] {
             files[name] = try Data(contentsOf: directory.appendingPathComponent(name)).base64EncodedString()
         }
+        files["bin/mimpli-codex"] = files["bin/codex"]
+        files["bin/mimpli-claude"] = files["bin/claude"]
         files["bin/termish-codex"] = files["bin/codex"]
         files["bin/termish-claude"] = files["bin/claude"]
         let plugin = bundled ? directory.appendingPathComponent("ClaudeCode") : source.appendingPathComponent("scripts/claude-code")

@@ -1,6 +1,6 @@
 # Compatibilité et limites vérifiées
 
-Termish est une application **macOS**, avec un moteur Swift indépendant de
+Mimpli est une application **macOS**, avec un moteur Swift indépendant de
 l’interface. Aucun framework tiers ni runtime serveur n’est embarqué.
 
 ## Machines

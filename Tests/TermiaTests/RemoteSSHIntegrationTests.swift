@@ -72,7 +72,7 @@ final class RemoteSSHIntegrationTests: XCTestCase {
             firstOutput.append(data)
             let replies = terminal.feed(data)
             if !replies.isEmpty { first?.send(Data(replies)) }
-            if !sent, terminal.title == "Termish remote ready" {
+            if !sent, terminal.title == "Mimpli remote ready" {
                 sent = true
                 let command = "command -v codex; codex --version; PATH=\"$PWD:$PATH\" python3 \"$HOME/.local/share/termish/ssh-v1/agent.py\" termish-probe\n"
                 first?.send(Data(command.utf8))

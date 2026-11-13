@@ -6,7 +6,7 @@ final class ConnectionsSettingsView: NSStackView {
     var onRemove: ((UUID) throws -> Void)?
     private var connections: [SSHConnection] = []
     private let status = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
-    private let queue = DispatchQueue(label: "Termish.SSH.Settings", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "Mimpli.SSH.Settings", qos: .userInitiated)
     private var busy = false
 
     init() {

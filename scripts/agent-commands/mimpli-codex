@@ -9,8 +9,8 @@ if [[ -z "$real_codex" ]]; then
     exit 127
 fi
 
-if [[ ( "$TERM_PROGRAM" == Termish || "$TERM_PROGRAM" == Termia ) && -t 0 && -t 1 ]]; then
-    browser_helper="${0:A:h:h:h}/MacOS/TermishBrowser"
+if [[ ( "$TERM_PROGRAM" == Mimpli || "$TERM_PROGRAM" == Termish || "$TERM_PROGRAM" == Termia ) && -t 0 && -t 1 ]]; then
+    browser_helper="${0:A:h:h:h}/MacOS/MimpliBrowser"
     if [[ -n "$TERMISH_BROWSER_CONFIG" && -f "$TERMISH_BROWSER_CONFIG" && -x "$browser_helper" ]]; then
         exec "$browser_helper" agent codex "$TERMISH_BROWSER_CONFIG" -- "$real_codex" -c 'tui.terminal_title=["app-name","thread"]' "$@"
     fi

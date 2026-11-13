@@ -27,7 +27,7 @@ public enum BrowserMCP {
             let requested = params["protocolVersion"] as? String ?? "2025-06-18"
             let negotiated = ["2024-11-05", "2025-03-26", "2025-06-18"].contains(requested) ? requested : "2025-06-18"
             response["result"] = ["protocolVersion": negotiated, "capabilities": ["tools": [:]],
-                                  "serverInfo": ["name": "termish-browser", "version": "1.0.0"], "instructions": BrowserTools.instructions] as [String: Any]
+                                  "serverInfo": ["name": "mimpli-browser", "version": "1.0.0"], "instructions": BrowserTools.instructions] as [String: Any]
         case "ping": response["result"] = [:] as [String: Any]
         case "tools/list": response["result"] = ["tools": BrowserTools.definitions]
         case "tools/call":

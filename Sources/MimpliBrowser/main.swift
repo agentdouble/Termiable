@@ -23,7 +23,7 @@ do {
         allocated.forEach { free($0) }
         throw BrowserFailure("Could not start \(provider).")
     } else {
-        throw BrowserFailure("Usage: TermishBrowser mcp --config <session.json>")
+        throw BrowserFailure("Usage: MimpliBrowser mcp --config <session.json>")
     }
 } catch {
     fputs(error.localizedDescription + "\n", stderr)

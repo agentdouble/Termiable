@@ -7,7 +7,7 @@ enum AgentUsageSource {
             guard let executable = UsageCommand.executable(named: "codex") else { throw AgentUsageError.notInstalled }
             // No thread is created and no inference is requested.
             let messages: [[String: Any]] = [
-                ["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "termish_usage", "version": "1.0"]]],
+                ["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "mimpli_usage", "version": "1.0"]]],
                 ["method": "initialized", "params": [:]],
                 ["id": 2, "method": "account/rateLimits/read"],
             ]
@@ -25,7 +25,7 @@ enum AgentUsageSource {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.setValue("Termish/1.0", forHTTPHeaderField: "User-Agent")
+            request.setValue("Mimpli/1.0", forHTTPHeaderField: "User-Agent")
             let configuration = URLSessionConfiguration.ephemeral
             configuration.httpShouldSetCookies = false
             configuration.urlCache = nil

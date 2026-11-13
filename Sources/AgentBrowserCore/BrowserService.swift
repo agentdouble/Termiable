@@ -68,7 +68,7 @@ public final class BrowserService {
                 guard let self else { close(fd); return }
                 do {
                     let request = try BrowserSocket.readMessage(fd)
-                    guard let access = authorized(request) else { throw BrowserFailure("This browser session is no longer authorized. Start a new agent session in Termish.") }
+                    guard let access = authorized(request) else { throw BrowserFailure("This browser session is no longer authorized. Start a new agent session in Mimpli.") }
                     guard let tool = request["tool"] as? String, let args = request["arguments"] as? [String: Any] else {
                         throw BrowserFailure("Invalid browser command.")
                     }

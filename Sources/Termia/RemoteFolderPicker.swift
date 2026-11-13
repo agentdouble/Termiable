@@ -7,7 +7,7 @@ final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource, NSTab
     private let table = NSTableView()
     private let status = NSTextField(labelWithString: "")
     private let choose = NSButton(title: "Add Project", target: nil, action: nil)
-    private let queue = DispatchQueue(label: "Termish.SSH.Folders", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "Mimpli.SSH.Folders", qos: .userInitiated)
     private var folder: RemoteFolder?
     private var request = UUID()
     var onChoose: ((String) -> Void)?

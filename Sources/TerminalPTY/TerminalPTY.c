@@ -74,7 +74,7 @@ int termia_pty_open_process(const char *shell, const char *directory,
     env[next++] = shell_env;
     env[next++] = "TERM=xterm-256color";
     env[next++] = "COLORTERM=truecolor";
-    env[next++] = "TERM_PROGRAM=Termish";
+    env[next++] = "TERM_PROGRAM=Mimpli";
     // BSD tools opt into automatic TTY colors separately from terminal capability.
     if (!has_color_preference) env[next++] = "CLICOLOR=1";
     if (!has_locale) env[next++] = "LANG=en_US.UTF-8";

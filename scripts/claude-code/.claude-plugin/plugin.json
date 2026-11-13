@@ -1,5 +1,5 @@
 {
-  "name": "termia-activity",
-  "description": "Reports Claude Code activity to the containing Termia session.",
+  "name": "mimpli-activity",
+  "description": "Reports Claude Code activity to the containing Mimpli session.",
   "version": "1.0.0"
 }

@@ -5,7 +5,7 @@ import AgentBrowserCore
 /// profiles are private to each installed channel, never the user's normal Chrome.
 final class AgentBrowserCoordinator {
     static let shared = AgentBrowserCoordinator()
-    static let changed = Notification.Name("TermishAgentBrowserChanged")
+    static let changed = Notification.Name("MimpliAgentBrowserChanged")
     private let root: URL
     private var service: BrowserService?
     private var sessions: [UUID: String] = [:]
@@ -17,7 +17,7 @@ final class AgentBrowserCoordinator {
     }
 
     static var helper: URL? {
-        guard let url = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("TermishBrowser"),
+        guard let url = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("MimpliBrowser"),
               FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
         return url
     }
@@ -30,7 +30,7 @@ final class AgentBrowserCoordinator {
             for id in sessions.keys { try? FileManager.default.removeItem(at: configuration(id)) }
         } else if service == nil {
             guard BrowserController.chromeInstalled else { throw BrowserFailure("Install Google Chrome to use Agent Browser.") }
-            guard Self.helper != nil else { throw BrowserFailure("The browser helper is missing. Reinstall Termish.") }
+            guard Self.helper != nil else { throw BrowserFailure("The browser helper is missing. Reinstall Mimpli.") }
             try FileManager.default.createDirectory(at: root.appendingPathComponent("Sessions"), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)

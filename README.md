@@ -1,4 +1,4 @@
-# Termish
+# Mimpli
 
 Dans une session, le **+** en haut à droite ouvre le menu des onglets.
 **Terminal** ajoute un shell indépendant dans le dossier de la session ; les
@@ -17,14 +17,14 @@ base à une future application agentique.
 Avec Xcode et Swift 6, sur macOS 13 ou plus récent.
 
 - **Dev** (`dev`, icône au ciel doré) se lance avec `./scripts/run-dev.sh`. La
-  commande construit et relance `dist/Termish Dev.app`.
+  commande construit et relance `dist/Mimpli Dev.app`.
 - **Stable** (`prod`, icône au ciel azur) est installée dans Applications.
   Jeremy décide quand promouvoir un commit vers `prod`. Depuis un checkout
   propre de cette branche, `./scripts/build-app.sh --prod --universal --install`
-  construit et installe `/Applications/Termish.app`.
+  construit et installe `/Applications/Mimpli.app`.
 
 Les deux versions ont des réglages et listes de projets séparés. La stable
-retrouve les données existantes de Termia. Les bundles universels Apple
+retrouve les données existantes de Termia et Termish. Les bundles universels Apple
 Silicon et Intel sont signés localement avec une signature ad hoc.
 
 Le défilement remonte dans l’historique.
@@ -41,7 +41,7 @@ Maj, Option et Ctrl aux applications du terminal, dont **⇧←** dans Codex.
 - `TerminalSession` lance un shell de connexion, transmet les entrées et les
   sorties, et redimensionne le pseudo-terminal. Les appels POSIX sont isolés
   dans `TerminalPTY`.
-- `Termish` dessine avec Core Text dans une vue AppKit, à la demande. L’historique est borné à 2 000 lignes par défaut.
+- `Mimpli` dessine avec Core Text dans une vue AppKit, à la demande. L’historique est borné à 2 000 lignes par défaut.
 
 La première version couvre les séquences ANSI usuelles, les couleurs
 256 et RGB, l’écran alternatif et le collage encadré. La compatibilité VT
@@ -83,12 +83,12 @@ ouvre un terminal sur cette machine, et le petit **+** y crée un worktree Git.
 Déplacer le projet ou sa session dans un autre espace conserve sa machine.
 
 La machine distante doit fournir OpenSSH, Python 3 et **tmux 3.3 ou plus récent**,
-ainsi que les CLI des agents souhaités. Termish installe ses petits lanceurs sous
+ainsi que les CLI des agents souhaités. Mimpli installe ses petits lanceurs sous
 `~/.local/share/termish/ssh-v1` et utilise un serveur tmux dédié, sans charger la
 configuration tmux de l’utilisateur. `codex` et `claude` gardent leurs terminaux
-interactifs ; les titres et signaux d’activité reviennent dans Termish.
+interactifs ; les titres et signaux d’activité reviennent dans Mimpli.
 
-**Disconnect** et quitter Termish détachent les terminaux distants : leurs
+**Disconnect** et quitter Mimpli détachent les terminaux distants : leurs
 processus continuent. **Reconnect** retrouve les mêmes processus, onglets et
 panneaux. Fermer un panneau/onglet ou supprimer une session termine ses processus
 distants ; si la machine est inaccessible, l’élément reste disponible pour réessayer.
@@ -117,11 +117,11 @@ entre les lancements ; il propose les mêmes commandes de panneaux qu’une sess
 L’écran vide permet aussi de créer ou rattacher un projet directement,
 sans créer d’espace au préalable.
 Le **+** d’un espace propose les deux choix directement dans cet espace.
-Le menu contextuel d’un projet propose **Remove Project…** pour le retirer de Termish.
+Le menu contextuel d’un projet propose **Remove Project…** pour le retirer de Mimpli.
 Le retrait ferme les terminaux du projet et conserve ses fichiers sur le disque.
 Au survol d’un espace ou d’un projet, le bouton **…** apparaît à gauche des +
 et propose **Rename…**. Ces actions gardent leur place lorsqu’elles sont masquées.
-Le nom est conservé dans Termish ; renommer un projet ne déplace ni ne renomme
+Le nom est conservé dans Mimpli ; renommer un projet ne déplace ni ne renomme
 son dossier sur le disque et conserve ses sessions.
 Glisser une ligne dans la barre latérale pour déplacer un projet dans un espace,
 ou un terminal dans un projet, un espace ou à la racine. Déposer entre deux lignes
@@ -133,7 +133,7 @@ Choisir **New Project** et saisir un nom pour créer un dossier sous la racine
 des projets. **Existing Folder…** rattache un dossier déjà présent. Coller son
 chemin complet (ou un chemin commençant par `~/`) ou le choisir avec **Browse…**.
 Le menu contextuel d’un espace permet aussi de rattacher un dossier à cet espace. Cliquer
-ensuite sur le **+** du projet pour ouvrir directement un shell. Termish nomme
+ensuite sur le **+** du projet pour ouvrir directement un shell. Mimpli nomme
 la session automatiquement. Le terminal démarre dans le dossier du
 projet. On peut y lancer les commandes et les agents de son choix.
 
@@ -145,7 +145,7 @@ locaux non suivis ne sont pas repris. Le chemin et la branche sont visibles au
 survol de la session. Les panneaux créés dans cette session utilisent la même
 copie, qui reste disponible après relance et après retrait de la session.
 Sélectionner une session inactive ouvre son
-shell. Si le shell de la session affichée se ferme, Termish le relance dans le
+shell. Si le shell de la session affichée se ferme, Mimpli le relance dans le
 projet. Le menu contextuel permet de redémarrer le panneau actif ou d’arrêter
 les shells d’une session en arrière-plan. La poubelle retire la session de
 la liste et ferme ses shells. Par défaut, ⌘N crée une session et ⇧⌘N ouvre
@@ -157,21 +157,21 @@ dans **File** et le menu contextuel du terminal. Chaque panneau ouvre son
 shell dans le dossier du projet ou dans le dossier personnel pour une fenêtre
 autonome. Glisser le séparateur pour ajuster les tailles et utiliser
 **Close Pane** (⇧⌘K) pour fermer le panneau actif. La disposition reste
-attachée à la session pendant l’exécution de Termish.
+attachée à la session pendant l’exécution de Mimpli.
 
 Quand Codex transmet son état au terminal, une roue indique une réponse en
 cours. Un **?** signale une réponse terminée, une question, une autorisation
-ou une connexion attendue. Avec le format de titre par défaut de Codex, Termish reprend le nom
+ou une connexion attendue. Avec le format de titre par défaut de Codex, Mimpli reprend le nom
 de conversation transmis et le garde dans la barre latérale.
 
-Lancez `termish-codex` pour afficher aussi un titre quand Codex transmet
-l’identifiant d’une conversation encore sans nom. Termish consulte alors
+Lancez `mimpli-codex` pour afficher aussi un titre quand Codex transmet
+l’identifiant d’une conversation encore sans nom. Mimpli consulte alors
 uniquement les métadonnées locales de cette conversation. Les options de
 Codex, comme `resume --last`, restent disponibles.
 
 Claude Code 2.1.295 et versions ultérieures transmettent directement leurs
 états et leur titre avec la commande `claude`. Pour une version antérieure,
-`termish-claude` charge les hooks d’activité pour cette invocation.
+`mimpli-claude` charge les hooks d’activité pour cette invocation.
 Les options comme `--name` et `--resume` restent disponibles.
 
 ### Navigateur des agents
@@ -181,7 +181,7 @@ sessions locales Codex ou Claude. Chrome doit être installé et à jour. Le con
 les lanceurs et l'extension privée sont inclus dans l'app universelle ; Node/npm
 ne sont pas nécessaires pour cette fonction. Aucun compte ou réglage MCP global
 n'est modifié. Dans zsh, les commandes `codex` et `claude` sont branchées après le
-chargement de vos fichiers habituels ; `termish-codex` et `termish-claude` restent
+chargement de vos fichiers habituels ; `mimpli-codex` et `mimpli-claude` restent
 disponibles explicitement dans les autres shells.
 
 Une seule fenêtre Chrome dédiée regroupe les onglets par agent. Le bouton globe
@@ -218,7 +218,7 @@ y répondre. **Open** revient à la session et sélectionne le panneau de
 l’agent. **Hide** masque la carte
 sans arrêter l’agent et **Show Hidden** réaffiche les cartes masquées.
 
-Termish conserve les dossiers et les noms des sessions entre les lancements.
+Mimpli conserve les dossiers et les noms des sessions entre les lancements.
 Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal,
@@ -230,7 +230,7 @@ fenêtre dans un ciel de photo argentique : azur avec un voile de soleil en haut
 qui montent en bas à droite. Le terminal flotte seul dans un panneau arrondi,
 blanc nuage le jour et bleu nuit la nuit ; la bande du haut reste libre pour
 déplacer la fenêtre. Le décor est dessiné par calques et dégradés, sans image
-embarquée. Le thème de terminal **Termish** suit ce mode ;
+embarquée. Le thème de terminal **Mimpli** suit ce mode ;
 les autres thèmes et les couleurs personnalisées restent disponibles.
 Dans **Personalization → Terminal appearance**, choisir un thème ou
 **Custom** pour régler le fond, le texte et la sélection. L’aperçu se met
@@ -248,8 +248,19 @@ Un petit logo **Codex** ou **Claude** apparaît à gauche du titre tant que l’
 est ouvert, y compris lorsqu’il attend une réponse. Le nom est disponible au
 survol. À sa sortie, son logo et son titre disparaissent : la session retrouve
 son nom de terminal. Une session avec deux agents conserve le logo et le titre
-de celui qui reste ouvert. Un nouveau shell ou une relance de Termish ne reprend
+de celui qui reste ouvert. Un nouveau shell ou une relance de Mimpli ne reprend
 pas les titres et logos d’agents des processus précédents.
 Dans **Personalization**, **Projects folder** définit la racine des nouveaux
 projets et vaut `~/Projects` par défaut. Par exemple, avec `~/projets`, le
 projet `Démo` ouvre ses shells dans `~/projets/Démo`.
+
+## Nom et compatibilité
+
+Mimpli est le nouveau nom de Termish. Les identifiants macOS restent
+`com.agentdouble.termia` pour la stable et `com.agentdouble.termish.dev` pour
+la Dev : projets, réglages et profil du navigateur sont conservés. Le thème
+Mimpli garde sa clé enregistrée `termia`. Les dossiers distants et le serveur
+tmux conservent leur nom technique `termish` pour retrouver les sessions
+existantes. Les anciens lanceurs `termia-codex`, `termia-claude`,
+`termish-codex` et `termish-claude` restent des alias des lanceurs Mimpli.
+Les clés de provenance du bundle restent `TermishChannel` et `TermishCommit`.

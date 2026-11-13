@@ -1,6 +1,6 @@
 import Foundation
 
-/// Remote session descriptors let another Termish installation discover the same running PTYs.
+/// Remote session descriptors let another Mimpli installation discover the same running PTYs.
 /// Agent histories and authentication files are never transferred.
 enum RemoteSessionCatalog {
     struct Entry: Codable {

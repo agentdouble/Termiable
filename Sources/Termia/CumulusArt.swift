@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Termish's sky, as on an old film photo: saturated azure that pales toward a
+/// Mimpli's sky, as on an old film photo: saturated azure that pales toward a
 /// sun haze in the top-right corner, fine grain with specks of dust, and a bank
 /// of cumulus rising from the bottom right. Pure Core Graphics and deterministic,
 /// shared by the interface and the app icon.

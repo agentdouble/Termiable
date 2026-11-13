@@ -5,7 +5,7 @@ enum TerminalTheme: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .termia: return "Termish"
+        case .termia: return "Mimpli"
         case .midnight: return "Midnight"
         case .forest: return "Forest"
         case .amber: return "Amber"
@@ -26,7 +26,7 @@ enum TerminalTheme: String, Codable, CaseIterable {
 }
 
 extension TerminalTheme {
-    /// The Termish theme by day: navy ink on cloud white.
+    /// The Mimpli theme by day: navy ink on cloud white.
     static let dayColors = TerminalThemeColors(background: 0xf8fafe, text: 0x15284d, selection: 0xcfe0fb)
 }
 
@@ -52,7 +52,7 @@ struct TerminalStyle: Codable, Equatable {
         theme == .termia && appearance == .day ? TerminalTheme.dayColors : colors
     }
 
-    /// The Termish theme carries its own ANSI colors and a sky-colored cursor; other themes keep the defaults.
+    /// The Mimpli theme carries its own ANSI colors and a sky-colored cursor; other themes keep the defaults.
     func palette(for appearance: InterfaceAppearance) -> TerminalPalette {
         let colors = colors(for: appearance)
         guard theme == .termia else { return TerminalPalette(colors: colors) }

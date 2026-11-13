@@ -25,10 +25,10 @@ if [[ "$channel" == prod ]]; then
         echo "Build production from a clean checkout of the prod branch." >&2
         exit 1
     fi
-    name=Termish
+    name=Mimpli
     identifier=com.agentdouble.termia
 else
-    name='Termish Dev'
+    name='Mimpli Dev'
     identifier=com.agentdouble.termish.dev
 fi
 revision="$(git rev-parse HEAD)"
@@ -36,8 +36,8 @@ if [[ -n "$(git status --porcelain)" ]]; then revision+=" (dirty)"; fi
 
 set --
 if $universal; then set -- --arch arm64 --arch x86_64; fi
-swift build -c release --product Termish "$@" >&2
-swift build -c release --product TermishBrowser "$@" >&2
+swift build -c release --product Mimpli "$@" >&2
+swift build -c release --product MimpliBrowser "$@" >&2
 binary_dir="$(swift build -c release --show-bin-path "$@")"
 dist="$PWD/dist"
 app="$dist/$name.app"
@@ -64,25 +64,27 @@ ditto scripts/shell-integration "$resources/ShellIntegration"
 mkdir -p "$resources/AgentIcons"
 install -m 644 scripts/assets/agents/codex.pdf scripts/assets/agents/claude.pdf "$resources/AgentIcons/"
 install -m 644 scripts/assets/agents/LICENSE.lobe-icons "$resources/AgentIcons/"
-ln -s termia-codex "$resources/AgentCommands/termish-codex"
-ln -s termia-claude "$resources/AgentCommands/termish-claude"
-ln -s termia-codex "$resources/AgentCommands/codex"
-ln -s termia-claude "$resources/AgentCommands/claude"
+# Previous explicit launcher names remain aliases for existing workflows.
+for provider in codex claude; do
+    for alias in "$provider" "termia-$provider" "termish-$provider"; do
+        ln -s "mimpli-$provider" "$resources/AgentCommands/$alias"
+    done
+done
 mkdir -p "$staging/icon"
 cp scripts/make-icon.swift "$staging/icon/main.swift"
 swiftc -O "$staging/icon/main.swift" Sources/Termia/CumulusArt.swift -o "$staging/icon/make-icon" >&2
 "$staging/icon/make-icon" "$channel" "$staging/AppIcon.iconset"
 iconutil -c icns "$staging/AppIcon.iconset" -o "$resources/AppIcon.icns"
-install -m 755 "$binary_dir/Termish" "$candidate/Contents/MacOS/Termish"
-install -m 755 "$binary_dir/TermishBrowser" "$candidate/Contents/MacOS/TermishBrowser"
-ditto "$binary_dir/Termish_AgentBrowserCore.bundle" "$resources/Termish_AgentBrowserCore.bundle"
+install -m 755 "$binary_dir/Mimpli" "$candidate/Contents/MacOS/Mimpli"
+install -m 755 "$binary_dir/MimpliBrowser" "$candidate/Contents/MacOS/MimpliBrowser"
+ditto "$binary_dir/Mimpli_AgentBrowserCore.bundle" "$resources/Mimpli_AgentBrowserCore.bundle"
 plist="$candidate/Contents/Info.plist"
 install -m 644 scripts/Info.plist "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $name" -c "Set :CFBundleIdentifier $identifier" \
     -c "Add :TermishChannel string $channel" -c "Add :TermishCommit string $revision" "$plist"
-strip -x "$candidate/Contents/MacOS/Termish"
-strip -x "$candidate/Contents/MacOS/TermishBrowser"
-codesign --force --sign - "$candidate/Contents/MacOS/TermishBrowser"
+strip -x "$candidate/Contents/MacOS/Mimpli"
+strip -x "$candidate/Contents/MacOS/MimpliBrowser"
+codesign --force --sign - "$candidate/Contents/MacOS/MimpliBrowser"
 codesign --force --sign - "$candidate"
 codesign --verify --strict "$candidate"
 
@@ -98,11 +100,11 @@ replace_bundle() {
     fi
 }
 if $install_prod; then
-    install_staging="$(mktemp -d /Applications/.termish.XXXXXXXX)"
-    ditto "$candidate" "$install_staging/Termish.app"
-    codesign --verify --strict "$install_staging/Termish.app"
-    replace_bundle "$install_staging/Termish.app" /Applications/Termish.app "$install_staging/previous.app"
-    app=/Applications/Termish.app
+    install_staging="$(mktemp -d /Applications/.mimpli.XXXXXXXX)"
+    ditto "$candidate" "$install_staging/Mimpli.app"
+    codesign --verify --strict "$install_staging/Mimpli.app"
+    replace_bundle "$install_staging/Mimpli.app" /Applications/Mimpli.app "$install_staging/previous.app"
+    app=/Applications/Mimpli.app
 else
     replace_bundle "$candidate" "$app" "$staging/previous.app"
 fi

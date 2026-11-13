@@ -1,7 +1,7 @@
 import Foundation
 
 public enum BrowserTools {
-    public static let instructions = "Use these tools for this Termish agent's Chrome tabs. Other agents' tabs are inaccessible through this connection. Read a page to get fresh element refs before interacting. Calls never activate the Chrome window. Cookies are shared within the dedicated agent profile. Handle site sign-in and sensitive fields with the user."
+    public static let instructions = "Use these tools for this Mimpli agent's Chrome tabs. Other agents' tabs are inaccessible through this connection. Read a page to get fresh element refs before interacting. Calls never activate the Chrome window. Cookies are shared within the dedicated agent profile. Handle site sign-in and sensitive fields with the user."
 
     public static var definitions: [[String: Any]] {
         func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], _ required: [String] = [], readOnly: Bool = false) -> [String: Any] {

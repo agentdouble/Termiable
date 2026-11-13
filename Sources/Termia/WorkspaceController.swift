@@ -8,7 +8,7 @@ final class WorkspaceController: NSSplitViewController {
     private let store = WorkspaceStore()
     private let codexTitles = CodexConversationStore()
     private let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
-    private let worktreeQueue = DispatchQueue(label: "Termish.Worktrees", qos: .userInitiated)
+    private let worktreeQueue = DispatchQueue(label: "Mimpli.Worktrees", qos: .userInitiated)
     private var preparingWorktrees: Set<UUID> = []
     private let settings: TermiaSettings
     private var document = WorkspaceDocument()
@@ -21,7 +21,7 @@ final class WorkspaceController: NSSplitViewController {
     private var composer: Composer?
     private var composerConnection: SSHConnection?
     private var remoteFolderPicker: RemoteFolderPicker?
-    private let remoteQueue = DispatchQueue(label: "Termish.SSH", qos: .userInitiated)
+    private let remoteQueue = DispatchQueue(label: "Mimpli.SSH", qos: .userInitiated)
     private var endingRemotePanes: Set<UUID> = []
 
     init(settings: TermiaSettings) {
@@ -449,10 +449,10 @@ final class WorkspaceController: NSSplitViewController {
     private func confirmProjectRemoval(_ project: WorkspaceProject) {
         guard canSave, let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Remove “\(project.name)” from Termish?"
+        alert.messageText = "Remove “\(project.name)” from Mimpli?"
         alert.informativeText = project.sessions.isEmpty
             ? "Its folder and files will stay on disk."
-            : "Termish will remove its sessions and close any running shells. Its folder and files will stay on disk."
+            : "Mimpli will remove its sessions and close any running shells. Its folder and files will stay on disk."
         let remove = alert.addButton(withTitle: "Remove Project")
         remove.hasDestructiveAction = true
         remove.keyEquivalent = ""
@@ -843,7 +843,7 @@ final class WorkspaceController: NSSplitViewController {
             run.record.conversationTitle = conversation
             if canSave {
                 do { try store.save(document); publishRemoteSession(run) }
-                catch { NSLog("Termish couldn’t save the session title: %@", error.localizedDescription) }
+                catch { NSLog("Mimpli couldn’t save the session title: %@", error.localizedDescription) }
             }
         }
         return true
@@ -983,9 +983,9 @@ final class WorkspaceController: NSSplitViewController {
             let data = try RemoteSessionCatalog.encode(run.record, projectPath: run.record.remoteProjectPath ?? run.workingDirectory)
             remoteQueue.async {
                 do { try RemoteSessionCatalog.publish(connection, id: id, data: data) }
-                catch { NSLog("Termish couldn’t publish its remote session: %@", error.localizedDescription) }
+                catch { NSLog("Mimpli couldn’t publish its remote session: %@", error.localizedDescription) }
             }
-        } catch { NSLog("Termish couldn’t encode its remote session: %@", error.localizedDescription) }
+        } catch { NSLog("Mimpli couldn’t encode its remote session: %@", error.localizedDescription) }
     }
 
     private func refreshRemoteSessions(_ project: WorkspaceProject) {
@@ -1062,7 +1062,7 @@ final class WorkspaceController: NSSplitViewController {
         guard run.refreshAgentMetadata() else { return false }
         if canSave {
             do { try store.save(document) }
-            catch { NSLog("Termish couldn’t save the session agent metadata: %@", error.localizedDescription) }
+            catch { NSLog("Mimpli couldn’t save the session agent metadata: %@", error.localizedDescription) }
         }
         return true
     }

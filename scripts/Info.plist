@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleExecutable</key><string>Termish</string>
+    <key>CFBundleExecutable</key><string>Mimpli</string>
     <key>CFBundleIdentifier</key><string>com.agentdouble.termia</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleName</key><string>Termish</string>
+    <key>CFBundleName</key><string>Mimpli</string>
     <key>CFBundleIconFile</key><string>AppIcon.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.7.0</string>

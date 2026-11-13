@@ -28,7 +28,7 @@ enum BrowserSocket {
         while data.count < maximumMessage {
             let count = Darwin.read(fd, &buffer, buffer.count)
             if count < 0 && errno == EINTR { continue }
-            guard count > 0 else { throw BrowserFailure("The browser controller is unavailable. Open Termish and enable Agent Browser.") }
+            guard count > 0 else { throw BrowserFailure("The browser controller is unavailable. Open Mimpli and enable Agent Browser.") }
             data.append(contentsOf: buffer.prefix(count))
             if let end = data.firstIndex(of: 10) { return try BrowserJSON.object(Data(data[..<end])) }
         }
@@ -60,7 +60,7 @@ public enum BrowserClient {
         let result = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard result == 0 else { throw BrowserFailure("The browser controller is unavailable. Open Termish and enable Agent Browser.") }
+        guard result == 0 else { throw BrowserFailure("The browser controller is unavailable. Open Mimpli and enable Agent Browser.") }
         try BrowserSocket.writeMessage(["session": access.session, "token": access.token, "tool": tool, "arguments": arguments], to: fd)
         return try BrowserSocket.readMessage(fd)
     }

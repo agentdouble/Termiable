@@ -13,14 +13,14 @@ var targets: [Target] = [
 #if os(macOS)
 products += [
     .library(name: "TerminalSession", targets: ["TerminalSession"]),
-    .executable(name: "Termish", targets: ["Termia"]),
-    .executable(name: "TermishBrowser", targets: ["TermishBrowser"]),
+    .executable(name: "Mimpli", targets: ["Termia"]),
+    .executable(name: "MimpliBrowser", targets: ["MimpliBrowser"]),
 ]
 targets += [
     .target(name: "TerminalPTY"),
     .target(name: "TerminalSession", dependencies: ["TerminalPTY"]),
     .target(name: "AgentBrowserCore", resources: [.copy("Resources")]),
-    .executableTarget(name: "TermishBrowser", dependencies: ["AgentBrowserCore"]),
+    .executableTarget(name: "MimpliBrowser", dependencies: ["AgentBrowserCore"]),
     .executableTarget(
         name: "Termia",
         dependencies: ["TerminalCore", "TerminalSession", "AgentBrowserCore"],
@@ -34,7 +34,7 @@ targets += [
 #endif
 
 let package = Package(
-    name: "Termish",
+    name: "Mimpli",
     platforms: [.macOS(.v13)],
     products: products,
     targets: targets,
