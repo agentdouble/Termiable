@@ -15,7 +15,8 @@ extension WorkspaceController {
                          guard let pane = run?.panes[id] else { return nil }
                          return ["id": id.uuidString, "state": String(describing: pane.state), "running": pane.terminal.isRunning,
                                  "focused": tab.layout.activeID == id, "agent": pane.program?.application as Any? ?? NSNull(),
-                                 "directory": pane.terminal.workingDirectory ?? pane.savedDirectory ?? record.workingDirectory(in: project)]
+                                 "directory": run?.connection != nil ? record.workingDirectory(in: project)
+                                     : (pane.terminal.workingDirectory ?? pane.savedDirectory ?? record.workingDirectory(in: project))]
                      }] as [String: Any]
                 } ?? []]
         }
