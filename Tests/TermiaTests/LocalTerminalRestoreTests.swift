@@ -4,6 +4,78 @@ import XCTest
 @testable import Termia
 
 final class LocalTerminalRestoreTests: XCTestCase {
+    func testQuitAndReopenResumesTheForegroundCodexWithoutAnIdentifierInItsTitle() throws {
+        _ = NSApplication.shared
+        let root = try temporaryDirectory().resolvingSymlinksInPath()
+        let thread = UUID()
+        let rollout = root.appendingPathComponent("rollout-2026-11-13T18-18-28-\(thread).jsonl")
+        try Data().write(to: rollout)
+        let argumentsFile = root.appendingPathComponent("arguments")
+        let command = root.appendingPathComponent("codex")
+        try """
+        #!/bin/sh
+        if [ "$1" = resume ]; then printf '%s\\n' "$@" > \(ShellQuote.quote(argumentsFile.path)); fi
+        exec 3< \(ShellQuote.quote(rollout.path))
+        printf '\\033]7501;app=codex:state=idle\\007\\033]0;fixture-ready\\007'
+        IFS= read -r answer
+        exec 3<&-
+        printf '\\033]7501;app=codex:state=clear\\007\\033]0;fixture-exited\\007'
+        """.write(to: command, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
+        // Keep this test's login shells away from the user's startup files and real Codex.
+        let environment = "export PATH=" + ShellQuote.quote(root.path + ":/usr/bin:/bin")
+            + "\nexport CODEX_HOME=" + ShellQuote.quote(root.appendingPathComponent(".codex").path) + "\n"
+        for file in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+            try environment.write(to: root.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        }
+        let original = ProcessInfo.processInfo.environment["ZDOTDIR"]
+        setenv("ZDOTDIR", root.path, 1)
+        defer {
+            if let original { setenv("ZDOTDIR", original, 1) } else { unsetenv("ZDOTDIR") }
+        }
+        let record = SessionRecord(title: "Work")
+        record.directory = root.path
+        var document = WorkspaceDocument()
+        document.sessions = [record]
+        document.selectedSessionID = record.id
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        try store.save(document)
+        let first = WorkspaceController(settings: TermiaSettings(), store: store)
+        defer { first.stopAll() }
+        _ = first.view
+        first.loadProjects()
+        let pane = try XCTUnwrap(first.runs[record.id]?.focusedPane)
+        let started = expectation(description: "Codex has no session UUID in its title")
+        pane.terminal.onTitle = { if $0 == "fixture-ready" { started.fulfill() } }
+        pane.terminal.view.onInput?(Data((ShellQuote.quote(command.path) + "\n").utf8))
+        wait(for: [started], timeout: 8)
+        XCTAssertEqual(pane.program?.application, "codex")
+        XCTAssertNil(pane.codexThreadID, "No identity was supplied through the terminal title")
+        first.stopAll()
+        let saved = try XCTUnwrap(store.load().sessions.first?.localTerminalState?.panes.first)
+        XCTAssertEqual(saved.codexThreadID, thread)
+
+        let second = WorkspaceController(settings: TermiaSettings(), store: store)
+        defer { second.stopAll() }
+        _ = second.view
+        second.loadProjects()
+        let resumed = try XCTUnwrap(second.runs[record.id]?.focusedPane)
+        let ready = expectation(description: "restored pane automatically resumes exact Codex")
+        resumed.terminal.onTitle = { if $0 == "fixture-ready" { ready.fulfill() } }
+        wait(for: [ready], timeout: 8)
+        let screen = resumed.terminal.view.terminal
+        XCTAssertTrue(FileManager.default.fileExists(atPath: argumentsFile.path),
+                      (0..<screen.rows).map { screen.line(at: $0).map(\.text).joined() }.joined(separator: "\n"))
+        XCTAssertEqual(try String(contentsOf: argumentsFile, encoding: .utf8),
+                       "resume\n\(thread.uuidString.lowercased())\n--cd\n\(saved.directory)\n")
+        let exited = expectation(description: "user explicitly exits Codex")
+        resumed.terminal.onTitle = { if $0 == "fixture-exited" { exited.fulfill() } }
+        resumed.terminal.view.onInput?(Data("\n".utf8))
+        wait(for: [exited], timeout: 8)
+        second.stopAll()
+        XCTAssertNil(try store.load().sessions.first?.localTerminalState?.panes.first?.codexThreadID)
+    }
+
     func testLayoutFoldersAndExactThreadsSurviveTwoRestartsWithoutStartingProcesses() throws {
         _ = NSApplication.shared
         let record = SessionRecord(title: "Work")
