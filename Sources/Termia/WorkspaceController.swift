@@ -801,9 +801,17 @@ final class WorkspaceController: NSSplitViewController {
         let previousPrefix = pane.codexThreadPrefix
         let previousApplication = pane.program?.application
         pane.program = program
-        let metadataChanged = refreshAgentMetadata(in: run)
         if program?.application != "codex" { pane.codexThreadID = nil }
         let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
+        // Some Codex titles omit the UUID. The foreground job's open rollout
+        // identifies this pane's conversation without choosing another session.
+        if run.connection == nil, program?.application == "codex",
+           let id = CodexProcessIdentity.thread(in: pane.terminal.foregroundFilePaths), pane.codexThreadID != id {
+            if !titleChanged { pane.conversationTitle = nil }
+            pane.codexThreadID = id
+            pane.codexThreadPrefix = nil
+        }
+        let metadataChanged = refreshAgentMetadata(in: run)
         if program?.application == "codex", pane.codexThreadID != nil {
             pane.resumeCodexThreadID = nil
         } else if previousApplication == "codex", program?.application != "codex" {
@@ -849,7 +857,7 @@ final class WorkspaceController: NSSplitViewController {
                 return false
             }
         case "claude", "claude-code":
-            conversation = ClaudeCodeIntegration.conversation(in: title, nativeStatus: pane.program?.application == "claude-code")
+            conversation = ClaudeCodeIntegration.conversation(in: title, reportedStatus: true)
         default: conversation = nil
         }
         guard let conversation else { return false }

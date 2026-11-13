@@ -1,12 +1,12 @@
 import Foundation
 
 enum ClaudeCodeIntegration {
-    static func conversation(in terminalTitle: String, nativeStatus: Bool) -> String? {
+    static func conversation(in terminalTitle: String, reportedStatus: Bool) -> String? {
         let title: Substring
         if terminalTitle.hasPrefix("✳ ") || terminalTitle.hasPrefix("◐ ") {
             title = terminalTitle.dropFirst(2)
-        } else if nativeStatus {
-            // Claude drops the title glyph after the terminal accepts native status.
+        } else if reportedStatus {
+            // Claude can drop the title glyph with either native status or the bundled hooks.
             title = terminalTitle[...]
         } else {
             return nil

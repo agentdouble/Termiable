@@ -50,7 +50,7 @@ final class LocalTerminalRestoreTests: XCTestCase {
         pane.terminal.view.onInput?(Data((ShellQuote.quote(command.path) + "\n").utf8))
         wait(for: [started], timeout: 8)
         XCTAssertEqual(pane.program?.application, "codex")
-        XCTAssertNil(pane.codexThreadID, "No identity was supplied through the terminal title")
+        XCTAssertEqual(pane.codexThreadID, thread, "The foreground rollout supplies the identity missing from the title")
         first.stopAll()
         let saved = try XCTUnwrap(store.load().sessions.first?.localTerminalState?.panes.first)
         XCTAssertEqual(saved.codexThreadID, thread)
