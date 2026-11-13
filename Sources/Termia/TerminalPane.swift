@@ -10,6 +10,7 @@ final class TerminalPane {
     private(set) var hasUserInput = false
     lazy var view = TerminalView(terminal: terminal, appearance: appearance)
     var workingDirectory: String? { session?.workingDirectory }
+    var foregroundFilePaths: [String] { session?.foregroundFilePaths ?? [] }
     var isRunning: Bool { session != nil }
 
     var onTitle: ((String) -> Void)?

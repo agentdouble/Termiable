@@ -149,6 +149,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func stopAll() {
+        guard !isShuttingDown else { return }
         isShuttingDown = true
         document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id ?? document.selectedSessionID
         for run in runs.values {
