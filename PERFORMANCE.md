@@ -108,19 +108,21 @@ colorées et un dossier distinct. Il contrôle la fin exacte de chaque sortie,
 l’historique borné et la libération des sessions, sans réseau ni agent distant.
 Voir [COMPATIBILITY.md](COMPATIBILITY.md) pour le périmètre des vérifications.
 
-Le décor Trame, comme Cumulus avant lui, n’alloue aucune image à la taille de la
-fenêtre. Le ciel est une tuile de 256 × 256 points (256 Kio) répétée par des
-`CAReplicatorLayer` ; le banc de nuages (960 × 240 points, environ 0,9 Mio) et le
-voile du haut (640 × 120 points, environ 0,3 Mio) sont calculés une fois par mode,
-partagés par tous les ciels et affichés pixel pour pixel (`magnificationFilter`
-au plus proche), jamais redimensionnés. La vignette des panneaux vides est dessinée
-en rectangles vectoriels à taille fixe. Une couleur motif (`NSColor(patternImage:)`)
-en fond de calque était rasterisée sur toute la surface. Mesure de Cumulus sur le
-Mac principal, Termish Dev fenêtre affichée et active (1 040 × 640, panneau vide,
-aucun shell), `vmmap -summary` : avec la couleur motif, 57 à 59 Mio d’empreinte et
-un pic de 224,6 Mio ; avec les réplicateurs, 29,8 Mio et un pic de 30,1 Mio, dont
-4,3 Mio Core Animation. Une mesure prise avant l’affichage de la fenêtre
-sous-estime ce coût.
+Le décor Soleil, comme Trame et Cumulus avant lui, n’alloue aucune image à la
+taille de la fenêtre. Le papier brun est une couleur de calque sous une tuile de
+grain de 256 × 256 points (256 Kio), répétée par des `CAReplicatorLayer`. Le
+panneau reçoit son propre grain, plus discret, posé par-dessus le terminal :
+Core Animation le compose sans redessiner le texte, et une mise à jour du
+terminal ne coûte rien de plus. Deux tuiles au plus par mode, partagées par toutes
+les vues. Le soleil des panneaux vides est un tracé vectoriel de taille fixe ; le
+petit soleil d’un agent actif tourne par une animation Core Animation, sans timer
+ni redessin. Une couleur motif (`NSColor(patternImage:)`) en fond de calque était
+rasterisée sur toute la surface. Mesure de Cumulus sur le Mac principal, Termish
+Dev fenêtre affichée et active (1 040 × 640, panneau vide, aucun shell),
+`vmmap -summary` : avec la couleur motif, 57 à 59 Mio d’empreinte et un pic de
+224,6 Mio ; avec les réplicateurs, 29,8 Mio et un pic de 30,1 Mio, dont 4,3 Mio
+Core Animation. Une mesure prise avant l’affichage de la fenêtre sous-estime ce
+coût.
 
 Contrôle ponctuel du moteur inchangé : 32 historiques remplis de lignes courtes
 occupent un pic RSS de 35,75 Mio dans le processus de benchmark. Ce chiffre

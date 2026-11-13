@@ -82,11 +82,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     override func loadView() {
         view = NSView()
-        // The sidebar is open sky: light text on blue, whichever the app's appearance.
+        // The sidebar lies on the brown paper: light text, whichever the app's appearance.
         view.appearance = NSAppearance(named: .darkAqua)
-        let sky = SkyView(frame: view.bounds)
-        sky.autoresizingMask = [.width, .height]
-        view.addSubview(sky)
+        let ground = GroundView(frame: view.bounds)
+        ground.autoresizingMask = [.width, .height]
+        view.addSubview(ground)
 
         add.target = self
         add.action = #selector(showAddMenu)
@@ -298,7 +298,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let terminal = menu.addItem(withTitle: "Terminal", action: #selector(newTerminal), keyEquivalent: "")
         terminal.target = self
         terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-        menu.appearance = NSApp.effectiveAppearance  // menus follow Day / Night, not the sidebar's sky
+        menu.appearance = NSApp.effectiveAppearance  // menus follow Day / Night, not the sidebar's paper
 
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.minY - 4), in: add)
     }
@@ -509,7 +509,7 @@ private final class SidebarRow: NSTableCellView {
     private let indicator = NSImageView()
     private let isolationIndicator = NSImageView()
     private let agentIcons = SessionAgentIcons()
-    private let spinner = NSProgressIndicator()
+    private let spinner = SunSpinner()
     private var titleTrailing: NSLayoutConstraint?
     private var isolationTrailing: NSLayoutConstraint?
     private var titleLeading: NSLayoutConstraint?
@@ -541,9 +541,6 @@ private final class SidebarRow: NSTableCellView {
         } else {
             action = WorkspaceButton(symbol: "trash", help: "Delete Session")
             action.action = #selector(deleteSession)
-            spinner.style = .spinning
-            spinner.controlSize = .small
-            spinner.isDisplayedWhenStopped = false
             spinner.isHidden = true
         }
         action.target = self
@@ -664,12 +661,11 @@ private final class SidebarRow: NSTableCellView {
         isolationIndicator.isHidden = workspace == nil
         isolationIndicator.toolTip = workspace.map { "Isolated copy\n\($0.branch)\n\($0.path)" }
         let animates = status?.animates == true
-        let wasAnimating = !spinner.isHidden
-        if animates != wasAnimating {
+        if animates != spinner.isAnimating {
             spinner.isHidden = !animates
-            if animates { spinner.startAnimation(nil) }
-            else { spinner.stopAnimation(nil) }
+            if animates { spinner.startAnimation() } else { spinner.stopAnimation() }
         }
+        if animates, let color = status?.color { spinner.color = color }
         spinner.setAccessibilityLabel(status?.label)
         indicator.isHidden = status == nil || animates
         indicator.image = status.flatMap {

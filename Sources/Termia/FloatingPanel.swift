@@ -1,17 +1,19 @@
 import AppKit
 
-/// The main panel floats in the sky like a sheet laid on the print: barely rounded,
-/// lifted by a soft ink shadow, showing nothing but its content.
+/// The main panel lies on the brown paper like a sheet: barely rounded, lifted by a
+/// soft umber shadow, showing nothing but its content under the print's grain.
 final class FloatingPanel: NSView {
     static let cornerRadius: CGFloat = 8
 
     /// Hosts terminals, settings, agents or the empty state.
     let body = NSView()
+    /// Lies over the content, terminal included, and never takes clicks.
+    let grain = GrainOverlay()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.shadowColor = HalftoneArt.color(HalftoneArt.Palette.ink[0])
+        layer?.shadowColor = SunArt.color(0x1a1105)
         layer?.shadowOpacity = 0.45
         layer?.shadowRadius = 14
         layer?.shadowOffset = CGSize(width: 0, height: -6)
@@ -23,14 +25,17 @@ final class FloatingPanel: NSView {
         WorkspaceTheme.setBorder(body, color: WorkspaceTheme.panelEdge)
         WorkspaceTheme.fill(body, color: WorkspaceTheme.canvas)
         if #available(macOS 14, *) { body.clipsToBounds = true }
-        body.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(body)
-        NSLayoutConstraint.activate([
-            body.leadingAnchor.constraint(equalTo: leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: trailingAnchor),
-            body.topAnchor.constraint(equalTo: topAnchor),
-            body.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        grain.layer?.cornerRadius = Self.cornerRadius
+        for view in [body, grain] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            NSLayoutConstraint.activate([
+                view.leadingAnchor.constraint(equalTo: leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: trailingAnchor),
+                view.topAnchor.constraint(equalTo: topAnchor),
+                view.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+        }
     }
 
     required init?(coder: NSCoder) { nil }

@@ -1,27 +1,29 @@
 import AppKit
 
-/// Halftone: the window is a sky printed in dots and crosses, from navy ink to
-/// cream, as on an old screen print. The terminal floats in it on cream paper by
-/// day and on ink by night. The sidebar sits on the sky, so it always uses the
-/// light-on-dark (night) variant of these colors.
+/// Soleil: the window is warm brown paper under a fine grain, as on the print of a
+/// cream sun with a quiet face. By day the terminal is a sheet of the sun's cream
+/// laid on the brown; by night it is the brown itself, on a darker desk. The sidebar
+/// sits on the paper, so it always uses the light-on-dark (night) variant of these colors.
 enum WorkspaceTheme {
-    /// Title band behind the native buttons, before the sky is laid out: the sky's paper.
-    static let skyTop = color(HalftoneArt.Palette.ink[0], day: HalftoneArt.Palette.ink[2])
-    /// Raised surfaces inside the panel: fields, agent cards.
-    static let sidebar = color(0x0e1a31, day: 0xebe7d0)
-    /// Terminal and panel body.
-    static let canvas = color(0x070d20, day: 0xf6f3e4)
-    static let border = color(0x23384c, day: 0xd2d0b9)
-    static let panelEdge = color(0xf1eed2, 0.12, day: 0xffffff, 0.5)
-    static let text = color(0xedebd5, day: 0x0e1a33)
-    static let muted = color(0xb3c0ba, day: 0x56676b)
-    /// Lit cream on the sky, deep slate ink on the paper by day.
-    static let accent = color(0xf2e29a, day: 0x1f5160)
+    /// The paper around the panel, and the title band behind the native buttons.
+    static let ground = color(0x33250f, day: SunArt.brown)
+    /// Raised surfaces inside the panel: the tab strip, fields, agent cards.
+    static let sidebar = color(0x5a4323, day: 0xe1d5c1)
+    /// Terminal and panel body: the print's brown by night, the sun's cream by day.
+    static let canvas = color(SunArt.brown, day: 0xece3d3)
+    static let border = color(0x6b5231, day: 0xcdbca1)
+    static let panelEdge = color(0xf1e4cc, 0.1, day: 0xfff8ea, 0.6)
+    static let text = color(0xeadfcb, day: 0x3a2a13)
+    static let muted = color(0xb9a689, day: 0x7a6549)
+    /// The sun printed on the panel: cream on brown, brown on cream.
+    static let sun = color(SunArt.cream, day: SunArt.brown)
+    /// Honeyed cream on the brown, burnt sienna on the cream.
+    static let accent = color(0xf0d29a, day: 0x8f4a1c)
     /// Selection marks, focus rings and the cursor.
-    static let spark = color(0xf5dc78, day: 0x1f5160)
-    static let selected = color(0xf1eed2, 0.14, day: 0x1f5160, 0.1)
+    static let spark = color(0xf3c674, day: 0xa9582a)
+    static let selected = color(0xf1e4cc, 0.12, day: SunArt.brown, 0.1)
     /// Agent questions and errors.
-    static let attention = color(0xf0a070, day: 0xb4461f)
+    static let attention = color(0xf29a6b, day: 0xb4421c)
     private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let borders = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let windows = NSMapTable<NSWindow, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
@@ -93,9 +95,11 @@ enum WorkspaceTheme {
         for child in view.subviews { redraw(child) }
     }
 
-    /// Monospaced display face for the few titles of empty panels, set like the print around them.
+    /// Rounded display face for the few titles of empty panels, soft like the sun's face.
     static func display(_ size: CGFloat, weight: NSFont.Weight = .medium) -> NSFont {
-        mono(size, weight: weight)
+        let font = ui(size, weight: weight)
+        guard let rounded = font.fontDescriptor.withDesign(.rounded) else { return font }
+        return NSFont(descriptor: rounded, size: size) ?? font
     }
 
     /// Small tracked capitals for group headings: sidebar spaces and settings sections.

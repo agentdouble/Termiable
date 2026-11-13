@@ -16,12 +16,12 @@ final class WorkspaceDetail: NSViewController {
     let settingsPanel: SettingsController
     private let heading = WorkspaceTheme.label("", size: 13, weight: .semibold)
     private let placeholderTitle = WorkspaceTheme.label("", size: 17, weight: .medium)
-    private let sky = SkyView()
+    private let ground = GroundView()
     let panel = FloatingPanel()
     let terminalTabs = SessionTabBar()
     private let terminalContainer = NSView()
     private let terminalBody = NSView()
-    private let vignette = HalftoneVignette()
+    private let vignette = SunView()
     private let placeholderAction = WorkspaceButton(emphasized: true)
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
@@ -46,13 +46,13 @@ final class WorkspaceDetail: NSViewController {
 
     override func loadView() {
         view = NSView()
-        sky.frame = view.bounds
-        sky.autoresizingMask = [.width, .height]
-        view.addSubview(sky)
+        ground.frame = view.bounds
+        ground.autoresizingMask = [.width, .height]
+        view.addSubview(ground)
         panel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panel)
         NSLayoutConstraint.activate([
-            // The title band above stays open sky for moving the window; clouds peek out below.
+            // The title band above stays open paper for moving the window; a margin of it shows below.
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             panel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),

@@ -17,21 +17,22 @@ struct TerminalPalette {
         base = ansi.map { $0.map(Self.rgb) } ?? (colors.hasLightBackground ? Self.lightANSI : Self.darkANSI)
     }
 
-    /// Basic colors on night ink: soft print colors, with cream for white and slate for black.
-    static let inkANSI: [UInt32] = [
-        0x1c2a3c, 0xf08a7e, 0x9fd39a, 0xf2dc8c, 0x8ab4e8, 0xc9a8e8, 0x86d0cc, 0xd6d8c6,
-        0x5d7280, 0xff9f94, 0xb6e4ad, 0xfbe9a8, 0xa9c9f2, 0xdcc0f2, 0xa4e2dd, 0xf4f2de,
+    /// Basic colors on the print's brown: warm pastels light enough to read, the sun's
+    /// cream for white and a deeper umber for black.
+    static let groundANSI: [UInt32] = [
+        0x2a1d0c, 0xff9d84, 0xc5cf8a, 0xf5c870, 0xa9c1e0, 0xe3abc8, 0xa3d1bd, 0xd9ccbb,
+        0xa08a6a, 0xffb39d, 0xd8e0a2, 0xffd98e, 0xc0d3ec, 0xf0c0da, 0xb9e2d0, 0xf6eedf,
     ]
 
-    /// Basic colors on cream paper, inked dark enough to read.
-    static let paperInkANSI: [UInt32] = [
-        0x0e1a33, 0xb23a2c, 0x2f6e3a, 0x8a6200, 0x255a9e, 0x7a3f96, 0x19656f, 0x5d6a6c,
-        0x5a6b72, 0xc8483a, 0x3a8246, 0x9c7200, 0x3270b4, 0x8c52aa, 0x217783, 0x7d8a8a,
+    /// Basic colors on the sun's cream, inked in earth tones dark enough to read.
+    static let paperANSI: [UInt32] = [
+        0x3a2a13, 0xa8351c, 0x4f6418, 0x7a5000, 0x2b5687, 0x8c3a6c, 0x1f6658, 0x5f4f3a,
+        0x7d6a52, 0xb03d22, 0x536b18, 0x8a5a00, 0x33608f, 0x964476, 0x246f61, 0x73624b,
     ]
 
-    /// Lit cream on ink; deep slate on paper.
-    static let inkCursor: UInt32 = 0xf5dc78
-    static let paperCursor: UInt32 = 0x1f5160
+    /// The sun's cream on the brown; the print's brown on the cream.
+    static let groundCursor: UInt32 = 0xf2dfb8
+    static let paperCursor: UInt32 = SunArt.brown
 
     private static let darkANSI = [
         0x20252d, 0xe27079, 0x90c78e, 0xe0ba7a, 0x7da9e4, 0xc697dd, 0x79c8ca, 0xc5cdd8,

@@ -30,11 +30,11 @@ final class WorkspaceController: NSSplitViewController {
         detail = WorkspaceDetail(settings: settings)
         super.init(nibName: nil, bundle: nil)
         // The custom split view needs its items before the controller sets it up.
-        let split = SkySplitView()
+        let split = GroundSplitView()
         split.isVertical = true
         split.dividerStyle = .thin
         splitView = split
-        // A plain item: the sidebar paints its own sky instead of the system sidebar material.
+        // A plain item: the sidebar paints its own paper instead of the system sidebar material.
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
         sidebarItem.minimumThickness = 220
         sidebarItem.maximumThickness = 380

@@ -14,7 +14,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window.setContentSize(size)
         window.title = AppIdentity.displayName
         window.appearance = nil
-        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.skyTop, fullHeight: true)
+        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.ground, fullHeight: true)
         window.contentMinSize = NSSize(width: 640, height: 340)
         window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false

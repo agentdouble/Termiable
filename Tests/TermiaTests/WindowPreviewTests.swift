@@ -46,9 +46,9 @@ final class WindowPreviewTests: XCTestCase {
                               backing: .buffered, defer: false)
         window.title = "Mimpli Dev"
         window.isReleasedWhenClosed = false
-        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.skyTop, fullHeight: true)
+        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.ground, fullHeight: true)
         let split = NSSplitViewController()
-        split.splitView = SkySplitView()
+        split.splitView = GroundSplitView()
         split.splitView.isVertical = true
         split.splitView.dividerStyle = .thin
         let sidebar = ProjectSidebar()

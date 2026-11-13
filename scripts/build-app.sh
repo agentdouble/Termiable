@@ -72,7 +72,7 @@ for provider in codex claude; do
 done
 mkdir -p "$staging/icon"
 cp scripts/make-icon.swift "$staging/icon/main.swift"
-swiftc -O "$staging/icon/main.swift" Sources/Termia/HalftoneArt.swift -o "$staging/icon/make-icon" >&2
+swiftc -O "$staging/icon/main.swift" Sources/Termia/SunArt.swift -o "$staging/icon/make-icon" >&2
 "$staging/icon/make-icon" "$channel" "$staging/AppIcon.iconset"
 iconutil -c icns "$staging/AppIcon.iconset" -o "$resources/AppIcon.icns"
 install -m 755 "$binary_dir/Mimpli" "$candidate/Contents/MacOS/Mimpli"
