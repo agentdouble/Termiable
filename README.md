@@ -174,6 +174,50 @@ Claude Code 2.1.295 et versions ultérieures transmettent directement leurs
 `mimpli-claude` charge les hooks d’activité pour cette invocation.
 Les options comme `--name` et `--resume` restent disponibles.
 
+### Pilotage de Mimpli par les agents
+
+Les nouveaux Codex lancés dans un terminal local de Mimpli reçoivent aussi le
+serveur MCP **mimpli**, même si Agent Browser est désactivé. Il permet de lire
+l'état de l'application, créer des espaces, créer ou rattacher des projets
+locaux ou SSH, renommer et déplacer les éléments, ouvrir des sessions et des
+worktrees, sélectionner ou replier les éléments, ajouter des onglets et panneaux,
+lire les terminaux, leur envoyer une saisie et fermer les éléments.
+Les connexions SSH doivent déjà être configurées dans Mimpli.
+
+Les outils utilisent les UUID renvoyés par `mimpli_state`. Les actions passent
+par la fenêtre active et sauvegardent l'organisation. Retirer un projet ferme
+ses terminaux et conserve ses fichiers ; retirer un espace remet son contenu
+à la racine. Envoyer une saisie peut exécuter une commande ou répondre à l'agent
+du panneau : la réponse indique seulement les octets transmis. Lire ensuite le
+terminal pour vérifier le résultat. `MIMPLI_PANE_ID` identifie le panneau d'origine.
+
+Dans un terminal Mimpli, la commande `mimpli` cible automatiquement cette app.
+Depuis le checkout de développement, utiliser explicitement le canal :
+
+```sh
+./scripts/mimpli --dev state
+./scripts/mimpli --dev call mimpli_space_create '{"name":"Mon espace"}'
+./scripts/mimpli --dev tools
+```
+
+Un client MCP extérieur peut lancer `./scripts/mimpli --dev mcp`. Pour enregistrer
+ce serveur dans sa propre configuration Codex, la commande est :
+
+```sh
+codex mcp add mimpli -- /chemin/vers/termia/scripts/mimpli --dev mcp
+```
+
+Le branchement automatique dans Mimpli utilise seulement des options pour
+l'invocation en cours et ne modifie pas la configuration globale de Codex.
+Il prend effet au prochain lancement de Codex. Le service natif utilise un
+socket Unix privé, un accès renouvelé à chaque lancement et aucun port réseau.
+Dev et stable ont des accès distincts ; `--prod` sélectionne explicitement la
+stable. Ce contrôle vise l'espace principal de Mimpli ; les fenêtres shell
+autonomes et l'édition des réglages/connexions restent dans l'interface.
+Les agents SSH peuvent être pilotés via leurs panneaux, mais ne reçoivent pas
+automatiquement le MCP du Mac distant. Comme le navigateur des agents, ce
+service local n'isole pas un programme qui s'exécute déjà sous votre compte macOS.
+
 ### Navigateur des agents
 
 Dans **Settings → Agents**, activez **Agent Browser**, puis démarrez de nouvelles

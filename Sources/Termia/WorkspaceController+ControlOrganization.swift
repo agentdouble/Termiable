@@ -1,0 +1,122 @@
+import Foundation
+import Darwin
+import MimpliControlCore
+
+extension WorkspaceController {
+    @MainActor func controlProject(_ tool: String, args: [String: Any]) async throws -> [String: Any] {
+        let space = try controlSpace(args), connection = try controlConnection(args)
+        let creating = tool == "mimpli_project_create"
+        let folder: URL
+        if let connection {
+            let path = try await controlBackground {
+                try creating ? RemoteExecution.createFolder(connection, name: args["name"] as! String)
+                    : RemoteExecution.folders(connection, at: args["path"] as! String).path
+            }
+            folder = URL(fileURLWithPath: path)
+        } else {
+            folder = try creating ? ProjectDirectories.create(named: args["name"] as! String, under: settings.projectsRoot)
+                : ProjectDirectories.existing(args["path"] as! String)
+        }
+        do {
+            try controlCheckWritable()
+            if let space { _ = try controlObject("space", id: space.id) }
+            if let connection, !document.connections.contains(where: { $0 == connection }) { throw ControlFailure("The SSH connection changed. Refresh mimpli_state.") }
+            let project = try registerProject(folder, in: space, connection: connection)
+            return ["id": project.id.uuidString, "name": project.name, "path": project.path]
+        } catch {
+            if creating, connection == nil { _ = rmdir(folder.path) }
+            if creating, connection != nil { throw ControlFailure("\(error.localizedDescription) The remote folder is retained at \(folder.path).") }
+            throw error
+        }
+    }
+
+    func controlRename(_ args: [String: Any]) throws -> [String: Any] {
+        let item = try controlObject(args["kind"] as! String, id: controlID(args, "id")!)
+        let name = try WorkspaceName.validated(args["name"] as! String)
+        let undo: () -> Void
+        switch item {
+        case let space as WorkspaceSpace: let old = space.name; space.name = name; undo = { space.name = old }
+        case let project as WorkspaceProject: let old = project.displayName; project.displayName = name; undo = { project.displayName = old }
+        case let session as SessionRecord: let old = session.title; session.title = name; undo = { session.title = old }
+        default: throw ControlFailure("This item cannot be renamed.")
+        }
+        do { try store.save(document) } catch { undo(); throw error }
+        controlRefresh(selecting: sidebar.selection as AnyObject?)
+        return ["id": args["id"]!, "name": name]
+    }
+
+    func controlMove(_ args: [String: Any]) throws -> [String: Any] {
+        let item = try controlObject(args["kind"] as! String, id: controlID(args, "id")!)
+        let destination: WorkspaceContainer
+        switch args["destination_kind"] as! String {
+        case "root":
+            guard args["destination_id"] == nil else { throw ControlFailure("Root has no destination_id.") }
+            destination = .root
+        case "space":
+            guard let id = controlID(args, "destination_id") else { throw ControlFailure("Missing destination_id.") }
+            destination = .space(id)
+        default:
+            guard let id = controlID(args, "destination_id") else { throw ControlFailure("Missing destination_id.") }
+            destination = .project(id)
+        }
+        let drop = WorkspaceDrop(item: WorkspaceDragItem(item)!, destination: destination, childIndex: args["index"] as? Int ?? -1)
+        let undo = try WorkspaceMove.apply(drop, to: &document)
+        do { try store.save(document) } catch { undo.apply(to: &document); throw error }
+        if let record = item as? SessionRecord {
+            runs[record.id]?.move(to: document.projects.first { $0.sessions.contains { $0 === record } })
+        }
+        controlRefresh(selecting: sidebar.selection as AnyObject?)
+        sidebar.reveal(destination)
+        return ["id": args["id"]!, "destination_kind": args["destination_kind"]!]
+    }
+
+    @MainActor func controlSession(_ args: [String: Any]) async throws -> [String: Any] {
+        let project = try controlID(args, "project_id").map { try controlObject("project", id: $0) as! WorkspaceProject }
+        let space = try controlSpace(args)
+        guard project == nil || space == nil else { throw ControlFailure("Choose project_id or space_id, not both.") }
+        let connection = document.connections.first { $0.id == project?.connectionID }
+        guard project?.connectionID == nil || connection != nil else { throw ControlFailure("This project's SSH connection is missing.") }
+        let name = try (args["name"] as? String).map(WorkspaceName.validated)
+        let isolated = args["isolated"] as? Bool == true
+        guard !isolated || project != nil else { throw ControlFailure("An isolated session needs a project_id.") }
+        let id = UUID()
+        var workspace: IsolatedWorkspace?
+        var sourceHasChanges = false
+        if isolated, let project {
+            let root = store.url.deletingLastPathComponent().appendingPathComponent("Worktrees", isDirectory: true)
+            let creation = try await controlBackground {
+                if let connection { return try RemoteExecution.createWorktree(connection, projectPath: project.path, projectID: project.id, sessionID: id) }
+                return try GitWorktree.create(projectPath: project.path, projectID: project.id, sessionID: id, under: root)
+            }
+            workspace = creation.workspace
+            sourceHasChanges = creation.sourceHasChanges
+        }
+        do {
+            try controlCheckWritable()
+            if let project { _ = try controlObject("project", id: project.id) }
+            if let space { _ = try controlObject("space", id: space.id) }
+            if let connection, !document.connections.contains(where: { $0 == connection }) { throw ControlFailure("The SSH connection changed. Refresh mimpli_state.") }
+            let record = SessionRecord(id: id, title: name ?? defaultTitle(in: project, isolated: isolated), workspace: workspace)
+            record.spaceID = space?.id; record.connectionID = project?.connectionID
+            if project?.connectionID != nil { record.directory = project?.path; record.remoteProjectPath = project?.path }
+            if let project { project.sessions.append(record) } else { document.sessions.append(record) }
+            let previous = document.selectedSessionID; document.selectedSessionID = record.id
+            do { try store.save(document) } catch {
+                if let project { project.sessions.removeAll { $0 === record } } else { document.sessions.removeAll { $0 === record } }
+                document.selectedSessionID = previous; throw error
+            }
+            controlRefresh(selecting: record, expanding: project)
+            var result: [String: Any] = ["id": record.id.uuidString, "name": record.title, "directory": record.workingDirectory(in: project),
+                    "pane_id": runs[record.id]?.focusedPane?.id.uuidString as Any? ?? NSNull(),
+                    "running": runs[record.id]?.focusedPane?.terminal.isRunning == true]
+            if let workspace {
+                result["worktree"] = ["path": workspace.path, "branch": workspace.branch, "base_commit": workspace.baseCommit,
+                                      "source_has_changes": sourceHasChanges, "uncommitted_changes_copied": false] as [String: Any]
+            }
+            return result
+        } catch {
+            if let workspace { throw ControlFailure("\(error.localizedDescription) The isolated copy is retained at \(workspace.path).") }
+            throw error
+        }
+    }
+}

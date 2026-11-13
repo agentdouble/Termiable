@@ -29,6 +29,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let window = WorkspaceWindow(settings: settings)
         workspaceWindow = window
         window.showWindow(nil)
+        do { try MimpliControlCoordinator.shared.start(workspace: window.workspace) }
+        catch { NSLog("Mimpli control could not start: %@", error.localizedDescription) }
         window.workspace.loadProjects()
         if #available(macOS 14, *) {
             NSApp.activate()
@@ -54,6 +56,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        MimpliControlCoordinator.shared.stop()
         workspaceWindow?.workspace.stopAll()
         AgentBrowserCoordinator.shared.stop()
         for window in windows.values { window.stop() }

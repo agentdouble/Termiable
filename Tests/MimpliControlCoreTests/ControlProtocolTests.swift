@@ -1,0 +1,60 @@
+import XCTest
+@testable import MimpliControlCore
+
+final class ControlProtocolTests: XCTestCase {
+    func testSchemasRejectAmbiguousOrMistypedTargets() throws {
+        let id = UUID().uuidString
+        try ControlTools.validate("mimpli_terminal_send", arguments: ["pane_id": id, "text": "printf test", "submit": true])
+        for arguments: [String: Any] in [
+            ["pane_id": "Terminal", "text": "test"], ["pane_id": id, "text": "test", "submit": 1],
+            ["pane_id": id, "text": "test", "other": true], ["text": "test"], ["pane_id": id, "text": NSNull()]
+        ] { XCTAssertThrowsError(try ControlTools.validate("mimpli_terminal_send", arguments: arguments)) }
+        for value: Any in [true, 0, 501, 1.5, "10"] {
+            XCTAssertThrowsError(try ControlTools.validate("mimpli_terminal_read", arguments: ["pane_id": id, "lines": value]))
+        }
+        XCTAssertThrowsError(try ControlTools.validate("unknown", arguments: [:]))
+    }
+
+    func testMCPDiscoveryAndFailuresWorkWithoutTheApp() throws {
+        let handshake = ControlMCP.handle(["id": 1, "method": "initialize", "params": ["protocolVersion": "2025-06-18"]], configuration: "/missing")
+        XCTAssertEqual((handshake?["result"] as? [String: Any])?["protocolVersion"] as? String, "2025-06-18")
+        XCTAssertNil(ControlMCP.handle(["method": "notifications/initialized"], configuration: "/missing"))
+        let list = ControlMCP.handle(["id": 2, "method": "tools/list"], configuration: "/missing")
+        XCTAssertEqual(((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count, 15)
+        let failed = ControlMCP.handle(["id": 3, "method": "tools/call", "params": ["name": "mimpli_state"]], configuration: "/missing")
+        XCTAssertEqual((failed?["result"] as? [String: Any])?["isError"] as? Bool, true)
+        XCTAssertNil(failed?["error"], "Tool failures belong in the tool result")
+    }
+
+    @MainActor func testSocketAuthenticatesAndRunsOperationsOnMainActor() async throws {
+        var calls = 0
+        let service = try ControlService { tool, _ in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(tool, "mimpli_state")
+            calls += 1
+            return ["calls": calls]
+        }
+        defer { service.stop() }
+        let access = service.access
+        let result = try await Task.detached { try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:]) }.value
+        XCTAssertEqual(result["calls"] as? Int, 1)
+        let forged = ControlAccess(socket: access.socket, token: "wrong")
+        let denied = await Task.detached { Result { try ControlClient.call(access: forged, tool: "mimpli_state", arguments: [:]) } }.value
+        XCTAssertThrowsError(try denied.get())
+        XCTAssertEqual(calls, 1, "Unauthorized input never reaches the app")
+        let attributes = try FileManager.default.attributesOfItem(atPath: access.socket)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        service.stop()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: access.socket))
+        XCTAssertThrowsError(try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:]))
+        XCTAssertNotEqual(ControlAccess.configuration(dev: true), ControlAccess.configuration(dev: false))
+    }
+
+    func testCodexOverridesPreserveUserArgumentsAndPaths() throws {
+        let original = ["resume", "thread id", "-c", "model=local"]
+        let arguments = try ControlAgentLaunch.codexArguments(helper: "/App With Spaces/MimpliControl", configuration: "/private/access.json", original: original)
+        XCTAssertEqual(Array(arguments.suffix(original.count)), original)
+        XCTAssertTrue(arguments.contains("mcp_servers.mimpli.enabled=true"))
+        XCTAssertFalse(arguments.joined().contains("mimpli_browser"), "App control is independent of Chrome")
+    }
+}

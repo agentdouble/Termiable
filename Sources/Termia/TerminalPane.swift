@@ -50,6 +50,24 @@ final class TerminalPane {
 
     func stop() { session?.stop() }
 
+    /// Same PTY as keyboard input; no clipboard, shell quoting or extra process.
+    func sendInput(_ text: String) -> Bool {
+        guard session?.send(Data(text.utf8)) == true else { return false }
+        hasUserInput = true
+        return true
+    }
+
+    func readText(lines limit: Int) -> String {
+        let total = terminal.historyCount + terminal.rows
+        return (max(0, total - limit)..<total).map { index in
+            let cells = index < terminal.historyCount
+                ? terminal.line(at: 0, scrollback: terminal.historyCount - index)
+                : terminal.line(at: index - terminal.historyCount)
+            return cells.filter { $0.width != 0 }.map { $0.text.isEmpty ? " " : $0.text }.joined()
+                .replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        }.joined(separator: "\n")
+    }
+
     private func receive(_ data: Data) {
         let previousTitle = terminal.title
         let previousStatus = terminal.programStatus

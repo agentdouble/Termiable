@@ -1,0 +1,35 @@
+import Foundation
+
+extension WorkspaceController {
+    func controlSnapshot() -> [String: Any] {
+        func optional(_ id: UUID?) -> Any { id.map { $0.uuidString } ?? NSNull() as Any }
+        func session(_ record: SessionRecord, project: WorkspaceProject?) -> [String: Any] {
+            let run = runs[record.id]
+            return ["id": record.id.uuidString, "name": record.title, "title": record.displayTitle,
+                "project_id": optional(project?.id), "space_id": optional(record.spaceID),
+                "connection_id": optional(record.connectionID ?? project?.connectionID), "directory": record.workingDirectory(in: project),
+                "open": run != nil, "selected_tab_id": optional(run?.selectedTabID),
+                "tabs": run?.terminalTabs.map { tab in
+                    ["id": tab.id.uuidString, "name": tab.title, "selected": run?.selectedTabID == tab.id,
+                     "panes": tab.layout.snapshot.paneIDs.compactMap { id -> [String: Any]? in
+                         guard let pane = run?.panes[id] else { return nil }
+                         return ["id": id.uuidString, "state": String(describing: pane.state), "running": pane.terminal.isRunning,
+                                 "focused": tab.layout.activeID == id, "agent": pane.program?.application as Any? ?? NSNull(),
+                                 "directory": pane.terminal.workingDirectory ?? pane.savedDirectory ?? record.workingDirectory(in: project)]
+                     }] as [String: Any]
+                } ?? []]
+        }
+        return ["app": AppIdentity.displayName, "channel": Bundle.main.object(forInfoDictionaryKey: "TermishChannel") as? String ?? "development",
+            "revision": Bundle.main.object(forInfoDictionaryKey: "TermishCommit") as? String ?? "unbundled",
+            "view": controlView,
+            "projects_root": settings.projectsRoot,
+            "selection": sidebar.selection.flatMap { WorkspaceDragItem($0) }.map { ["kind": $0.kind.rawValue, "id": $0.id.uuidString] } as Any? ?? NSNull(),
+            "spaces": document.spaces.map { ["id": $0.id.uuidString, "name": $0.name, "expanded": sidebar.outline.isItemExpanded($0)] as [String: Any] },
+            "connections": document.connections.map { ["id": $0.id.uuidString, "name": $0.name, "projects_root": $0.projectsRoot] },
+            "projects": document.projects.map { project in
+                ["id": project.id.uuidString, "name": project.name, "path": project.path, "space_id": optional(project.spaceID),
+                 "connection_id": optional(project.connectionID), "expanded": sidebar.outline.isItemExpanded(project),
+                 "sessions": project.sessions.map { session($0, project: project) }] as [String: Any]
+            }, "sessions": document.sessions.map { session($0, project: nil) }]
+    }
+}

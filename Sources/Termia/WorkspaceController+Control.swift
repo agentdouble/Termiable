@@ -1,0 +1,102 @@
+import AppKit
+import MimpliControlCore
+
+extension WorkspaceController {
+    @MainActor func performControl(_ tool: String, arguments args: [String: Any]) async throws -> [String: Any] {
+        try ControlTools.validate(tool, arguments: args)
+        if tool == "mimpli_state" { return controlSnapshot() }
+        if tool == "mimpli_terminal_read" {
+            let (_, pane) = try controlPane(controlID(args, "pane_id")!)
+            return ["pane_id": pane.id.uuidString, "running": pane.terminal.isRunning,
+                    "text": pane.terminal.readText(lines: args["lines"] as? Int ?? 100)]
+        }
+        try controlCheckWritable()
+        switch tool {
+        case "mimpli_space_create":
+            let space = try WorkspaceSpace(name: args["name"] as! String)
+            var updated = document; updated.spaces.append(space)
+            try store.save(updated); document = updated
+            controlRefresh(selecting: space)
+            return ["id": space.id.uuidString, "name": space.name]
+        case "mimpli_project_create", "mimpli_project_attach":
+            return try await controlProject(tool, args: args)
+        case "mimpli_session_create": return try await controlSession(args)
+        case "mimpli_rename": return try controlRename(args)
+        case "mimpli_move": return try controlMove(args)
+        case "mimpli_select":
+            let id = controlID(args, "id")!
+            if args["kind"] as? String == "pane" {
+                let (run, _) = try controlPane(id)
+                openAgentPane(sessionID: run.record.id, paneID: id)
+            } else {
+                let item = try controlObject(args["kind"] as! String, id: id)
+                let project = document.projects.first { $0.sessions.contains { $0 === item } }
+                let previous = document.selectedSessionID
+                document.selectedSessionID = (item as? SessionRecord)?.id
+                do { try store.save(document) } catch { document.selectedSessionID = previous; throw error }
+                controlRefresh(selecting: item, expanding: project)
+            }
+            return controlSnapshot()
+        case "mimpli_disclosure":
+            let item = try controlObject(args["kind"] as! String, id: controlID(args, "id")!)
+            if args["expanded"] as! Bool { sidebar.outline.expandItem(item) }
+            else { sidebar.outline.collapseItem(item) }
+            return ["id": args["id"]!, "expanded": sidebar.outline.isItemExpanded(item)]
+        case "mimpli_view":
+            switch args["view"] as! String {
+            case "agents": showAgents()
+            case "settings": showSettings()
+            default: controlRefresh(selecting: sidebar.selection as AnyObject?)
+            }
+            return ["view": args["view"]!]
+        case "mimpli_terminal_send":
+            let (_, pane) = try controlPane(controlID(args, "pane_id")!)
+            let text = (args["text"] as! String) + ((args["submit"] as? Bool == true) ? "\r" : "")
+            guard pane.state == .running, pane.terminal.sendInput(text) else { throw ControlFailure("This terminal is not running. Select its session to open it.") }
+            return ["pane_id": pane.id.uuidString, "sent_bytes": text.utf8.count]
+        case "mimpli_terminal_split", "mimpli_terminal_tab_create": return try controlAddTerminal(tool, args: args)
+        case "mimpli_remove": return try await controlRemove(args)
+        default: throw ControlFailure("Unsupported Mimpli tool.")
+        }
+    }
+
+    func controlCheckWritable() throws {
+        guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
+        guard canSave else { throw ControlFailure("This workspace is read-only.") }
+        guard view.window?.attachedSheet == nil else { throw ControlFailure("Complete or cancel the open Mimpli dialog first.") }
+    }
+    func controlID(_ args: [String: Any], _ key: String) -> UUID? { (args[key] as? String).flatMap(UUID.init(uuidString:)) }
+    func controlObject(_ kind: String, id: UUID) throws -> AnyObject {
+        let object: AnyObject?
+        switch kind {
+        case "space": object = document.space(withID: id)
+        case "project": object = document.projects.first { $0.id == id }
+        case "session": object = (document.sessions + document.projects.flatMap(\.sessions)).first { $0.id == id }
+        default: object = nil
+        }
+        guard let object else { throw ControlFailure("Unknown \(kind) ID. Refresh mimpli_state.") }
+        return object
+    }
+    func controlSpace(_ args: [String: Any]) throws -> WorkspaceSpace? {
+        guard let id = controlID(args, "space_id") else { return nil }
+        return try controlObject("space", id: id) as? WorkspaceSpace
+    }
+    func controlConnection(_ args: [String: Any]) throws -> SSHConnection? {
+        guard let id = controlID(args, "connection_id") else { return nil }
+        guard let connection = document.connections.first(where: { $0.id == id }) else { throw ControlFailure("Unknown SSH connection ID.") }
+        return connection
+    }
+    func controlPane(_ id: UUID) throws -> (WorkspaceSession, WorkspacePane) {
+        for run in runs.values { if let pane = run.panes[id] { return (run, pane) } }
+        throw ControlFailure("Unknown open pane ID. Select a saved session first, then refresh mimpli_state.")
+    }
+    func controlBackground<T>(_ operation: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result(catching: operation)) }
+        }
+    }
+    func controlSaveLayout(_ run: WorkspaceSession) throws {
+        if run.connection == nil { _ = run.saveLocalState() } else { _ = run.saveRemoteLayout() }
+        try store.save(document)
+    }
+}

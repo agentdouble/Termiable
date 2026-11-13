@@ -2,7 +2,7 @@ import Foundation
 
 final class SessionRecord: Codable {
     let id: UUID
-    let title: String
+    var title: String
     var conversationTitle: String?
     var agentApplications: [String]?
     let workspace: IsolatedWorkspace?

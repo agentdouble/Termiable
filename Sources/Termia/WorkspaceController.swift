@@ -3,19 +3,19 @@ import Darwin
 import TerminalCore
 
 final class WorkspaceController: NSSplitViewController {
-    private let sidebar = ProjectSidebar()
+    let sidebar = ProjectSidebar()
     private let detail: WorkspaceDetail
-    private let store: WorkspaceStore
+    let store: WorkspaceStore
     private let codexTitles = CodexConversationStore()
     private let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
     private let worktreeQueue = DispatchQueue(label: "Mimpli.Worktrees", qos: .userInitiated)
     private var preparingWorktrees: Set<UUID> = []
-    private let settings: TermiaSettings
-    private var document = WorkspaceDocument()
+    let settings: TermiaSettings
+    var document = WorkspaceDocument()
     private var sessionIndex = WorkspaceSessionIndex()
     private(set) var runs: [UUID: WorkspaceSession] = [:]
-    private var canSave = true
-    private var isShuttingDown = false
+    private(set) var canSave = true
+    private(set) var isShuttingDown = false
     private var activeTab: WorkspaceTab?
     private enum Composer { case newProject, existingFolder, newSpace }
     private var composer: Composer?
@@ -196,7 +196,7 @@ final class WorkspaceController: NSSplitViewController {
         openAgentPane(sessionID: target.session.record.id, paneID: target.pane.id)
     }
 
-    private func openAgentPane(sessionID: UUID, paneID: UUID) {
+    func openAgentPane(sessionID: UUID, paneID: UUID) {
         guard view.window?.attachedSheet == nil, let run = runs[sessionID], run.panes[paneID] != nil else { return }
         leaveTab(restoreSelection: false)
         composer = nil
@@ -403,7 +403,8 @@ final class WorkspaceController: NSSplitViewController {
         catch { showError("Couldn’t add project", error) }
     }
 
-    private func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil) throws {
+    @discardableResult
+    func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil) throws -> WorkspaceProject {
         let path = connection == nil ? url.resolvingSymlinksInPath().standardizedFileURL.path : url.path
         let project: WorkspaceProject
         if let existing = document.projects.first(where: { $0.path == path && $0.connectionID == connection?.id }) {
@@ -420,6 +421,7 @@ final class WorkspaceController: NSSplitViewController {
         updateSidebar(selecting: project, expanding: project)
         render()
         if connection != nil { refreshRemoteSessions(project) }
+        return project
     }
 
     private func performDrop(_ drop: WorkspaceDrop) -> Bool {
@@ -640,7 +642,7 @@ final class WorkspaceController: NSSplitViewController {
         render(focus: wasSelected)
     }
 
-    private func discardSession(_ record: SessionRecord) {
+    func discardSession(_ record: SessionRecord) {
         detail.agentOverview.forgetHiddenPane(record.id)
         guard let run = runs.removeValue(forKey: record.id) else { return }
         for pane in run.panes.values {
@@ -651,7 +653,7 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    private func defaultTitle(in project: WorkspaceProject?, isolated: Bool = false) -> String {
+    func defaultTitle(in project: WorkspaceProject?, isolated: Bool = false) -> String {
         let titles = Set((project?.sessions ?? document.sessions).map(\.title))
         let base = isolated ? "Isolated Terminal" : "Terminal"
         if !titles.contains(base) { return base }
@@ -679,7 +681,7 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    private func configureLayout(_ layout: TerminalSplitView, in run: WorkspaceSession) {
+    func configureLayout(_ layout: TerminalSplitView, in run: WorkspaceSession) {
         layout.onActivePaneChanged = { [weak self, weak run] id in
             guard let self, let run, let pane = run.panes[id] else { return }
             if pane.state == .saved { launch(pane, in: run) }
@@ -728,7 +730,7 @@ final class WorkspaceController: NSSplitViewController {
         finishClosingTab(id, in: run)
     }
 
-    private func finishClosingTab(_ id: UUID, in run: WorkspaceSession) {
+    func finishClosingTab(_ id: UUID, in run: WorkspaceSession) {
         let removed = run.removeTab(id)
         guard !removed.isEmpty else { return }
         for pane in removed {
@@ -741,7 +743,7 @@ final class WorkspaceController: NSSplitViewController {
         refresh(run.record, focus: true)
     }
 
-    private func launch(_ pane: WorkspacePane, in run: WorkspaceSession) {
+    func launch(_ pane: WorkspacePane, in run: WorkspaceSession) {
         guard !isShuttingDown, !pane.hasLaunched else { return }
         pane.hasLaunched = true
         pane.state = .running
@@ -780,6 +782,8 @@ final class WorkspaceController: NSSplitViewController {
             guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory),
                   isDirectory.boolValue else { throw CocoaError(.fileNoSuchFile) }
             let environment = try AgentBrowserCoordinator.shared.environment(session: pane.id, label: run.agentTitle(for: pane))
+                .merging(MimpliControlCoordinator.shared.environment) { _, control in control }
+                .merging(["MIMPLI_PANE_ID": pane.id.uuidString]) { _, value in value }
             let shell = TerminalPane.loginShell
             let arguments = pane.resumeCodexThreadID.map {
                 AgentCommands.resumeArguments(thread: $0, directory: directory, shell: shell)
@@ -968,7 +972,7 @@ final class WorkspaceController: NSSplitViewController {
         launch(replacement, in: run)
     }
 
-    private func removePane(_ pane: WorkspacePane, from run: WorkspaceSession, remoteStopped: Bool = false) {
+    func removePane(_ pane: WorkspacePane, from run: WorkspaceSession, remoteStopped: Bool = false) {
         guard run.panes.count > 1 else { return }
         if !remoteStopped, let connection = run.connection {
             endRemotePanes(connection, ids: [pane.id]) { [weak self] in
@@ -1234,5 +1238,19 @@ final class WorkspaceController: NSSplitViewController {
         alert.informativeText = error.localizedDescription
         if let window = view.window { alert.beginSheetModal(for: window) }
         else { alert.runModal() }
+    }
+
+    /// Shared UI refresh for successful native control operations.
+    func controlRefresh(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
+        leaveTab(restoreSelection: false)
+        composer = nil
+        updateSidebar(selecting: item, expanding: project)
+        refreshAgentOverview()
+        render(focus: false)
+    }
+
+    var controlView: String {
+        if let activeTab { return activeTab == .agents ? "agents" : "settings" }
+        return composer == nil ? "projects" : "composer"
     }
 }

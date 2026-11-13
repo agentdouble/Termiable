@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import AgentBrowserCore
+import MimpliControlCore
 
 let args = Array(CommandLine.arguments.dropFirst())
 do {
@@ -16,6 +17,12 @@ do {
             let claude = claudeData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["mcpServers"] as? [String: Any] ?? [:]
             forwarded = try BrowserAgentLaunch.arguments(provider: provider, helper: URL(fileURLWithPath: CommandLine.arguments[0]).standardized.path,
                                                          configuration: config, original: forwarded, codexConfig: codex, claudeConfig: claude)
+        }
+        if provider == "codex", let control = ProcessInfo.processInfo.environment["MIMPLI_CONTROL_CONFIG"],
+           FileManager.default.fileExists(atPath: control) {
+            let helper = URL(fileURLWithPath: CommandLine.arguments[0]).standardized.deletingLastPathComponent().appendingPathComponent("MimpliControl")
+            guard FileManager.default.isExecutableFile(atPath: helper.path) else { throw ControlFailure("Mimpli control helper is missing. Rebuild Mimpli.") }
+            forwarded = try ControlAgentLaunch.codexArguments(helper: helper.path, configuration: control, original: forwarded)
         }
         let allocated = ([executable] + forwarded).map { strdup($0) }
         var argv = allocated + [nil]

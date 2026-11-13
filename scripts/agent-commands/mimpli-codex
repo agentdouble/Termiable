@@ -11,7 +11,7 @@ fi
 
 if [[ ( "$TERM_PROGRAM" == Mimpli || "$TERM_PROGRAM" == Termish || "$TERM_PROGRAM" == Termia ) && -t 0 && -t 1 ]]; then
     browser_helper="${0:A:h:h:h}/MacOS/MimpliBrowser"
-    if [[ -n "$TERMISH_BROWSER_CONFIG" && -f "$TERMISH_BROWSER_CONFIG" && -x "$browser_helper" ]]; then
+    if [[ -x "$browser_helper" && ( ( -n "$TERMISH_BROWSER_CONFIG" && -f "$TERMISH_BROWSER_CONFIG" ) || ( -n "$MIMPLI_CONTROL_CONFIG" && -f "$MIMPLI_CONTROL_CONFIG" ) ) ]]; then
         exec "$browser_helper" agent codex "$TERMISH_BROWSER_CONFIG" -- "$real_codex" -c 'tui.terminal_title=["app-name","session-id"]' "$@"
     fi
     exec "$real_codex" -c 'tui.terminal_title=["app-name","session-id"]' "$@"

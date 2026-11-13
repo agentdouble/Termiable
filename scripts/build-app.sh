@@ -38,6 +38,7 @@ set --
 if $universal; then set -- --arch arm64 --arch x86_64; fi
 swift build -c release --product Mimpli "$@" >&2
 swift build -c release --product MimpliBrowser "$@" >&2
+swift build -c release --product MimpliControl "$@" >&2
 binary_dir="$(swift build -c release --show-bin-path "$@")"
 dist="$PWD/dist"
 app="$dist/$name.app"
@@ -77,6 +78,7 @@ swiftc -O "$staging/icon/main.swift" Sources/Termia/HalftoneArt.swift -o "$stagi
 iconutil -c icns "$staging/AppIcon.iconset" -o "$resources/AppIcon.icns"
 install -m 755 "$binary_dir/Mimpli" "$candidate/Contents/MacOS/Mimpli"
 install -m 755 "$binary_dir/MimpliBrowser" "$candidate/Contents/MacOS/MimpliBrowser"
+install -m 755 "$binary_dir/MimpliControl" "$candidate/Contents/MacOS/MimpliControl"
 ditto "$binary_dir/Mimpli_AgentBrowserCore.bundle" "$resources/Mimpli_AgentBrowserCore.bundle"
 plist="$candidate/Contents/Info.plist"
 install -m 644 scripts/Info.plist "$plist"
@@ -84,7 +86,9 @@ install -m 644 scripts/Info.plist "$plist"
     -c "Add :TermishChannel string $channel" -c "Add :TermishCommit string $revision" "$plist"
 strip -x "$candidate/Contents/MacOS/Mimpli"
 strip -x "$candidate/Contents/MacOS/MimpliBrowser"
+strip -x "$candidate/Contents/MacOS/MimpliControl"
 codesign --force --sign - "$candidate/Contents/MacOS/MimpliBrowser"
+codesign --force --sign - "$candidate/Contents/MacOS/MimpliControl"
 codesign --force --sign - "$candidate"
 codesign --verify --strict "$candidate"
 
