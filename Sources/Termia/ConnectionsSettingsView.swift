@@ -8,6 +8,7 @@ final class ConnectionsSettingsView: NSStackView {
     private let status = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private let queue = DispatchQueue(label: "Mimpli.SSH.Settings", qos: .userInitiated)
     private var busy = false
+    private var editor: SSHConnectionEditor?
 
     init() {
         super.init(frame: .zero)
@@ -52,44 +53,14 @@ final class ConnectionsSettingsView: NSStackView {
 
     private func edit(_ connection: SSHConnection) {
         guard let window, window.attachedSheet == nil else { return }
-        let alert = NSAlert()
-        alert.messageText = connections.contains { $0.id == connection.id } ? "Edit Connection" : "Add Connection"
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        let values = [connection.name, connection.host, connection.user, String(connection.port),
-                      connection.identityFile, connection.projectsRoot]
-        let labels = ["Name", "Host or SSH alias", "User", "Port", "SSH key (optional)", "Projects folder"]
-        let fields = values.map { NSTextField(string: $0) }
-        let grid = NSGridView(views: zip(labels, fields).map { label, field in
-            field.font = WorkspaceTheme.mono(12)
-            field.setAccessibilityLabel(label)
-            field.widthAnchor.constraint(equalToConstant: 300).isActive = true
-            return [NSTextField(labelWithString: label), field]
-        })
-        grid.rowSpacing = 10
-        grid.columnSpacing = 12
-        grid.column(at: 0).xPlacement = .trailing
-        alert.accessoryView = grid
-        alert.window.initialFirstResponder = fields[0]
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
-            var updated = connection
-            updated.name = fields[0].stringValue
-            updated.host = fields[1].stringValue
-            updated.user = fields[2].stringValue
-            updated.port = Int(fields[3].stringValue) ?? 0
-            updated.identityFile = fields[4].stringValue
-            updated.projectsRoot = fields[5].stringValue
-            do {
-                try onSave?(updated.validated())
-                status.stringValue = ""
-                reload()
-            } catch {
-                status.stringValue = error.localizedDescription
-                // Keep every entered value when validation fails.
-                edit(updated)
-            }
+        let editor = SSHConnectionEditor(connection: connection, editing: connections.contains { $0.id == connection.id }) { [weak self] updated in
+            guard let self, let onSave else { throw RemoteFailure("The workspace is read-only.") }
+            try onSave(updated)
+            status.stringValue = ""
+            reload()
         }
+        self.editor = editor
+        editor.begin(for: window) { [weak self] in self?.editor = nil }
     }
 
     @objc private func removeConnection(_ sender: NSButton) {
