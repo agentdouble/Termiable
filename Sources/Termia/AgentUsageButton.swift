@@ -1,11 +1,13 @@
 import AppKit
 
-/// Provider mark and a ring of remaining allowance, with details kept in its menu.
+/// Provider mark inside its allowance ring; hovering reveals the remaining percentage.
 final class AgentUsageButton: NSButton {
     let agent: SessionAgent
     private(set) var usage = AgentUsageState()
     var onRefresh: (() -> Void)?
     private let mark: NSImage?
+    private var tracking: NSTrackingArea?
+    private var hovered = false { didSet { needsDisplay = true } }
 
     init(agent: SessionAgent) {
         self.agent = agent
@@ -37,7 +39,19 @@ final class AgentUsageButton: NSButton {
         needsDisplay = true
     }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: 54, height: 32) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 32, height: 32) }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeAlways],
+                                  owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
 
     override func draw(_ dirtyRect: NSRect) {
         let remaining = usage.snapshot?.remainingPercent()
@@ -46,21 +60,7 @@ final class AgentUsageButton: NSButton {
             WorkspaceTheme.selected.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
         }
-        let iconRect = NSRect(x: 2, y: bounds.midY - 7, width: 14, height: 14)
-        if let mark {
-            if agent == .codex {
-                let tinted = NSImage(size: iconRect.size, flipped: false) { rect in
-                    mark.draw(in: rect)
-                    WorkspaceTheme.text.setFill()
-                    rect.fill(using: .sourceIn)
-                    return true
-                }
-                tinted.draw(in: iconRect)
-            } else { mark.draw(in: iconRect) }
-        } else {
-            (agent == .codex ? "✧" : "✳").draw(in: iconRect, withAttributes: [.font: WorkspaceTheme.ui(12), .foregroundColor: color])
-        }
-        let ring = NSRect(x: 22, y: bounds.midY - 14, width: 28, height: 28)
+        let ring = NSRect(x: bounds.midX - 14, y: bounds.midY - 14, width: 28, height: 28)
         let track = NSBezierPath(ovalIn: ring)
         track.lineWidth = 2
         WorkspaceTheme.text.withAlphaComponent(0.2).setStroke()
@@ -74,10 +74,29 @@ final class AgentUsageButton: NSButton {
             color.setStroke()
             arc.stroke()
         }
-        let label = (remaining.map { "\($0)%" } ?? "–") as NSString
-        let attributes: [NSAttributedString.Key: Any] = [.font: WorkspaceTheme.mono(8, weight: .medium), .foregroundColor: color]
-        let size = label.size(withAttributes: attributes)
-        label.draw(at: NSPoint(x: ring.midX - size.width / 2, y: ring.midY - size.height / 2), withAttributes: attributes)
+        if hovered {
+            let label = (remaining.map { "\($0)%" } ?? "–") as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: WorkspaceTheme.mono(8, weight: .medium), .foregroundColor: color,
+            ]
+            let size = label.size(withAttributes: attributes)
+            label.draw(at: NSPoint(x: ring.midX - size.width / 2, y: ring.midY - size.height / 2), withAttributes: attributes)
+            return
+        }
+        let iconRect = NSRect(x: ring.midX - 8, y: ring.midY - 8, width: 16, height: 16)
+        if let mark {
+            if agent == .codex {
+                let tinted = NSImage(size: iconRect.size, flipped: false) { rect in
+                    mark.draw(in: rect)
+                    WorkspaceTheme.text.setFill()
+                    rect.fill(using: .sourceIn)
+                    return true
+                }
+                tinted.draw(in: iconRect)
+            } else { mark.draw(in: iconRect) }
+        } else {
+            (agent == .codex ? "✧" : "✳").draw(in: iconRect, withAttributes: [.font: WorkspaceTheme.ui(12), .foregroundColor: color])
+        }
     }
 
     @objc private func showUsage() {
