@@ -16,6 +16,14 @@ public final class PTYSession {
     private var writer: DispatchSourceWrite?
     private let child: ChildMonitor
 
+    /// Sampled when saving a session, without polling or shell integration.
+    public var workingDirectory: String? {
+        guard descriptor >= 0 else { return nil }
+        var path = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard termia_process_directory(pid, &path, path.count) == 0 else { return nil }
+        return String(cString: path)
+    }
+
     public init(shell: String, directory: String, columns: Int, rows: Int,
                 environment: [String: String] = [:], arguments: [String]? = nil) throws {
         var descriptor: Int32 = -1

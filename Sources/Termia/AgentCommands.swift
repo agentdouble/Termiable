@@ -2,6 +2,15 @@ import Darwin
 import Foundation
 
 enum AgentCommands {
+    static func resumeArguments(thread: UUID, directory: String, shell: String, command: String? = nil) -> [String] {
+        let bundled = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands/termia-codex").path
+        let executable = command ?? bundled.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil } ?? "codex"
+        // Start after the user's interactive startup files. A normal login shell remains on exit.
+        let script = ShellQuote.command([executable, "resume", thread.uuidString.lowercased(), "--cd", directory])
+            + "\nexec " + ShellQuote.command([shell, "-l"])
+        return ["-l", "-i", "-c", script]
+    }
+
     static func shellEnvironment(shell: String) -> [String: String] {
         guard URL(fileURLWithPath: shell).lastPathComponent == "zsh",
               let resources = Bundle.main.resourceURL else { return [:] }

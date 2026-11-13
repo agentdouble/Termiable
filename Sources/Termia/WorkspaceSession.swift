@@ -3,9 +3,9 @@ import TerminalCore
 
 final class WorkspacePane {
     enum State {
-        case running, stopping, failed
+        case running, stopping, failed, saved
 
-        var isActive: Bool { self != .failed }
+        var isActive: Bool { self == .running || self == .stopping }
     }
 
     let id: UUID
@@ -17,6 +17,10 @@ final class WorkspacePane {
     var program: TerminalProgramStatus?
     var conversationTitle: String?
     var codexThreadID: UUID?
+    var codexThreadPrefix: String?
+    var savedDirectory: String?
+    var resumeCodexThreadID: UUID?
+    var hasLaunched = false
     var showsInAgentOverview: Bool { state == .running && program != nil }
 
     init(id: UUID = UUID(), number: Int, appearance: TerminalAppearance, restartedAfterExit: Bool = false) {
@@ -51,20 +55,29 @@ final class WorkspaceSession {
         panes = [pane.id: pane]
         terminalTabs = [SessionTerminalTab(pane: pane, number: 1)]
         selectedTabID = pane.id
-        if connection != nil, let saved = record.remoteTabs, !saved.isEmpty {
+        let local = connection == nil ? record.localTerminalState.flatMap { $0.isValid ? $0 : nil } : nil
+        if let saved = connection != nil ? record.remoteTabs : local?.tabs, !saved.isEmpty {
             let ids = saved.flatMap { $0.layout.paneIDs }
             if Set(ids).count == ids.count, !ids.isEmpty {
                 panes = Dictionary(uniqueKeysWithValues: ids.enumerated().map { offset, id in
                     (id, WorkspacePane(id: id, number: offset + 1, appearance: appearance))
                 })
+                if let local {
+                    for state in local.panes {
+                        let pane = panes[state.id]!
+                        pane.state = .saved
+                        pane.savedDirectory = state.directory
+                        pane.resumeCodexThreadID = state.codexThreadID
+                    }
+                }
                 terminalTabs = saved.map { state in
                     let tab = SessionTerminalTab(pane: panes[state.layout.firstPane]!, number: state.number, id: state.id)
                     tab.paneIDs = Set(state.layout.paneIDs)
-                    tab.layout.restore(state.layout, panes: panes, active: state.activePaneID)
+                    tab.layout.restore(state.layout, panes: panes, active: state.activePaneID, fractions: state.dividerFractions)
                     return tab
                 }
-                selectedTabID = saved.contains { $0.id == record.selectedRemoteTabID }
-                    ? record.selectedRemoteTabID! : saved[0].id
+                let selection = connection != nil ? record.selectedRemoteTabID : local?.selectedTabID
+                selectedTabID = saved.first { $0.id == selection }?.id ?? saved[0].id
                 nextNumber = ids.count + 1
                 nextTabNumber = (saved.map(\.number).max() ?? 1) + 1
             }
@@ -81,6 +94,7 @@ final class WorkspaceSession {
         for pane in panes.values where !pane.showsInAgentOverview {
             pane.conversationTitle = nil
             pane.codexThreadID = nil
+            pane.codexThreadPrefix = nil
         }
         let active = panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
         let detected = Set(active.compactMap {
@@ -114,10 +128,28 @@ final class WorkspaceSession {
     func saveRemoteLayout() -> Bool {
         guard connection != nil else { return false }
         let tabs = terminalTabs.map { RemoteTerminalTab(id: $0.id, number: $0.number,
-            layout: $0.layout.snapshot, activePaneID: $0.layout.activeID) }
+            layout: $0.layout.snapshot, activePaneID: $0.layout.activeID, dividerFractions: $0.layout.dividerFractions) }
         guard record.remoteTabs != tabs || record.selectedRemoteTabID != selectedTabID else { return false }
         record.remoteTabs = tabs
         record.selectedRemoteTabID = selectedTabID
+        return true
+    }
+
+    @discardableResult
+    func saveLocalState() -> Bool {
+        guard connection == nil else { return false }
+        let tabs = terminalTabs.map { TerminalTabSnapshot(id: $0.id, number: $0.number,
+            layout: $0.layout.snapshot, activePaneID: $0.layout.activeID, dividerFractions: $0.layout.dividerFractions) }
+        let savedPanes = panes.values.sorted { $0.number < $1.number }.map { pane in
+            LocalTerminalPane(id: pane.id,
+                directory: pane.terminal.workingDirectory ?? pane.savedDirectory ?? workingDirectory,
+                codexThreadID: pane.state == .saved ? pane.resumeCodexThreadID
+                    : (pane.program?.application == "codex" ? pane.codexThreadID ?? pane.resumeCodexThreadID
+                        : pane.resumeCodexThreadID))
+        }
+        let state = LocalTerminalState(tabs: tabs, selectedTabID: selectedTabID, panes: savedPanes)
+        guard state.isValid, record.localTerminalState != state else { return false }
+        record.localTerminalState = state
         return true
     }
 
@@ -165,6 +197,7 @@ final class WorkspaceSession {
     func replace(_ pane: WorkspacePane, restartedAfterExit: Bool) -> WorkspacePane {
         let replacement = WorkspacePane(id: pane.id, number: pane.number, appearance: appearance,
                                         restartedAfterExit: restartedAfterExit)
+        replacement.savedDirectory = pane.terminal.workingDirectory ?? pane.savedDirectory
         panes[pane.id] = replacement
         tab(containing: pane.id)?.layout.replaceTerminal(replacement.terminal.view, in: pane.id)
         return replacement

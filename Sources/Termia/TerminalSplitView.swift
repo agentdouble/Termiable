@@ -11,6 +11,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
     var onSplit: ((UUID, TerminalSplitDirection) -> Void)?
     var onClosePane: ((UUID) -> Void)?
     var onActivePaneChanged: ((UUID) -> Void)?
+    private var pendingFractions: [Double]?
 
     init(id: UUID, terminal: TerminalView) {
         activeID = id
@@ -34,7 +35,37 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         return describe(subviews[0])
     }
 
-    func restore(_ snapshot: TerminalLayoutSnapshot, panes: [UUID: WorkspacePane], active: UUID) {
+    var dividerFractions: [Double] {
+        if let pendingFractions { return pendingFractions }
+        func collect(_ view: NSView) -> [Double] {
+            guard let split = view as? TerminalDivider else { return [] }
+            let first = split.arrangedSubviews[0]
+            let available = split.extent - split.dividerThickness
+            let extent = split.isVertical ? first.frame.width : first.frame.height
+            return [available > 0 ? Double(extent / available) : 0.5]
+                + split.arrangedSubviews.flatMap { collect($0) }
+        }
+        return collect(subviews[0])
+    }
+
+    override func layout() {
+        super.layout()
+        guard let fractions = pendingFractions, bounds.width > 0, bounds.height > 0 else { return }
+        pendingFractions = nil
+        var index = 0
+        func apply(_ view: NSView) {
+            guard let split = view as? TerminalDivider else { return }
+            let fraction = index < fractions.count && fractions[index].isFinite ? fractions[index] : 0.5
+            index += 1
+            split.adjustSubviews()
+            split.setPosition(CGFloat(min(1, max(0, fraction))) * max(0, split.extent - split.dividerThickness), ofDividerAt: 0)
+            split.arrangedSubviews.forEach { apply($0) }
+        }
+        apply(subviews[0])
+    }
+
+    func restore(_ snapshot: TerminalLayoutSnapshot, panes: [UUID: WorkspacePane], active: UUID,
+                 fractions: [Double]? = nil) {
         func populate(_ snapshot: TerminalLayoutSnapshot) {
             guard case .split(let direction, let first, let second) = snapshot,
                   let pane = panes[second.firstPane] else { return }
@@ -45,6 +76,8 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         }
         populate(snapshot)
         focus(active)
+        pendingFractions = fractions
+        needsLayout = true
     }
 
     @discardableResult

@@ -1,6 +1,7 @@
 #include "TerminalPTY.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,16 @@
 #include <util.h>
 
 extern char **environ;
+
+int termia_process_directory(pid_t pid, char *path, size_t capacity) {
+    struct proc_vnodepathinfo info;
+    if (pid <= 0 || proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, sizeof(info)) != sizeof(info)) return -1;
+    size_t length = strnlen(info.pvi_cdir.vip_path, sizeof(info.pvi_cdir.vip_path));
+    if (!length || length >= capacity) return -1;
+    memcpy(path, info.pvi_cdir.vip_path, length);
+    path[length] = '\0';
+    return 0;
+}
 
 int termia_pty_open(const char *shell, const char *directory,
                     unsigned short columns, unsigned short rows,

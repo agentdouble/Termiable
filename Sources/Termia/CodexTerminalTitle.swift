@@ -4,6 +4,7 @@ enum CodexTerminalTitle {
     enum Conversation: Equatable {
         case name(String)
         case thread(UUID)
+        case threadPrefix(String)
     }
 
     static func projectNames(for path: String) -> Set<String> {
@@ -26,6 +27,10 @@ enum CodexTerminalTitle {
         if title.hasPrefix("codex | ") {
             let thread = String(title.dropFirst("codex | ".count))
             if let id = UUID(uuidString: thread) { return .thread(id) }
+            if thread.hasSuffix("...") {
+                let prefix = String(thread.dropLast(3)).lowercased()
+                if isThreadPrefix(prefix) { return .threadPrefix(prefix) }
+            }
             return thread.isEmpty || projectNames.contains(thread) ? nil : .name(thread)
         }
 
@@ -46,5 +51,13 @@ enum CodexTerminalTitle {
         let name = title[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != "codex", UUID(uuidString: name) == nil else { return nil }
         return .name(name)
+    }
+
+    static func isThreadPrefix(_ prefix: String) -> Bool {
+        let template = "00000000-0000-0000-0000-000000000000"
+        guard (24..<36).contains(prefix.count) else { return false }
+        return zip(prefix, template).allSatisfy { character, expected in
+            expected == "-" ? character == "-" : "0123456789abcdef".contains(character)
+        }
     }
 }

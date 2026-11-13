@@ -9,6 +9,8 @@ final class TerminalPane {
     private var session: PTYSession?
     private(set) var hasUserInput = false
     lazy var view = TerminalView(terminal: terminal, appearance: appearance)
+    var workingDirectory: String? { session?.workingDirectory }
+    var isRunning: Bool { session != nil }
 
     var onTitle: ((String) -> Void)?
     var onProgramUpdate: ((TerminalProgramStatus?, String?) -> Void)?

@@ -1,12 +1,23 @@
 import AppKit
+import Darwin
 
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var windows: [ObjectIdentifier: TerminalWindow] = [:]
     private var workspaceWindow: WorkspaceWindow?
     private let settings = TermiaSettings()
     private var shortcutItems: [ShortcutAction: NSMenuItem] = [:]
+    private var terminationSignal: DispatchSourceSignal?
+    private var terminatingFromSignal = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGTERM, SIG_IGN)
+        let terminationSignal = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        terminationSignal.setEventHandler { [weak self] in
+            self?.terminatingFromSignal = true
+            NSApp.terminate(nil)
+        }
+        terminationSignal.activate()
+        self.terminationSignal = terminationSignal
         NSWindow.allowsAutomaticWindowTabbing = false
         InterfaceAppearance.apply(settings.interfaceAppearance)
         settings.onInterfaceAppearanceChanged = { InterfaceAppearance.apply($0) }
@@ -32,18 +43,19 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if terminatingFromSignal { return .terminateNow }
         guard workspaceWindow?.workspace.hasActiveSessions == true else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Quit \(AppIdentity.displayName) and stop running sessions?"
-        alert.informativeText = "Open shells will exit. Projects and session names are saved."
+        alert.informativeText = "Local processes will stop. Terminal layouts and Codex conversations are saved for reopening. Remote sessions stay running."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        AgentBrowserCoordinator.shared.stop()
         workspaceWindow?.workspace.stopAll()
+        AgentBrowserCoordinator.shared.stop()
         for window in windows.values { window.stop() }
     }
 

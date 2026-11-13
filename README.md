@@ -4,8 +4,8 @@ Dans une session, le **+** en haut à droite ouvre le menu des onglets.
 **Terminal** ajoute un shell indépendant dans le dossier de la session ; les
 autres onglets gardent leurs processus, leur historique et leurs panneaux divisés.
 La croix ferme uniquement l’onglet concerné et ses shells. Le dernier onglet
-reste ouvert. Les onglets, comme les panneaux divisés, vivent pendant l’exécution
-de la session. **Browser** réserve l’emplacement du futur navigateur et reste
+reste ouvert. Les onglets et les panneaux divisés sont sauvegardés à la fermeture
+et restaurés à la réouverture. **Browser** réserve l’emplacement du futur navigateur et reste
 désactivé pour le moment.
 
 Terminal macOS écrit depuis zéro, sans dépendance tierce. Le moteur VT et la
@@ -220,6 +220,24 @@ sans arrêter l’agent et **Show Hidden** réaffiche les cartes masquées.
 
 Mimpli conserve les dossiers et les noms des sessions entre les lancements.
 Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
+
+### Reprise des terminaux locaux
+
+Quitter l’application arrête les processus locaux et sauvegarde la disposition
+des onglets et des panneaux, leurs proportions, le dossier courant de chaque
+shell et l’identifiant de sa conversation Codex active. Le dernier terminal
+sélectionné est rouvert au lancement ; les autres sessions restent fermées.
+Dans une session restaurée, seul le panneau sélectionné démarre. Cliquer dans
+un autre panneau ou sélectionner un autre onglet le rouvre à la demande.
+
+Codex est repris avec `codex resume <identifiant>`, sans envoyer de message ni
+changer les permissions. Un Codex quitté volontairement n’est pas repris.
+Les réglages et l’authentification Codex sont ceux de la machine au moment de
+la reprise. Aucun processus local n’est gardé par cette fonction après fermeture.
+L’historique visuel du shell, ses variables temporaires, une saisie non envoyée
+et une commande interrompue ne sont pas restaurés. Codex reconstruit sa propre
+conversation depuis son historique enregistré. Les sessions SSH conservent
+leur fonctionnement avec tmux sur la machine distante.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal,
 en sections homogènes : raccourcis par Sessions, Panes, Window et Agents ; Appearance, Terminal et Projects folder.

@@ -19,9 +19,12 @@ indirect enum TerminalLayoutSnapshot: Codable, Equatable {
     }
 }
 
-struct RemoteTerminalTab: Codable, Equatable {
+struct TerminalTabSnapshot: Codable, Equatable {
     let id: UUID
     let number: Int
     let layout: TerminalLayoutSnapshot
     let activePaneID: UUID
+    var dividerFractions: [Double]? = nil
 }
+
+typealias RemoteTerminalTab = TerminalTabSnapshot

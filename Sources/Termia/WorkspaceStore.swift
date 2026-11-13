@@ -12,6 +12,7 @@ final class SessionRecord: Codable {
     var remoteTabs: [RemoteTerminalTab]?
     var selectedRemoteTabID: UUID?
     var remoteProjectPath: String?
+    var localTerminalState: LocalTerminalState?
 
     var displayTitle: String { conversationTitle ?? title }
     var agentKinds: [SessionAgent] {
@@ -71,12 +72,13 @@ final class WorkspaceSpace: Codable {
 }
 
 struct WorkspaceDocument: Codable {
+    var selectedSessionID: UUID?
     var projects: [WorkspaceProject] = []
     var spaces: [WorkspaceSpace] = []
     var sessions: [SessionRecord] = []
     var connections: [SSHConnection] = []
 
-    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions, connections }
+    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions, connections, selectedSessionID }
 
     init() {}
 
@@ -89,6 +91,7 @@ struct WorkspaceDocument: Codable {
             spaces = try document.decode([WorkspaceSpace].self, forKey: .spaces)
             sessions = try document.decodeIfPresent([SessionRecord].self, forKey: .sessions) ?? []
             connections = try document.decodeIfPresent([SSHConnection].self, forKey: .connections) ?? []
+            selectedSessionID = try document.decodeIfPresent(UUID.self, forKey: .selectedSessionID)
         }
     }
 
@@ -100,6 +103,8 @@ struct WorkspaceDocument: Codable {
 
 struct WorkspaceStore {
     let url: URL
+
+    init(url: URL) { self.url = url }
 
     init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

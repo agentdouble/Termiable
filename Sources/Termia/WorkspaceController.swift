@@ -5,7 +5,7 @@ import TerminalCore
 final class WorkspaceController: NSSplitViewController {
     private let sidebar = ProjectSidebar()
     private let detail: WorkspaceDetail
-    private let store = WorkspaceStore()
+    private let store: WorkspaceStore
     private let codexTitles = CodexConversationStore()
     private let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
     private let worktreeQueue = DispatchQueue(label: "Mimpli.Worktrees", qos: .userInitiated)
@@ -13,7 +13,7 @@ final class WorkspaceController: NSSplitViewController {
     private let settings: TermiaSettings
     private var document = WorkspaceDocument()
     private var sessionIndex = WorkspaceSessionIndex()
-    private var runs: [UUID: WorkspaceSession] = [:]
+    private(set) var runs: [UUID: WorkspaceSession] = [:]
     private var canSave = true
     private var isShuttingDown = false
     private var activeTab: WorkspaceTab?
@@ -24,8 +24,9 @@ final class WorkspaceController: NSSplitViewController {
     private let remoteQueue = DispatchQueue(label: "Mimpli.SSH", qos: .userInitiated)
     private var endingRemotePanes: Set<UUID> = []
 
-    init(settings: TermiaSettings) {
+    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore()) {
         self.settings = settings
+        self.store = store
         detail = WorkspaceDetail(settings: settings)
         super.init(nibName: nil, bundle: nil)
         // The custom split view needs its items before the controller sets it up.
@@ -104,6 +105,8 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
             guard let self else { return }
+            document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id
+            if canSave { try? store.save(document) }
             leaveTab(restoreSelection: false)
             composer = nil
             render(focus: true)
@@ -134,7 +137,9 @@ final class WorkspaceController: NSSplitViewController {
                 if record.clearAgentMetadata() { clearedAgents = true }
             }
             if clearedAgents { try store.save(document) }
-            let initial = document.projects.first.map { $0 as AnyObject } ?? document.sessions.first
+            let records = document.sessions + document.projects.flatMap(\.sessions)
+            let initial = records.first { $0.id == document.selectedSessionID }.map { $0 as AnyObject }
+                ?? document.projects.first.map { $0 as AnyObject } ?? document.sessions.first
             updateSidebar(selecting: initial)
         } catch {
             canSave = false
@@ -145,11 +150,20 @@ final class WorkspaceController: NSSplitViewController {
 
     func stopAll() {
         isShuttingDown = true
+        document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id ?? document.selectedSessionID
         for run in runs.values {
+            if run.connection == nil {
+                for pane in run.panes.values where pane.program?.application == "codex" && pane.codexThreadID == nil {
+                    if let prefix = pane.codexThreadPrefix { pane.codexThreadID = codexTitles.thread(matching: prefix) }
+                }
+            }
             _ = run.saveRemoteLayout()
-            for pane in run.panes.values where pane.state.isActive { pane.terminal.stop() }
+            _ = run.saveLocalState()
         }
         if canSave { try? store.save(document) }
+        for run in runs.values {
+            for pane in run.panes.values where pane.state.isActive { pane.terminal.stop() }
+        }
     }
 
     func showAgents() {
@@ -657,13 +671,23 @@ final class WorkspaceController: NSSplitViewController {
         runs[record.id] = run
         for tab in run.terminalTabs { configureLayout(tab.layout, in: run) }
         refresh(record, focus: true)
-        for pane in run.panes.values { launch(pane, in: run) }
+        if connection != nil {
+            for pane in run.panes.values { launch(pane, in: run) }
+        } else if let pane = run.focusedPane {
+            launch(pane, in: run)
+        }
     }
 
     private func configureLayout(_ layout: TerminalSplitView, in run: WorkspaceSession) {
+        layout.onActivePaneChanged = { [weak self, weak run] id in
+            guard let self, let run, let pane = run.panes[id] else { return }
+            if pane.state == .saved { launch(pane, in: run) }
+            persistTerminalState(run)
+        }
         layout.onSplit = { [weak self, weak run] id, direction in
             guard let self, let run, let pane = run.addPane(beside: id, direction: direction) else { return }
             launch(pane, in: run)
+            refresh(run.record)
         }
         layout.onClosePane = { [weak self, weak run] id in
             guard let self, let run, let pane = run.panes[id] else { return }
@@ -687,7 +711,7 @@ final class WorkspaceController: NSSplitViewController {
     private func selectTerminalTab(_ id: UUID) {
         guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
         render(focus: true)
-        persistRemoteLayout(run)
+        persistTerminalState(run)
     }
 
     private func closeTerminalTab(_ id: UUID, remoteStopped: Bool = false) {
@@ -717,6 +741,9 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func launch(_ pane: WorkspacePane, in run: WorkspaceSession) {
+        guard !isShuttingDown, !pane.hasLaunched else { return }
+        pane.hasLaunched = true
+        pane.state = .running
         pane.terminal.onProgramUpdate = { [weak self, weak run, weak pane] program, title in
             guard let self, let run, let pane else { return }
             updateProgram(program, title: title, for: pane, in: run)
@@ -747,11 +774,16 @@ final class WorkspaceController: NSSplitViewController {
             return
         }
         do {
+            let directory = pane.savedDirectory ?? run.workingDirectory
             var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: run.workingDirectory, isDirectory: &isDirectory),
+            guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory),
                   isDirectory.boolValue else { throw CocoaError(.fileNoSuchFile) }
             let environment = try AgentBrowserCoordinator.shared.environment(session: pane.id, label: run.agentTitle(for: pane))
-            try pane.terminal.launch(shell: TerminalPane.loginShell, directory: run.workingDirectory, environment: environment)
+            let shell = TerminalPane.loginShell
+            let arguments = pane.resumeCodexThreadID.map {
+                AgentCommands.resumeArguments(thread: $0, directory: directory, shell: shell)
+            }
+            try pane.terminal.launch(shell: shell, directory: directory, environment: environment, arguments: arguments)
         } catch {
             pane.state = .failed
             pane.terminal.showMessage("Couldn’t open a shell: \(error.localizedDescription)")
@@ -761,19 +793,31 @@ final class WorkspaceController: NSSplitViewController {
 
     private func updateProgram(_ program: TerminalProgramStatus?, title: String?,
                                for pane: WorkspacePane, in run: WorkspaceSession) {
-        guard pane.state == .running, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
+        guard !isShuttingDown, pane.state == .running, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
         let wasAgent = pane.showsInAgentOverview
         let statusChanged = pane.program != program
         let previousThreadID = pane.codexThreadID
+        let previousPrefix = pane.codexThreadPrefix
+        let previousApplication = pane.program?.application
         pane.program = program
         let metadataChanged = refreshAgentMetadata(in: run)
         if program?.application != "codex" { pane.codexThreadID = nil }
         let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
+        if program?.application == "codex", pane.codexThreadID != nil {
+            pane.resumeCodexThreadID = nil
+        } else if previousApplication == "codex", program?.application != "codex" {
+            pane.resumeCodexThreadID = nil
+        }
         let mayHaveNewTitle = statusChanged && (program?.state == .working || program?.state == .done)
+        if let prefix = pane.codexThreadPrefix, pane.codexThreadID == nil,
+           prefix != previousPrefix || mayHaveNewTitle {
+            loadCodexIdentity(prefix, for: pane, in: run)
+        }
         if let id = pane.codexThreadID, id != previousThreadID || (pane.conversationTitle == nil && mayHaveNewTitle) {
             loadCodexTitle(id, for: pane, in: run)
         }
         if statusChanged || titleChanged || metadataChanged { sidebar.refresh(run.record) }
+        if run.connection == nil { persistTerminalState(run) }
         if wasAgent != pane.showsInAgentOverview {
             refreshAgentOverview()
         } else if titleChanged || metadataChanged, activeTab == .agents {
@@ -787,14 +831,20 @@ final class WorkspaceController: NSSplitViewController {
         case "codex":
             switch CodexTerminalTitle.conversation(in: title, projectNames: run.codexProjectNames) {
             case .name(let name):
-                pane.codexThreadID = nil
                 conversation = name
             case .thread(let id):
+                pane.codexThreadPrefix = nil
                 if pane.codexThreadID != id { pane.conversationTitle = nil }
                 pane.codexThreadID = id
                 return false
+            case .threadPrefix(let prefix):
+                pane.codexThreadPrefix = prefix
+                if pane.codexThreadID?.uuidString.lowercased().hasPrefix(prefix) != true {
+                    pane.codexThreadID = nil
+                }
+                return false
             case nil:
-                if title == "codex" { pane.codexThreadID = nil }
+                if title == "codex" { pane.codexThreadID = nil; pane.codexThreadPrefix = nil }
                 return false
             }
         case "claude", "claude-code":
@@ -832,6 +882,23 @@ final class WorkspaceController: NSSplitViewController {
                       saveConversationTitle(title, for: pane, in: run) else { return }
                 sidebar.refresh(run.record)
                     if activeTab == .agents { detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id) }
+            }
+        }
+    }
+
+    private func loadCodexIdentity(_ prefix: String, for pane: WorkspacePane, in run: WorkspaceSession) {
+        let titles = codexTitles
+        codexTitleQueue.async { [weak self, weak pane, weak run] in
+            let id = titles.thread(matching: prefix)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let pane, let run, let id, !isShuttingDown,
+                      runs[run.record.id] === run, run.panes[pane.id] === pane,
+                      pane.state == .running, pane.program?.application == "codex",
+                      pane.codexThreadPrefix == prefix else { return }
+                pane.codexThreadID = id
+                pane.resumeCodexThreadID = nil
+                persistTerminalState(run)
+                loadCodexTitle(id, for: pane, in: run)
             }
         }
     }
@@ -919,6 +986,7 @@ final class WorkspaceController: NSSplitViewController {
             case .running: return run.panes.count > 1 ? "Restart Pane" : "Restart Shell"
             case .stopping: return nil
             case .failed: return "Open Shell"
+            case .saved: return "Open Shell"
             }
         }
         if run.panes.values.contains(where: { $0.state == .running }) {
@@ -943,6 +1011,7 @@ final class WorkspaceController: NSSplitViewController {
                 pane.restartRequested = true
                 stopPanes([pane], in: run)
             case .failed: restartPane(pane, in: run)
+            case .saved: launch(pane, in: run)
             case .stopping: break
             }
         } else if run.hasActiveShell {
@@ -965,15 +1034,17 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func refresh(_ record: SessionRecord, focus: Bool = false) {
-        if let run = runs[record.id] { persistRemoteLayout(run); refreshAgentMetadata(in: run) }
+        if let run = runs[record.id] { persistTerminalState(run); refreshAgentMetadata(in: run) }
         sidebar.refresh(record)
         if isSelected(record) { render(focus: focus) }
     }
 
-    private func persistRemoteLayout(_ run: WorkspaceSession) {
-        guard canSave, run.saveRemoteLayout() else { return }
+    private func persistTerminalState(_ run: WorkspaceSession) {
+        guard canSave else { return }
+        let changed = run.connection == nil ? run.saveLocalState() : run.saveRemoteLayout()
+        guard changed else { return }
         do { try store.save(document); publishRemoteSession(run) }
-        catch { showError("Couldn’t save remote terminals", error) }
+        catch { showError("Couldn’t save terminals", error) }
     }
 
     private func publishRemoteSession(_ run: WorkspaceSession) {
@@ -1131,6 +1202,7 @@ final class WorkspaceController: NSSplitViewController {
             detail.terminalTabs.update(run.terminalTabs.map { .init(id: $0.id, title: $0.title) },
                                        selectedID: run.selectedTabID)
             detail.show(terminals: run.layout, focus: focus)
+            if let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })

@@ -21,6 +21,26 @@ final class CodexConversationTests: XCTestCase {
         let id = UUID()
         XCTAssertEqual(CodexTerminalTitle.conversation(in: "codex | \(id)", projectNames: []), .thread(id))
         XCTAssertEqual(CodexTerminalTitle.conversation(in: "codex | Fix | build", projectNames: []), .name("Fix | build"))
+        let prefix = String(id.uuidString.lowercased().prefix(29))
+        XCTAssertEqual(CodexTerminalTitle.conversation(in: "codex | \(prefix)...", projectNames: []), .threadPrefix(prefix))
+    }
+
+    func testTruncatedIdentifierResolvesOnlyAUniqueLocalThread() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(root.appendingPathComponent("state_5.sqlite").path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let id = try XCTUnwrap(UUID(uuidString: "12345678-1234-1234-1234-123456789abc"))
+        let prefix = String(id.uuidString.lowercased().prefix(29))
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE threads (id TEXT PRIMARY KEY); INSERT INTO threads VALUES ('\(id.uuidString.lowercased())');", nil, nil, nil), SQLITE_OK)
+        let store = CodexConversationStore(home: root)
+        XCTAssertEqual(store.thread(matching: prefix), id)
+        XCTAssertNil(store.thread(matching: "1234%"))
+        XCTAssertNil(store.thread(matching: String(UUID().uuidString.lowercased().prefix(29))))
+        XCTAssertEqual(sqlite3_exec(db, "INSERT INTO threads VALUES ('12345678-1234-1234-1234-123456789abd');", nil, nil, nil), SQLITE_OK)
+        XCTAssertNil(store.thread(matching: prefix), "Never choose a conversation from an ambiguous title")
     }
 
     func testLocalTitleLookupReadsTheExactThread() throws {

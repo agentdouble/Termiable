@@ -3,6 +3,8 @@
 
 #include <sys/types.h>
 
+int termia_process_directory(pid_t pid, char *path, size_t capacity);
+
 int termia_pty_open(const char *shell, const char *directory,
                     unsigned short columns, unsigned short rows,
                     int *master, pid_t *child);
