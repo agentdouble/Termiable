@@ -1,11 +1,19 @@
 #!/bin/zsh -f
 
-real_codex="$(whence -p codex)" || {
+real_codex=
+for candidate in "${(@f)$(whence -pa codex)}"; do
+    if [[ "${candidate:A:h}" != "${0:A:h}" ]]; then real_codex=$candidate; break; fi
+done
+if [[ -z "$real_codex" ]]; then
     print -u2 'Codex is not on PATH.'
     exit 127
-}
+fi
 
 if [[ ( "$TERM_PROGRAM" == Termish || "$TERM_PROGRAM" == Termia ) && -t 0 && -t 1 ]]; then
+    browser_helper="${0:A:h:h:h}/MacOS/TermishBrowser"
+    if [[ -n "$TERMISH_BROWSER_CONFIG" && -f "$TERMISH_BROWSER_CONFIG" && -x "$browser_helper" ]]; then
+        exec "$browser_helper" agent codex "$TERMISH_BROWSER_CONFIG" -- "$real_codex" -c 'tui.terminal_title=["app-name","thread"]' "$@"
+    fi
     exec "$real_codex" -c 'tui.terminal_title=["app-name","thread"]' "$@"
 fi
 

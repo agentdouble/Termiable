@@ -63,7 +63,8 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
             else { panes[id]?.showMessage("Shell closed (\(ProcessExit.description(status)))") }
         }
         do {
-            try pane.launch(shell: TerminalPane.loginShell, directory: NSHomeDirectory())
+            let environment = try AgentBrowserCoordinator.shared.environment(session: id, label: "Shell")
+            try pane.launch(shell: TerminalPane.loginShell, directory: NSHomeDirectory(), environment: environment)
         } catch {
             pane.showMessage("Unable to open a shell: \(error.localizedDescription)")
         }
@@ -71,6 +72,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
 
     private func closePane(_ id: UUID) {
         guard panes.count > 1, let pane = panes.removeValue(forKey: id) else { return }
+        AgentBrowserCoordinator.shared.revoke(id)
         pane.onExit = nil
         pane.stop()
         layout.removePane(id)
@@ -82,6 +84,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
     }
 
     func stop() {
+        panes.keys.forEach { AgentBrowserCoordinator.shared.revoke($0) }
         for pane in panes.values {
             pane.onExit = nil
             pane.stop()

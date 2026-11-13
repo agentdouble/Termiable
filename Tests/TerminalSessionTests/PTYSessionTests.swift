@@ -19,6 +19,59 @@ final class PTYSessionTests: XCTestCase {
         }
         wait(for: [done], timeout: 5)
     }
+
+    func testZshIntegrationPreservesUserFilesAndRestoresAgentPathAfterTheirRC() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Termish Shell \(UUID())")
+        let user = root.appendingPathComponent("User"), commands = root.appendingPathComponent("Commands")
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: commands, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rc = "export TERMISH_TEST_USER_RC=yes\nexport PATH=/usr/bin:/bin\n"
+        try rc.write(to: user.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+        let integration = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("scripts/shell-integration")
+        let session = try PTYSession(shell: "/bin/zsh", directory: root.path, columns: 200, rows: 24,
+                                     environment: ["ZDOTDIR": integration.path, "TERMISH_ORIGINAL_ZDOTDIR": user.path,
+                                                   "TERMISH_ORIGINAL_ZDOTDIR_SET": "1", "TERMISH_AGENT_COMMANDS": commands.path])
+        let done = expectation(description: "interactive shell completed")
+        var output = Data()
+        session.onOutput = { output.append($0) }
+        session.onExit = { status in
+            let text = String(decoding: output, as: UTF8.self)
+            XCTAssertEqual(status, 0)
+            XCTAssertTrue(text.contains("USER_RC=yes"), text)
+            XCTAssertTrue(text.contains("FIRST_PATH=\(commands.path)"), text)
+            XCTAssertTrue(text.contains("DOTDIR=\(user.path)"), text)
+            done.fulfill()
+        }
+        session.send(Data("printf 'USER_RC=%s\\nFIRST_PATH=%s\\nDOTDIR=%s\\n' \"$TERMISH_TEST_USER_RC\" \"${path[1]}\" \"$ZDOTDIR\"; exit\n".utf8))
+        waitForExpectations(timeout: 10)
+        session.onOutput = nil; session.onExit = nil
+        XCTAssertEqual(try String(contentsOf: user.appendingPathComponent(".zshrc")), rc)
+    }
+
+    func testPaneEnvironmentIsPassedWithoutChangingTheParentOrOtherShells() throws {
+        let script = try makeScript("#!/bin/sh\nprintf 'browser=%s\\n' \"${TERMISH_TEST_BROWSER-unset}\"\n")
+        var sessions: [PTYSession] = []
+        for value in ["pane-a", "pane-b", "unset"] {
+            let env = value == "unset" ? [:] : ["TERMISH_TEST_BROWSER": value]
+            let session = try PTYSession(shell: script.path, directory: script.deletingLastPathComponent().path,
+                                         columns: 80, rows: 24, environment: env)
+            let done = expectation(description: value)
+            var output = Data()
+            session.onOutput = { output.append($0) }
+            session.onExit = { status in
+                XCTAssertEqual(status, 0)
+                XCTAssertTrue(String(decoding: output, as: UTF8.self).contains("browser=\(value)"))
+                done.fulfill()
+            }
+            sessions.append(session)
+        }
+        waitForExpectations(timeout: 5)
+        XCTAssertNil(getenv("TERMISH_TEST_BROWSER"))
+        sessions.forEach { $0.onOutput = nil; $0.onExit = nil }
+    }
+
     func testSixteenConcurrentShellsKeepUnicodeOutputAndReleaseTheirSessions() throws {
         let script = try makeScript("""
         #!/bin/sh

@@ -174,6 +174,44 @@ Claude Code 2.1.295 et versions ultérieures transmettent directement leurs
 `termish-claude` charge les hooks d’activité pour cette invocation.
 Les options comme `--name` et `--resume` restent disponibles.
 
+### Navigateur des agents
+
+Dans **Settings → Agents**, activez **Agent Browser**, puis démarrez de nouvelles
+sessions locales Codex ou Claude. Chrome doit être installé et à jour. Le contrôleur MCP,
+les lanceurs et l'extension privée sont inclus dans l'app universelle ; Node/npm
+ne sont pas nécessaires pour cette fonction. Aucun compte ou réglage MCP global
+n'est modifié. Dans zsh, les commandes `codex` et `claude` sont branchées après le
+chargement de vos fichiers habituels ; `termish-codex` et `termish-claude` restent
+disponibles explicitement dans les autres shells.
+
+Une seule fenêtre Chrome dédiée regroupe les onglets par agent. Le bouton globe
+de la session affiche son groupe. Les outils pilotent les pages en arrière-plan
+sans déplacer la souris du Mac. Les interactions sont sérialisées et chaque
+action vérifie l'identifiant et le propriétaire de la page. Les onglets ouverts
+par les outils et leurs popups restent attachés à leur agent. Fermer un panneau
+révoque son accès ; ses pages restent consultables dans Chrome.
+
+Le profil Chrome des agents est séparé de votre profil personnel et propre au
+canal Dev ou stable. Connectez-vous directement dedans. Ses onglets partagent
+les cookies : le filtrage des pages évite les erreurs de cible, sans isoler les
+comptes ou les actions réalisées sur un même site. Ce contrôleur n'est pas une
+sandbox pour le code exécuté par les agents sur votre compte macOS.
+
+Le premier périmètre couvre navigation, lecture, clics, champs, touches, défilement,
+captures et dialogues JavaScript. Les iframes d'autres origines et les envois de
+fichiers demandent une intervention manuelle. Les popups automatisées deviennent
+des onglets en arrière-plan et ne renvoient pas de `WindowProxy` synchrone au site.
+Pour une authentification qui en dépend, affichez le navigateur avec le globe et
+effectuez cette étape manuellement. La désactivation arrête uniquement le Chrome
+des agents et conserve son profil pour la prochaine utilisation.
+
+Vérification locale avec un profil Chrome de test distinct, deux clients concurrents,
+refus d'accès croisés, formulaire, captures, popups et contrôle de l'app au premier plan :
+
+```sh
+TERMISH_BROWSER_INTEGRATION_TESTS=1 swift test -c release
+```
+
 L’onglet **Agents**, en bas de la barre latérale, regroupe les terminaux
 des agents actifs dans le panneau principal. Cliquez dans un terminal pour
 y répondre. **Open** revient à la session et sélectionne le panneau de

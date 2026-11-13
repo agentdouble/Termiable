@@ -78,6 +78,7 @@ final class TermiaSettings {
     private static let rootKey = "projectsRoot"
     private static let terminalStyleKey = "terminalStyle"
     private static let interfaceAppearanceKey = "interfaceAppearance"
+    private static let browserKey = "agentBrowserEnabled"
     let terminalAppearance: TerminalAppearance
     static let defaultRoot = "~/Projects"
 
@@ -113,6 +114,14 @@ final class TermiaSettings {
         defaults.set(appearance.rawValue, forKey: Self.interfaceAppearanceKey)
         terminalAppearance.setInterfaceAppearance(appearance)
         onInterfaceAppearanceChanged?(appearance)
+    }
+
+    var agentBrowserEnabled: Bool { defaults.bool(forKey: Self.browserKey) }
+
+    func setAgentBrowserEnabled(_ enabled: Bool) throws {
+        try AgentBrowserCoordinator.shared.configure(enabled: enabled)
+        defaults.set(enabled, forKey: Self.browserKey)
+        NotificationCenter.default.post(name: AgentBrowserCoordinator.changed, object: nil)
     }
 
     var projectsRoot: String { defaults.string(forKey: Self.rootKey) ?? Self.defaultRoot }

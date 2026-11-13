@@ -19,6 +19,7 @@ final class TerminalPane {
     }
 
     func launch(shell: String, directory: String, environment: [String: String] = [:], arguments: [String]? = nil) throws {
+        let environment = AgentCommands.shellEnvironment(shell: shell).merging(environment) { _, supplied in supplied }
         let session = try PTYSession(shell: shell, directory: directory, columns: terminal.columns,
                                      rows: terminal.rows, environment: environment, arguments: arguments)
         self.session = session

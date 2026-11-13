@@ -3,15 +3,16 @@ import AppKit
 /// Settings share one layout: a pill to switch panes, then titled sections of
 /// rounded cards with evenly spaced rows, centered in the panel.
 final class SettingsController: NSViewController {
-    enum Pane: Int { case shortcuts, personalization, connections }
+    enum Pane: Int { case shortcuts, personalization, connections, agents }
 
     private let settings: TermiaSettings
-    private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network")], label: "Settings")
+    private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network"), ("Agents", "sparkles")], label: "Settings")
     let connectionsView = ConnectionsSettingsView()
     private let scroll = NSScrollView()
     private let content = SettingsDocumentView()
     private let keyboard = NSStackView()
     private let personalization = NSStackView()
+    private lazy var agentBrowserSettings = AgentBrowserSettingsView(settings: settings)
     private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let rootField = NSTextField()
@@ -80,6 +81,7 @@ final class SettingsController: NSViewController {
         appearanceChoice.selectedIndex = settings.interfaceAppearance == .day ? 0 : 1
         terminalStyleSettings.resetDraft()
         connectionsView.reload()
+        agentBrowserSettings.refresh()
     }
 
     func cancelRecording() {
@@ -98,6 +100,7 @@ final class SettingsController: NSViewController {
         case .shortcuts: display(keyboard)
         case .personalization: display(personalization)
         case .connections: connectionsView.reload(); display(connectionsView)
+        case .agents: agentBrowserSettings.refresh(); display(agentBrowserSettings)
         }
     }
 

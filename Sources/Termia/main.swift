@@ -10,6 +10,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
         InterfaceAppearance.apply(settings.interfaceAppearance)
         settings.onInterfaceAppearanceChanged = { InterfaceAppearance.apply($0) }
+        do { try AgentBrowserCoordinator.shared.configure(enabled: settings.agentBrowserEnabled) }
+        catch { try? settings.setAgentBrowserEnabled(false) }
         NSApp.mainMenu = makeMenu()
         settings.onShortcutsChanged = { [weak self] in self?.applyShortcuts() }
         applyShortcuts()
@@ -40,6 +42,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AgentBrowserCoordinator.shared.stop()
         workspaceWindow?.workspace.stopAll()
         for window in windows.values { window.stop() }
     }

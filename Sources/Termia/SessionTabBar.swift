@@ -11,6 +11,10 @@ final class SessionTabBar: NSView {
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
     var onNewTerminal: (() -> Void)?
+    var onBrowser: (() -> Void)?
+    var browserAvailable = true { didSet { refreshBrowserButton() } }
+    private let browserButton = WorkspaceButton(symbol: "globe", help: "Show Agent Browser")
+    private var browserObserver: NSObjectProtocol?
     private let scroll = NSScrollView()
     private let tabs = NSStackView()
     let addButton = WorkspaceButton(symbol: "plus", help: "New Tab")
@@ -35,11 +39,17 @@ final class SessionTabBar: NSView {
         addButton.action = #selector(showCreationMenu)
         addButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(addButton)
+        browserButton.target = self
+        browserButton.action = #selector(showBrowser)
+        browserButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(browserButton)
+        refreshBrowserButton()
+        browserObserver = NotificationCenter.default.addObserver(forName: AgentBrowserCoordinator.changed, object: nil, queue: .main) { [weak self] _ in self?.refreshBrowserButton() }
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -4),
+            scroll.trailingAnchor.constraint(equalTo: browserButton.leadingAnchor, constant: -4),
             tabs.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             tabs.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             tabs.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor),
@@ -47,10 +57,18 @@ final class SessionTabBar: NSView {
             addButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             addButton.widthAnchor.constraint(equalToConstant: 28),
             addButton.heightAnchor.constraint(equalToConstant: 28),
+            browserButton.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -4),
+            browserButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            browserButton.widthAnchor.constraint(equalToConstant: 28),
+            browserButton.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 
     required init?(coder: NSCoder) { nil }
+    deinit { if let browserObserver { NotificationCenter.default.removeObserver(browserObserver) } }
+
+    private func refreshBrowserButton() { browserButton.isHidden = !browserAvailable || !UserDefaults.standard.bool(forKey: "agentBrowserEnabled") }
+    @objc private func showBrowser() { onBrowser?() }
 
     func update(_ items: [Item], selectedID: UUID) {
         guard self.items != items || self.selectedID != selectedID else { return }

@@ -116,6 +116,10 @@ final class WorkspaceController: NSSplitViewController {
         detail.terminalTabs.onNewTerminal = { [weak self] in self?.newTerminalTab() }
         detail.terminalTabs.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
         detail.terminalTabs.onClose = { [weak self] id in self?.closeTerminalTab(id) }
+        detail.terminalTabs.onBrowser = { [weak self] in
+            guard let self, let run = selectedRun, run.connection == nil, let pane = run.focusedPane else { return }
+            AgentBrowserCoordinator.shared.show(pane.id, in: view.window)
+        }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
@@ -625,6 +629,7 @@ final class WorkspaceController: NSSplitViewController {
         detail.agentOverview.forgetHiddenPane(record.id)
         guard let run = runs.removeValue(forKey: record.id) else { return }
         for pane in run.panes.values {
+            AgentBrowserCoordinator.shared.revoke(pane.id)
             pane.terminal.onExit = nil
             pane.terminal.stop()
             if pane.id != record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
@@ -702,6 +707,7 @@ final class WorkspaceController: NSSplitViewController {
         let removed = run.removeTab(id)
         guard !removed.isEmpty else { return }
         for pane in removed {
+            AgentBrowserCoordinator.shared.revoke(pane.id)
             pane.terminal.onExit = nil
             pane.terminal.stop()
             detail.agentOverview.forgetHiddenPane(pane.id)
@@ -744,7 +750,8 @@ final class WorkspaceController: NSSplitViewController {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: run.workingDirectory, isDirectory: &isDirectory),
                   isDirectory.boolValue else { throw CocoaError(.fileNoSuchFile) }
-            try pane.terminal.launch(shell: TerminalPane.loginShell, directory: run.workingDirectory)
+            let environment = try AgentBrowserCoordinator.shared.environment(session: pane.id, label: run.agentTitle(for: pane))
+            try pane.terminal.launch(shell: TerminalPane.loginShell, directory: run.workingDirectory, environment: environment)
         } catch {
             pane.state = .failed
             pane.terminal.showMessage("Couldn’t open a shell: \(error.localizedDescription)")
@@ -893,6 +900,7 @@ final class WorkspaceController: NSSplitViewController {
             }
             return
         }
+        AgentBrowserCoordinator.shared.revoke(pane.id)
         pane.terminal.onExit = nil
         pane.terminal.stop()
         run.removePane(pane)
@@ -947,6 +955,7 @@ final class WorkspaceController: NSSplitViewController {
     private func stopPanes(_ panes: [WorkspacePane], in run: WorkspaceSession) {
         let hadAgents = panes.contains(where: \.showsInAgentOverview)
         for pane in panes where pane.state == .running {
+            AgentBrowserCoordinator.shared.revoke(pane.id)
             pane.state = .stopping
             pane.terminal.stop()
             if run.connection != nil { pane.state = .failed }
@@ -1118,6 +1127,7 @@ final class WorkspaceController: NSSplitViewController {
                 openShell(record, in: location.project)
                 return
             }
+            detail.terminalTabs.browserAvailable = run.connection == nil
             detail.terminalTabs.update(run.terminalTabs.map { .init(id: $0.id, title: $0.title) },
                                        selectedID: run.selectedTabID)
             detail.show(terminals: run.layout, focus: focus)

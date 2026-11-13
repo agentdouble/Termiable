@@ -37,6 +37,7 @@ if [[ -n "$(git status --porcelain)" ]]; then revision+=" (dirty)"; fi
 set --
 if $universal; then set -- --arch arm64 --arch x86_64; fi
 swift build -c release --product Termish "$@" >&2
+swift build -c release --product TermishBrowser "$@" >&2
 binary_dir="$(swift build -c release --show-bin-path "$@")"
 dist="$PWD/dist"
 app="$dist/$name.app"
@@ -59,22 +60,29 @@ install -m 755 scripts/remote-session/session.sh scripts/remote-session/shell.sh
 install -m 755 scripts/remote-session/bin/codex scripts/remote-session/bin/claude "$resources/RemoteSession/bin/"
 install -m 644 scripts/remote-session/zsh/.zshenv scripts/remote-session/zsh/.zprofile scripts/remote-session/zsh/.zshrc scripts/remote-session/zsh/.zlogin "$resources/RemoteSession/zsh/"
 ditto scripts/claude-code "$resources/RemoteSession/ClaudeCode"
+ditto scripts/shell-integration "$resources/ShellIntegration"
 mkdir -p "$resources/AgentIcons"
 install -m 644 scripts/assets/agents/codex.pdf scripts/assets/agents/claude.pdf "$resources/AgentIcons/"
 install -m 644 scripts/assets/agents/LICENSE.lobe-icons "$resources/AgentIcons/"
 ln -s termia-codex "$resources/AgentCommands/termish-codex"
 ln -s termia-claude "$resources/AgentCommands/termish-claude"
+ln -s termia-codex "$resources/AgentCommands/codex"
+ln -s termia-claude "$resources/AgentCommands/claude"
 mkdir -p "$staging/icon"
 cp scripts/make-icon.swift "$staging/icon/main.swift"
 swiftc -O "$staging/icon/main.swift" Sources/Termia/CumulusArt.swift -o "$staging/icon/make-icon" >&2
 "$staging/icon/make-icon" "$channel" "$staging/AppIcon.iconset"
 iconutil -c icns "$staging/AppIcon.iconset" -o "$resources/AppIcon.icns"
 install -m 755 "$binary_dir/Termish" "$candidate/Contents/MacOS/Termish"
+install -m 755 "$binary_dir/TermishBrowser" "$candidate/Contents/MacOS/TermishBrowser"
+ditto "$binary_dir/Termish_AgentBrowserCore.bundle" "$resources/Termish_AgentBrowserCore.bundle"
 plist="$candidate/Contents/Info.plist"
 install -m 644 scripts/Info.plist "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $name" -c "Set :CFBundleIdentifier $identifier" \
     -c "Add :TermishChannel string $channel" -c "Add :TermishCommit string $revision" "$plist"
 strip -x "$candidate/Contents/MacOS/Termish"
+strip -x "$candidate/Contents/MacOS/TermishBrowser"
+codesign --force --sign - "$candidate/Contents/MacOS/TermishBrowser"
 codesign --force --sign - "$candidate"
 codesign --verify --strict "$candidate"
 

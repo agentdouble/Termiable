@@ -1,16 +1,25 @@
 #!/bin/zsh -f
 
 wrapper_directory=${0:A:h}
-real_claude="$(whence -p claude)" || {
+real_claude=
+for candidate in "${(@f)$(whence -pa claude)}"; do
+    if [[ "${candidate:A:h}" != "$wrapper_directory" ]]; then real_claude=$candidate; break; fi
+done
+if [[ -z "$real_claude" ]]; then
     print -u2 'Claude Code is not on PATH.'
     exit 127
-}
+fi
 
 if [[ ( "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
     exec "$real_claude" "$@"
 fi
 
-"$real_claude" --plugin-dir "${wrapper_directory:h}/ClaudeCode" "$@"
+browser_helper="${wrapper_directory:h:h}/MacOS/TermishBrowser"
+if [[ -n "$TERMISH_BROWSER_CONFIG" && -f "$TERMISH_BROWSER_CONFIG" && -x "$browser_helper" ]]; then
+    "$browser_helper" agent claude "$TERMISH_BROWSER_CONFIG" -- "$real_claude" --plugin-dir "${wrapper_directory:h}/ClaudeCode" "$@"
+else
+    "$real_claude" --plugin-dir "${wrapper_directory:h}/ClaudeCode" "$@"
+fi
 result=$?
 printf '\033]7501;state=clear:app=claude\007'
 printf '\033]7501;state=clear:app=claude-code\007'
