@@ -360,6 +360,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             let rename = menu.addItem(withTitle: "Rename…", action: #selector(renameSpace(_:)), keyEquivalent: "")
             rename.target = self
             rename.representedObject = space
+            let disclosure = menu.addItem(withTitle: outline.isItemExpanded(space) ? "Collapse Space" : "Expand Space",
+                                          action: #selector(toggleSpaceDisclosure(_:)), keyEquivalent: "")
+            disclosure.target = self
+            disclosure.representedObject = space
             menu.addItem(.separator())
             addNewProjectItem(to: menu, in: space)
             addExistingFolderItem(to: menu, in: space)

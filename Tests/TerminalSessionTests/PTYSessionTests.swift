@@ -4,6 +4,50 @@ import TerminalSession
 import XCTest
 
 final class PTYSessionTests: XCTestCase {
+    func testOpenFilesBelongToEachTerminalsForegroundJobAndDisappearWhenItExits() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = [root.appendingPathComponent("first"), root.appendingPathComponent("second")]
+        for file in files { try Data().write(to: file) }
+        let script = root.appendingPathComponent("job.sh")
+        try "exec 3< \"$1\"; printf '\\033]0;ready\\007'; read -r answer\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        var sessions: [PTYSession] = []
+        defer { sessions.forEach { $0.stop() } }
+        for (index, file) in files.enumerated() {
+            let session = try PTYSession(shell: "/bin/zsh", directory: root.path, columns: 80, rows: 24,
+                                         arguments: ["-f"])
+            sessions.append(session)
+            let ready = expectation(description: "foreground job \(index) has its file open")
+            let terminal = Terminal()
+            session.onOutput = {
+                terminal.feed($0)
+                if terminal.title == "ready" { ready.fulfill(); session.onOutput = nil }
+            }
+            // zsh owns the PTY; its foreground child holds the file instead of the shell itself.
+            session.send(Data(("/bin/sh '" + script.path + "' '" + file.path + "'\n").utf8))
+            wait(for: [ready], timeout: 5)
+        }
+        func paths(_ session: PTYSession) -> Set<String> {
+            Set(session.foregroundFilePaths.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path })
+        }
+        for (index, session) in sessions.enumerated() {
+            XCTAssertTrue(paths(session).contains(files[index].resolvingSymlinksInPath().path))
+            XCTAssertFalse(paths(session).contains(files[1 - index].resolvingSymlinksInPath().path))
+        }
+        let returned = expectation(description: "job exited and shell regained the foreground")
+        let terminal = Terminal()
+        sessions[0].onOutput = {
+            terminal.feed($0)
+            if terminal.title == "returned" { returned.fulfill(); sessions[0].onOutput = nil }
+        }
+        sessions[0].send(Data("\nprintf '\\033]0;returned\\007'\n".utf8))
+        wait(for: [returned], timeout: 5)
+        XCTAssertFalse(paths(sessions[0]).contains(files[0].resolvingSymlinksInPath().path))
+        sessions.forEach { $0.onOutput = nil }
+    }
+
     func testExplicitProcessArgumentsPreserveLiteralShellMetacharacters() throws {
         let done = expectation(description: "process arguments")
         let literal = "folder ' $HOME ; $(id) `id`"

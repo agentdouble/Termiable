@@ -232,6 +232,9 @@ un autre panneau ou sélectionner un autre onglet le rouvre à la demande.
 
 Codex est repris avec `codex resume <identifiant>`, sans envoyer de message ni
 changer les permissions. Un Codex quitté volontairement n’est pas repris.
+L’identifiant est aussi retrouvé dans le fichier d’historique ouvert par le
+processus au premier plan du panneau, même si son titre ne l’annonce plus.
+Mimpli ne choisit jamais la dernière conversation d’un dossier à sa place.
 Les réglages et l’authentification Codex sont ceux de la machine au moment de
 la reprise. Aucun processus local n’est gardé par cette fonction après fermeture.
 L’historique visuel du shell, ses variables temporaires, une saisie non envoyée

@@ -24,6 +24,17 @@ public final class PTYSession {
         return String(cString: path)
     }
 
+    /// Paths held open by this terminal's foreground job. No file contents are read.
+    public var foregroundFilePaths: [String] {
+        guard descriptor >= 0 else { return [] }
+        var paths = [CChar](repeating: 0, count: 65_536)
+        let count = termia_pty_foreground_file_paths(descriptor, &paths, paths.count)
+        guard count > 0 else { return [] }
+        return paths.prefix(Int(count)).split(separator: 0).map {
+            String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        }
+    }
+
     public init(shell: String, directory: String, columns: Int, rows: Int,
                 environment: [String: String] = [:], arguments: [String]? = nil) throws {
         var descriptor: Int32 = -1

@@ -4,6 +4,14 @@ import XCTest
 @testable import Termia
 
 final class CodexConversationTests: XCTestCase {
+    func testOpenRolloutIdentifiesOnlyOneExactConversation() {
+        let id = UUID(), other = UUID()
+        func path(_ id: UUID) -> String { "/tmp/custom home/sessions/2026/11/13/rollout-2026-11-13T18-18-28-\(id).jsonl" }
+        XCTAssertEqual(CodexProcessIdentity.thread(in: [path(id), path(id), "/tmp/state_5.sqlite"]), id)
+        XCTAssertNil(CodexProcessIdentity.thread(in: [path(id), path(other)]))
+        XCTAssertNil(CodexProcessIdentity.thread(in: ["/tmp/\(id).jsonl", path(id) + ".bak"]))
+    }
+
     func testDefaultTitleUsesTheParentRepositoryName() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("repo-\(UUID())")
         let child = root.appendingPathComponent("nested")

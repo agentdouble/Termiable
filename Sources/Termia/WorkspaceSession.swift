@@ -141,10 +141,12 @@ final class WorkspaceSession {
         let tabs = terminalTabs.map { TerminalTabSnapshot(id: $0.id, number: $0.number,
             layout: $0.layout.snapshot, activePaneID: $0.layout.activeID, dividerFractions: $0.layout.dividerFractions) }
         let savedPanes = panes.values.sorted { $0.number < $1.number }.map { pane in
-            LocalTerminalPane(id: pane.id,
+            let liveThread = pane.state == .running && pane.program?.application == "codex"
+                ? CodexProcessIdentity.thread(in: pane.terminal.foregroundFilePaths) : nil
+            return LocalTerminalPane(id: pane.id,
                 directory: pane.terminal.workingDirectory ?? pane.savedDirectory ?? workingDirectory,
                 codexThreadID: pane.state == .saved ? pane.resumeCodexThreadID
-                    : (pane.program?.application == "codex" ? pane.codexThreadID ?? pane.resumeCodexThreadID
+                    : (pane.program?.application == "codex" ? liveThread ?? pane.codexThreadID ?? pane.resumeCodexThreadID
                         : pane.resumeCodexThreadID))
         }
         let state = LocalTerminalState(tabs: tabs, selectedTabID: selectedTabID, panes: savedPanes)
