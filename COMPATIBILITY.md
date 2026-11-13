@@ -47,11 +47,12 @@ l’interface. Aucun framework tiers ni runtime serveur n’est embarqué.
 - Rendu à la demande, sans timer de rafraîchissement permanent. Les glyphes sont
   mutualisés entre sessions, avec des caches limités à 512 entrées normales et
   256 entrées grasses. Les historiques et files d’entrée sont bornés.
-- Le décor Soleil (papier brun granuleux et soleil crème) se compose d’une
-  couleur de fond et de tuiles de grain partagées de 256 Kio, répétées par
-  réplicateurs et jamais redimensionnées. Aucune image ne grandit avec la
-  fenêtre, y compris sur un écran 6K. Le soleil des panneaux vides garde une
-  taille fixe (128 × 128 points).
+- Le décor Trame (ciel imprimé en points et croix) se compose d’une tuile de
+  ciel partagée de 256 Kio et de deux nuages calculés une fois à taille fixe
+  (960 × 240 et 640 × 120 points, environ 1,2 Mio en tout), alignés sur une
+  même grille de 4 points et jamais redimensionnés. Aucune image ne grandit avec
+  la fenêtre, y compris sur un écran 6K. La vignette des panneaux vides garde une
+  taille fixe (236 × 136 points).
 - Historique : 2 000 lignes par terminal par défaut, au plus 20 000 via l’API.
   Dimensions du moteur : au plus 512 colonnes et 512 lignes. File de saisie :
   au plus 1 Mio par PTY. Le parseur borne les séquences CSI et OSC.

@@ -16,7 +16,7 @@ final class AgentOverviewController: NSViewController {
     private let showHidden = WorkspaceButton(symbol: "eye", help: "Show Hidden", title: "0")
     private let empty = WorkspaceTheme.label("", size: 17, color: WorkspaceTheme.text)
     private lazy var emptyState: NSStackView = {
-        let stack = NSStackView(views: [SunView(), empty])
+        let stack = NSStackView(views: [HalftoneVignette(), empty])
         stack.orientation = .vertical
         stack.spacing = 20
         return stack

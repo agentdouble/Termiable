@@ -4,7 +4,7 @@ import XCTest
 
 final class WorkspaceWindowTests: XCTestCase {
     /// The main window builds its custom split view and floating panel without raising.
-    func testMainWindowShowsTheGroundAndTheFloatingPanelUnderATransparentTitleBar() throws {
+    func testMainWindowShowsTheSkyAndTheFloatingPanelUnderATransparentTitleBar() throws {
         _ = NSApplication.shared
         let suite = "Termish.WindowTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -19,21 +19,21 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
         XCTAssertTrue(window.titlebarAppearsTransparent)
         XCTAssertEqual(window.titleVisibility, .hidden)
-        let split = try XCTUnwrap(controller.workspace.splitView as? GroundSplitView)
+        let split = try XCTUnwrap(controller.workspace.splitView as? SkySplitView)
         XCTAssertEqual(split.dividerColor, .clear)
         XCTAssertEqual(controller.workspace.splitViewItems.count, 2)
 
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         let views = descendants(try XCTUnwrap(window.contentView))
-        XCTAssertEqual(views.filter { $0 is GroundView }.count, 2, "sidebar and detail share the paper")
+        XCTAssertEqual(views.filter { $0 is SkyView }.count, 2, "sidebar and detail share the sky")
         let panel = try XCTUnwrap(views.first { $0 is FloatingPanel })
         let frame = panel.convert(panel.bounds, to: nil)
-        // Only the terminal lies on the paper: the title band above it stays free for moving the window.
+        // Only the terminal floats in the sky: the title band above it stays free for moving the window.
         XCTAssertLessThanOrEqual(frame.maxY, window.contentLayoutRect.maxY)
         XCTAssertGreaterThan(frame.minY, 8)
         XCTAssertLessThan(frame.maxX, window.contentLayoutRect.maxX - 8)
         let sidebar = try XCTUnwrap(controller.workspace.splitViewItems.first?.viewController.view)
-        XCTAssertEqual(sidebar.appearance?.name, .darkAqua, "light text on the brown paper in Day and Night")
+        XCTAssertEqual(sidebar.appearance?.name, .darkAqua, "light text on the sky in Day and Night")
 
         // New is a + level with the window buttons, in the column of the rows' + buttons.
         let new = try XCTUnwrap(views.compactMap { $0 as? WorkspaceButton }.first { $0.toolTip == "New" })

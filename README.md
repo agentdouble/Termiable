@@ -16,9 +16,9 @@ base à une future application agentique.
 
 Avec Xcode et Swift 6, sur macOS 13 ou plus récent.
 
-- **Dev** (`dev`, icône au soleil brun sur crème) se lance avec `./scripts/run-dev.sh`. La
+- **Dev** (`dev`, icône en trame sépia) se lance avec `./scripts/run-dev.sh`. La
   commande construit et relance `dist/Mimpli Dev.app`.
-- **Stable** (`prod`, icône au soleil crème sur brun) est installée dans Applications.
+- **Stable** (`prod`, icône en trame encre et crème) est installée dans Applications.
   Jeremy décide quand promouvoir un commit vers `prod`. Depuis un checkout
   propre de cette branche, `./scripts/build-app.sh --prod --universal --install`
   construit et installe `/Applications/Mimpli.app`.
@@ -245,15 +245,13 @@ leur fonctionnement avec tmux sur la machine distante.
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal,
 en sections homogènes : raccourcis par Sessions, Panes, Window et Agents ; Appearance, Terminal et Projects folder.
 **Personalization → Appearance → Day / Night** change immédiatement l’interface
-et conserve le choix après relance. L’ambiance **Soleil** reprend une
-estampe : un soleil crème au visage tranquille sur un papier brun, sous un grain
-fin. Toute la fenêtre est ce papier ; le terminal y est posé comme une feuille,
-brun d’estampe et texte crème la nuit, crème du soleil et encre brune le jour.
-Le grain couvre aussi le terminal, sans gêner la lecture. Les couleurs ANSI du
-thème sont des tons de terre lisibles sur chaque papier, le curseur prend la
-couleur du soleil, et un petit soleil tourne dans la barre latérale tant qu’un
-agent travaille. Les panneaux vides montrent le soleil ; la bande du haut reste
-libre pour déplacer la fenêtre. Le décor est calculé au lancement, sans
+et conserve le choix après relance. L’ambiance **Trame** imprime toute la
+fenêtre comme un ciel en sérigraphie : une grille de points et de croix, de
+l’encre marine au crème. La nuit, ciel d’encre et nuages ardoise éclairés de
+crème ; le jour, ciel ardoise sous des nuages crème. Un banc de nuages monte en
+bas à droite et un autre pend en haut à droite. Le terminal flotte seul dans un
+panneau à peine arrondi, papier crème le jour et encre la nuit ; la bande du haut
+reste libre pour déplacer la fenêtre. Le décor est calculé au lancement, sans
 image embarquée. Le thème de terminal **Mimpli** suit ce mode ;
 les autres thèmes et les couleurs personnalisées restent disponibles.
 Dans **Personalization → Terminal appearance**, choisir un thème ou

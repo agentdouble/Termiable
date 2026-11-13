@@ -16,7 +16,7 @@ enum TerminalTheme: String, Codable, CaseIterable {
 
     var colors: TerminalThemeColors {
         switch self {
-        case .termia, .custom: return .init(background: SunArt.brown, text: 0xeadfcb, selection: 0x6e5533)
+        case .termia, .custom: return .init(background: 0x070d20, text: 0xedebd5, selection: 0x243c52)
         case .midnight: return .init(background: 0x101525, text: 0xdde7ff, selection: 0x344b76)
         case .forest: return .init(background: 0x101e17, text: 0xd8f3de, selection: 0x315943)
         case .amber: return .init(background: 0x1b140f, text: 0xffcb82, selection: 0x593c20)
@@ -26,8 +26,8 @@ enum TerminalTheme: String, Codable, CaseIterable {
 }
 
 extension TerminalTheme {
-    /// The Mimpli theme by day: brown ink on the sun's cream. By night it is the print itself.
-    static let dayColors = TerminalThemeColors(background: 0xece3d3, text: 0x3a2a13, selection: 0xd6c6a8)
+    /// The Mimpli theme by day: navy ink on cream paper.
+    static let dayColors = TerminalThemeColors(background: 0xf6f3e4, text: 0x0e1a33, selection: 0xd5dccd)
 }
 
 struct TerminalThemeColors: Codable, Equatable {
@@ -52,13 +52,13 @@ struct TerminalStyle: Codable, Equatable {
         theme == .termia && appearance == .day ? TerminalTheme.dayColors : colors
     }
 
-    /// The Mimpli theme carries its own ANSI colors and a sun-colored cursor; other themes keep the defaults.
+    /// The Mimpli theme carries its own ANSI colors and a printed cursor; other themes keep the defaults.
     func palette(for appearance: InterfaceAppearance) -> TerminalPalette {
         let colors = colors(for: appearance)
         guard theme == .termia else { return TerminalPalette(colors: colors) }
         return appearance == .day
-            ? TerminalPalette(colors: colors, ansi: TerminalPalette.paperANSI, cursor: TerminalPalette.paperCursor)
-            : TerminalPalette(colors: colors, ansi: TerminalPalette.groundANSI, cursor: TerminalPalette.groundCursor)
+            ? TerminalPalette(colors: colors, ansi: TerminalPalette.paperInkANSI, cursor: TerminalPalette.paperCursor)
+            : TerminalPalette(colors: colors, ansi: TerminalPalette.inkANSI, cursor: TerminalPalette.inkCursor)
     }
 }
 
