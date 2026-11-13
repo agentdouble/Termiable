@@ -1,9 +1,9 @@
 import AppKit
 
-/// The main panel floats in the sky: rounded and lifted by a soft blue shadow,
-/// showing nothing but its content.
+/// The main panel floats in the sky like a sheet laid on the print: barely rounded,
+/// lifted by a soft ink shadow, showing nothing but its content.
 final class FloatingPanel: NSView {
-    static let cornerRadius: CGFloat = 12
+    static let cornerRadius: CGFloat = 8
 
     /// Hosts terminals, settings, agents or the empty state.
     let body = NSView()
@@ -11,10 +11,10 @@ final class FloatingPanel: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.shadowColor = CGColor(srgbRed: 0.03, green: 0.12, blue: 0.35, alpha: 1)
-        layer?.shadowOpacity = 0.35
-        layer?.shadowRadius = 18
-        layer?.shadowOffset = CGSize(width: 0, height: -8)
+        layer?.shadowColor = HalftoneArt.color(HalftoneArt.Palette.ink[0])
+        layer?.shadowOpacity = 0.45
+        layer?.shadowRadius = 14
+        layer?.shadowOffset = CGSize(width: 0, height: -6)
 
         body.wantsLayer = true
         body.layer?.cornerRadius = Self.cornerRadius

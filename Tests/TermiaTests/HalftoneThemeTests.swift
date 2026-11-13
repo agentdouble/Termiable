@@ -3,60 +3,89 @@ import TerminalCore
 import XCTest
 @testable import Termia
 
-final class CumulusThemeTests: XCTestCase {
-    func testSkyIsDeterministicPalesTowardTheSunAndHoldsCloudsBottomRight() throws {
-        let size = CGSize(width: 240, height: 140)
-        let grain = try XCTUnwrap(CumulusArt.grainTile())
-        let first = try render(.day, size: size, grain: grain)
-        XCTAssertEqual(try png(first), try png(try render(.day, size: size, grain: grain)))
-        XCTAssertNotEqual(try png(first), try png(try render(.night, size: size, grain: grain)))
-
-        let day = NSBitmapImageRep(cgImage: try render(.day, size: size, grain: nil))
-        func pixel(_ x: Int, _ y: Int) throws -> NSColor { try XCTUnwrap(day.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)) }
-        let deep = try pixel(2, Int(size.height) / 2), sun = try pixel(Int(size.width) - 2, 2)
-        let cloud = try pixel(Int(size.width) - 20, Int(size.height) - 8)
-        XCTAssertGreaterThan(deep.blueComponent, deep.redComponent + 0.4, "azure sky")
-        XCTAssertGreaterThan(sun.brightnessComponent + sun.redComponent, deep.brightnessComponent + deep.redComponent,
-                             "paler toward the sun")
-        XCTAssertGreaterThan(cloud.redComponent, 0.7, "white cloud in the bottom-right corner")
-        XCTAssertLessThan(try pixel(4, Int(size.height) - 4).redComponent, 0.4, "open sky in the bottom-left corner")
+final class HalftoneThemeTests: XCTestCase {
+    func testScreeningGoesFromInkDotsToCreamDotsThroughCrosses() {
+        let palette = HalftoneArt.Palette.night
+        let ramp = palette.ramp
+        XCTAssertEqual(HalftoneArt.cell(tone: 0, palette: palette, jitter: 0.5),
+                       .init(paper: ramp[0], ink: ramp[1], glyph: .dot), "ink paper with a dim dot")
+        XCTAssertEqual(HalftoneArt.cell(tone: 1, palette: palette, jitter: 0.5),
+                       .init(paper: ramp[5], ink: ramp[4], glyph: .dot), "cream paper with a dark dot")
+        XCTAssertEqual(HalftoneArt.cell(tone: 0.5, palette: palette, jitter: 0.5).glyph, .cross, "mid-tones print crosses")
+        XCTAssertEqual(HalftoneArt.cell(tone: 1, palette: palette, jitter: 0.5, contrast: 2).ink, ramp[2],
+                       "clouds print with more contrast")
+        XCTAssertEqual(Set([HalftoneArt.Glyph.dot, .plus, .cross].map { $0.pixels.count }), [1, 5])
+        for glyph in [HalftoneArt.Glyph.dot, .plus, .cross] {
+            XCTAssertTrue(glyph.pixels.allSatisfy { $0.x < HalftoneArt.pitch - 1 && $0.y < HalftoneArt.pitch - 1 },
+                          "a gutter keeps neighbouring glyphs apart")
+        }
     }
 
-    func testGrainIsSparseAndStable() throws {
-        let tile = try XCTUnwrap(CumulusArt.grainTile(pixels: 64))
-        XCTAssertEqual(try png(tile), try png(try XCTUnwrap(CumulusArt.grainTile(pixels: 64))))
-        let rep = NSBitmapImageRep(cgImage: tile)
-        let alphas = (0..<64).flatMap { y in (0..<64).map { x in rep.colorAt(x: x, y: y)?.alphaComponent ?? 0 } }
-        XCTAssertGreaterThan(alphas.filter { $0 > 0.02 }.count, 64, "visible specks")
-        XCTAssertLessThan(alphas.filter { $0 > 0.3 }.count, 64 * 64 / 100, "dust stays rare")
-        XCTAssertLessThan(alphas.max() ?? 1, 0.75, "grain never hides the color underneath")
+    func testPrintsAreDeterministicAndCloudsLeaveTheSkyOpen() throws {
+        let palette = HalftoneArt.Palette.night
+        let field = HalftoneArt.cloudBank(columns: 60, rows: 20, palette: palette, seed: 7)
+        let first = try XCTUnwrap(HalftoneArt.image(columns: 60, rows: 20, palette: palette, seed: 7, field: field))
+        XCTAssertEqual(try png(first), try png(try XCTUnwrap(
+            HalftoneArt.image(columns: 60, rows: 20, palette: palette, seed: 7, field: field))))
+        XCTAssertEqual(first.width, 60 * HalftoneArt.pitch)
+        XCTAssertNil(field(0, 19), "open sky in the top-left corner")
+        XCTAssertNotNil(field(59, 0), "cloud in the bottom-right corner")
+        XCTAssertTrue((0..<60).allSatisfy { field($0, 19).map { $0 < palette.sky + 0.1 } ?? true },
+                      "the bank fades before its top edge instead of being cut")
+        let rep = NSBitmapImageRep(cgImage: first)
+        XCTAssertEqual(rep.colorAt(x: 1, y: 1)?.alphaComponent, 0, "the sky tile shows through")
+        XCTAssertEqual(rep.colorAt(x: first.width - 2, y: first.height - 2)?.alphaComponent, 1)
+
+        let tile = try XCTUnwrap(HalftoneArt.skyTile(cells: 16, palette: palette))
+        XCTAssertEqual(try png(tile), try png(try XCTUnwrap(HalftoneArt.skyTile(cells: 16, palette: palette))))
+        XCTAssertNotEqual(try png(tile), try png(try XCTUnwrap(HalftoneArt.skyTile(cells: 16, palette: .day))))
+        let sky = NSBitmapImageRep(cgImage: tile)
+        let paper = try XCTUnwrap(sky.colorAt(x: 3, y: 3)?.usingColorSpace(.sRGB))
+        XCTAssertLessThan(paper.brightnessComponent, 0.15, "an inky night sky")
     }
 
-    /// Replaces the painted backdrop's 2 048-pixel cap: the sky allocates no image
-    /// that grows with the window, even on a 6K display.
+    /// The sky allocates no image that grows with the window, even on a 6K display.
     func testDecorStaysBoundedOnLargeDisplays() throws {
         _ = NSApplication.shared
         let sky = SkyView(frame: NSRect(x: 0, y: 0, width: 3_008, height: 1_692))
         sky.layoutSubtreeIfNeeded()
         sky.updateLayer()
         let layers = try XCTUnwrap(sky.layer?.sublayers)
-        XCTAssertEqual(layers.count, 4)
-        let images = layers.compactMap { $0.contents }.map { $0 as! CGImage }
-        XCTAssertEqual(images.count, 1, "only the cloud bank is a bitmap; sky and haze are gradients")
-        let clouds = try XCTUnwrap(images.first)
-        XCTAssertLessThanOrEqual(clouds.bytesPerRow * clouds.height, 3 * 1_048_576, "fixed-size cloud bank")
-        XCTAssertTrue(clouds === SkyView.cloudImage(night: SkyView.isNight), "shared by every sky")
-        XCTAssertEqual(SkyView.cloudFrame(in: sky.bounds).width, SkyView.cloudSize.width, "scaled, never re-rendered")
+        XCTAssertEqual(layers.count, 3)
+        let art = try XCTUnwrap(SkyView.art(night: SkyView.isNight))
+        let images = [art.sky, art.bank, art.wisp]
+        XCTAssertLessThanOrEqual(images.map { $0.bytesPerRow * $0.height }.reduce(0, +), 2 * 1_048_576,
+                                 "fixed-size prints")
+        XCTAssertTrue(layers[1].contents.map { ($0 as! CGImage) === art.bank } == true, "shared by every sky")
+        XCTAssertEqual(layers[1].frame.size, CGSize(width: art.bank.width, height: art.bank.height),
+                       "one image pixel per point, never re-rendered")
+        XCTAssertEqual(layers[1].magnificationFilter, .nearest, "dots stay crisp on Retina")
         // A pattern color would be rasterized over the whole layer (about +28 MiB measured on a 1 040 × 640 window).
         XCTAssertTrue(layers.allSatisfy { $0.backgroundColor?.pattern == nil }, "no pattern-filled layer")
-        let rows = try XCTUnwrap(layers.last as? CAReplicatorLayer)
+        let rows = try XCTUnwrap(layers.first as? CAReplicatorLayer)
         let row = try XCTUnwrap(rows.sublayers?.first as? CAReplicatorLayer)
-        XCTAssertTrue(row.sublayers?.first?.contents.map { ($0 as! CGImage) === SkyView.grain } == true, "one shared grain tile")
-        XCTAssertGreaterThanOrEqual(CGFloat(row.instanceCount) * SkyView.grainTileSize, sky.bounds.width)
-        XCTAssertGreaterThanOrEqual(CGFloat(rows.instanceCount) * SkyView.grainTileSize, sky.bounds.height)
-        let tile = try XCTUnwrap(SkyView.grain)
-        XCTAssertLessThanOrEqual(tile.bytesPerRow * tile.height, 256 * 1_024, "one shared grain tile")
-        XCTAssertEqual(CumulusVignette().intrinsicContentSize, NSSize(width: 236, height: 136))
+        XCTAssertTrue(row.sublayers?.first?.contents.map { ($0 as! CGImage) === art.sky } == true, "one shared sky tile")
+        XCTAssertGreaterThanOrEqual(CGFloat(row.instanceCount) * SkyView.tileSize, sky.bounds.width)
+        XCTAssertGreaterThanOrEqual(CGFloat(rows.instanceCount) * SkyView.tileSize, sky.bounds.height)
+        XCTAssertEqual(HalftoneVignette().intrinsicContentSize, NSSize(width: 236, height: 136))
+    }
+
+    /// The sidebar and the panel area each have their own sky; both print on the window's grid.
+    func testSkiesShareTheWindowGrid() {
+        let pitch = CGFloat(HalftoneArt.pitch)
+        let window = CGRect(x: -271, y: 0, width: 1_040, height: 637)
+        let origin = SkyView.tileOrigin(covering: CGRect(x: 0, y: 0, width: 769, height: 637), window: window)
+        XCTAssertLessThanOrEqual(origin.x, 0)
+        XCTAssertGreaterThan(origin.x, -SkyView.tileSize)
+        XCTAssertEqual((origin.x - window.minX).truncatingRemainder(dividingBy: SkyView.tileSize), 0)
+        for frame in [SkyView.bankFrame(in: window), SkyView.wispFrame(in: window)] {
+            XCTAssertEqual((frame.minX - window.minX).truncatingRemainder(dividingBy: pitch), 0)
+            XCTAssertEqual((frame.minY - window.minY).truncatingRemainder(dividingBy: pitch), 0)
+            XCTAssertGreaterThanOrEqual(frame.maxX, window.maxX, "no strip left uncovered on the right")
+            XCTAssertLessThan(frame.maxX - window.maxX, pitch)
+        }
+        XCTAssertEqual(SkyView.bankFrame(in: window).minY, window.minY)
+        XCTAssertGreaterThanOrEqual(SkyView.wispFrame(in: window).maxY, window.maxY)
     }
 
     func testTermishThemeUsesASkyCursorWhileOtherThemesKeepTheirs() throws {
@@ -69,7 +98,7 @@ final class CumulusThemeTests: XCTestCase {
                           TerminalStyle(theme: .midnight).palette(for: .night).color(.indexed(4)))
         XCTAssertEqual(termish.palette(for: .day).background, TerminalPalette.rgb(TerminalTheme.dayColors.background))
 
-        for (theme, expected) in [(TerminalTheme.termia, 0xffd77a as UInt32), (.midnight, TerminalTheme.midnight.colors.text)] {
+        for (theme, expected) in [(TerminalTheme.termia, TerminalPalette.inkCursor), (.midnight, TerminalTheme.midnight.colors.text)] {
             let terminal = Terminal(columns: 4, rows: 2)
             let view = TerminalView(terminal: terminal, appearance: TerminalAppearance(style: .init(theme: theme)),
                                     interactive: false)
@@ -132,15 +161,6 @@ final class CumulusThemeTests: XCTestCase {
             .first { $0.title == "Apply" })
         XCTAssertLessThanOrEqual(theme.convert(theme.bounds, to: nil).maxX, apply.convert(apply.bounds, to: nil).minX)
         XCTAssertGreaterThan(theme.intrinsicContentSize.width, 60)
-    }
-
-    private func render(_ palette: CumulusArt.Palette, size: CGSize, grain: CGImage?) throws -> CGImage {
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height),
-                                              bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        CumulusArt.drawScene(context, size: size, palette: palette, grain: grain)
-        return try XCTUnwrap(context.makeImage())
     }
 
     private func png(_ image: CGImage) throws -> Data {

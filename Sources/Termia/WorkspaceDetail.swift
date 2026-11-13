@@ -21,7 +21,7 @@ final class WorkspaceDetail: NSViewController {
     let terminalTabs = SessionTabBar()
     private let terminalContainer = NSView()
     private let terminalBody = NSView()
-    private let vignette = CumulusVignette()
+    private let vignette = HalftoneVignette()
     private let placeholderAction = WorkspaceButton(emphasized: true)
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
@@ -97,7 +97,7 @@ final class WorkspaceDetail: NSViewController {
         nameField.action = #selector(performAction)
 
         placeholderTitle.lineBreakMode = .byTruncatingTail
-        placeholderTitle.font = WorkspaceTheme.display(20)
+        placeholderTitle.font = WorkspaceTheme.display(18)
         placeholder.orientation = .vertical
         placeholder.alignment = .centerX
         placeholder.spacing = 14

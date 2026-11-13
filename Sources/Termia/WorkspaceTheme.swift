@@ -1,27 +1,27 @@
 import AppKit
 
-/// Cumulus: the window is an azure film-photo sky with a sun haze and a bank of
-/// clouds; the terminal floats in it on a cloud-white panel by day, a deep blue
-/// one by night. The sidebar sits on the sky, so it always uses the light-on-blue
-/// (night) variant of these colors.
+/// Halftone: the window is a sky printed in dots and crosses, from navy ink to
+/// cream, as on an old screen print. The terminal floats in it on cream paper by
+/// day and on ink by night. The sidebar sits on the sky, so it always uses the
+/// light-on-dark (night) variant of these colors.
 enum WorkspaceTheme {
-    /// Title band behind the native buttons, before the sky is laid out.
-    static let skyTop = color(CumulusArt.Palette.night.skyMid, day: CumulusArt.Palette.day.skyMid)
+    /// Title band behind the native buttons, before the sky is laid out: the sky's paper.
+    static let skyTop = color(HalftoneArt.Palette.ink[0], day: HalftoneArt.Palette.ink[2])
     /// Raised surfaces inside the panel: fields, agent cards.
-    static let sidebar = color(0x132a52, day: 0xeaf1fc)
+    static let sidebar = color(0x0e1a31, day: 0xebe7d0)
     /// Terminal and panel body.
-    static let canvas = color(0x0b1830, day: 0xf8fafe)
-    static let border = color(0x2c4b80, day: 0xcfdbf0)
-    static let panelEdge = color(0xffffff, 0.14, day: 0xffffff, 0.75)
-    static let text = color(0xf0f5ff, day: 0x15284d)
-    static let muted = color(0xcddcf6, day: 0x55637f)
-    /// Sunlight on the sky, azure on the panel by day.
-    static let accent = color(0xffe6a0, day: 0x2463d1)
+    static let canvas = color(0x070d20, day: 0xf6f3e4)
+    static let border = color(0x23384c, day: 0xd2d0b9)
+    static let panelEdge = color(0xf1eed2, 0.12, day: 0xffffff, 0.5)
+    static let text = color(0xedebd5, day: 0x0e1a33)
+    static let muted = color(0xb3c0ba, day: 0x56676b)
+    /// Lit cream on the sky, deep slate ink on the paper by day.
+    static let accent = color(0xf2e29a, day: 0x1f5160)
     /// Selection marks, focus rings and the cursor.
-    static let spark = color(0xffd77a, day: 0x2f6fd6)
-    static let selected = color(0xffffff, 0.18, day: 0x2f6fd6, 0.1)
+    static let spark = color(0xf5dc78, day: 0x1f5160)
+    static let selected = color(0xf1eed2, 0.14, day: 0x1f5160, 0.1)
     /// Agent questions and errors.
-    static let attention = color(0xffb070, day: 0xc2410c)
+    static let attention = color(0xf0a070, day: 0xb4461f)
     private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let borders = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let windows = NSMapTable<NSWindow, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
@@ -93,10 +93,9 @@ enum WorkspaceTheme {
         for child in view.subviews { redraw(child) }
     }
 
-    /// Serif display face (New York) for the few titles of empty panels.
-    static func display(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size, weight: weight)
-        return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+    /// Monospaced display face for the few titles of empty panels, set like the print around them.
+    static func display(_ size: CGFloat, weight: NSFont.Weight = .medium) -> NSFont {
+        mono(size, weight: weight)
     }
 
     /// Small tracked capitals for group headings: sidebar spaces and settings sections.

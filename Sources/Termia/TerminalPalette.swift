@@ -17,17 +17,21 @@ struct TerminalPalette {
         base = ansi.map { $0.map(Self.rgb) } ?? (colors.hasLightBackground ? Self.lightANSI : Self.darkANSI)
     }
 
-    /// Basic colors for the blue hour: periwinkle blues and sunlit yellows stay readable on deep navy.
-    static let blueHourANSI: [UInt32] = [
-        0x1a2c4f, 0xff7b7b, 0x7ed69a, 0xffd77a, 0x7fb0ff, 0xc9a6ff, 0x6fd8e6, 0xd5ddec,
-        0x6e82a8, 0xff9a9a, 0xa0e8b4, 0xffe6a0, 0xa6c8ff, 0xdcc2ff, 0x9ce8f2, 0xf6f9ff,
+    /// Basic colors on night ink: soft print colors, with cream for white and slate for black.
+    static let inkANSI: [UInt32] = [
+        0x1c2a3c, 0xf08a7e, 0x9fd39a, 0xf2dc8c, 0x8ab4e8, 0xc9a8e8, 0x86d0cc, 0xd6d8c6,
+        0x5d7280, 0xff9f94, 0xb6e4ad, 0xfbe9a8, 0xa9c9f2, 0xdcc0f2, 0xa4e2dd, 0xf4f2de,
     ]
 
-    /// Basic colors for cloud white, inked around the azure sky.
-    static let skyInkANSI: [UInt32] = [
-        0x15284d, 0xc0362c, 0x1f7a45, 0x8a5a00, 0x1f5fcf, 0x7a3db8, 0x0f7285, 0x5a6478,
-        0x5f6f8f, 0xd64a3e, 0x2a8a52, 0x9c6a00, 0x3a78e0, 0x8c52c8, 0x178499, 0x7a8499,
+    /// Basic colors on cream paper, inked dark enough to read.
+    static let paperInkANSI: [UInt32] = [
+        0x0e1a33, 0xb23a2c, 0x2f6e3a, 0x8a6200, 0x255a9e, 0x7a3f96, 0x19656f, 0x5d6a6c,
+        0x5a6b72, 0xc8483a, 0x3a8246, 0x9c7200, 0x3270b4, 0x8c52aa, 0x217783, 0x7d8a8a,
     ]
+
+    /// Lit cream on ink; deep slate on paper.
+    static let inkCursor: UInt32 = 0xf5dc78
+    static let paperCursor: UInt32 = 0x1f5160
 
     private static let darkANSI = [
         0x20252d, 0xe27079, 0x90c78e, 0xe0ba7a, 0x7da9e4, 0xc697dd, 0x79c8ca, 0xc5cdd8,
