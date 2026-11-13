@@ -4,6 +4,21 @@ import TerminalSession
 import XCTest
 
 final class PTYSessionTests: XCTestCase {
+    func testExplicitProcessArgumentsPreserveLiteralShellMetacharacters() throws {
+        let done = expectation(description: "process arguments")
+        let literal = "folder ' $HOME ; $(id) `id`"
+        let session = try PTYSession(shell: "/bin/sh", directory: "/", columns: 80, rows: 24,
+            environment: ["TERMISH_ARGUMENT_TEST": "isolated"],
+            arguments: ["-c", "printf '%s:%s' \"$TERMISH_ARGUMENT_TEST\" \"$1\"", "probe", literal])
+        var output = Data()
+        session.onOutput = { output.append($0) }
+        session.onExit = { status in
+            XCTAssertEqual(status, 0)
+            XCTAssertEqual(String(decoding: output, as: UTF8.self), "isolated:" + literal)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
     func testSixteenConcurrentShellsKeepUnicodeOutputAndReleaseTheirSessions() throws {
         let script = try makeScript("""
         #!/bin/sh

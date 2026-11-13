@@ -63,6 +63,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onAgents: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
     var onNewIsolatedSession: ((WorkspaceProject) -> Void)?
+    var onRefreshRemoteSessions: ((WorkspaceProject) -> Void)?
     var isPreparingWorktree: ((WorkspaceProject) -> Bool)?
     var onDeleteSession: ((SessionRecord) -> Void)?
     var onSelection: ((Any?) -> Void)?
@@ -371,6 +372,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             let rename = menu.addItem(withTitle: "Rename…", action: #selector(renameProject(_:)), keyEquivalent: "")
             rename.target = self
             rename.representedObject = project
+            if project.connectionID != nil {
+                let refresh = menu.addItem(withTitle: "Refresh Remote Sessions", action: #selector(refreshRemoteSessions(_:)), keyEquivalent: "")
+                refresh.target = self
+                refresh.representedObject = project
+            }
             menu.addItem(.separator())
             let remove = menu.addItem(withTitle: "Remove Project…", action: #selector(removeProject(_:)), keyEquivalent: "")
             remove.target = self
@@ -382,6 +388,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     @objc private func removeProject(_ sender: NSMenuItem) {
         if let project = sender.representedObject as? WorkspaceProject { onRemoveProject?(project) }
+    }
+
+    @objc private func refreshRemoteSessions(_ sender: NSMenuItem) {
+        if let project = sender.representedObject as? WorkspaceProject { onRefreshRemoteSessions?(project) }
     }
 
     @objc private func renameProject(_ sender: NSMenuItem) {
@@ -455,11 +465,12 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             return row
         }
         if let project = item as? WorkspaceProject {
-            let row = SidebarRow(title: project.name, symbol: "folder", addLabel: "New Session in \(project.name)",
+            let connection = document.connections.first { $0.id == project.connectionID }
+            let row = SidebarRow(title: project.name, symbol: project.connectionID == nil ? "folder" : "network", addLabel: "New Session in \(project.name)",
                                  isolatedLabel: "New Isolated Terminal in \(project.name)",
                                  moreLabel: "Options for project \(project.name)",
                                  preparingIsolation: isPreparingWorktree?(project) == true)
-            row.toolTip = project.path
+            row.toolTip = [connection?.name, project.path].compactMap { $0 }.joined(separator: " · ")
             row.onNew = { [weak self, weak project] in
                 if let project { self?.onNewSession?(project) }
             }

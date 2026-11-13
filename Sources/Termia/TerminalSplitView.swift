@@ -1,6 +1,6 @@
 import AppKit
 
-enum TerminalSplitDirection {
+enum TerminalSplitDirection: String, Codable {
     case right, down
 }
 
@@ -23,6 +23,29 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    var snapshot: TerminalLayoutSnapshot {
+        func describe(_ view: NSView) -> TerminalLayoutSnapshot {
+            if let slot = view as? TerminalSlot { return .pane(slot.id) }
+            let split = view as! TerminalDivider
+            return .split(split.isVertical ? .right : .down,
+                          describe(split.arrangedSubviews[0]), describe(split.arrangedSubviews[1]))
+        }
+        return describe(subviews[0])
+    }
+
+    func restore(_ snapshot: TerminalLayoutSnapshot, panes: [UUID: WorkspacePane], active: UUID) {
+        func populate(_ snapshot: TerminalLayoutSnapshot) {
+            guard case .split(let direction, let first, let second) = snapshot,
+                  let pane = panes[second.firstPane] else { return }
+            _ = split(first.firstPane, direction: direction, adding: pane.id,
+                      number: pane.number, terminal: pane.terminal.view)
+            populate(first)
+            populate(second)
+        }
+        populate(snapshot)
+        focus(active)
+    }
 
     @discardableResult
     func split(_ sourceID: UUID, direction: TerminalSplitDirection,

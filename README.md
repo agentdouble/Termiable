@@ -68,6 +68,47 @@ Le périmètre des machines, comptes et usages vérifiés est dans
 
 ## Projets et sessions
 
+### Machines distantes
+
+**Settings → Connections** permet d’ajouter une connexion SSH : nom, hôte ou
+alias SSH, utilisateur, port, clé locale facultative et dossier de projets.
+La configuration OpenSSH existante reste utilisée. La clé d’hôte doit déjà
+être vérifiée dans `known_hosts` ; les clés privées restent sur le Mac et les
+connexions des agents restent sur la machine distante.
+
+Dans **Project → Create…** ou **Existing Folder…**, choisir **This Mac** ou une
+connexion. **Browse…** parcourt les dossiers de cette machine. Le projet distant
+porte une icône réseau ; son survol indique la machine et le chemin. Le **+**
+ouvre un terminal sur cette machine, et le petit **+** y crée un worktree Git.
+Déplacer le projet ou sa session dans un autre espace conserve sa machine.
+
+La machine distante doit fournir OpenSSH, Python 3 et **tmux 3.3 ou plus récent**,
+ainsi que les CLI des agents souhaités. Termish installe ses petits lanceurs sous
+`~/.local/share/termish/ssh-v1` et utilise un serveur tmux dédié, sans charger la
+configuration tmux de l’utilisateur. `codex` et `claude` gardent leurs terminaux
+interactifs ; les titres et signaux d’activité reviennent dans Termish.
+
+**Disconnect** et quitter Termish détachent les terminaux distants : leurs
+processus continuent. **Reconnect** retrouve les mêmes processus, onglets et
+panneaux. Fermer un panneau/onglet ou supprimer une session termine ses processus
+distants ; si la machine est inaccessible, l’élément reste disponible pour réessayer.
+Le retrait d’un projet termine également ses sessions distantes et garde ses fichiers.
+
+Depuis un autre Mac, ajouter la connexion avec les accès propres à ce Mac, puis
+rattacher le même dossier distant. Les sessions encore actives sont découvertes
+sur la machine distante ; **Refresh Remote Sessions** dans le menu du projet
+actualise la liste. Les espaces restent organisés dans chaque installation.
+Seuls les noms, dossiers et dispositions de terminaux sont partagés : les
+historiques des agents et les authentifications ne sont pas copiés.
+
+Le test SSH réel est facultatif : définir `TERMISH_TEST_SSH_HOST`,
+`TERMISH_TEST_SSH_USER` et `TERMISH_TEST_SSH_KEY`, puis exécuter
+`swift test -c release --filter RemoteSSHIntegrationTests`. Il crée et nettoie
+son propre projet temporaire distant. `python3 scripts/remote-session/test_agent.py`
+vérifie la transmission des métadonnées même quand les séquences sont fragmentées.
+
+### Projets locaux et rangement
+
 Le bouton **+** en haut de la barre latérale, à hauteur des boutons de la fenêtre, propose **Space**, **Project**
 et **Terminal**. **Project → Create…** crée un projet ; **Existing Folder…**
 rattache un dossier. **Terminal** ouvre un terminal dans la fenêtre principale,

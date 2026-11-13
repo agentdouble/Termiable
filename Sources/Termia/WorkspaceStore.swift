@@ -8,6 +8,10 @@ final class SessionRecord: Codable {
     let workspace: IsolatedWorkspace?
     var spaceID: UUID?
     var directory: String?
+    var connectionID: UUID?
+    var remoteTabs: [RemoteTerminalTab]?
+    var selectedRemoteTabID: UUID?
+    var remoteProjectPath: String?
 
     var displayTitle: String { conversationTitle ?? title }
     var agentKinds: [SessionAgent] {
@@ -40,16 +44,18 @@ final class SessionRecord: Codable {
 final class WorkspaceProject: Codable {
     let id: UUID
     let path: String
+    var connectionID: UUID?
     var sessions: [SessionRecord]
     var spaceID: UUID?
     var displayName: String?
 
     var name: String { displayName ?? URL(fileURLWithPath: path).lastPathComponent }
 
-    init(path: String, spaceID: UUID? = nil) {
+    init(path: String, spaceID: UUID? = nil, connectionID: UUID? = nil) {
         id = UUID()
         self.path = path
         self.spaceID = spaceID
+        self.connectionID = connectionID
         sessions = []
     }
 }
@@ -68,8 +74,9 @@ struct WorkspaceDocument: Codable {
     var projects: [WorkspaceProject] = []
     var spaces: [WorkspaceSpace] = []
     var sessions: [SessionRecord] = []
+    var connections: [SSHConnection] = []
 
-    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions }
+    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions, connections }
 
     init() {}
 
@@ -81,6 +88,7 @@ struct WorkspaceDocument: Codable {
             projects = try document.decode([WorkspaceProject].self, forKey: .projects)
             spaces = try document.decode([WorkspaceSpace].self, forKey: .spaces)
             sessions = try document.decodeIfPresent([SessionRecord].self, forKey: .sessions) ?? []
+            connections = try document.decodeIfPresent([SSHConnection].self, forKey: .connections) ?? []
         }
     }
 

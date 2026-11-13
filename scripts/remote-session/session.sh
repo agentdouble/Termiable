@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+umask 077
+pane=$1
+directory=$2
+root="$HOME/.local/share/termish/ssh-v1"
+state="$HOME/.local/state/termish"
+mkdir -p "$state"
+name="termish-$pane"
+if ! tmux -L termish has-session -t "$name" 2>/dev/null; then
+    rm -f "$state/$pane.osc"
+    # Only our dedicated tmux server is configured; existing user servers are untouched.
+    export TERM_PROGRAM=Termish COLORTERM=truecolor
+    export PATH="$root/bin:$PATH"
+    export TERMISH_STATUS_PATH="$state/$pane.osc"
+    tmux -L termish -f /dev/null new-session -d -s "$name" -c "$directory" \
+        -e "PATH=$PATH" -e "TERM_PROGRAM=Termish" -e "COLORTERM=truecolor" \
+        -e "TERMISH_STATUS_PATH=$TERMISH_STATUS_PATH" 'exec /bin/sh "$HOME/.local/share/termish/ssh-v1/shell.sh"'
+    tmux -L termish set-option -t "$name" status off
+    tmux -L termish set-option -t "$name" allow-passthrough on
+    tmux -L termish set-option -t "$name" set-titles off
+    tmux -L termish set-option -t "$name" history-limit 10000
+fi
+printf '\033]0;Termish remote ready\007'
+# Replay after the readiness title so an active agent keeps its conversation title.
+if [ -f "$state/$pane.osc" ]; then cat "$state/$pane.osc"; fi
+exec tmux -L termish attach-session -t "$name"

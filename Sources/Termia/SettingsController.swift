@@ -3,10 +3,11 @@ import AppKit
 /// Settings share one layout: a pill to switch panes, then titled sections of
 /// rounded cards with evenly spaced rows, centered in the panel.
 final class SettingsController: NSViewController {
-    enum Pane: Int { case shortcuts, personalization }
+    enum Pane: Int { case shortcuts, personalization, connections }
 
     private let settings: TermiaSettings
-    private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush")], label: "Settings")
+    private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network")], label: "Settings")
+    let connectionsView = ConnectionsSettingsView()
     private let scroll = NSScrollView()
     private let content = SettingsDocumentView()
     private let keyboard = NSStackView()
@@ -78,6 +79,7 @@ final class SettingsController: NSViewController {
         rootStatus.stringValue = ""
         appearanceChoice.selectedIndex = settings.interfaceAppearance == .day ? 0 : 1
         terminalStyleSettings.resetDraft()
+        connectionsView.reload()
     }
 
     func cancelRecording() {
@@ -92,7 +94,11 @@ final class SettingsController: NSViewController {
         _ = view
         if pane != .shortcuts { cancelRecording() }
         tabs.selectedIndex = pane.rawValue
-        display(pane == .shortcuts ? keyboard : personalization)
+        switch pane {
+        case .shortcuts: display(keyboard)
+        case .personalization: display(personalization)
+        case .connections: connectionsView.reload(); display(connectionsView)
+        }
     }
 
     private func makeKeyboardPane() {

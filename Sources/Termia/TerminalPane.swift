@@ -18,9 +18,9 @@ final class TerminalPane {
         self.appearance = appearance
     }
 
-    func launch(shell: String, directory: String) throws {
+    func launch(shell: String, directory: String, environment: [String: String] = [:], arguments: [String]? = nil) throws {
         let session = try PTYSession(shell: shell, directory: directory, columns: terminal.columns,
-                                     rows: terminal.rows)
+                                     rows: terminal.rows, environment: environment, arguments: arguments)
         self.session = session
         view.onInput = { [weak self, weak session] data in
             if session?.send(data) == true { self?.hasUserInput = true }

@@ -19,6 +19,10 @@ final class WorkspaceController: NSSplitViewController {
     private var activeTab: WorkspaceTab?
     private enum Composer { case newProject, existingFolder, newSpace }
     private var composer: Composer?
+    private var composerConnection: SSHConnection?
+    private var remoteFolderPicker: RemoteFolderPicker?
+    private let remoteQueue = DispatchQueue(label: "Termish.SSH", qos: .userInitiated)
+    private var endingRemotePanes: Set<UUID> = []
 
     init(settings: TermiaSettings) {
         self.settings = settings
@@ -53,6 +57,38 @@ final class WorkspaceController: NSSplitViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        detail.settingsPanel.connectionsView.read = { [weak self] in self?.document.connections ?? [] }
+        detail.settingsPanel.connectionsView.onSave = { [weak self] connection in
+            guard let self, canSave else { throw RemoteFailure("The workspace is read-only.") }
+            var updated = document
+            if let index = updated.connections.firstIndex(where: { $0.id == connection.id }) {
+                guard !runs.values.contains(where: { $0.connection?.id == connection.id && $0.hasActiveShell }) else {
+                    throw RemoteFailure("Disconnect this machine’s terminals before editing its connection.")
+                }
+                let previous = updated.connections[index]
+                if previous.host != connection.host || previous.user != connection.user || previous.port != connection.port {
+                    let referenced = document.projects.contains { $0.connectionID == connection.id }
+                        || (document.sessions + document.projects.flatMap(\.sessions)).contains { $0.connectionID == connection.id }
+                    guard !referenced else { throw RemoteFailure("Add another connection to use a different machine for existing projects.") }
+                }
+                updated.connections[index] = connection
+            } else { updated.connections.append(connection) }
+            try store.save(updated)
+            document = updated
+            for run in Array(runs.values) where run.connection?.id == connection.id { discardSession(run.record) }
+            updateSidebar(selecting: sidebar.selection as AnyObject?)
+        }
+        detail.settingsPanel.connectionsView.onRemove = { [weak self] id in
+            guard let self, canSave else { throw RemoteFailure("The workspace is read-only.") }
+            guard !document.projects.contains(where: { $0.connectionID == id }),
+                  !(document.sessions + document.projects.flatMap(\.sessions)).contains(where: { $0.connectionID == id }) else {
+                throw RemoteFailure("Remove this connection’s projects and sessions before removing the connection.")
+            }
+            var updated = document
+            updated.connections.removeAll { $0.id == id }
+            try store.save(updated); document = updated
+        }
+
         sidebar.onAddProject = { [weak self] space in self?.addProject(in: space) }
         sidebar.onAttachProject = { [weak self] space in self?.attachProject(in: space) }
         sidebar.onNewSpace = { [weak self] in self?.newSpace() }
@@ -63,6 +99,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onDrop = { [weak self] drop in self?.performDrop(drop) == true }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onNewIsolatedSession = { [weak self] project in self?.newIsolatedSession(in: project) }
+        sidebar.onRefreshRemoteSessions = { [weak self] project in self?.refreshRemoteSessions(project) }
         sidebar.isPreparingWorktree = { [weak self] project in self?.preparingWorktrees.contains(project.id) == true }
         sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
@@ -105,8 +142,10 @@ final class WorkspaceController: NSSplitViewController {
     func stopAll() {
         isShuttingDown = true
         for run in runs.values {
+            _ = run.saveRemoteLayout()
             for pane in run.panes.values where pane.state.isActive { pane.terminal.stop() }
         }
+        if canSave { try? store.save(document) }
     }
 
     func showAgents() {
@@ -252,14 +291,30 @@ final class WorkspaceController: NSSplitViewController {
         guard canSave, view.window?.attachedSheet == nil else { return }
         leaveTab()
         composer = .newProject
+        composerConnection = nil
         detail.compose(title: settings.projectsRoot, prompt: "New project", placeholder: "Project name",
                        fieldLabel: "Project name", button: "Create Project",
                        submit: { [weak self] in self?.createProject(named: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
-                       browseTitle: "Existing Folder", browse: { [weak self] in self?.attachProject(in: space) })
+                       browseTitle: "Existing Folder", browse: { [weak self] in self?.attachProject(in: space) },
+                       connections: document.connections, onMachine: { [weak self] connection in
+                           self?.composerConnection = connection
+                           self?.detail.updateHeading(connection?.projectsRoot ?? self?.settings.projectsRoot ?? "")
+                       })
     }
 
     private func createProject(named name: String, in space: WorkspaceSpace?) {
+        if let connection = composerConnection {
+            remoteQueue.async { [weak self] in
+                let result = Result { try RemoteExecution.createFolder(connection, name: name) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !isShuttingDown else { return }
+                    do { try registerProject(URL(fileURLWithPath: result.get()), in: space, connection: connection) }
+                    catch { showError("Couldn’t create project", error) }
+                }
+            }
+            return
+        }
         do {
             let folder = try ProjectDirectories.create(named: name, under: settings.projectsRoot)
             do { try registerProject(folder, in: space) }
@@ -276,15 +331,31 @@ final class WorkspaceController: NSSplitViewController {
         guard canSave, view.window?.attachedSheet == nil else { return }
         leaveTab()
         composer = .existingFolder
+        composerConnection = nil
         detail.compose(title: "", prompt: "Attach a folder", placeholder: "/Users/you/Projects/my-project",
                        fieldLabel: "Project folder path", button: "Add Project", preferredFieldWidth: 520,
                        submit: { [weak self] in self?.addFolder(at: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
-                       browse: { [weak self] in self?.browseForProject(in: space) })
+                       browse: { [weak self] in self?.browseForProject(in: space) },
+                       connections: document.connections, onMachine: { [weak self] connection in
+                           self?.composerConnection = connection
+                           self?.detail.updateHeading(connection?.projectsRoot ?? "")
+                       })
     }
 
     private func browseForProject(in space: WorkspaceSpace?) {
         guard let window = view.window, window.attachedSheet == nil else { return }
+        if let connection = composerConnection {
+            let picker = RemoteFolderPicker(connection: connection)
+            remoteFolderPicker = picker
+            picker.onChoose = { [weak self] path in
+                do { try self?.registerProject(URL(fileURLWithPath: path), in: space, connection: connection) }
+                catch { self?.showError("Couldn’t add project", error) }
+            }
+            picker.onClose = { [weak self] in self?.remoteFolderPicker = nil }
+            picker.present(on: window)
+            return
+        }
         let panel = NSOpenPanel()
         panel.title = "Add Project"
         panel.prompt = "Add"
@@ -298,18 +369,29 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func addFolder(at input: String, in space: WorkspaceSpace?) {
+        if let connection = composerConnection {
+            remoteQueue.async { [weak self] in
+                let result = Result { try RemoteExecution.folders(connection, at: input).path }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !isShuttingDown else { return }
+                    do { try registerProject(URL(fileURLWithPath: result.get()), in: space, connection: connection) }
+                    catch { showError("Couldn’t add project", error) }
+                }
+            }
+            return
+        }
         do { try registerProject(ProjectDirectories.existing(input.trimmingCharacters(in: .whitespacesAndNewlines)), in: space) }
         catch { showError("Couldn’t add project", error) }
     }
 
-    private func registerProject(_ url: URL, in space: WorkspaceSpace?) throws {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+    private func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil) throws {
+        let path = connection == nil ? url.resolvingSymlinksInPath().standardizedFileURL.path : url.path
         let project: WorkspaceProject
-        if let existing = document.projects.first(where: { $0.path == path }) {
+        if let existing = document.projects.first(where: { $0.path == path && $0.connectionID == connection?.id }) {
             project = existing
             if let space { try assign(project, to: space) }
         } else {
-            project = WorkspaceProject(path: path, spaceID: space?.id)
+            project = WorkspaceProject(path: path, spaceID: space?.id, connectionID: connection?.id)
             var updated = document
             updated.projects.append(project)
             try store.save(updated)
@@ -318,6 +400,7 @@ final class WorkspaceController: NSSplitViewController {
         composer = nil
         updateSidebar(selecting: project, expanding: project)
         render()
+        if connection != nil { refreshRemoteSessions(project) }
     }
 
     private func performDrop(_ drop: WorkspaceDrop) -> Bool {
@@ -375,7 +458,10 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
-    private func removeProject(_ project: WorkspaceProject) {
+    private func removeProject(_ project: WorkspaceProject, remoteStopped: Bool = false) {
+        if !remoteStopped, endRemoteSessions(project.sessions, in: project, then: { [weak self] in
+            self?.removeProject(project, remoteStopped: true)
+        }) { return }
         guard let index = document.projects.firstIndex(where: { $0 === project }) else { return }
         var updated = document
         updated.projects.remove(at: index)
@@ -437,11 +523,20 @@ final class WorkspaceController: NSSplitViewController {
         let path = project.path
         let projectID = project.id
         let root = store.url.deletingLastPathComponent().appendingPathComponent("Worktrees", isDirectory: true)
+        let connection = document.connections.first { $0.id == project.connectionID }
+        guard project.connectionID == nil || connection != nil else {
+            showError("Couldn’t create isolated terminal", RemoteFailure("This project’s SSH connection is missing."))
+            return
+        }
         preparingWorktrees.insert(projectID)
         updateSidebar(selecting: sidebar.selection as AnyObject?)
         worktreeQueue.async { [weak self] in
-            let result = Result { try GitWorktree.create(projectPath: path, projectID: projectID,
-                                                        sessionID: id, under: root) }
+            let result = Result {
+                if let connection {
+                    return try RemoteExecution.createWorktree(connection, projectPath: path, projectID: projectID, sessionID: id)
+                }
+                return try GitWorktree.create(projectPath: path, projectID: projectID, sessionID: id, under: root)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 preparingWorktrees.remove(projectID)
@@ -467,6 +562,9 @@ final class WorkspaceController: NSSplitViewController {
         guard canSave, workspace != nil || view.window?.attachedSheet == nil else { return }
         leaveTab()
         let record = SessionRecord(id: id, title: defaultTitle(in: project, isolated: workspace != nil), workspace: workspace)
+        record.connectionID = project?.connectionID
+        if project?.connectionID != nil { record.directory = project?.path }
+        if project?.connectionID != nil { record.remoteProjectPath = project?.path }
         if let project { project.sessions.append(record) }
         else { document.sessions.append(record) }
         do {
@@ -484,8 +582,11 @@ final class WorkspaceController: NSSplitViewController {
         render(focus: true)
     }
 
-    private func deleteSession(_ record: SessionRecord) {
+    private func deleteSession(_ record: SessionRecord, remoteStopped: Bool = false) {
         guard canSave, let location = sessionIndex[record.id] else { return }
+        if !remoteStopped, endRemoteSessions([record], in: location.project, then: { [weak self] in
+            self?.deleteSession(record, remoteStopped: true)
+        }) { return }
         let project = location.project
         let siblings = project?.sessions ?? document.sessions
         guard let index = siblings.firstIndex(where: { $0.id == record.id }) else { return }
@@ -541,11 +642,17 @@ final class WorkspaceController: NSSplitViewController {
 
     private func openShell(_ record: SessionRecord, in project: WorkspaceProject?) {
         guard !isShuttingDown, runs[record.id] == nil else { return }
-        let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance)
+        let connectionID = record.connectionID ?? (record.directory == nil ? project?.connectionID : nil)
+        let connection = document.connections.first { $0.id == connectionID }
+        guard connectionID == nil || connection != nil else {
+            showError("Couldn’t open remote terminal", RemoteFailure("This session’s SSH connection is missing."))
+            return
+        }
+        let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance, connection: connection)
         runs[record.id] = run
-        configureLayout(run.layout, in: run)
+        for tab in run.terminalTabs { configureLayout(tab.layout, in: run) }
         refresh(record, focus: true)
-        if let pane = run.focusedPane { launch(pane, in: run) }
+        for pane in run.panes.values { launch(pane, in: run) }
     }
 
     private func configureLayout(_ layout: TerminalSplitView, in run: WorkspaceSession) {
@@ -575,10 +682,23 @@ final class WorkspaceController: NSSplitViewController {
     private func selectTerminalTab(_ id: UUID) {
         guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
         render(focus: true)
+        persistRemoteLayout(run)
     }
 
-    private func closeTerminalTab(_ id: UUID) {
+    private func closeTerminalTab(_ id: UUID, remoteStopped: Bool = false) {
         guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
+        if !remoteStopped, let connection = run.connection,
+           let tab = run.terminalTabs.first(where: { $0.id == id }), run.terminalTabs.count > 1 {
+            endRemotePanes(connection, ids: Array(tab.paneIDs)) { [weak self] in
+                guard let self, runs[run.record.id] === run else { return }
+                finishClosingTab(id, in: run)
+            }
+            return
+        }
+        finishClosingTab(id, in: run)
+    }
+
+    private func finishClosingTab(_ id: UUID, in run: WorkspaceSession) {
         let removed = run.removeTab(id)
         guard !removed.isEmpty else { return }
         for pane in removed {
@@ -600,6 +720,26 @@ final class WorkspaceController: NSSplitViewController {
             shellExited(pane, in: run, status: status)
         }
 
+        if let connection = run.connection {
+            pane.terminal.showMessage("Connecting to \(connection.name)…")
+            remoteQueue.async { [weak self, weak run, weak pane] in
+                let result = Result { try RemoteExecution.prepare(connection) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let run, let pane, !isShuttingDown,
+                          runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
+                    do {
+                        try result.get()
+                        try pane.terminal.launch(shell: "/usr/bin/ssh", directory: NSHomeDirectory(), arguments:
+                            connection.arguments(interactive: true) + [RemoteExecution.terminalCommand(directory: run.workingDirectory, paneID: pane.id)])
+                    } catch {
+                        pane.state = .failed
+                        pane.terminal.showMessage(error.localizedDescription + " Choose Reconnect from the session menu to retry.")
+                        refresh(run.record)
+                    }
+                }
+            }
+            return
+        }
         do {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: run.workingDirectory, isDirectory: &isDirectory),
@@ -661,7 +801,23 @@ final class WorkspaceController: NSSplitViewController {
     private func loadCodexTitle(_ id: UUID, for pane: WorkspacePane, in run: WorkspaceSession) {
         let store = codexTitles
         codexTitleQueue.async { [weak self, weak pane, weak run] in
-            guard let title = store.title(for: id) else { return }
+            let title: String?
+            if let connection = run?.connection {
+                let script = """
+                import json, os, sys
+                path = os.path.join(os.environ.get('CODEX_HOME', os.path.expanduser('~/.codex')), 'session_index.jsonl')
+                title = ''
+                if os.path.isfile(path):
+                    for line in open(path):
+                        try: row = json.loads(line)
+                        except ValueError: continue
+                        if row.get('id') == sys.argv[1]: title = row.get('thread_name', '')
+                print(title)
+                """
+                title = (try? RemoteExecution.run(connection, command: ShellQuote.command(["python3", "-c", script, id.uuidString.lowercased()])))
+                    .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+            } else { title = store.title(for: id) }
+            guard let title, !title.isEmpty else { return }
             DispatchQueue.main.async { [weak self, weak pane, weak run] in
                 guard let self, let pane, let run, pane.codexThreadID == id, pane.state == .running,
                       pane.program?.application == "codex",
@@ -679,7 +835,7 @@ final class WorkspaceController: NSSplitViewController {
         if run.record.conversationTitle != conversation {
             run.record.conversationTitle = conversation
             if canSave {
-                do { try store.save(document) }
+                do { try store.save(document); publishRemoteSession(run) }
                 catch { NSLog("Termish couldn’t save the session title: %@", error.localizedDescription) }
             }
         }
@@ -688,6 +844,14 @@ final class WorkspaceController: NSSplitViewController {
 
     private func shellExited(_ pane: WorkspacePane, in run: WorkspaceSession, status: Int32) {
         guard !isShuttingDown, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
+        if run.connection != nil {
+            pane.state = .failed
+            pane.program = nil
+            pane.terminal.showMessage("Disconnected. Choose Reconnect from the session menu to return to this remote terminal.")
+            refreshAgentOverview()
+            refresh(run.record)
+            return
+        }
         if pane.restartRequested {
             restartPane(pane, in: run)
             return
@@ -721,8 +885,14 @@ final class WorkspaceController: NSSplitViewController {
         launch(replacement, in: run)
     }
 
-    private func removePane(_ pane: WorkspacePane, from run: WorkspaceSession) {
+    private func removePane(_ pane: WorkspacePane, from run: WorkspaceSession, remoteStopped: Bool = false) {
         guard run.panes.count > 1 else { return }
+        if !remoteStopped, let connection = run.connection {
+            endRemotePanes(connection, ids: [pane.id]) { [weak self] in
+                self?.removePane(pane, from: run, remoteStopped: true)
+            }
+            return
+        }
         pane.terminal.onExit = nil
         pane.terminal.stop()
         run.removePane(pane)
@@ -732,6 +902,9 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func sessionActionLabel(_ record: SessionRecord) -> String? {
+        if record.connectionID != nil {
+            return runs[record.id]?.hasActiveShell == true ? "Disconnect" : "Reconnect"
+        }
         guard let run = runs[record.id] else { return "Open Shell" }
         if isSelected(record), composer == nil, let pane = run.focusedPane {
             switch pane.state {
@@ -749,6 +922,11 @@ final class WorkspaceController: NSSplitViewController {
     private func performSessionAction(_ record: SessionRecord) {
         guard let run = runs[record.id] else {
             if let location = sessionIndex[record.id] { openShell(record, in: location.project) }
+            return
+        }
+        if run.connection != nil {
+            if run.hasActiveShell { stopPanes(Array(run.panes.values), in: run) }
+            else { for pane in Array(run.panes.values) { restartPane(pane, in: run) } }
             return
         }
         if isSelected(record), composer == nil, let pane = run.focusedPane {
@@ -771,15 +949,103 @@ final class WorkspaceController: NSSplitViewController {
         for pane in panes where pane.state == .running {
             pane.state = .stopping
             pane.terminal.stop()
+            if run.connection != nil { pane.state = .failed }
         }
         if hadAgents { refreshAgentOverview() }
         refresh(run.record)
     }
 
     private func refresh(_ record: SessionRecord, focus: Bool = false) {
-        if let run = runs[record.id] { refreshAgentMetadata(in: run) }
+        if let run = runs[record.id] { persistRemoteLayout(run); refreshAgentMetadata(in: run) }
         sidebar.refresh(record)
         if isSelected(record) { render(focus: focus) }
+    }
+
+    private func persistRemoteLayout(_ run: WorkspaceSession) {
+        guard canSave, run.saveRemoteLayout() else { return }
+        do { try store.save(document); publishRemoteSession(run) }
+        catch { showError("Couldn’t save remote terminals", error) }
+    }
+
+    private func publishRemoteSession(_ run: WorkspaceSession) {
+        guard let connection = run.connection else { return }
+        let id = run.record.id
+        do {
+            let data = try RemoteSessionCatalog.encode(run.record, projectPath: run.record.remoteProjectPath ?? run.workingDirectory)
+            remoteQueue.async {
+                do { try RemoteSessionCatalog.publish(connection, id: id, data: data) }
+                catch { NSLog("Termish couldn’t publish its remote session: %@", error.localizedDescription) }
+            }
+        } catch { NSLog("Termish couldn’t encode its remote session: %@", error.localizedDescription) }
+    }
+
+    private func refreshRemoteSessions(_ project: WorkspaceProject) {
+        guard let connection = document.connections.first(where: { $0.id == project.connectionID }) else { return }
+        let path = project.path
+        remoteQueue.async { [weak self] in
+            let result = Result { try RemoteSessionCatalog.sessions(connection, projectPath: path) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !isShuttingDown, document.projects.contains(where: { $0 === project }) else { return }
+                do {
+                    let records = try result.get()
+                    let existing = Set((document.sessions + document.projects.flatMap(\.sessions)).map(\.id))
+                    let additions = records.filter { !existing.contains($0.id) }
+                    for record in additions {
+                        record.connectionID = connection.id
+                        record.spaceID = nil
+                        record.remoteProjectPath = path
+                        _ = record.clearAgentMetadata()
+                    }
+                    project.sessions += additions
+                    do { try store.save(document) }
+                    catch { project.sessions.removeAll { item in additions.contains { $0 === item } }; throw error }
+                    updateSidebar(selecting: sidebar.selection as AnyObject?, expanding: project)
+                    render()
+                } catch { showError("Couldn’t refresh remote sessions", error) }
+            }
+        }
+    }
+
+    /// Removing a remote item ends its remote processes. Quitting or Disconnect only detaches.
+    private func endRemoteSessions(_ records: [SessionRecord], in project: WorkspaceProject?, then done: @escaping () -> Void) -> Bool {
+        let targets: [(SSHConnection, [UUID], UUID)] = records.compactMap { record in
+            let id = record.connectionID ?? (record.directory == nil ? project?.connectionID : nil)
+            guard let connection = document.connections.first(where: { $0.id == id }) else { return nil }
+            let ids = runs[record.id].map { Array($0.panes.keys) }
+                ?? record.remoteTabs.map { $0.flatMap { $0.layout.paneIDs } } ?? [record.id]
+            return (connection, ids, record.id)
+        }
+        guard !targets.isEmpty else { return false }
+        let ids = Set(targets.flatMap(\.1))
+        guard endingRemotePanes.isDisjoint(with: ids) else { return true }
+        endingRemotePanes.formUnion(ids)
+        remoteQueue.async { [weak self] in
+            let result = Result { for (connection, ids, id) in targets {
+                try RemoteExecution.terminate(connection, panes: ids)
+                try RemoteSessionCatalog.remove(connection, id: id)
+            } }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                endingRemotePanes.subtract(ids)
+                do { try result.get(); done() }
+                catch { showError("Couldn’t stop remote sessions", error) }
+            }
+        }
+        return true
+    }
+
+    private func endRemotePanes(_ connection: SSHConnection, ids: [UUID], then done: @escaping () -> Void) {
+        guard endingRemotePanes.isDisjoint(with: ids) else { return }
+        endingRemotePanes.formUnion(ids)
+        remoteQueue.async { [weak self] in
+            let result = Result { try RemoteExecution.terminate(connection, panes: ids) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                endingRemotePanes.subtract(ids)
+                do { try result.get(); done() }
+                catch { showError("Couldn’t close remote terminal", error) }
+            }
+        }
     }
 
     @discardableResult

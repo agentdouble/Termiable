@@ -26,6 +26,9 @@ final class WorkspaceDetail: NSViewController {
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
     private let nameField = NSTextField()
+    private let machine = NSPopUpButton()
+    private var machines: [SSHConnection] = []
+    private var onMachine: ((SSHConnection?) -> Void)?
     private static let defaultFieldWidth: CGFloat = 270
     private var fieldWidth: NSLayoutConstraint?
     private let placeholder = NSStackView()
@@ -102,6 +105,11 @@ final class WorkspaceDetail: NSViewController {
         placeholder.setCustomSpacing(20, after: vignette)
         placeholder.addArrangedSubview(placeholderTitle)
         placeholder.addArrangedSubview(heading)
+        machine.setAccessibilityLabel("Project machine")
+        machine.target = self
+        machine.action = #selector(changeMachine)
+        machine.isHidden = true
+        placeholder.addArrangedSubview(machine)
         let fieldFrame = NSView()
         WorkspaceTheme.fill(fieldFrame, color: WorkspaceTheme.sidebar)
         fieldFrame.layer?.borderWidth = 1
@@ -151,6 +159,7 @@ final class WorkspaceDetail: NSViewController {
         placeholderAction.title = button ?? ""
         placeholderAction.isHidden = button == nil
         nameField.superview?.isHidden = true
+        machine.isHidden = true
         cancel.isHidden = true
         browse.title = secondaryButton ?? ""
         browse.isHidden = secondaryButton == nil
@@ -215,7 +224,8 @@ final class WorkspaceDetail: NSViewController {
     func compose(title: String, prompt: String, placeholder: String, fieldLabel: String, button: String,
                  preferredFieldWidth: CGFloat? = nil,
                  submit: @escaping (String) -> Void, cancel: @escaping () -> Void,
-                 browseTitle: String = "Browse…", browse: (() -> Void)? = nil) {
+                 browseTitle: String = "Browse…", browse: (() -> Void)? = nil,
+                 connections: [SSHConnection]? = nil, onMachine: ((SSHConnection?) -> Void)? = nil) {
         show(title: title, placeholder: prompt, button: button)
         onAction = { [weak self] in
             if let self { submit(nameField.stringValue) }
@@ -232,10 +242,20 @@ final class WorkspaceDetail: NSViewController {
         self.cancel.isHidden = false
         self.browse.title = browseTitle
         self.browse.isHidden = browse == nil
+        self.onMachine = onMachine
+        machines = connections ?? []
+        machine.removeAllItems()
+        machine.addItem(withTitle: "This Mac")
+        for connection in machines { machine.addItem(withTitle: connection.name) }
+        machine.isHidden = connections == nil
         view.window?.makeFirstResponder(nameField)
     }
 
     @objc private func performAction() { onAction?() }
     @objc private func cancelAction() { onCancel?() }
     @objc private func browseAction() { onBrowse?() }
+    @objc private func changeMachine() {
+        let index = machine.indexOfSelectedItem - 1
+        onMachine?(machines.indices.contains(index) ? machines[index] : nil)
+    }
 }

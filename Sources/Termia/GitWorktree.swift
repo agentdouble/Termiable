@@ -9,7 +9,7 @@ struct IsolatedWorkspace: Codable, Equatable {
 
 /// Creates local worktrees without changing the source checkout or copying local secrets.
 enum GitWorktree {
-    struct Creation {
+    struct Creation: Decodable {
         let workspace: IsolatedWorkspace
         let sourceHasChanges: Bool
     }

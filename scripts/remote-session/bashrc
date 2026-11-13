@@ -1,0 +1,5 @@
+if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+elif [ -r "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
+elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"
+elif [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
+export PATH="$TERMISH_AGENT_BIN:$PATH"

@@ -30,9 +30,9 @@ final class WorkspacePane {
 final class WorkspaceSession {
     let record: SessionRecord
     private(set) var project: WorkspaceProject?
+    let connection: SSHConnection?
     var workingDirectory: String { record.workingDirectory(in: project) }
-    lazy var codexProjectNames = CodexTerminalTitle.projectNames(for: workingDirectory)
-        .union(project.map { CodexTerminalTitle.projectNames(for: $0.path) } ?? [])
+    lazy var codexProjectNames = projectNames()
     private(set) var terminalTabs: [SessionTerminalTab]
     private(set) var selectedTabID: UUID
     var selectedTerminalTab: SessionTerminalTab { terminalTabs.first { $0.id == selectedTabID }! }
@@ -42,14 +42,33 @@ final class WorkspaceSession {
     private var nextNumber = 2
     private var nextTabNumber = 2
 
-    init(record: SessionRecord, project: WorkspaceProject?, appearance: TerminalAppearance) {
+    init(record: SessionRecord, project: WorkspaceProject?, appearance: TerminalAppearance, connection: SSHConnection? = nil) {
         self.record = record
         self.project = project
+        self.connection = connection
         self.appearance = appearance
         let pane = WorkspacePane(id: record.id, number: 1, appearance: appearance)
         panes = [pane.id: pane]
         terminalTabs = [SessionTerminalTab(pane: pane, number: 1)]
         selectedTabID = pane.id
+        if connection != nil, let saved = record.remoteTabs, !saved.isEmpty {
+            let ids = saved.flatMap { $0.layout.paneIDs }
+            if Set(ids).count == ids.count, !ids.isEmpty {
+                panes = Dictionary(uniqueKeysWithValues: ids.enumerated().map { offset, id in
+                    (id, WorkspacePane(id: id, number: offset + 1, appearance: appearance))
+                })
+                terminalTabs = saved.map { state in
+                    let tab = SessionTerminalTab(pane: panes[state.layout.firstPane]!, number: state.number, id: state.id)
+                    tab.paneIDs = Set(state.layout.paneIDs)
+                    tab.layout.restore(state.layout, panes: panes, active: state.activePaneID)
+                    return tab
+                }
+                selectedTabID = saved.contains { $0.id == record.selectedRemoteTabID }
+                    ? record.selectedRemoteTabID! : saved[0].id
+                nextNumber = ids.count + 1
+                nextTabNumber = (saved.map(\.number).max() ?? 1) + 1
+            }
+        }
     }
 
     var focusedPane: WorkspacePane? { panes[layout.activeID] }
@@ -80,8 +99,26 @@ final class WorkspaceSession {
 
     func move(to project: WorkspaceProject?) {
         self.project = project
-        codexProjectNames = CodexTerminalTitle.projectNames(for: workingDirectory)
+        codexProjectNames = projectNames()
+    }
+
+    private func projectNames() -> Set<String> {
+        if connection != nil {
+            return Set([workingDirectory, project?.path].compactMap { $0 }.map { URL(fileURLWithPath: $0).lastPathComponent })
+        }
+        return CodexTerminalTitle.projectNames(for: workingDirectory)
             .union(project.map { CodexTerminalTitle.projectNames(for: $0.path) } ?? [])
+    }
+
+    @discardableResult
+    func saveRemoteLayout() -> Bool {
+        guard connection != nil else { return false }
+        let tabs = terminalTabs.map { RemoteTerminalTab(id: $0.id, number: $0.number,
+            layout: $0.layout.snapshot, activePaneID: $0.layout.activeID) }
+        guard record.remoteTabs != tabs || record.selectedRemoteTabID != selectedTabID else { return false }
+        record.remoteTabs = tabs
+        record.selectedRemoteTabID = selectedTabID
+        return true
     }
 
     func addPane(beside sourceID: UUID, direction: TerminalSplitDirection) -> WorkspacePane? {

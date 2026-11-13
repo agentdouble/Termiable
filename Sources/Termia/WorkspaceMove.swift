@@ -122,11 +122,16 @@ enum WorkspaceMove {
             let oldTarget = target?.sessions
             let oldSpace = record.spaceID
             let oldDirectory = record.directory
+            let oldConnection = record.connectionID
             let directory = record.workingDirectory(in: source)
             if let source { source.sessions.removeAll { $0.id == record.id } }
             else { document.sessions.removeAll { $0.id == record.id } }
             record.spaceID = drop.destination.spaceID
-            if source?.id != target?.id { record.directory = directory }
+            if source?.id != target?.id {
+                record.directory = directory
+                // A populated directory marks a session whose execution target is pinned.
+                if oldDirectory == nil { record.connectionID = source?.connectionID }
+            }
             if let target {
                 target.sessions.insert(record, at: min(ordinal, target.sessions.count))
             } else {
@@ -140,6 +145,7 @@ enum WorkspaceMove {
             return Undo { document in
                 record.spaceID = oldSpace
                 record.directory = oldDirectory
+                record.connectionID = oldConnection
                 document.sessions = oldLoose
                 if let source, let oldSource { source.sessions = oldSource }
                 if let target, let oldTarget { target.sessions = oldTarget }

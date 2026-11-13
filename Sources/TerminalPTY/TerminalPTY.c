@@ -14,6 +14,13 @@ extern char **environ;
 int termia_pty_open(const char *shell, const char *directory,
                     unsigned short columns, unsigned short rows,
                     int *master, pid_t *child) {
+    return termia_pty_open_process(shell, directory, columns, rows, NULL, NULL, master, child);
+}
+
+int termia_pty_open_process(const char *shell, const char *directory,
+                    unsigned short columns, unsigned short rows,
+                    const char * const *arguments, const char * const *extra_env,
+                    int *master, pid_t *child) {
     const char *basename = strrchr(shell, '/');
     basename = basename ? basename + 1 : shell;
     char *login_name = malloc(strlen(basename) + 2);
@@ -24,7 +31,9 @@ int termia_pty_open(const char *shell, const char *directory,
 
     size_t count = 0;
     while (environ[count]) count++;
-    char **env = calloc(count + 7, sizeof(char *));
+    size_t extra_count = 0;
+    while (extra_env && extra_env[extra_count]) extra_count++;
+    char **env = calloc(count + extra_count + 7, sizeof(char *));
     if (!env) {
         free(login_name);
         return ENOMEM;
@@ -34,6 +43,13 @@ int termia_pty_open(const char *shell, const char *directory,
     int has_color_preference = 0;
     for (size_t index = 0; index < count; index++) {
         char *value = environ[index];
+        int overridden = 0;
+        for (size_t item = 0; item < extra_count; item++) {
+            const char *equals = strchr(extra_env[item], '=');
+            size_t length = equals ? (size_t)(equals - extra_env[item]) : 0;
+            if (length && !strncmp(value, extra_env[item], length) && value[length] == '=') overridden = 1;
+        }
+        if (overridden) continue;
         if (!strncmp(value, "CLICOLOR=", 9) ||
             (!strncmp(value, "NO_COLOR=", 9) && value[9] != '\0')) has_color_preference = 1;
         if (!strncmp(value, "LANG=", 5) || !strncmp(value, "LC_ALL=", 7) ||
@@ -62,13 +78,14 @@ int termia_pty_open(const char *shell, const char *directory,
     // BSD tools opt into automatic TTY colors separately from terminal capability.
     if (!has_color_preference) env[next++] = "CLICOLOR=1";
     if (!has_locale) env[next++] = "LANG=en_US.UTF-8";
+    for (size_t index = 0; index < extra_count; index++) env[next++] = (char *)extra_env[index];
 
     struct winsize size = { .ws_row = rows, .ws_col = columns };
     int fd = -1;
     pid_t pid = forkpty(&fd, NULL, NULL, &size);
     if (pid == 0) {
         if (chdir(directory) == -1) _exit(126);
-        execve(shell, argv, env);
+        execve(shell, arguments ? (char * const *)arguments : argv, env);
         _exit(127);
     }
     int error = pid < 0 ? errno : 0;

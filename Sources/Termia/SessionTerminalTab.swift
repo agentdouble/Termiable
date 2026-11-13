@@ -7,8 +7,8 @@ final class SessionTerminalTab {
     let layout: TerminalSplitView
     var paneIDs: Set<UUID>
 
-    init(pane: WorkspacePane, number: Int) {
-        id = pane.id
+    init(pane: WorkspacePane, number: Int, id: UUID? = nil) {
+        self.id = id ?? pane.id
         self.number = number
         paneIDs = [pane.id]
         layout = TerminalSplitView(id: pane.id, terminal: pane.terminal.view)

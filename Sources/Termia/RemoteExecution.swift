@@ -1,0 +1,160 @@
+import Foundation
+
+struct RemoteFolder: Decodable {
+    struct Entry: Decodable { let name: String; let path: String }
+    let path: String
+    let directories: [Entry]
+}
+
+/// Blocking operations run on a worker queue; the interactive terminal uses its own PTY.
+enum RemoteExecution {
+    static let pathSetup = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
+
+    static func run(_ connection: SSHConnection, command: String, timeout: TimeInterval = 25) throws -> Data {
+        let connection = try connection.validated()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        process.arguments = connection.arguments(interactive: false) + [pathSetup + command]
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe(), errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        let lock = NSLock()
+        var expired = false
+        var errorData = Data()
+        let errorReader = DispatchGroup()
+        try process.run()
+        errorReader.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = errors.fileHandleForReading.readDataToEndOfFile()
+            lock.lock(); errorData = data; lock.unlock()
+            errorReader.leave()
+        }
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + timeout)
+        timer.setEventHandler {
+            lock.lock(); expired = true; lock.unlock()
+            if process.isRunning { process.terminate() }
+        }
+        timer.resume()
+        defer { timer.cancel() }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        errorReader.wait()
+        lock.lock(); let timedOut = expired; let diagnostic = errorData; lock.unlock()
+        if timedOut { throw RemoteFailure("The SSH request timed out. Check that the machine is online.") }
+        guard process.terminationStatus == 0 else {
+            let message = String(decoding: diagnostic, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw RemoteFailure(message.isEmpty ? "The remote command failed (\(process.terminationStatus))." : message)
+        }
+        return data
+    }
+
+    static func folders(_ connection: SSHConnection, at path: String) throws -> RemoteFolder {
+        let script = """
+        import json, os, sys
+        path = os.path.realpath(os.path.expanduser(sys.argv[1]))
+        if not os.path.isdir(path): raise SystemExit('The remote folder does not exist.')
+        entries = sorted(({'name': e.name, 'path': e.path} for e in os.scandir(path) if e.is_dir()), key=lambda e: e['name'].casefold())
+        print(json.dumps({'path': path, 'directories': entries}))
+        """
+        return try JSONDecoder().decode(RemoteFolder.self, from: run(connection, command:
+            ShellQuote.command(["python3", "-c", script, try SSHConnection.folderPath(path)])))
+    }
+
+    static func createFolder(_ connection: SSHConnection, name: String) throws -> String {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
+              !name.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
+            throw ProjectDirectories.Failure.invalidName
+        }
+        let script = """
+        import os, sys
+        root = os.path.realpath(os.path.expanduser(sys.argv[1]))
+        os.makedirs(root, exist_ok=True)
+        path = os.path.join(root, sys.argv[2])
+        os.mkdir(path)
+        print(path)
+        """
+        return String(decoding: try run(connection, command: ShellQuote.command([
+            "python3", "-c", script, connection.projectsRoot, name])), as: UTF8.self).trimmingCharacters(in: .newlines)
+    }
+
+    static func probe(_ connection: SSHConnection) throws -> String {
+        let data = try run(connection, command: "printf '%s\\n' \"$(hostname)\"; command -v tmux >/dev/null && command -v python3 >/dev/null || { printf '%s\\n' 'Remote sessions require tmux and Python 3 on this machine.' >&2; exit 1; }")
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func prepare(_ connection: SSHConnection) throws {
+        let files = try RemoteSessionResources.files()
+        let payload = try JSONSerialization.data(withJSONObject: files).base64EncodedString()
+        let script = """
+        import base64, json, os, sys
+        root = os.path.expanduser('~/.local/share/termish/ssh-v1')
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        for name, encoded in json.loads(base64.b64decode(sys.argv[1])).items():
+            path = os.path.join(root, name)
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            data = base64.b64decode(encoded)
+            if os.path.isfile(path) and open(path, 'rb').read() == data: continue
+            temporary = path + '.tmp-' + str(os.getpid())
+            with open(temporary, 'wb') as f: f.write(data)
+            os.chmod(temporary, 0o700)
+            os.replace(temporary, path)
+        """
+        _ = try run(connection, command: "command -v tmux >/dev/null || { echo 'Install tmux on this machine to use persistent sessions.' >&2; exit 1; }; " + ShellQuote.command(["python3", "-c", script, payload]))
+    }
+
+    static func terminalCommand(directory: String, paneID: UUID) -> String {
+        pathSetup + "exec /bin/sh \"$HOME/.local/share/termish/ssh-v1/session.sh\" " +
+            ShellQuote.command([paneID.uuidString.lowercased(), directory])
+    }
+
+    static func terminate(_ connection: SSHConnection, panes: [UUID]) throws {
+        guard !panes.isEmpty else { return }
+        let commands = panes.map { "tmux -L termish kill-session -t " + ShellQuote.quote("termish-" + $0.uuidString.lowercased()) + " 2>/dev/null || true; rm -f \"$HOME/.local/state/termish/" + $0.uuidString.lowercased() + ".osc\"" }
+        _ = try run(connection, command: commands.joined(separator: "; "))
+    }
+
+    static func createWorktree(_ connection: SSHConnection, projectPath: String, projectID: UUID, sessionID: UUID) throws -> GitWorktree.Creation {
+        let script = """
+        import json, os, subprocess, sys
+        path, project, session = sys.argv[1:]
+        def git(*args):
+            return subprocess.check_output(['git', '-C', path, *args], text=True).rstrip('\\n')
+        repository = git('rev-parse', '--show-toplevel')
+        commit = git('rev-parse', '--verify', 'HEAD^{commit}')
+        prefix = git('rev-parse', '--show-prefix')
+        if prefix: git('cat-file', '-e', commit + ':' + prefix.rstrip('/'))
+        dirty = bool(git('status', '--porcelain'))
+        root = os.path.expanduser('~/.local/share/termish/worktrees/' + project + '/' + session)
+        os.makedirs(root, exist_ok=True)
+        destination = os.path.join(root, os.path.basename(repository))
+        branch = 'termish/' + session
+        subprocess.check_call(['git', '-C', repository, 'worktree', 'add', '-b', branch, '--', destination, commit], stdout=sys.stderr)
+        print(json.dumps({'workspace': {'path': os.path.join(destination, prefix), 'rootPath': destination, 'branch': branch, 'baseCommit': commit}, 'sourceHasChanges': dirty}))
+        """
+        return try JSONDecoder().decode(GitWorktree.Creation.self, from: run(connection, command:
+            ShellQuote.command(["python3", "-c", script, projectPath, projectID.uuidString.lowercased(), sessionID.uuidString.lowercased()]), timeout: 60))
+    }
+}
+
+enum RemoteSessionResources {
+    static func files() throws -> [String: String] {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = Bundle.main.resourceURL?.appendingPathComponent("RemoteSession")
+        let bundled = root.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.sh").path) } == true
+        let directory = bundled ? root! : source.appendingPathComponent("scripts/remote-session")
+        var files: [String: String] = [:]
+        for name in ["session.sh", "shell.sh", "agent.py", "bin/codex", "bin/claude", "bashrc", "shrc",
+                     "zsh/.zshenv", "zsh/.zprofile", "zsh/.zshrc", "zsh/.zlogin"] {
+            files[name] = try Data(contentsOf: directory.appendingPathComponent(name)).base64EncodedString()
+        }
+        files["bin/termish-codex"] = files["bin/codex"]
+        files["bin/termish-claude"] = files["bin/claude"]
+        let plugin = bundled ? directory.appendingPathComponent("ClaudeCode") : source.appendingPathComponent("scripts/claude-code")
+        for name in ["hooks/hooks.json", "status.sh"] {
+            files["ClaudeCode/" + name] = try Data(contentsOf: plugin.appendingPathComponent(name)).base64EncodedString()
+        }
+        return files
+    }
+}

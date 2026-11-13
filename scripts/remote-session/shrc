@@ -1,0 +1,2 @@
+if [ -n "$TERMISH_USER_ENV" ] && [ -r "$TERMISH_USER_ENV" ]; then . "$TERMISH_USER_ENV"; fi
+export PATH="$TERMISH_AGENT_BIN:$PATH"

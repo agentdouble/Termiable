@@ -16,11 +16,27 @@ public final class PTYSession {
     private var writer: DispatchSourceWrite?
     private let child: ChildMonitor
 
-    public init(shell: String, directory: String, columns: Int, rows: Int) throws {
+    public init(shell: String, directory: String, columns: Int, rows: Int,
+                environment: [String: String] = [:], arguments: [String]? = nil) throws {
         var descriptor: Int32 = -1
         var pid: pid_t = 0
-        let error = termia_pty_open(shell, directory, UInt16(clamping: max(1, columns)),
-                                   UInt16(clamping: max(1, rows)), &descriptor, &pid)
+        guard !shell.contains("\0"), !directory.contains("\0"),
+              arguments?.allSatisfy({ !$0.contains("\0") }) != false,
+              environment.allSatisfy({ !$0.key.isEmpty && !$0.key.contains("=") && !$0.key.contains("\0") && !$0.value.contains("\0") }) else {
+            throw POSIXError(.EINVAL)
+        }
+        let allocated = environment.sorted { $0.key < $1.key }.map { strdup("\($0.key)=\($0.value)") }
+        let argv = arguments.map { ([shell] + $0).map { strdup($0) } } ?? []
+        defer { (allocated + argv).forEach { free($0) } }
+        let pointers = allocated.map { $0.map { UnsafePointer($0) } } + [nil]
+        let argumentPointers = argv.map { $0.map { UnsafePointer($0) } } + [nil]
+        let error = pointers.withUnsafeBufferPointer { env in
+            argumentPointers.withUnsafeBufferPointer { args in
+                termia_pty_open_process(shell, directory, UInt16(clamping: max(1, columns)),
+                    UInt16(clamping: max(1, rows)), arguments == nil ? nil : args.baseAddress,
+                    env.baseAddress, &descriptor, &pid)
+            }
+        }
         guard error == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
         }
