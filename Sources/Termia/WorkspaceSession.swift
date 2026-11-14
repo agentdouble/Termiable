@@ -136,12 +136,12 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func saveLocalState() -> Bool {
+    func saveLocalState(inspectForeground: Bool = true) -> Bool {
         guard connection == nil else { return false }
         let tabs = terminalTabs.map { TerminalTabSnapshot(id: $0.id, number: $0.number,
             layout: $0.layout.snapshot, activePaneID: $0.layout.activeID, dividerFractions: $0.layout.dividerFractions) }
         let savedPanes = panes.values.sorted { $0.number < $1.number }.map { pane in
-            let liveThread = pane.state == .running && pane.program?.application == "codex"
+            let liveThread = inspectForeground && pane.state == .running && pane.program?.application == "codex"
                 ? CodexProcessIdentity.thread(in: pane.terminal.foregroundFilePaths) : nil
             return LocalTerminalPane(id: pane.id,
                 directory: pane.terminal.workingDirectory ?? pane.savedDirectory ?? workingDirectory,
