@@ -72,7 +72,7 @@ extension WorkspaceController {
         guard !entries.isEmpty else { completion([]); return }
         let connections = document.connections, references = archiveReferences()
         archiveOperations += 1
-        archiveQueue.async {
+        archiveQueue.async { [weak self] in
             let infos = entries.map { entry in
                 archive.inspect(entry, references: references, connection: connections.first { $0.id == entry.connectionID })
             }
@@ -91,7 +91,7 @@ extension WorkspaceController {
         let entries = document.archivedWorktrees.filter { ids.contains($0.id) }
         let archive = worktreeArchive, references = archiveReferences(), connections = document.connections
         archiveOperations += 1
-        archiveQueue.async {
+        archiveQueue.async { [weak self] in
             var removed = Set<UUID>(), errors: [String] = []
             for entry in entries {
                 do {
