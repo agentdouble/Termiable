@@ -1,16 +1,18 @@
 import AppKit
 
-/// Content-neutral tab strip; browser content can use the same selection and close actions later.
+/// Shared terminal and browser tab strip.
 final class SessionTabBar: NSView {
     struct Item: Equatable {
         let id: UUID
-        let title: String
+        var title: String
         var symbol = "terminal"
+        var canClose = true
     }
 
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
     var onNewTerminal: (() -> Void)?
+    var onNewChrome: (() -> Void)?
     var onBrowser: (() -> Void)?
     var browserAvailable = true { didSet { refreshBrowserButton() } }
     private let browserButton = WorkspaceButton(symbol: "globe", help: "Show Agent Browser")
@@ -76,7 +78,7 @@ final class SessionTabBar: NSView {
         self.selectedID = selectedID
         for view in tabs.arrangedSubviews { tabs.removeArrangedSubview(view); view.removeFromSuperview() }
         for item in items {
-            let tab = SessionTabControl(item: item, selected: item.id == selectedID, canClose: items.count > 1)
+            let tab = SessionTabControl(item: item, selected: item.id == selectedID, canClose: items.count > 1 && item.canClose)
             tab.onSelect = { [weak self] in self?.onSelect?(item.id) }
             tab.onClose = { [weak self] in self?.onClose?(item.id) }
             tabs.addArrangedSubview(tab)
@@ -87,16 +89,25 @@ final class SessionTabBar: NSView {
         }
     }
 
+    func updateTitle(_ title: String, for id: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == id }), items[index].title != title,
+              index < tabs.arrangedSubviews.count,
+              let control = tabs.arrangedSubviews[index] as? SessionTabControl else { return }
+        items[index].title = title
+        control.updateTitle(title)
+    }
+
     func creationMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let terminal = menu.addItem(withTitle: "Terminal", action: #selector(newTerminal), keyEquivalent: "")
         terminal.target = self
         terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-        let browser = menu.addItem(withTitle: "Browser", action: nil, keyEquivalent: "")
+        let browser = menu.addItem(withTitle: "Chrome", action: #selector(newChrome), keyEquivalent: "")
+        browser.target = self
         browser.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-        browser.isEnabled = false
-        browser.toolTip = "Browser tabs will be available in a future update."
+        browser.isEnabled = browserAvailable
+        browser.toolTip = browserAvailable ? "Open Chrome in this agent session" : "Chrome tabs are available for local agent sessions."
         return menu
     }
 
@@ -105,6 +116,7 @@ final class SessionTabBar: NSView {
     }
 
     @objc private func newTerminal() { onNewTerminal?() }
+    @objc private func newChrome() { onNewChrome?() }
 }
 
 private final class SessionTabControl: NSView {
@@ -157,6 +169,13 @@ private final class SessionTabControl: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+    func updateTitle(_ title: String) {
+        select.title = title
+        select.toolTip = title
+        select.setAccessibilityLabel(title)
+        close.toolTip = "Close \(title)"
+        close.setAccessibilityLabel("Close \(title)")
+    }
     @objc private func selectTab() { onSelect?() }
     @objc private func closeTab() { onClose?() }
 }

@@ -35,6 +35,12 @@ folder. A session with `isolated:true` starts a Git worktree at the committed ba
 uncommitted changes are not copied. Existing SSH connection IDs come from `state`.
 SSH agents themselves do not automatically receive a route to this Mac.
 
+Local sessions can also contain Chrome tabs. `state panes SESSION_UUID` includes
+`chrome_tabs` with their exact IDs, URLs and owner pane IDs. `select` with
+`kind:"tab"` shows a Chrome tab; `remove` with `kind:"tab"` closes it. The browser
+MCP tools control page content and enforce pane ownership. Use those tools for
+web actions; the CLI controls which tab is shown.
+
 For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send
 only confirms input delivery; read the pane afterwards to verify execution.

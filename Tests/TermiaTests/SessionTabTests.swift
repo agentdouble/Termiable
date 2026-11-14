@@ -123,7 +123,7 @@ final class SessionTabTests: XCTestCase {
         XCTAssertTrue(run.focusedPane === first)
     }
 
-    func testTabOverflowKeepsThePlusVisibleAndBrowserUnavailable() throws {
+    func testTabOverflowKeepsThePlusVisibleAndChromeAvailableLocally() throws {
         _ = NSApplication.shared
         let bar = SessionTabBar()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 36),
@@ -139,6 +139,8 @@ final class SessionTabTests: XCTestCase {
         XCTAssertGreaterThan(bar.addButton.frame.minX, 350)
         let menu = bar.creationMenu()
         XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Terminal")).isEnabled)
-        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Browser")).isEnabled)
+        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Chrome")).isEnabled)
+        bar.browserAvailable = false
+        XCTAssertFalse(try XCTUnwrap(bar.creationMenu().item(withTitle: "Chrome")).isEnabled)
     }
 }

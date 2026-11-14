@@ -31,6 +31,11 @@ else
     name='Mimpli Dev'
     identifier=com.agentdouble.termish.dev
 fi
+# A configured stable identity keeps Keychain access valid across rebuilds.
+# Local development retains the project's existing ad-hoc signing by default.
+sign_identity="${MIMPLI_CODE_SIGN_IDENTITY:--}"
+sign_code() { codesign --force --sign "$sign_identity" --timestamp=none "$@"; }
+
 revision="$(git rev-parse HEAD)"
 if [[ -n "$(git status --porcelain)" ]]; then revision+=" (dirty)"; fi
 
@@ -43,10 +48,13 @@ if $universal; then
     build_kind=universal
 fi
 set -- --scratch-path "$PWD/.build/app-$build_kind" "$@"
+if $universal; then python3 scripts/prepare-chromium.py --universal >&2
+else python3 scripts/prepare-chromium.py >&2; fi
 swift build -c release "$@" >&2
 binary_dir="$(swift build -c release --show-bin-path "$@")"
+"$binary_dir/MimpliChromiumHelper" --check-bridge
 if $universal; then
-    for product in Mimpli MimpliBrowser MimpliControl; do
+    for product in Mimpli MimpliBrowser MimpliControl MimpliChromiumHelper; do
         for architecture in arm64 x86_64; do
             lipo "$binary_dir/$product" -verify_arch "$architecture"
         done
@@ -93,6 +101,26 @@ install -m 755 "$binary_dir/Mimpli" "$candidate/Contents/MacOS/Mimpli"
 install -m 755 "$binary_dir/MimpliBrowser" "$candidate/Contents/MacOS/MimpliBrowser"
 install -m 755 "$binary_dir/MimpliControl" "$candidate/Contents/MacOS/MimpliControl"
 ditto "$binary_dir/Mimpli_AgentBrowserCore.bundle" "$resources/Mimpli_AgentBrowserCore.bundle"
+ditto "$binary_dir/Mimpli_ChromiumBrowser.bundle" "$resources/Mimpli_ChromiumBrowser.bundle"
+frameworks="$candidate/Contents/Frameworks"
+ditto ".build/chromium/runtime/Chromium Embedded Framework.framework" "$frameworks/Chromium Embedded Framework.framework"
+for library in "$frameworks/Chromium Embedded Framework.framework/Libraries/"*.dylib; do
+    sign_code "$library"
+done
+sign_code "$frameworks/Chromium Embedded Framework.framework"
+chromium_helper="$frameworks/Mimpli Chromium Helper.app"
+mkdir -p "$chromium_helper/Contents/MacOS"
+install -m 755 "$binary_dir/MimpliChromiumHelper" "$chromium_helper/Contents/MacOS/MimpliChromiumHelper"
+/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $identifier.chromium.helper" \
+    -c 'Add :CFBundleExecutable string MimpliChromiumHelper' -c 'Add :CFBundlePackageType string APPL' \
+    -c 'Add :CFBundleName string Mimpli Chromium Helper' -c 'Add :LSUIElement bool true' \
+    -c 'Add :LSMinimumSystemVersion string 13.0' "$chromium_helper/Contents/Info.plist" >&2
+mkdir -p "$resources/Chromium"
+install -m 644 .build/chromium/sdk/LICENSE.txt "$resources/Chromium/LICENSE.txt"
+install -m 644 .build/chromium/sdk/CREDITS.html "$resources/Chromium/CREDITS.html"
+strip -x "$chromium_helper/Contents/MacOS/MimpliChromiumHelper"
+sign_code "$chromium_helper/Contents/MacOS/MimpliChromiumHelper"
+sign_code "$chromium_helper"
 plist="$candidate/Contents/Info.plist"
 install -m 644 scripts/Info.plist "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $name" -c "Set :CFBundleIdentifier $identifier" \
@@ -107,9 +135,9 @@ if $universal; then
         done
     done
 fi
-codesign --force --sign - "$candidate/Contents/MacOS/MimpliBrowser"
-codesign --force --sign - "$candidate/Contents/MacOS/MimpliControl"
-codesign --force --sign - "$candidate"
+sign_code "$candidate/Contents/MacOS/MimpliBrowser"
+sign_code "$candidate/Contents/MacOS/MimpliControl"
+sign_code "$candidate"
 codesign --verify --strict "$candidate"
 
 replace_bundle() {

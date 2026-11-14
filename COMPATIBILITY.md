@@ -1,7 +1,8 @@
 # Compatibilité et limites vérifiées
 
 Mimpli est une application **macOS**, avec un moteur Swift indépendant de
-l’interface. Aucun framework tiers ni runtime serveur n’est embarqué.
+l’interface. L’interface reste AppKit ; le navigateur embarque CEF, chargé au
+premier onglet. Aucun runtime serveur n’est nécessaire.
 
 ## Machines
 
@@ -129,3 +130,37 @@ de l'app. Les binaires vérifiés conservent un minimum macOS 13.0.
 Ces essais ne prouvent toujours pas l'exécution sur macOS 13, sur un Mac Intel
 physique ou une interface Linux/Windows. Aucune promotion de production n'est
 incluse dans cet audit.
+
+
+## Navigateur intégré — 14 novembre 2026
+
+CEF `156.0.30+g6028375`, Chromium `156.0.8078.96`, avec pont Objective-C++
+et vues AppKit natives. SDK ARM et Intel épinglés par SHA-256 ; bundle universel
+avec ressources communes et instantanés V8 pour chaque architecture. Le sandbox
+Chromium reste actif, le contrôle CDP passe par CEF sans port réseau public.
+Les fenêtres shell autonomes conservent le contrôleur Chrome séparé.
+
+- **164 tests ARM réussis**, avec les cas réels Chrome séparé, SSH et les dix
+  aperçus jour/nuit activés.
+- **164 cas Intel sous Rosetta : 160 réussis, quatre optionnels ignorés**.
+- **Parcours CEF réel complet ARM et Intel sous Rosetta réussi** : mêmes outils
+  MCP que Codex/Claude, agents concurrents, refus d'accès croisés, saisie en
+  arrière-plan, capture PNG, popup avec `window.opener`, `window.close`, dialogue
+  JavaScript, téléchargement, défilement, navigation, cookies persistants et
+  de session chiffrés, redémarrage, identités conservées, terminal restant arrêté
+  lors d'une restauration Chrome et arrêt de tous les helpers.
+- `scripts/test-chromium-integration.py` lance une copie jetable distincte avec
+  des pages loopback et sa propre clé de chiffrement. Il restaure ensuite la Dev
+  du checkout et nettoie uniquement ses données de test.
+- Vérification native supplémentaire : menu **+ → Chrome**, aller/retour entre
+  terminal et navigateur avec accessibilité conservée, saisie humaine et agent
+  sur la même page, **⌘L**, précédent/suivant et saisie terminal pendant une action
+  de l'agent sur une page en arrière-plan.
+
+Les sessions locales restaurées conservent leurs dispositions, dossiers et
+conversations Codex exactes. La gestion SSH/tmux reste indépendante du navigateur
+local. Les iframes d'autres origines et les sélecteurs de fichiers restent manuels.
+Google Sync, extensions Chrome et DRM ne sont pas annoncés comme pris en charge.
+Les authentifications des comptes réels ne sont pas couvertes par les fixtures.
+Un Mac Intel physique et macOS 13 réel restent à vérifier ; Rosetta et les cibles
+Mach-O ne constituent pas cette vérification matérielle.

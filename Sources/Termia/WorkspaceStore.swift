@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(BrowserModel)
+import BrowserModel
+#endif
 
 final class SessionRecord: Codable {
     let id: UUID
@@ -13,6 +16,8 @@ final class SessionRecord: Codable {
     var selectedRemoteTabID: UUID?
     var remoteProjectPath: String?
     var localTerminalState: LocalTerminalState?
+    var chromeTabs: [ChromiumTab]?
+    var selectedChromeTabID: UUID?
 
     var displayTitle: String { conversationTitle ?? title }
     var agentKinds: [SessionAgent] {

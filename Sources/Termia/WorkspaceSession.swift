@@ -48,6 +48,9 @@ final class WorkspaceSession {
 
     init(record: SessionRecord, project: WorkspaceProject?, appearance: TerminalAppearance, connection: SSHConnection? = nil) {
         self.record = record
+        if let selected = record.selectedChromeTabID, record.chromeTabs?.contains(where: { $0.id == selected }) != true {
+            record.selectedChromeTabID = nil
+        }
         self.project = project
         self.connection = connection
         self.appearance = appearance
@@ -167,6 +170,7 @@ final class WorkspaceSession {
     }
 
     func addTerminalTab() -> WorkspacePane {
+        record.selectedChromeTabID = nil
         let pane = WorkspacePane(number: nextNumber, appearance: appearance)
         let tab = SessionTerminalTab(pane: pane, number: nextTabNumber)
         nextNumber += 1
@@ -180,6 +184,7 @@ final class WorkspaceSession {
     @discardableResult
     func selectTab(_ id: UUID) -> Bool {
         guard terminalTabs.contains(where: { $0.id == id }) else { return false }
+        record.selectedChromeTabID = nil
         selectedTabID = id
         return true
     }

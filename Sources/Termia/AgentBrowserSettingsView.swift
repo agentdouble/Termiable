@@ -1,5 +1,6 @@
 import AppKit
 import AgentBrowserCore
+import ChromiumBrowser
 
 final class AgentBrowserSettingsView: NSStackView {
     private let settings: TermiaSettings
@@ -26,9 +27,11 @@ final class AgentBrowserSettingsView: NSStackView {
 
     func refresh() {
         toggle.state = settings.agentBrowserEnabled ? .on : .off
-        install.isHidden = BrowserController.chromeInstalled
+        install.isHidden = ChromiumEngine.available || BrowserController.chromeInstalled
         status.textColor = WorkspaceTheme.muted
-        status.stringValue = BrowserController.chromeInstalled
+        status.stringValue = ChromiumEngine.available
+            ? (settings.agentBrowserEnabled ? "Codex and Claude use the Chrome tabs attached to their session." : "")
+            : BrowserController.chromeInstalled
             ? (settings.agentBrowserEnabled ? "New local Codex and Claude sessions use the shared agent window." : "")
             : "Google Chrome is required."
     }

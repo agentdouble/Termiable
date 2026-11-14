@@ -25,7 +25,9 @@ extension WorkspaceController {
         case "mimpli_move": return try controlMove(args)
         case "mimpli_select":
             let id = controlID(args, "id")!
-            if args["kind"] as? String == "pane" {
+            if args["kind"] as? String == "tab" {
+                guard selectChromeTab(id) else { throw ControlFailure("Unknown Chrome tab ID. Refresh mimpli_state.") }
+            } else if args["kind"] as? String == "pane" {
                 let (run, _) = try controlPane(id)
                 openAgentPane(sessionID: run.record.id, paneID: id)
             } else {

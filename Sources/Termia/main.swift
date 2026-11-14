@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import ChromiumBrowser
 
 final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var windows: [ObjectIdentifier: TerminalWindow] = [:]
@@ -59,6 +60,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MimpliControlCoordinator.shared.stop()
         workspaceWindow?.workspace.stopAll()
+        ChromiumEngine.shared.shutdown()
         AgentBrowserCoordinator.shared.stop()
         for window in windows.values { window.stop() }
     }
@@ -169,7 +171,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
 }
 
 AgentCommands.configureShellPath()
-let app = NSApplication.shared
+let app = ChromiumEngine.application()
 let delegate = ApplicationDelegate()
 app.setActivationPolicy(.regular)
 app.delegate = delegate

@@ -3,18 +3,19 @@
 Dans une session, le **+** en haut à droite ouvre le menu des onglets.
 **Terminal** ajoute un shell indépendant dans le dossier de la session ; les
 autres onglets gardent leurs processus, leur historique et leurs panneaux divisés.
-La croix ferme uniquement l’onglet concerné et ses shells. Le dernier onglet
-reste ouvert. Les onglets et les panneaux divisés sont sauvegardés à la fermeture
-et restaurés à la réouverture. **Browser** réserve l’emplacement du futur navigateur et reste
-désactivé pour le moment.
+La croix ferme uniquement l’onglet concerné et ses shells. Le dernier onglet de
+terminal reste ouvert. **Chrome** ajoute un navigateur Chromium dans les sessions
+locales, partagé avec les outils de leur agent. Onglets et panneaux sont
+sauvegardés à la fermeture puis rouverts à la demande.
 
-Terminal macOS écrit depuis zéro, sans dépendance tierce. Le moteur VT et la
-session shell sont accessibles séparément de la fenêtre AppKit pour servir de
-base à une future application agentique.
+Le moteur de terminal macOS est écrit depuis zéro, sans dépendance tierce.
+Le moteur VT et la session shell sont indépendants de la fenêtre AppKit.
+Le navigateur utilise un module CEF séparé, chargé au premier usage.
 
 ## Lancer
 
-Avec Xcode et Swift 6, sur macOS 13 ou plus récent.
+Avec Xcode et Swift 6, sur macOS 13 ou plus récent. Le build complet du navigateur
+requiert aussi Python 3.12+ et CMake 3.21+.
 
 - **Dev** (`dev`, icône en trame sépia) se lance avec `./scripts/run-dev.sh`. La
   commande construit et relance `dist/Mimpli Dev.app`.
@@ -25,7 +26,7 @@ Avec Xcode et Swift 6, sur macOS 13 ou plus récent.
 
 Les deux versions ont des réglages et listes de projets séparés. La stable
 retrouve les données existantes de Termia et Termish. Les bundles universels Apple
-Silicon et Intel sont signés localement avec une signature ad hoc.
+Silicon et Intel sont signés localement avec une signature ad hoc par défaut.
 
 Le défilement remonte dans l’historique.
 Les applications plein écran, dont Codex, reçoivent la molette lorsqu’elles
@@ -41,6 +42,10 @@ Maj, Option et Ctrl aux applications du terminal, dont **⇧←** dans Codex.
 - `TerminalSession` lance un shell de connexion, transmet les entrées et les
   sorties, et redimensionne le pseudo-terminal. Les appels POSIX sont isolés
   dans `TerminalPTY`.
+- `BrowserModel` contient les identités et métadonnées persistées des pages.
+- `NativeChromium` relie CEF à AppKit via une petite API C ;
+  `ChromiumBrowser` gère les vues, le cycle de vie et le contrôle des pages.
+  `MimpliChromiumHelper` héberge les sous-processus sandboxés du moteur.
 - `Mimpli` dessine avec Core Text dans une vue AppKit, à la demande. L’historique est borné à 2 000 lignes par défaut.
 
 La première version couvre les séquences ANSI usuelles, les couleurs
@@ -252,39 +257,72 @@ Les agents SSH peuvent être pilotés via leurs panneaux, mais ne reçoivent pas
 automatiquement le MCP du Mac distant. Comme le navigateur des agents, ce
 service local n'isole pas un programme qui s'exécute déjà sous votre compte macOS.
 
-### Navigateur des agents
+### Navigateur intégré
 
-Dans **Settings → Agents**, activez **Agent Browser**, puis démarrez de nouvelles
-sessions locales Codex ou Claude. Chrome doit être installé et à jour. Le contrôleur MCP,
-les lanceurs et l'extension privée sont inclus dans l'app universelle ; Node/npm
-ne sont pas nécessaires pour cette fonction. Aucun compte ou réglage MCP global
-n'est modifié. Dans zsh, les commandes `codex` et `claude` sont branchées après le
-chargement de vos fichiers habituels ; `mimpli-codex` et `mimpli-claude` restent
-disponibles explicitement dans les autres shells.
+Dans une session locale, **+ → Chrome** ouvre un vrai onglet Chromium dans
+Mimpli. Le terminal continue de tourner lorsque vous passez au navigateur.
+Précédent, suivant, rechargement, **⌘L**, formulaires, popups et téléchargements
+sont disponibles ; les fichiers téléchargés vont dans **Downloads**.
 
-Une seule fenêtre Chrome dédiée regroupe les onglets par agent. Le bouton globe
-de la session affiche son groupe. Les outils pilotent les pages en arrière-plan
-sans déplacer la souris du Mac. Les interactions sont sérialisées et chaque
-action vérifie l'identifiant et le propriétaire de la page. Les onglets ouverts
-par les outils et leurs popups restent attachés à leur agent. Fermer un panneau
-révoque son accès ; ses pages restent consultables dans Chrome.
+Dans **Settings → Agents**, **Agent Browser** donne aux nouvelles sessions locales
+Codex et Claude les outils MCP qui contrôlent ces mêmes pages. Aucun compte ou
+réglage MCP global n'est modifié. Les commandes `codex` et `claude` sont branchées
+dans zsh après les fichiers habituels ; `mimpli-codex` et `mimpli-claude` restent
+accessibles explicitement dans les autres shells. Les outils naviguent, lisent,
+cliquent, remplissent, défilent, capturent et répondent aux dialogues JavaScript.
+Leurs actions restent en arrière-plan et vérifient le propriétaire de chaque page.
+Les popups gardent leur lien `window.opener` et leur propriétaire.
 
-Le profil Chrome des agents est séparé de votre profil personnel et propre au
-canal Dev ou stable. Connectez-vous directement dedans. Ses onglets partagent
-les cookies : le filtrage des pages évite les erreurs de cible, sans isoler les
-comptes ou les actions réalisées sur un même site. Ce contrôleur n'est pas une
-sandbox pour le code exécuté par les agents sur votre compte macOS.
+Chaque onglet conserve son identifiant, sa session et son panneau d'agent dans
+le document de travail. Au redémarrage, les pages se rouvrent à la demande ;
+restaurer un onglet Chrome ne lance pas son terminal. Fermer un panneau révoque
+son accès ; ses pages restent consultables manuellement. Désactiver **Agent
+Browser** révoque les outils sans fermer les onglets utilisés à la main.
 
-Le premier périmètre couvre navigation, lecture, clics, champs, touches, défilement,
-captures et dialogues JavaScript. Les iframes d'autres origines et les envois de
-fichiers demandent une intervention manuelle. Les popups automatisées deviennent
-des onglets en arrière-plan et ne renvoient pas de `WindowProxy` synchrone au site.
-Pour une authentification qui en dépend, affichez le navigateur avec le globe et
-effectuez cette étape manuellement. La désactivation arrête uniquement le Chrome
-des agents et conserve son profil pour la prochaine utilisation.
+Le profil navigateur et sa clé de chiffrement macOS sont propres au canal Dev
+ou stable. Le navigateur personnel n'est pas importé. Connectez-vous directement
+dans Mimpli et saisissez vous-même mots de passe et 2FA. Les onglets du même
+canal partagent les cookies : l'appartenance évite les erreurs de cible entre
+agents, sans isoler leurs comptes sur un même site. Ce filtrage ne constitue
+pas une sandbox pour les programmes exécutés sous votre compte macOS.
 
-Vérification locale avec un profil Chrome de test distinct, deux clients concurrents,
-refus d'accès croisés, formulaire, captures, popups et contrôle de l'app au premier plan :
+Le moteur est **Chromium/CEF**, avec le sandbox de ses sous-processus actif et
+sans port CDP public. Google Chrome n'est pas requis pour les sessions de
+l'espace principal. CEF est embarqué pour fonctionner hors ligne et respecter
+le sandbox macOS ; il est chargé uniquement au premier onglet et arrêté à la
+fermeture de Mimpli. Les ressources communes ARM/Intel sont présentes une seule
+fois dans le bundle universel, avec les deux instantanés V8.
+
+Ce navigateur ne propose pas la synchronisation Google Chrome ni son catalogue
+d'extensions. Les iframes d'autres origines et les sélecteurs de fichiers demandent
+une intervention manuelle. Les sessions SSH ne reçoivent pas le navigateur local.
+Les fenêtres shell autonomes conservent le précédent contrôleur Chrome séparé,
+qui requiert une installation de Google Chrome.
+
+Le build télécharge les SDK CEF épinglés et vérifie leur SHA-256 avant compilation
+(`scripts/prepare-chromium.py`, Python 3.12+ et CMake 3.21+). Le manifeste versionné
+est dans `Sources/ChromiumBrowser/Resources/manifest.json`. Les licences sont
+embarquées. Les tests unitaires peuvent compiler un pont inactif sans télécharger
+CEF ; `build-app.sh` refuse de distribuer ce pont inactif.
+
+La signature Dev reste locale par défaut. Pour conserver une identité reconnue
+par le trousseau au fil des recompilations, fournir une identité accessible avec
+`MIMPLI_CODE_SIGN_IDENTITY`. Une recompilation ad-hoc peut demander une nouvelle
+autorisation macOS pour la clé de chiffrement **Mimpli**, distincte du stockage
+Chromium générique. Aucun mot de passe n'est récupéré par les scripts.
+
+Parcours réel dans une copie jetable de Dev, via MCP, avec serveur loopback,
+deux agents, contrôles croisés, popup liée, dialogue, téléchargement, persistance
+chiffrée, restauration et arrêt des sous-processus. La Dev du checkout est arrêtée
+pendant ce parcours puis rouverte ; la stable reste indépendante :
+
+```sh
+python3 scripts/test-chromium-integration.py
+python3 scripts/test-chromium-integration.py --arch x86_64
+```
+
+Le précédent contrôleur Chrome dispose aussi de son test réel avec un profil
+jetable distinct :
 
 ```sh
 TERMISH_BROWSER_INTEGRATION_TESTS=1 swift test -c release

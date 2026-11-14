@@ -1,5 +1,6 @@
 import AppKit
 import AgentBrowserCore
+import ChromiumBrowser
 
 /// App-owned lifecycle. The native broker and Chrome are started only when needed;
 /// profiles are private to each installed channel, never the user's normal Chrome.
@@ -9,6 +10,7 @@ final class AgentBrowserCoordinator {
     private let root: URL
     private var service: BrowserService?
     private var sessions: [UUID: String] = [:]
+    private var embeddedPanes = Set<UUID>()
 
     init() {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -29,12 +31,26 @@ final class AgentBrowserCoordinator {
             service?.stop(); service = nil
             for id in sessions.keys { try? FileManager.default.removeItem(at: configuration(id)) }
         } else if service == nil {
-            guard BrowserController.chromeInstalled else { throw BrowserFailure("Install Google Chrome to use Agent Browser.") }
             guard Self.helper != nil else { throw BrowserFailure("The browser helper is missing. Reinstall Mimpli.") }
             try FileManager.default.createDirectory(at: root.appendingPathComponent("Sessions"), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
-            let created = try BrowserService(profile: root.appendingPathComponent("Chrome"))
+            let created: BrowserService
+            if ChromiumEngine.available {
+                let backend = MainActor.assumeIsolated { ChromiumAgentBackend(engine: .shared) }
+                created = try BrowserService(profile: root.appendingPathComponent("Chrome"), handler: { [weak self] owner, _, tool, arguments in
+                    let route = await MainActor.run { [weak self] in
+                        guard let self, let id = UUID(uuidString: owner) else { return (false, false) }
+                        return (sessions[id] != nil, embeddedPanes.contains(id))
+                    }
+                    guard route.0 else { throw BrowserFailure("This browser session is no longer authorized.") }
+                    guard route.1 else { return nil }
+                    return try await backend.perform(owner: owner, tool: tool, arguments: arguments)
+                })
+            } else {
+                guard BrowserController.chromeInstalled else { throw BrowserFailure("Install Google Chrome to use Agent Browser.") }
+                created = try BrowserService(profile: root.appendingPathComponent("Chrome"))
+            }
             do {
                 for (id, label) in sessions { try created.register(session: id.uuidString, label: label).write(to: configuration(id)) }
                 service = created
@@ -43,13 +59,15 @@ final class AgentBrowserCoordinator {
         NotificationCenter.default.post(name: Self.changed, object: nil)
     }
 
-    func environment(session id: UUID, label: String) throws -> [String: String] {
+    func environment(session id: UUID, label: String, workspace: UUID? = nil) throws -> [String: String] {
+        if workspace != nil { embeddedPanes.insert(id) }
         sessions[id] = label
         if let service { try service.register(session: id.uuidString, label: label).write(to: configuration(id)) }
         return ["TERMISH_BROWSER_CONFIG": configuration(id).path]
     }
 
     func revoke(_ id: UUID) {
+        embeddedPanes.remove(id)
         sessions.removeValue(forKey: id); service?.revoke(session: id.uuidString)
         try? FileManager.default.removeItem(at: configuration(id))
     }

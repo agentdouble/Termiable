@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.21)
+project(MimpliChromiumSDK LANGUAGES C CXX OBJCXX)
+set(CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
+find_package(CEF REQUIRED)
+add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)

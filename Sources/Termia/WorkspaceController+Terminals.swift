@@ -130,6 +130,7 @@ extension WorkspaceController {
     }
 
     func discardSession(_ record: SessionRecord) {
+        closeChromeTabs(in: record)
         detail.agentOverview.forgetHiddenPane(record.id)
         guard let run = runs.removeValue(forKey: record.id) else { return }
         for pane in run.panes.values {
@@ -163,7 +164,7 @@ extension WorkspaceController {
         refresh(record, focus: true)
         if connection != nil {
             for pane in run.panes.values { launch(pane, in: run) }
-        } else if let pane = run.focusedPane {
+        } else if record.selectedChromeTabID == nil, let pane = run.focusedPane {
             launch(pane, in: run)
         }
     }
@@ -199,12 +200,14 @@ extension WorkspaceController {
     }
 
     func selectTerminalTab(_ id: UUID) {
+        if selectChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
         render(focus: true)
         persistTerminalState(run)
     }
 
     func closeTerminalTab(_ id: UUID, remoteStopped: Bool = false) {
+        if closeChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
         if !remoteStopped, let connection = run.connection,
            let tab = run.terminalTabs.first(where: { $0.id == id }), run.terminalTabs.count > 1 {
@@ -268,7 +271,7 @@ extension WorkspaceController {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory),
                   isDirectory.boolValue else { throw CocoaError(.fileNoSuchFile) }
-            let environment = try AgentBrowserCoordinator.shared.environment(session: pane.id, label: run.agentTitle(for: pane))
+            let environment = try AgentBrowserCoordinator.shared.environment(session: pane.id, label: run.agentTitle(for: pane), workspace: run.record.id)
                 .merging(MimpliControlCoordinator.shared.environment) { _, control in control }
                 .merging(["MIMPLI_PANE_ID": pane.id.uuidString]) { _, value in value }
             let shell = TerminalPane.loginShell

@@ -1,0 +1,181 @@
+import AppKit
+import NativeChromium
+
+@MainActor
+public final class ChromiumPageView: NSView {
+    public let pageID: UUID
+    private let engine: ChromiumEngine
+    private let address = NSTextField()
+    private let back = NSButton()
+    private let forward = NSButton()
+    private let reload = NSButton()
+    private let downloads = NSButton()
+    private let content = NSView()
+    private let overlay = NSStackView()
+    private let progress = NSProgressIndicator()
+    private let message = NSTextField(wrappingLabelWithString: "Preparing Chrome…")
+    private let retry = NSButton(title: "Retry", target: nil, action: nil)
+    private var opening: Task<Void, Never>?
+    private var ready = false
+    private var dialog: NSAlert?
+    private var surface: ChromiumSurface { engine.surface(pageID) }
+
+    init(engine: ChromiumEngine, pageID: UUID) {
+        self.engine = engine; self.pageID = pageID
+        super.init(frame: NSRect(x: 0, y: 0, width: 1024, height: 740))
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        setAccessibilityElement(false)
+        setAccessibilityLabel("Chrome")
+        for (button, symbol, label, action) in [
+            (back, "chevron.left", "Back", #selector(goBack)),
+            (forward, "chevron.right", "Forward", #selector(goForward)),
+            (reload, "arrow.clockwise", "Reload", #selector(reloadPage)),
+            (downloads, "arrow.down.circle", "Downloads", #selector(openDownloads))
+        ] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            button.isBordered = false; button.target = self; button.action = action
+            button.toolTip = label; button.setAccessibilityLabel(label)
+            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        }
+        address.placeholderString = "Search or enter address"
+        address.setAccessibilityLabel("Chrome address")
+        address.font = NSFont.systemFont(ofSize: 12)
+        address.target = self; address.action = #selector(navigate)
+        address.cell?.isScrollable = true
+        address.cell?.usesSingleLineMode = true
+        let toolbar = NSStackView(views: [back, forward, reload, address, downloads])
+        toolbar.spacing = 6
+        toolbar.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+        progress.style = .spinning; progress.controlSize = .small
+        progress.startAnimation(nil)
+        message.alignment = .center
+        message.font = .systemFont(ofSize: 13)
+        message.maximumNumberOfLines = 4
+        retry.target = self; retry.action = #selector(retryOpening)
+        retry.isHidden = true
+        overlay.orientation = .vertical; overlay.spacing = 12
+        overlay.addArrangedSubview(progress); overlay.addArrangedSubview(message); overlay.addArrangedSubview(retry)
+        for view in [toolbar, content, overlay] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        NSLayoutConstraint.activate([
+            toolbar.leadingAnchor.constraint(equalTo: leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            toolbar.topAnchor.constraint(equalTo: topAnchor), toolbar.heightAnchor.constraint(equalToConstant: 38),
+            content.topAnchor.constraint(equalTo: toolbar.bottomAnchor), content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            overlay.centerXAnchor.constraint(equalTo: content.centerXAnchor), overlay.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            overlay.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+            overlay.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 24),
+            overlay.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
+        ])
+        engine.onState[pageID] = { [weak self] in self?.refresh() }
+        refresh()
+    }
+    required init?(coder: NSCoder) { nil }
+    deinit { opening?.cancel() }
+
+    public func focus() {
+        if engine.tabs[pageID]?.url == "about:blank" { window?.makeFirstResponder(address); address.selectText(nil) }
+        else { mc_focus(pageID.uuidString) }
+    }
+    override public func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            if event.charactersIgnoringModifiers == "l" {
+                window?.makeFirstResponder(address); address.selectText(nil); return true
+            }
+            if event.charactersIgnoringModifiers == "r" { reloadPage(); return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+    override public func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            if let surface = engine.existingSurface(pageID), surface.superview === content { engine.park(surface) }
+            if let dialog { self.dialog = nil; window?.endSheet(dialog.window) }
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, engine.tabs[pageID] != nil else { return }
+        mount()
+        if !ready { beginOpening() }
+    }
+    override public func layout() {
+        super.layout()
+        if let surface = engine.existingSurface(pageID), surface.superview === content { surface.frame = content.bounds }
+    }
+    private func mount() {
+        surface.isPresented = true
+        surface.frame = content.bounds
+        surface.autoresizingMask = [.width, .height]
+        content.addSubview(surface)
+    }
+    private func beginOpening() {
+        guard opening == nil else { return }
+        message.stringValue = "Preparing Chrome…"
+        overlay.isHidden = false; retry.isHidden = true; progress.isHidden = false
+        progress.startAnimation(nil)
+        opening = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await engine.open(pageID); ready = true
+                if window?.isKeyWindow == true && engine.tabs[pageID]?.url == "about:blank" { focus() }
+            }
+            catch { engine.errors[pageID] = error.localizedDescription }
+            opening = nil
+            refresh()
+        }
+    }
+    private func refresh() {
+        guard let tab = engine.tabs[pageID] else { return }
+        if window?.firstResponder !== address.currentEditor() { address.stringValue = tab.url == "about:blank" ? "" : tab.url }
+        let state = engine.loading[pageID] ?? (false, false, false)
+        back.isEnabled = ready && state.1; forward.isEnabled = ready && state.2
+        reload.isEnabled = ready
+        let reloadLabel = state.0 ? "Stop" : "Reload"
+        reload.image = NSImage(systemSymbolName: state.0 ? "xmark" : "arrow.clockwise", accessibilityDescription: reloadLabel)
+        reload.toolTip = reloadLabel; reload.setAccessibilityLabel(reloadLabel)
+        if let error = engine.errors[pageID] {
+            message.stringValue = error; overlay.isHidden = false
+            retry.isHidden = false; progress.stopAnimation(nil); progress.isHidden = true
+        } else if ready { overlay.isHidden = true; progress.stopAnimation(nil) }
+        if engine.dialogs[pageID] == nil, let dialog {
+            window?.endSheet(dialog.window); self.dialog = nil
+        }
+        if let data = engine.dialogs[pageID], dialog == nil, let window, window.attachedSheet == nil {
+            let alert = NSAlert()
+            alert.messageText = data["message"] as? String ?? "Website message"
+            alert.informativeText = data["origin"] as? String ?? ""
+            alert.addButton(withTitle: "OK")
+            let type = data["type"] as? Int ?? 0
+            if type != 0 { alert.addButton(withTitle: "Cancel") }
+            let input = NSTextField(string: data["initial"] as? String ?? "")
+            if type == 2 { input.frame = NSRect(x: 0, y: 0, width: 300, height: 24); alert.accessoryView = input }
+            dialog = alert
+            alert.beginSheetModal(for: window) { [weak self] response in
+                guard let self else { return }
+                dialog = nil
+                engine.resolveDialog(pageID, accept: response == .alertFirstButtonReturn, text: input.stringValue)
+            }
+        }
+    }
+    @objc private func navigate() {
+        do {
+            let url = try ChromiumNavigation.url(for: address.stringValue)
+            engine.errors.removeValue(forKey: pageID)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do { try await engine.navigate(pageID, to: url); focus() }
+                catch { engine.errors[pageID] = error.localizedDescription; refresh() }
+            }
+        } catch { engine.errors[pageID] = error.localizedDescription; refresh() }
+    }
+    @objc private func goBack() { mc_back(pageID.uuidString) }
+    @objc private func goForward() { mc_forward(pageID.uuidString) }
+    @objc private func reloadPage() {
+        engine.errors.removeValue(forKey: pageID)
+        if engine.loading[pageID]?.0 == true { mc_stop(pageID.uuidString) }
+        else { mc_reload(pageID.uuidString) }
+    }
+    @objc private func openDownloads() { NSWorkspace.shared.open(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]) }
+    @objc private func retryOpening() { engine.errors.removeValue(forKey: pageID); if ready { reloadPage() } else { beginOpening() } }
+}

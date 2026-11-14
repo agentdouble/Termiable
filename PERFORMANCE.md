@@ -206,3 +206,43 @@ SSH réel et dix aperçus ; les dix PNG sont identiques octet par octet à la
 référence. Les 160 cas Intel exécutés sous Rosetta comptent 156 réussites et
 quatre contrôles optionnels ignorés. Le script `scripts/test-intel.sh` rend
 cette exécution reproductible malgré le helper SwiftPM ARM seul de ce Xcode.
+
+
+## Suite de l'audit : Chromium intégré — 14 novembre 2026
+
+Le navigateur ajoute une dépendance importante sur disque : environ **594 Mio
+alloués pour le bundle universel Dev** sur le Mac de développement. Ce chiffre
+inclut CEF pour ARM et Intel et ses licences ; il ne décrit pas la consommation
+RAM. Le terminal et l'interface restent natifs, sans migration vers Electron.
+Les ressources communes CEF sont copiées une fois, avec les deux instantanés V8.
+
+Le moteur n'est ni chargé ni démarré avant le premier onglet Chrome. Ce point
+est vérifié dans le parcours réel par l'absence de helpers Chromium avant cet
+usage. Les métadonnées des autres onglets sont restaurées sans créer leurs
+pages. Les pages ouvertes restent actives pour les agents ; leurs renderers sont
+fermés avec les onglets. Le moteur partagé reste initialisé jusqu'à la fermeture
+de Mimpli, conformément au cycle de vie de CEF.
+
+Le pompage CEF suit les demandes de travail et conserve le watchdog de 33 ms
+requis par son exemple officiel lorsqu'il existe des pages. Aucun timer CEF
+n'existe avant son démarrage. Les appels MCP ont une échéance, annulée dès leur
+réponse ; les actions de propriétaires différents peuvent progresser en parallèle.
+
+Les changements de titre mettent à jour le seul bouton concerné. Les changements
+d'URL/titre sont regroupés dans un checkpoint de document par seconde ; création,
+sélection, fermeture d'onglet et fermeture de l'app sauvegardent immédiatement.
+La barre d'adresse et les métadonnées en mémoire restent actualisées sans attendre
+ce checkpoint. Un site qui anime son titre ne reconstruit plus le panneau et
+n'entraîne pas une écriture du document à chaque animation.
+
+Avant l'arrêt, le magasin de cookies est explicitement vidé vers le disque
+pendant que ses contextes sont encore vivants. Les vues CEF sont ensuite détruites
+par le run loop AppKit, y compris lors d'un SIGTERM reçu sur la queue principale.
+Le parcours rapide quitter/rouvrir prouve la conservation de cookies persistants
+et de session, chiffrés dans SQLite, ainsi que l'absence de helpers restants.
+
+Les coûts RAM/CPU d'une page dépendent du site et de son activité. Aucune baisse
+de RAM avec un navigateur actif n'est déduite de l'audit du terminal seul. Les
+connexions du précédent profil Chrome séparé sont conservées dans ce profil ;
+elles ne sont pas importées dans CEF. Les mises à jour du moteur passent par le
+manifeste épinglé et une nouvelle compilation vérifiée des deux architectures.

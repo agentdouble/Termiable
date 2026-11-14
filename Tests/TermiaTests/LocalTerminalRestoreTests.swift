@@ -1,6 +1,7 @@
 import AppKit
 import TerminalCore
 import XCTest
+import BrowserModel
 @testable import Termia
 
 final class LocalTerminalRestoreTests: XCTestCase {
@@ -104,6 +105,31 @@ final class LocalTerminalRestoreTests: XCTestCase {
             _ = restored.saveLocalState()
             record.localTerminalState = saved.localTerminalState
         }
+    }
+
+    func testChromeSelectionAndOwnershipSurviveAlongsideExactTerminalRestoration() throws {
+        let record = SessionRecord(title: "Browser and Codex")
+        let run = WorkspaceSession(record: record, project: nil, appearance: TerminalAppearance())
+        let first = try XCTUnwrap(run.focusedPane)
+        let second = run.addTerminalTab()
+        let thread = UUID()
+        second.resumeCodexThreadID = thread
+        second.savedDirectory = "/tmp/second folder"
+        _ = run.saveLocalState()
+        let terminalState = record.localTerminalState
+        let page = ChromiumTab(sessionID: record.id, ownerID: first.id, url: "https://example.com")
+        record.chromeTabs = [page]
+        record.selectedChromeTabID = page.id
+        let saved = try JSONDecoder().decode(SessionRecord.self, from: JSONEncoder().encode(record))
+        let reopened = WorkspaceSession(record: saved, project: nil, appearance: TerminalAppearance())
+        XCTAssertEqual(saved.chromeTabs, [page])
+        XCTAssertEqual(saved.selectedChromeTabID, page.id)
+        XCTAssertEqual(saved.localTerminalState, terminalState)
+        XCTAssertEqual(reopened.panes[second.id]?.resumeCodexThreadID, thread)
+        XCTAssertFalse(reopened.hasActiveShell)
+        reopened.selectTab(first.id)
+        XCTAssertNil(saved.selectedChromeTabID)
+        XCTAssertEqual(saved.chromeTabs, [page])
     }
 
     func testQuittingCodexDoesNotResumeItsOldConversation() throws {

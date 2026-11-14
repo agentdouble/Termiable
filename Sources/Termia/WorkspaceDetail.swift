@@ -33,6 +33,7 @@ final class WorkspaceDetail: NSViewController {
     private var fieldWidth: NSLayoutConstraint?
     private let placeholder = NSStackView()
     private weak var terminals: TerminalSplitView?
+    private weak var browser: NSView?
     private var onAction: (() -> Void)?
     private var onCancel: (() -> Void)?
     private var onBrowse: (() -> Void)?
@@ -145,7 +146,7 @@ final class WorkspaceDetail: NSViewController {
 
 
 
-    func show(title: String = "", terminals: TerminalSplitView? = nil,
+    func show(title: String = "", terminals: TerminalSplitView? = nil, browser: NSView? = nil,
               placeholder text: String = "", button: String? = nil,
               perform: (() -> Void)? = nil, secondaryButton: String? = nil,
               secondaryPerform: (() -> Void)? = nil, focus: Bool = false) {
@@ -163,8 +164,22 @@ final class WorkspaceDetail: NSViewController {
         cancel.isHidden = true
         browse.title = secondaryButton ?? ""
         browse.isHidden = secondaryButton == nil
-        placeholder.isHidden = terminals != nil
-        terminalContainer.isHidden = terminals == nil
+        placeholder.isHidden = terminals != nil || browser != nil
+        terminalContainer.isHidden = terminals == nil && browser == nil
+        if self.browser !== browser {
+            self.browser?.removeFromSuperview()
+            self.browser = browser
+            if let browser {
+                browser.translatesAutoresizingMaskIntoConstraints = false
+                terminalBody.addSubview(browser)
+                NSLayoutConstraint.activate([
+                    browser.leadingAnchor.constraint(equalTo: terminalBody.leadingAnchor),
+                    browser.trailingAnchor.constraint(equalTo: terminalBody.trailingAnchor),
+                    browser.topAnchor.constraint(equalTo: terminalBody.topAnchor),
+                    browser.bottomAnchor.constraint(equalTo: terminalBody.bottomAnchor),
+                ])
+            }
+        }
 
         if self.terminals !== terminals {
             self.terminals?.removeFromSuperview()
@@ -186,6 +201,8 @@ final class WorkspaceDetail: NSViewController {
 
     func showTab(_ tab: WorkspaceTab) {
         _ = view
+        browser?.removeFromSuperview()
+        browser = nil
         terminals?.removeFromSuperview()
         terminals = nil
         placeholder.isHidden = true

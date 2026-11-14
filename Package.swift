@@ -1,5 +1,6 @@
 // swift-tools-version: 6.0
 import PackageDescription
+import Foundation
 
 // Prefer smaller code for UI, installation and IPC. Keep the VT engine and PTY
 // on SwiftPM's throughput-oriented Release optimization.
@@ -11,15 +12,20 @@ var products: [Product] = [
 
 var targets: [Target] = [
     .target(name: "TerminalCore"),
+    .target(name: "BrowserModel"),
     .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore"]),
 ]
 
 #if os(macOS)
+let chromiumSDK = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(".build/chromium")
+let chromiumReady = FileManager.default.fileExists(atPath: chromiumSDK.appendingPathComponent("libcef_dll_wrapper.a").path)
+let chromiumFlags = chromiumReady ? ["-DMIMPLI_CHROMIUM=1", "-I" + chromiumSDK.appendingPathComponent("sdk").path] : []
 products += [
     .library(name: "TerminalSession", targets: ["TerminalSession"]),
     .executable(name: "Mimpli", targets: ["Termia"]),
     .executable(name: "MimpliBrowser", targets: ["MimpliBrowser"]),
     .executable(name: "MimpliControl", targets: ["MimpliControl"]),
+    .executable(name: "MimpliChromiumHelper", targets: ["MimpliChromiumHelper"]),
 ]
 targets += [
     .target(name: "TerminalPTY"),
@@ -27,11 +33,15 @@ targets += [
     .target(name: "AgentBrowserCore", resources: [.copy("Resources")], swiftSettings: compactRelease),
     .target(name: "MimpliControlCore", swiftSettings: compactRelease),
     .target(name: "AgentSkills", swiftSettings: compactRelease),
+    .target(name: "NativeChromium", cxxSettings: [.unsafeFlags(chromiumFlags + ["-fobjc-arc", "-DNDEBUG", "-DUSING_CEF_SHARED", "-fno-rtti"])],
+            linkerSettings: [.linkedFramework("AppKit"), .unsafeFlags(chromiumReady ? [chromiumSDK.appendingPathComponent("libcef_dll_wrapper.a").path] : [])]),
+    .target(name: "ChromiumBrowser", dependencies: ["NativeChromium", "AgentBrowserCore", "BrowserModel"], resources: [.copy("Resources")], swiftSettings: compactRelease),
+    .executableTarget(name: "MimpliChromiumHelper", dependencies: ["NativeChromium"]),
     .executableTarget(name: "MimpliControl", dependencies: ["MimpliControlCore", "AgentSkills"], swiftSettings: compactRelease),
     .executableTarget(name: "MimpliBrowser", dependencies: ["AgentBrowserCore"], swiftSettings: compactRelease),
     .executableTarget(
         name: "Termia",
-        dependencies: ["TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore", "AgentSkills"],
+        dependencies: ["TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore", "AgentSkills", "ChromiumBrowser", "BrowserModel"],
         swiftSettings: compactRelease,
         linkerSettings: [.linkedLibrary("sqlite3")]
     ),
@@ -40,6 +50,7 @@ targets += [
     .testTarget(name: "AgentBrowserCoreTests", dependencies: ["AgentBrowserCore"]),
     .testTarget(name: "MimpliControlCoreTests", dependencies: ["MimpliControlCore"]),
     .testTarget(name: "AgentSkillsTests", dependencies: ["AgentSkills"]),
+    .testTarget(name: "ChromiumBrowserTests", dependencies: ["ChromiumBrowser"]),
 ]
 #endif
 
@@ -48,5 +59,6 @@ let package = Package(
     platforms: [.macOS(.v13)],
     products: products,
     targets: targets,
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v5],
+    cxxLanguageStandard: .cxx20
 )

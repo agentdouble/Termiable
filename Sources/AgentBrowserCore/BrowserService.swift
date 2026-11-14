@@ -2,6 +2,7 @@ import Foundation
 import Darwin
 
 public final class BrowserService {
+    public typealias Handler = @Sendable (String, String, String, [String: Any]) async throws -> [String: Any]?
     public let socketPath: String
     public let controller: BrowserController
     private let directory: URL
@@ -9,8 +10,10 @@ public final class BrowserService {
     private let lock = NSLock()
     private var accesses: [String: BrowserAccess] = [:]
     private var running = true
+    private let handler: Handler?
 
-    public init(profile: URL, headless: Bool = false) throws {
+    public init(profile: URL, headless: Bool = false, handler: Handler? = nil) throws {
+        self.handler = handler
         directory = URL(fileURLWithPath: "/tmp/termish-browser-\(getuid())-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
@@ -75,7 +78,12 @@ public final class BrowserService {
                     Task {
                         defer { close(fd) }
                         do {
-                            let response = try await self.controller.perform(session: access.session, label: access.label, tool: tool, arguments: args)
+                            let response: [String: Any]
+                            if let handler = self.handler, let custom = try await handler(access.session, access.label, tool, args) {
+                                response = custom
+                            } else {
+                                response = try await self.controller.perform(session: access.session, label: access.label, tool: tool, arguments: args)
+                            }
                             try BrowserSocket.writeMessage(response, to: fd)
                         } catch { try? BrowserSocket.writeMessage(BrowserTools.failure(error), to: fd) }
                     }

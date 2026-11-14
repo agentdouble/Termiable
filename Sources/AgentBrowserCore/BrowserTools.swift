@@ -1,7 +1,7 @@
 import Foundation
 
 public enum BrowserTools {
-    public static let instructions = "Use these tools for this Mimpli agent's Chrome tabs. Other agents' tabs are inaccessible through this connection. Read a page to get fresh element refs before interacting. Calls never activate the Chrome window. Cookies are shared within the dedicated agent profile. Handle site sign-in and sensitive fields with the user."
+    public static let instructions = "Use these tools for this Mimpli agent's browser tabs. In a local workspace these are the same Chrome tabs shown inside Mimpli. Other agents' tabs are inaccessible through this connection. Read a page to get fresh element refs before interacting. Calls do not activate another app. Cookies are shared within the dedicated agent profile. Handle site sign-in and sensitive fields with the user."
 
     public static var definitions: [[String: Any]] {
         func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], _ required: [String] = [], readOnly: Bool = false) -> [String: Any] {
@@ -14,7 +14,7 @@ public enum BrowserTools {
         let url: [String: Any] = ["type": "string", "description": "An http or https URL, or about:blank."]
         return [
             tool("browser_tabs", "List only this agent's tabs.", readOnly: true),
-            tool("browser_open", "Open a tab in this agent's Chrome group, in the background.", ["url": url], ["url"]),
+            tool("browser_open", "Open a Chrome tab attached to this agent, in the background.", ["url": url], ["url"]),
             tool("browser_read", "Read visible page text and interactive elements. References expire after navigation or another read. Cross-origin frame contents are not included.", ["tab": tab], ["tab"], readOnly: true),
             tool("browser_click", "Click an element using Chrome's page input, without moving the Mac mouse. Read the page again afterwards.", ["tab": tab, "ref": ref], ["tab", "ref"]),
             tool("browser_fill", "Fill an input, textarea, select or editable element. Read the page again afterwards.", ["tab": tab, "ref": ref, "value": ["type": "string"]], ["tab", "ref", "value"]),
@@ -49,7 +49,7 @@ public enum BrowserTools {
         }
     }
 
-    static func text(_ value: Any) throws -> [String: Any] {
+    public static func text(_ value: Any) throws -> [String: Any] {
         ["content": [["type": "text", "text": try BrowserJSON.string(value)]]]
     }
 

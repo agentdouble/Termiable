@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import TerminalCore
+import ChromiumBrowser
 
 final class WorkspaceController: NSSplitViewController {
     let sidebar = ProjectSidebar()
@@ -25,6 +26,8 @@ final class WorkspaceController: NSSplitViewController {
     var endingRemotePanes: Set<UUID> = []
     let archiveQueue = DispatchQueue(label: "Mimpli.WorktreeArchives", qos: .utility)
     var archiveOperations = 0
+    var chromeViews: [UUID: ChromiumPageView] = [:]
+    var chromeCheckpoint: DispatchWorkItem?
 
     init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore()) {
         self.settings = settings
@@ -60,6 +63,7 @@ final class WorkspaceController: NSSplitViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         configureWorktreeArchives()
+        configureChromeTabs()
 
         detail.settingsPanel.connectionsView.read = { [weak self] in self?.document.connections ?? [] }
         detail.settingsPanel.connectionsView.onSave = { [weak self] connection in
@@ -122,11 +126,12 @@ final class WorkspaceController: NSSplitViewController {
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
         detail.terminalTabs.onNewTerminal = { [weak self] in self?.newTerminalTab() }
+        detail.terminalTabs.onNewChrome = { [weak self] in self?.newChromeTab() }
         detail.terminalTabs.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
         detail.terminalTabs.onClose = { [weak self] id in self?.closeTerminalTab(id) }
         detail.terminalTabs.onBrowser = { [weak self] in
             guard let self, let run = selectedRun, run.connection == nil, let pane = run.focusedPane else { return }
-            AgentBrowserCoordinator.shared.show(pane.id, in: view.window)
+            showChrome(owner: pane.id, in: run)
         }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
@@ -136,6 +141,7 @@ final class WorkspaceController: NSSplitViewController {
     func loadProjects() {
         do {
             document = try store.load()
+            ChromiumEngine.shared.restore((document.sessions + document.projects.flatMap(\.sessions)).flatMap { $0.chromeTabs ?? [] })
             // Shells are opened afresh; saved agent metadata belongs to exited processes.
             var clearedAgents = false
             for record in document.sessions + document.projects.flatMap(\.sessions) {
@@ -156,6 +162,7 @@ final class WorkspaceController: NSSplitViewController {
     func stopAll() {
         guard !isShuttingDown else { return }
         isShuttingDown = true
+        chromeCheckpoint?.cancel(); chromeCheckpoint = nil
         document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id ?? document.selectedSessionID
         for run in runs.values {
             if run.connection == nil {
@@ -321,10 +328,15 @@ final class WorkspaceController: NSSplitViewController {
                 return
             }
             detail.terminalTabs.browserAvailable = run.connection == nil
-            detail.terminalTabs.update(run.terminalTabs.map { .init(id: $0.id, title: $0.title) },
-                                       selectedID: run.selectedTabID)
-            detail.show(terminals: run.layout, focus: focus)
-            if let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
+            let terminalItems = run.terminalTabs.map { SessionTabBar.Item(id: $0.id, title: $0.title, canClose: run.terminalTabs.count > 1) }
+            let chromeItems = (run.record.chromeTabs ?? []).map { SessionTabBar.Item(id: $0.id, title: $0.title, symbol: "globe") }
+            detail.terminalTabs.update(terminalItems + chromeItems, selectedID: run.record.selectedChromeTabID ?? run.selectedTabID)
+            if let id = run.record.selectedChromeTabID, let tab = run.record.chromeTabs?.first(where: { $0.id == id }) {
+                let page = chromeView(for: tab)
+                detail.show(browser: page)
+                if focus { page.focus() }
+            } else { detail.show(terminals: run.layout, focus: focus) }
+            if run.record.selectedChromeTabID == nil, let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })

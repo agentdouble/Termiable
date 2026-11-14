@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "skills": [
-    { "name": "mimpli", "revision": 2, "agents": ["codex", "claude"] }
+    { "name": "mimpli", "revision": 3, "agents": ["codex", "claude"] }
   ]
 }
