@@ -38,7 +38,13 @@ final class SkillInstallerTests: XCTestCase {
         XCTAssertEqual(try install().map(\.status), ["installed", "installed"])
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: codex.appendingPathComponent("scripts/mimpli").path))
         XCTAssertEqual(try Data(contentsOf: codex.appendingPathComponent("SKILL.md")), try Data(contentsOf: claude.appendingPathComponent("SKILL.md")))
+        let codexReceipt = codex.appendingPathComponent(SkillReceipt.filename)
+        let claudeReceipt = claude.appendingPathComponent(SkillReceipt.filename)
+        XCTAssertEqual(try Data(contentsOf: codexReceipt), try Data(contentsOf: claudeReceipt), "Catalogs can compare the complete copies")
+        let oldReceipt = try JSONSerialization.jsonObject(with: Data(contentsOf: claudeReceipt))
+        try JSONSerialization.data(withJSONObject: oldReceipt, options: [.prettyPrinted]).write(to: claudeReceipt)
         XCTAssertEqual(try install().map(\.status), ["current", "current"])
+        XCTAssertEqual(try Data(contentsOf: codexReceipt), try Data(contentsOf: claudeReceipt), "Old receipt formatting is repaired without editing the skill")
         XCTAssertEqual(try install("prod").map(\.status), ["current", "current"])
         for channel in ["dev", "prod"] {
             let runtime = SkillInstaller(home: home).root.appendingPathComponent("runtimes/\(channel).plist")

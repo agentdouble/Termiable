@@ -96,6 +96,11 @@ public struct SkillInstaller {
             if installed.revision > entry.revision { return "newer" }
             if installed.revision == entry.revision {
                 guard installed.files == files else { throw SkillFailure("A different skill with the same revision was preserved.") }
+                // Canonical JSON also repairs receipts written by older installers:
+                // catalog managers compare complete copies byte for byte.
+                let receipt = destination.appendingPathComponent(SkillReceipt.filename)
+                let canonical = try installed.encoded()
+                if try Data(contentsOf: receipt) != canonical { try canonical.write(to: receipt, options: .atomic) }
                 return "current"
             }
         }
@@ -106,7 +111,7 @@ public struct SkillInstaller {
         defer { try? manager.removeItem(at: staging) }
         try manager.copyItem(at: source, to: staging)
         let receipt = SkillReceipt(entry: entry, files: files)
-        try JSONEncoder().encode(receipt).write(to: staging.appendingPathComponent(SkillReceipt.filename), options: .atomic)
+        try receipt.encoded().write(to: staging.appendingPathComponent(SkillReceipt.filename), options: .atomic)
         if exists { try manager.moveItem(at: destination, to: backup) }
         do { try manager.moveItem(at: staging, to: destination) }
         catch {

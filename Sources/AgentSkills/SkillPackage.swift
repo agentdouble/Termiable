@@ -32,6 +32,11 @@ struct SkillReceipt: Codable {
     init(entry: SkillManifest.Entry, files: [String: String]) {
         owner = "mimpli"; name = entry.name; revision = entry.revision; self.files = files
     }
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(self)
+    }
     static func read(_ directory: URL, name: String) throws -> Self {
         let value = try JSONDecoder().decode(Self.self, from: Data(contentsOf: directory.appendingPathComponent(filename)))
         guard value.owner == "mimpli", value.name == name else { throw SkillFailure("This skill is not managed by Mimpli.") }
