@@ -125,3 +125,66 @@ sous-estime ce coût.
 Contrôle ponctuel du moteur inchangé : 32 historiques remplis de lignes courtes
 occupent un pic RSS de 35,75 Mio dans le processus de benchmark. Ce chiffre
 n’inclut ni AppKit, ni shells, ni agents externes.
+
+
+## Audit et rework du 14 novembre 2026
+
+La référence est `7f8c84b` sur `dev`. Le moteur VT, le rendu Core Text,
+les limites d'historique et les protocoles restent identiques. Aucun framework,
+runtime ou service permanent n'est ajouté.
+
+### Sauvegarde des notifications d'agents
+
+Les titres, identités et métadonnées d'une notification sont appliqués avant
+une seule sauvegarde atomique et synchrone du document. Auparavant, une même
+notification pouvait écrire séparément le titre, les métadonnées et la disposition.
+La recherche de l'identité Codex dans les fichiers ouverts est effectuée pour
+le panneau concerné ; le checkpoint ne la répète plus pour tous les panneaux.
+Les sauvegardes de disposition et de fermeture gardent l'inspection complète.
+Une réponse de titre arrivée après le début de fermeture est ignorée.
+
+Le module `WorkspaceController+AgentMetadata` sépare ce traitement du contrôleur.
+Le test `AgentCheckpointTests` vérifie la persistance immédiate, l'effacement
+à la sortie, les sessions enregistrées, les archives et l'identifiant Codex d'un
+panneau sauvegardé qui ne doit pas démarrer. Pour reproduire le scénario chargé :
+
+```sh
+MIMPLI_CHECKPOINT_BENCHMARK=1 swift test -c release --filter AgentCheckpointTests
+```
+
+Sur le Mac principal Apple Silicon, Swift 6.4.2, médianes de cinq passages
+avant/après alternés, 1 001 sessions enregistrées, deux panneaux dont un
+sauvegardé, 200 cycles de titre/sortie d'agent (399 notifications) :
+**830,98 → 557,80 ms, soit −32,9 %**. Le test appelle les callbacks réels du
+contrôleur avec des notifications Claude synthétiques et sauvegarde dans un
+dossier temporaire. Ce scénario mesure le traitement et les écritures des
+notifications, pas la latence de génération d'un agent ou le rendu d'une image.
+
+### Taille du code hors moteur
+
+Les modules d'interface, de navigateur, de CLI et d'installation des skills
+utilisent `-Osize` en Release. `TerminalCore` et `TerminalSession` conservent
+l'optimisation de débit standard de SwiftPM. Comparaison des exécutables
+universels arm64/x86_64, après strip et signature ad hoc, même contenu hors
+réglage de compilation (`266ee92`) :
+
+| Exécutable | Avant, octets | Après, octets |
+| --- | ---: | ---: |
+| Mimpli | 3 601 392 | 3 470 800 |
+| MimpliBrowser | 571 344 | 506 528 |
+| MimpliControl | 541 984 | 509 952 |
+| **Total** | **4 714 720** | **4 487 280** |
+
+Soit **227 440 octets de code en moins (−4,8 %)**. Les ressources et fonctions
+embarquées sont conservées. Cela ne représente pas une baisse mesurée de 4,8 %
+de la RAM de l'app ou de ses agents.
+
+### Mesures d'espaces rétablies
+
+Le script `benchmark-workspace.sh` compile à nouveau les modèles de connexion,
+de disposition, de reprise et d'archives ajoutés depuis sa création. La direction
+d'un split et les métadonnées d'archive sont séparées des vues AppKit et des
+opérations Darwin : l'ensemble des modèles utilisés par le benchmark compile
+avec Foundation seule. Résultat de contrôle, 20 000 sessions enregistrées :
+2,69 / 2,59 / 2,78 ms pour 1 / 100 / 1 000 espaces, checksum 199 990 000.
+Ce rétablissement ne change pas l'algorithme d'indexation.

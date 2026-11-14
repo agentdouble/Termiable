@@ -1,6 +1,10 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// Prefer smaller code for UI, installation and IPC. Keep the VT engine and PTY
+// on SwiftPM's throughput-oriented Release optimization.
+let compactRelease: [SwiftSetting] = [.unsafeFlags(["-Osize"], .when(configuration: .release))]
+
 var products: [Product] = [
     .library(name: "TerminalCore", targets: ["TerminalCore"]),
 ]
@@ -20,15 +24,15 @@ products += [
 targets += [
     .target(name: "TerminalPTY"),
     .target(name: "TerminalSession", dependencies: ["TerminalPTY"]),
-    .target(name: "AgentBrowserCore", resources: [.copy("Resources")]),
-    .target(name: "MimpliControlCore"),
-    .target(name: "AgentSkills"),
-    .executableTarget(name: "MimpliControl", dependencies: ["MimpliControlCore", "AgentSkills"]),
-    .executableTarget(name: "MimpliBrowser", dependencies: ["AgentBrowserCore"]),
+    .target(name: "AgentBrowserCore", resources: [.copy("Resources")], swiftSettings: compactRelease),
+    .target(name: "MimpliControlCore", swiftSettings: compactRelease),
+    .target(name: "AgentSkills", swiftSettings: compactRelease),
+    .executableTarget(name: "MimpliControl", dependencies: ["MimpliControlCore", "AgentSkills"], swiftSettings: compactRelease),
+    .executableTarget(name: "MimpliBrowser", dependencies: ["AgentBrowserCore"], swiftSettings: compactRelease),
     .executableTarget(
         name: "Termia",
         dependencies: ["TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore", "AgentSkills"],
-        swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
+        swiftSettings: compactRelease,
         linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .testTarget(name: "TerminalSessionTests", dependencies: ["TerminalCore", "TerminalSession"]),
