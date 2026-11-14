@@ -1,5 +1,9 @@
 import Foundation
 
+enum TerminalSplitDirection: String, Codable {
+    case right, down
+}
+
 indirect enum TerminalLayoutSnapshot: Codable, Equatable {
     case pane(UUID)
     case split(TerminalSplitDirection, TerminalLayoutSnapshot, TerminalLayoutSnapshot)

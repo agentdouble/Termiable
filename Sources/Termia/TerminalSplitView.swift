@@ -1,9 +1,5 @@
 import AppKit
 
-enum TerminalSplitDirection: String, Codable {
-    case right, down
-}
-
 /// Owns the native split layout. The sessions supply and keep their own terminal views.
 final class TerminalSplitView: NSView, NSMenuItemValidation {
     private var slots: [UUID: TerminalSlot] = [:]
