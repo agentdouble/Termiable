@@ -35,11 +35,23 @@ revision="$(git rev-parse HEAD)"
 if [[ -n "$(git status --porcelain)" ]]; then revision+=" (dirty)"; fi
 
 set --
-if $universal; then set -- --arch arm64 --arch x86_64; fi
-swift build -c release --product Mimpli "$@" >&2
-swift build -c release --product MimpliBrowser "$@" >&2
-swift build -c release --product MimpliControl "$@" >&2
+# SwiftPM's Apple product directory can also be written by a single-architecture
+# test build. Keep bundle products separate throughout compilation and packaging.
+build_kind="native-$(uname -m)"
+if $universal; then
+    set -- --arch arm64 --arch x86_64
+    build_kind=universal
+fi
+set -- --scratch-path "$PWD/.build/app-$build_kind" "$@"
+swift build -c release "$@" >&2
 binary_dir="$(swift build -c release --show-bin-path "$@")"
+if $universal; then
+    for product in Mimpli MimpliBrowser MimpliControl; do
+        for architecture in arm64 x86_64; do
+            lipo "$binary_dir/$product" -verify_arch "$architecture"
+        done
+    done
+fi
 dist="$PWD/dist"
 app="$dist/$name.app"
 mkdir -p "$dist"
@@ -88,6 +100,13 @@ install -m 644 scripts/Info.plist "$plist"
 strip -x "$candidate/Contents/MacOS/Mimpli"
 strip -x "$candidate/Contents/MacOS/MimpliBrowser"
 strip -x "$candidate/Contents/MacOS/MimpliControl"
+if $universal; then
+    for product in Mimpli MimpliBrowser MimpliControl; do
+        for architecture in arm64 x86_64; do
+            lipo "$candidate/Contents/MacOS/$product" -verify_arch "$architecture"
+        done
+    done
+fi
 codesign --force --sign - "$candidate/Contents/MacOS/MimpliBrowser"
 codesign --force --sign - "$candidate/Contents/MacOS/MimpliControl"
 codesign --force --sign - "$candidate"
