@@ -19,7 +19,9 @@ final class MimpliControlCoordinator {
         catch { created.stop(); throw error }
     }
     var environment: [String: String] {
-        configuration.map { ["MIMPLI_CONTROL_CONFIG": $0.path] } ?? [:]
+        guard let configuration, let executable = Bundle.main.executableURL else { return [:] }
+        return ["MIMPLI_CONTROL_CONFIG": configuration.path,
+                "MIMPLI_CONTROL_HELPER": executable.deletingLastPathComponent().appendingPathComponent("MimpliControl").path]
     }
     func stop() {
         service?.stop(); service = nil

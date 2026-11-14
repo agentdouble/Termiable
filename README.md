@@ -176,15 +176,33 @@ Les options comme `--name` et `--resume` restent disponibles.
 
 ### Pilotage de Mimpli par les agents
 
-Les nouveaux Codex lancés dans un terminal local de Mimpli reçoivent aussi le
-serveur MCP **mimpli**, même si Agent Browser est désactivé. Il permet de lire
-l'état de l'application, créer des espaces, créer ou rattacher des projets
-locaux ou SSH, renommer et déplacer les éléments, ouvrir des sessions et des
-worktrees, sélectionner ou replier les éléments, ajouter des onglets et panneaux,
-lire les terminaux, leur envoyer une saisie et fermer les éléments.
-Les connexions SSH doivent déjà être configurées dans Mimpli.
+Au premier lancement, Mimpli installe son skill **mimpli** pour les agents locaux
+dans `~/.agents/skills/mimpli` (Codex) et `~/.claude/skills/mimpli` (Claude Code).
+Il est disponible dans tous les projets de ce compte, y compris pour un agent
+lancé en dehors de Mimpli. Les instructions détaillées sont lues à l'utilisation
+du skill ; le pilotage de l'app n'ajoute plus automatiquement de serveur MCP.
 
-Les outils utilisent les UUID renvoyés par `mimpli_state`. Les actions passent
+Le skill utilise le CLI natif pour créer et ranger espaces/projets, ouvrir des
+sessions et worktrees, piloter leurs onglets et panneaux, lire les terminaux et
+leur envoyer une saisie. Les connexions SSH doivent déjà être configurées dans
+Mimpli. L'app doit être ouverte pour répondre aux commandes.
+
+Les sources livrées sont dans `skills/` : `manifest.json` déclare les skills,
+leurs révisions et les agents destinataires ; chaque sous-dossier contient un
+`SKILL.md` et ses ressources. Le build les embarque dans `Contents/Resources/Skills`.
+Le module `AgentSkills` gère l'installation au lancement et les mises à jour,
+sans dépendre d'un catalogue personnel ou d'un outil à installer séparément.
+Incrémenter la révision du manifeste lorsqu'un skill change.
+
+Mimpli met à jour uniquement ses propres copies non modifiées. Une version
+personnelle, des éditions locales ou une copie plus récente sont conservées.
+Les liens créés par un gestionnaire de skills restent utilisables ; une copie
+gérée est reconnue par son reçu et les empreintes de ses fichiers. `mimpli skills`
+affiche leur état. Les chemins des apps sont enregistrés au lancement dans
+`~/Library/Application Support/Mimpli/AgentIntegration/runtimes/` : déplacer puis
+rouvrir l'app actualise le lanceur, même hors du dossier Applications.
+
+Les commandes utilisent les UUID renvoyés par `mimpli state`. Les actions passent
 par la fenêtre active et sauvegardent l'organisation. Retirer un projet ferme
 ses terminaux et conserve ses fichiers ; retirer un espace remet son contenu
 à la racine. Envoyer une saisie peut exécuter une commande ou répondre à l'agent
@@ -196,20 +214,28 @@ Depuis le checkout de développement, utiliser explicitement le canal :
 
 ```sh
 ./scripts/mimpli --dev state
-./scripts/mimpli --dev call mimpli_space_create '{"name":"Mon espace"}'
+./scripts/mimpli --dev state projects
+./scripts/mimpli --dev tools project_create
+./scripts/mimpli --dev call space_create '{"name":"Mon espace"}'
 ./scripts/mimpli --dev tools
 ```
 
-Un client MCP extérieur peut lancer `./scripts/mimpli --dev mcp`. Pour enregistrer
-ce serveur dans sa propre configuration Codex, la commande est :
+Le lanceur `scripts/mimpli` du skill installé fonctionne depuis n'importe quel
+dossier. En dehors des terminaux Mimpli, choisir explicitement `--prod` ou `--dev`.
+`state` donne un aperçu compact ; `state spaces`, `state projects [SPACE_UUID]`,
+`state sessions [PROJECT_UUID]` et `state panes SESSION_UUID` ciblent le résultat.
+`tools` liste seulement les actions, `tools ACTION` donne un seul schéma.
+Les sorties complètes restent accessibles avec `state --full` et `tools --full`.
+
+Un client MCP extérieur peut toujours lancer `./scripts/mimpli --dev mcp`.
+Pour l'enregistrer explicitement dans sa propre configuration Codex :
 
 ```sh
 codex mcp add mimpli -- /chemin/vers/termia/scripts/mimpli --dev mcp
 ```
 
-Le branchement automatique dans Mimpli utilise seulement des options pour
-l'invocation en cours et ne modifie pas la configuration globale de Codex.
-Il prend effet au prochain lancement de Codex. Le service natif utilise un
+Mimpli ne modifie pas la configuration globale MCP des agents. Le navigateur
+des agents garde son activation distincte dans Settings. Le service natif utilise un
 socket Unix privé, un accès renouvelé à chaque lancement et aucun port réseau.
 Dev et stable ont des accès distincts ; `--prod` sélectionne explicitement la
 stable. Ce contrôle vise l'espace principal de Mimpli ; les fenêtres shell

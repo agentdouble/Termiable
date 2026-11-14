@@ -5,7 +5,6 @@ public struct ControlFailure: LocalizedError {
     public init(_ message: String) { self.message = message }
     public var errorDescription: String? { message }
 }
-
 public enum ControlJSON {
     public static func encode(_ value: Any) throws -> Data {
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])
@@ -35,13 +34,5 @@ public struct ControlAccess: Codable, Sendable {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(dev ? "com.agentdouble.termish.dev" : "com.agentdouble.termia")
             .appendingPathComponent("Control/access.json")
-    }
-}
-
-public enum ControlAgentLaunch {
-    public static func codexArguments(helper: String, configuration: String, original: [String]) throws -> [String] {
-        ["-c", "mcp_servers.mimpli.command=\(try ControlJSON.string(helper))",
-         "-c", "mcp_servers.mimpli.args=\(try ControlJSON.string(["--config", configuration, "mcp"]))",
-         "-c", "mcp_servers.mimpli.enabled=true"] + original
     }
 }

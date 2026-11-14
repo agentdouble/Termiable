@@ -50,11 +50,4 @@ final class ControlProtocolTests: XCTestCase {
         XCTAssertNotEqual(ControlAccess.configuration(dev: true), ControlAccess.configuration(dev: false))
     }
 
-    func testCodexOverridesPreserveUserArgumentsAndPaths() throws {
-        let original = ["resume", "thread id", "-c", "model=local"]
-        let arguments = try ControlAgentLaunch.codexArguments(helper: "/App With Spaces/MimpliControl", configuration: "/private/access.json", original: original)
-        XCTAssertEqual(Array(arguments.suffix(original.count)), original)
-        XCTAssertTrue(arguments.contains("mcp_servers.mimpli.enabled=true"))
-        XCTAssertFalse(arguments.joined().contains("mimpli_browser"), "App control is independent of Chrome")
-    }
 }

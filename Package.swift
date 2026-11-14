@@ -22,11 +22,12 @@ targets += [
     .target(name: "TerminalSession", dependencies: ["TerminalPTY"]),
     .target(name: "AgentBrowserCore", resources: [.copy("Resources")]),
     .target(name: "MimpliControlCore"),
-    .executableTarget(name: "MimpliControl", dependencies: ["MimpliControlCore"]),
-    .executableTarget(name: "MimpliBrowser", dependencies: ["AgentBrowserCore", "MimpliControlCore"]),
+    .target(name: "AgentSkills"),
+    .executableTarget(name: "MimpliControl", dependencies: ["MimpliControlCore", "AgentSkills"]),
+    .executableTarget(name: "MimpliBrowser", dependencies: ["AgentBrowserCore"]),
     .executableTarget(
         name: "Termia",
-        dependencies: ["TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore"],
+        dependencies: ["TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore", "AgentSkills"],
         swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
         linkerSettings: [.linkedLibrary("sqlite3")]
     ),
@@ -34,6 +35,7 @@ targets += [
     .testTarget(name: "TermiaTests", dependencies: ["Termia"]),
     .testTarget(name: "AgentBrowserCoreTests", dependencies: ["AgentBrowserCore"]),
     .testTarget(name: "MimpliControlCoreTests", dependencies: ["MimpliControlCore"]),
+    .testTarget(name: "AgentSkillsTests", dependencies: ["AgentSkills"]),
 ]
 #endif
 

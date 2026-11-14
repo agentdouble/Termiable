@@ -1,0 +1,22 @@
+#!/bin/zsh -f
+set -eu
+
+# The app supplies its own helper to local terminals. Explicit channel flags
+# use the matching installation, including apps installed outside /Applications.
+case "${1-}" in
+    --dev) channel=dev; helper= ;;
+    --prod) channel=prod; helper= ;;
+    *) channel=prod; helper=${MIMPLI_CONTROL_HELPER-} ;;
+esac
+if [[ -z "$helper" ]]; then
+    registry="$HOME/Library/Application Support/Mimpli/AgentIntegration/runtimes/$channel.plist"
+    helper=$(/usr/bin/plutil -extract helper raw -o - "$registry" 2>/dev/null) || {
+        print -u2 "Open Mimpli $channel once to install its CLI integration. Use --dev for Mimpli Dev."
+        exit 1
+    }
+fi
+if [[ ! -x "$helper" ]]; then
+    print -u2 'The Mimpli app moved or was removed. Open its installed copy to refresh the skill.'
+    exit 1
+fi
+exec "$helper" "$@"

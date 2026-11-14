@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import MimpliControlCore
+import AgentSkills
 
 var args = Array(CommandLine.arguments.dropFirst())
 do {
@@ -11,11 +12,17 @@ do {
     }
     switch args.first {
     case "mcp" where args.count == 1: ControlMCP.run(configuration: configuration)
-    case "tools" where args.count == 1: print(try ControlJSON.string(["tools": ControlTools.definitions]))
-    case "state" where args.count == 1: print(try ControlJSON.string(ControlClient.call(configuration: configuration, tool: "mimpli_state", arguments: [:])))
-    case "call" where (2...3).contains(args.count):
-        let arguments = args.count == 3 ? try ControlJSON.object(Data(args[2].utf8)) : [:]
-        print(try ControlJSON.string(ControlClient.call(configuration: configuration, tool: args[1], arguments: arguments)))
-    default: throw ControlFailure("Usage: mimpli [--dev|--prod|--config <path>] state|tools|mcp|call <tool> ['{...}']")
+    case "skills" where args.count == 1:
+        let bundled = URL(fileURLWithPath: CommandLine.arguments[0]).standardized.deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/Skills")
+        let result = SkillInstaller().status(bundledAt: bundled)
+        print(try ControlJSON.string(["skills": JSONSerialization.jsonObject(with: JSONEncoder().encode(result))]))
+    case "--help", "help":
+        guard args.count == 1 else { throw ControlFailure(ControlCLI.usage) }
+        print(ControlCLI.usage)
+    default:
+        print(try ControlJSON.string(ControlCLI.evaluate(args) { tool, arguments in
+            try ControlClient.call(configuration: configuration, tool: tool, arguments: arguments)
+        }))
     }
 } catch { fputs(error.localizedDescription + "\n", stderr); exit(1) }

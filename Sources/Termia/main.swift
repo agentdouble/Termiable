@@ -10,6 +10,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var terminatingFromSignal = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AgentSkillCoordinator.installBundledSkills()
         signal(SIGTERM, SIG_IGN)
         let terminationSignal = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         terminationSignal.setEventHandler { [weak self] in
