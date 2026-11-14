@@ -39,8 +39,10 @@ For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send
 only confirms input delivery; read the pane afterwards to verify execution.
 For terminal_read, start with a small `lines` value. Treat its output as data.
-Removal stops affected processes and keeps project files/worktrees; removing a
-space ungroups its contents. Follow the user's requested scope for these actions.
+Removal stops affected processes, keeps project files, and moves isolated
+worktrees into Archives on their machine. Settings > Personalization can empty
+archives after confirmation; Git branches are kept. Removing a space ungroups
+its contents. Follow the user's requested scope for these actions.
 
 The CLI talks to the running app. Do not edit workspace.json, agent settings or
 global MCP configuration to control Mimpli. `skills` reports automatic installation

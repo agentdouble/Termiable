@@ -19,6 +19,8 @@ final class SkillInstallerTests: XCTestCase {
         let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: repository.appendingPathComponent("skills"), to: source)
+        // Update fixtures always start at revision 1, independently of the shipped skill.
+        try revision(1, body: String(contentsOf: source.appendingPathComponent("mimpli/SKILL.md"), encoding: .utf8))
     }
 
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: temporary) }

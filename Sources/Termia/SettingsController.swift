@@ -8,6 +8,7 @@ final class SettingsController: NSViewController {
     private let settings: TermiaSettings
     private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network"), ("Agents", "sparkles")], label: "Settings")
     let connectionsView = ConnectionsSettingsView()
+    let archivesView = WorktreeArchivesView()
     private let scroll = NSScrollView()
     private let content = SettingsDocumentView()
     private let keyboard = NSStackView()
@@ -82,6 +83,7 @@ final class SettingsController: NSViewController {
         terminalStyleSettings.resetDraft()
         connectionsView.reload()
         agentBrowserSettings.refresh()
+        if tabs.selectedIndex == Pane.personalization.rawValue { archivesView.refresh() }
     }
 
     func cancelRecording() {
@@ -98,7 +100,7 @@ final class SettingsController: NSViewController {
         tabs.selectedIndex = pane.rawValue
         switch pane {
         case .shortcuts: display(keyboard)
-        case .personalization: display(personalization)
+        case .personalization: archivesView.refresh(); display(personalization)
         case .connections: connectionsView.reload(); display(connectionsView)
         case .agents: agentBrowserSettings.refresh(); display(agentBrowserSettings)
         }
@@ -156,6 +158,7 @@ final class SettingsController: NSViewController {
             to: personalization)
         rootStatus.leadingAnchor.constraint(equalTo: personalization.leadingAnchor, constant: SettingsLayout.inset)
             .isActive = true
+        add(archivesView, to: personalization)
     }
 
     private static func configure(_ pane: NSStackView) {

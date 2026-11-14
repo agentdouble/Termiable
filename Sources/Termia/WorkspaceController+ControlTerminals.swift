@@ -84,6 +84,9 @@ extension WorkspaceController {
             throw ControlFailure("The project's sessions changed. Refresh mimpli_state before removing it.")
         }
         let previous = document
+        for record in records {
+            retainWorktreeArchives([record], project: document.projects.first { $0.sessions.contains { $0 === record } }, in: &document)
+        }
         let projectSessions = document.projects.map { ($0, $0.sessions, $0.spaceID) }
         let looseSpaces = document.sessions.map { ($0, $0.spaceID) }
         switch item {
@@ -108,6 +111,10 @@ extension WorkspaceController {
         }
         for record in records { discardSession(record) }
         controlRefresh(selecting: removesSelection ? nil : selected)
-        return ["removed": id.uuidString, "kind": kind, "files_retained": true]
+        let archives = await withCheckedContinuation { continuation in
+            refreshWorktreeArchives(for: records) { continuation.resume(returning: $0) }
+        }
+        return ["removed": id.uuidString, "kind": kind, "files_retained": true,
+                "archive_issues": archives.compactMap(\.issue)]
     }
 }

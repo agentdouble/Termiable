@@ -49,7 +49,7 @@ enum GitWorktree {
     }
 
     @discardableResult
-    private static func git(_ arguments: [String], in directory: String) throws -> String {
+    static func git(_ arguments: [String], in directory: String) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = ["-C", directory] + arguments

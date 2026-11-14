@@ -4,7 +4,7 @@ import TerminalCore
 
 final class WorkspaceController: NSSplitViewController {
     let sidebar = ProjectSidebar()
-    private let detail: WorkspaceDetail
+    let detail: WorkspaceDetail
     let store: WorkspaceStore
     private let codexTitles = CodexConversationStore()
     private let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
@@ -23,6 +23,8 @@ final class WorkspaceController: NSSplitViewController {
     private var remoteFolderPicker: RemoteFolderPicker?
     private let remoteQueue = DispatchQueue(label: "Mimpli.SSH", qos: .userInitiated)
     private var endingRemotePanes: Set<UUID> = []
+    let archiveQueue = DispatchQueue(label: "Mimpli.WorktreeArchives", qos: .utility)
+    var archiveOperations = 0
 
     init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore()) {
         self.settings = settings
@@ -57,6 +59,7 @@ final class WorkspaceController: NSSplitViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        configureWorktreeArchives()
 
         detail.settingsPanel.connectionsView.read = { [weak self] in self?.document.connections ?? [] }
         detail.settingsPanel.connectionsView.onSave = { [weak self] connection in
@@ -70,6 +73,7 @@ final class WorkspaceController: NSSplitViewController {
                 if previous.host != connection.host || previous.user != connection.user || previous.port != connection.port {
                     let referenced = document.projects.contains { $0.connectionID == connection.id }
                         || (document.sessions + document.projects.flatMap(\.sessions)).contains { $0.connectionID == connection.id }
+                        || document.archivedWorktrees.contains { $0.connectionID == connection.id }
                     guard !referenced else { throw RemoteFailure("Add another connection to use a different machine for existing projects.") }
                 }
                 updated.connections[index] = connection
@@ -82,8 +86,9 @@ final class WorkspaceController: NSSplitViewController {
         detail.settingsPanel.connectionsView.onRemove = { [weak self] id in
             guard let self, canSave else { throw RemoteFailure("The workspace is read-only.") }
             guard !document.projects.contains(where: { $0.connectionID == id }),
-                  !(document.sessions + document.projects.flatMap(\.sessions)).contains(where: { $0.connectionID == id }) else {
-                throw RemoteFailure("Remove this connection’s projects and sessions before removing the connection.")
+                  !(document.sessions + document.projects.flatMap(\.sessions)).contains(where: { $0.connectionID == id }),
+                  !document.archivedWorktrees.contains(where: { $0.connectionID == id }) else {
+                throw RemoteFailure("Remove this connection’s projects, sessions and archived worktrees before removing the connection.")
             }
             var updated = document
             updated.connections.removeAll { $0.id == id }
@@ -405,6 +410,9 @@ final class WorkspaceController: NSSplitViewController {
 
     @discardableResult
     func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil) throws -> WorkspaceProject {
+        guard !archiveIsMoving(url.path, connectionID: connection?.id) else {
+            throw RemoteFailure("Wait for this worktree's archive operation to finish.")
+        }
         let path = connection == nil ? url.resolvingSymlinksInPath().standardizedFileURL.path : url.path
         let project: WorkspaceProject
         if let existing = document.projects.first(where: { $0.path == path && $0.connectionID == connection?.id }) {
@@ -469,7 +477,7 @@ final class WorkspaceController: NSSplitViewController {
         alert.messageText = "Remove “\(project.name)” from Mimpli?"
         alert.informativeText = project.sessions.isEmpty
             ? "Its folder and files will stay on disk."
-            : "Mimpli will remove its sessions and close any running shells. Its folder and files will stay on disk."
+            : "Mimpli will close its sessions and archive their isolated worktrees. The project folder and its files will stay on disk."
         let remove = alert.addButton(withTitle: "Remove Project")
         remove.hasDestructiveAction = true
         remove.keyEquivalent = ""
@@ -486,6 +494,7 @@ final class WorkspaceController: NSSplitViewController {
         guard let index = document.projects.firstIndex(where: { $0 === project }) else { return }
         var updated = document
         updated.projects.remove(at: index)
+        retainWorktreeArchives(project.sessions, project: project, in: &updated)
         do {
             try store.save(updated)
         } catch {
@@ -508,6 +517,7 @@ final class WorkspaceController: NSSplitViewController {
 
         document = updated
         for record in project.sessions { discardSession(record) }
+        refreshWorktreeArchives(for: project.sessions)
         updateSidebar(selecting: selection)
         refreshAgentOverview()
         render(focus: removesSelection)
@@ -615,19 +625,23 @@ final class WorkspaceController: NSSplitViewController {
         let selectionIndex = visibleSiblings.firstIndex { $0.id == record.id } ?? 0
         let wasSelected = isSelected(record)
         let previousSelection = sidebar.selection as AnyObject?
+        let previousArchives = document.archivedWorktrees
         if let project { project.sessions.remove(at: index) }
         else { document.sessions.remove(at: index) }
+        retainWorktreeArchives([record], project: project, in: &document)
         do {
             try store.save(document)
         } catch {
             if let project { project.sessions.insert(record, at: index) }
             else { document.sessions.insert(record, at: index) }
+            document.archivedWorktrees = previousArchives
             showError("Couldn’t delete session", error)
             return
         }
 
         let hadAgents = runs[record.id]?.hasAgents == true
         discardSession(record)
+        refreshWorktreeArchives(for: [record])
         let selection: AnyObject?
         if wasSelected {
             let remaining = project?.sessions ?? document.sessions.filter { $0.spaceID == record.spaceID }

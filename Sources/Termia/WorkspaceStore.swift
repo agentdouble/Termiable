@@ -77,8 +77,9 @@ struct WorkspaceDocument: Codable {
     var spaces: [WorkspaceSpace] = []
     var sessions: [SessionRecord] = []
     var connections: [SSHConnection] = []
+    var archivedWorktrees: [ArchivedWorktree] = []
 
-    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions, connections, selectedSessionID }
+    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions, connections, selectedSessionID, archivedWorktrees }
 
     init() {}
 
@@ -92,6 +93,7 @@ struct WorkspaceDocument: Codable {
             sessions = try document.decodeIfPresent([SessionRecord].self, forKey: .sessions) ?? []
             connections = try document.decodeIfPresent([SSHConnection].self, forKey: .connections) ?? []
             selectedSessionID = try document.decodeIfPresent(UUID.self, forKey: .selectedSessionID)
+            archivedWorktrees = try document.decodeIfPresent([ArchivedWorktree].self, forKey: .archivedWorktrees) ?? []
         }
     }
 

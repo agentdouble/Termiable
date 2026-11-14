@@ -143,7 +143,15 @@ dans une copie isolée du dépôt Git, sur une nouvelle branche locale. La copie
 part du dernier commit local ; les modifications non commitées et les fichiers
 locaux non suivis ne sont pas repris. Le chemin et la branche sont visibles au
 survol de la session. Les panneaux créés dans cette session utilisent la même
-copie, qui reste disponible après relance et après retrait de la session.
+copie, qui reste disponible après relance. Retirer une session déplace sa copie
+isolée dans le dossier **Archives** de Mimpli, sur la machine du worktree, en
+conservant ses fichiers et sa branche. **Settings → Personalization → Archived
+worktrees** affiche le nombre de copies et leur taille ; **Open Local Folder** ouvre
+les archives locales. **Empty Archives…** demande confirmation avant de supprimer
+les dossiers archivés, y compris leurs fichiers non commités. Les branches Git
+restent conservées. Les worktrees encore utilisés par un projet ou un terminal
+ne sont ni déplacés ni nettoyés. Un déplacement impossible reste enregistré et
+signalé dans les réglages, puis sera retenté à leur prochaine ouverture.
 Sélectionner une session inactive ouvre son
 shell. Si le shell de la session affichée se ferme, Mimpli le relance dans le
 projet. Le menu contextuel permet de redémarrer le panneau actif ou d’arrêter
