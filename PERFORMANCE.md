@@ -188,3 +188,21 @@ opérations Darwin : l'ensemble des modèles utilisés par le benchmark compile
 avec Foundation seule. Résultat de contrôle, 20 000 sessions enregistrées :
 2,69 / 2,59 / 2,78 ms pour 1 / 100 / 1 000 espaces, checksum 199 990 000.
 Ce rétablissement ne change pas l'algorithme d'indexation.
+
+
+### Packaging et contrôles de conservation
+
+Un test natif intercalé entre les étapes de l'ancien packaging a produit un
+Mimpli ARM seul, alors que les helpers étaient encore universels. Les produits
+SwiftPM des bundles sont désormais dans un cache séparé des tests. Un seul build
+compile les produits ; chaque architecture des trois exécutables est contrôlée
+avant et après leur copie, avant de remplacer le bundle précédent. Le contrôle
+rejette aussi un binaire de test volontairement réduit à ARM. `run-dev.sh` a
+produit et relancé un bundle ARM/Intel vérifié pendant des tests dans l'autre cache.
+
+Le rework modulaire et la matrice des fonctions conservées sont documentés dans
+[COMPATIBILITY.md](COMPATIBILITY.md). Les 160 tests ARM passent avec Chrome réel,
+SSH réel et dix aperçus ; les dix PNG sont identiques octet par octet à la
+référence. Les 160 cas Intel exécutés sous Rosetta comptent 156 réussites et
+quatre contrôles optionnels ignorés. Le script `scripts/test-intel.sh` rend
+cette exécution reproductible malgré le helper SwiftPM ARM seul de ce Xcode.

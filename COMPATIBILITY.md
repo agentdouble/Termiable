@@ -66,3 +66,66 @@ l’interface. Aucun framework tiers ni runtime serveur n’est embarqué.
   ne signifie pas que toutes les méthodes de saisie sont compatibles.
 
 Les mesures reproductibles et leurs limites sont dans [PERFORMANCE.md](PERFORMANCE.md).
+
+
+## Audit de conservation des fonctions — 14 novembre 2026
+
+La mémoire projet Obsidian et le README ont servi d'inventaire, en tenant compte
+des décisions les plus récentes qui remplacent les anciennes. Les optimisations
+ne retirent aucune fonction ; les limites VT/IME et les plateformes disponibles
+restent celles décrites plus haut.
+
+| Fonctions à conserver | Vérifications |
+| --- | --- |
+| Grille VT, historique, couleurs, DIM, Unicode, souris et réponses aux programmes | TerminalCoreTests, TerminalRenderingTests, TerminalScrollTests |
+| Shell de connexion, environnement, saisie, resize, sortie et 16 PTY concurrents | PTYSessionTests, TerminalKeyboardTests, TerminalPaneTests |
+| Projets/espaces, dossiers, renommage, rangement, repli et ordre visible des agents | WorkspaceDocumentTests, WorkspaceMoveTests, SidebarDraggingTests, SidebarDisclosureTests, AgentVisibilityTests |
+| Onglets, splits, proportions, focus et fenêtres autonomes | SessionTabTests, TerminalSplitViewTests, WorkspaceWindowTests |
+| Reprise locale à la demande, cwd et UUID Codex exact, sans processus maintenu après fermeture | LocalTerminalRestoreTests, SessionConversationTitleTests, AgentCheckpointTests |
+| Titres, logos et états Codex/Claude, effacement à leur sortie, grille Agents | SessionAgentTests, SessionConversationTitleTests, AgentNavigationTests |
+| Raccourcis personnalisés et touches AZERTY | ShortcutTests, TerminalKeyboardTests |
+| Apparence Trame jour/nuit, palettes et réglages | HalftoneThemeTests, InterfaceAppearanceTests, TerminalAppearanceTests, dix aperçus PNG |
+| Quotas des agents et configuration | AgentUsageTests, ConnectionsSettingsTests |
+| Worktrees, fichiers non commités archivés, branches conservées et nettoyage confirmé | GitWorktreeTests, WorktreeArchiveTests, WorktreeArchiveControllerTests |
+| Dossiers et terminaux SSH persistants, découverte distante et archives sur leur machine | SSHConnectionTests, RemoteSSHIntegrationTests et WorktreeArchiveRemoteTests sur Caffeine, trois tests Python |
+| Chrome des agents séparé, propriétaires des onglets, concurrence et focus utilisateur | BrowserProtocolTests et BrowserIntegrationTests avec un vrai profil temporaire Chrome |
+| CLI compact, contrôle local et skill installé avec conservation des éditions personnelles | WorkspaceControlTests, ControlCLITests, ControlProtocolTests, SkillInstallerTests |
+| Dev/prod séparés, anciens identifiants et alias, bundle Intel et ARM | run-dev.sh, signature stricte et vérification lipo des trois exécutables |
+
+Résultats : **160 tests Release ARM réussis, zéro ignoré**, y compris les tests
+optionnels Chrome, SSH et aperçus ; **160 cas Intel sous Rosetta, 156 réussis,
+quatre contrôles optionnels ignorés**, aucun échec. Les dix PNG jour/nuit sont
+identiques octet par octet à ceux de la référence avant rework. Le test Python
+remote-session compte trois cas réussis. Les tests réseau n'utilisent que leurs
+fixtures ; aucune conversation réelle n'est envoyée à un modèle.
+
+Le contrôleur principal passe de 1 270 à 365 lignes en séparant projets,
+cycle des terminaux, sessions SSH et métadonnées d'agents. Pour les trois
+premiers modules, les corps déplacés sont identiques à la référence après
+normalisation des seules visibilités Swift. La sauvegarde des notifications
+fait l'objet des optimisations décrites dans PERFORMANCE.md.
+
+### Refaire la vérification Intel
+
+```sh
+./scripts/test-intel.sh
+```
+
+Le script compile les tests x86_64 dans `.build/tests-x86_64`, puis exécute les
+bundles avec `arch -x86_64` et le runner XCTest fourni par Xcode. Sur cette
+installation, le compilateur et le helper de tests SwiftPM sont ARM seuls :
+`swift test --arch x86_64` compile bien mais lance un helper ARM incapable de
+charger ces bundles. La suite utilise XCTest, et n'a pas besoin de ce helper.
+La compilation active `-enable-testing` pour les imports `@testable`.
+Les variables optionnelles SSH/Chrome/aperçus restent disponibles.
+
+Le build d'app utilise désormais `.build/app-universal` ou
+`.build/app-native-<architecture>`. Un build de tests dans le cache par défaut
+ne peut plus remplacer un exécutable entre la compilation et la copie du bundle.
+Les deux architectures sont vérifiées avant et après la copie des trois
+exécutables universels ; une erreur interrompt le build avant le remplacement
+de l'app. Les binaires vérifiés conservent un minimum macOS 13.0.
+
+Ces essais ne prouvent toujours pas l'exécution sur macOS 13, sur un Mac Intel
+physique ou une interface Linux/Windows. Aucune promotion de production n'est
+incluse dans cet audit.
