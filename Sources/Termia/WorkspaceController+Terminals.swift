@@ -1,0 +1,402 @@
+import AppKit
+
+extension WorkspaceController {
+    func newSession() {
+        guard view.window?.attachedSheet == nil else { return }
+        leaveTab()
+        if let project = sidebar.selection as? WorkspaceProject {
+            newSession(in: project)
+        } else if let record = sidebar.selection as? SessionRecord {
+            newSession(in: project(containing: record))
+        } else if let space = sidebar.selection as? WorkspaceSpace {
+            let projects = document.projects.filter { $0.spaceID == space.id }
+            if projects.count == 1, let project = projects.first { newSession(in: project) }
+            else if projects.isEmpty { addProject(in: space) }
+        } else if document.projects.count == 1, let project = document.projects.first {
+            newSession(in: project)
+        } else {
+            newTerminal()
+        }
+    }
+
+    func newTerminal() { newSession(in: nil) }
+
+    func newIsolatedSession(in project: WorkspaceProject) {
+        guard canSave, view.window?.attachedSheet == nil, !preparingWorktrees.contains(project.id) else { return }
+        let id = UUID()
+        let path = project.path
+        let projectID = project.id
+        let root = store.url.deletingLastPathComponent().appendingPathComponent("Worktrees", isDirectory: true)
+        let connection = document.connections.first { $0.id == project.connectionID }
+        guard project.connectionID == nil || connection != nil else {
+            showError("Couldn’t create isolated terminal", RemoteFailure("This project’s SSH connection is missing."))
+            return
+        }
+        preparingWorktrees.insert(projectID)
+        updateSidebar(selecting: sidebar.selection as AnyObject?)
+        worktreeQueue.async { [weak self] in
+            let result = Result {
+                if let connection {
+                    return try RemoteExecution.createWorktree(connection, projectPath: path, projectID: projectID, sessionID: id)
+                }
+                return try GitWorktree.create(projectPath: path, projectID: projectID, sessionID: id, under: root)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                preparingWorktrees.remove(projectID)
+                updateSidebar(selecting: sidebar.selection as AnyObject?)
+                guard !isShuttingDown else { return }
+                switch result {
+                case .success(let creation):
+                    guard document.projects.contains(where: { $0.id == projectID }) else {
+                        showError("Isolated copy retained", GitWorktree.Failure(message: creation.workspace.path))
+                        return
+                    }
+                    newSession(in: project, id: id, workspace: creation.workspace)
+                    if creation.sourceHasChanges {
+                        runs[id]?.focusedPane?.terminal.showMessage("This copy starts at \(creation.workspace.baseCommit.prefix(7)). Uncommitted files and changes were not copied.")
+                    }
+                case .failure(let error): showError("Couldn’t create isolated terminal", error)
+                }
+            }
+        }
+    }
+
+    func newSession(in project: WorkspaceProject?, id: UUID = UUID(), workspace: IsolatedWorkspace? = nil) {
+        guard canSave, workspace != nil || view.window?.attachedSheet == nil else { return }
+        leaveTab()
+        let record = SessionRecord(id: id, title: defaultTitle(in: project, isolated: workspace != nil), workspace: workspace)
+        record.connectionID = project?.connectionID
+        if project?.connectionID != nil { record.directory = project?.path }
+        if project?.connectionID != nil { record.remoteProjectPath = project?.path }
+        if let project { project.sessions.append(record) }
+        else { document.sessions.append(record) }
+        do {
+            try store.save(document)
+        } catch {
+            if let project { project.sessions.removeLast() }
+            else { document.sessions.removeLast() }
+            if let workspace {
+                showError("Couldn’t save session", GitWorktree.Failure(message: "\(error.localizedDescription)\nThe isolated copy is retained at \(workspace.path)."))
+            } else { showError("Couldn’t save session", error) }
+            return
+        }
+        composer = nil
+        updateSidebar(selecting: record, expanding: project)
+        render(focus: true)
+    }
+
+    func deleteSession(_ record: SessionRecord, remoteStopped: Bool = false) {
+        guard canSave, let location = sessionIndex[record.id] else { return }
+        if !remoteStopped, endRemoteSessions([record], in: location.project, then: { [weak self] in
+            self?.deleteSession(record, remoteStopped: true)
+        }) { return }
+        let project = location.project
+        let siblings = project?.sessions ?? document.sessions
+        guard let index = siblings.firstIndex(where: { $0.id == record.id }) else { return }
+        let visibleSiblings = project?.sessions ?? document.sessions.filter { $0.spaceID == record.spaceID }
+        let selectionIndex = visibleSiblings.firstIndex { $0.id == record.id } ?? 0
+        let wasSelected = isSelected(record)
+        let previousSelection = sidebar.selection as AnyObject?
+        let previousArchives = document.archivedWorktrees
+        if let project { project.sessions.remove(at: index) }
+        else { document.sessions.remove(at: index) }
+        retainWorktreeArchives([record], project: project, in: &document)
+        do {
+            try store.save(document)
+        } catch {
+            if let project { project.sessions.insert(record, at: index) }
+            else { document.sessions.insert(record, at: index) }
+            document.archivedWorktrees = previousArchives
+            showError("Couldn’t delete session", error)
+            return
+        }
+
+        let hadAgents = runs[record.id]?.hasAgents == true
+        discardSession(record)
+        refreshWorktreeArchives(for: [record])
+        let selection: AnyObject?
+        if wasSelected {
+            let remaining = project?.sessions ?? document.sessions.filter { $0.spaceID == record.spaceID }
+            selection = remaining.isEmpty
+                ? project.map { $0 as AnyObject } ?? document.space(withID: record.spaceID)
+                : remaining[min(selectionIndex, remaining.count - 1)]
+        } else {
+            selection = previousSelection
+        }
+        updateSidebar(selecting: selection)
+        if hadAgents { refreshAgentOverview() }
+        render(focus: wasSelected)
+    }
+
+    func discardSession(_ record: SessionRecord) {
+        detail.agentOverview.forgetHiddenPane(record.id)
+        guard let run = runs.removeValue(forKey: record.id) else { return }
+        for pane in run.panes.values {
+            AgentBrowserCoordinator.shared.revoke(pane.id)
+            pane.terminal.onExit = nil
+            pane.terminal.stop()
+            if pane.id != record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
+        }
+    }
+
+    func defaultTitle(in project: WorkspaceProject?, isolated: Bool = false) -> String {
+        let titles = Set((project?.sessions ?? document.sessions).map(\.title))
+        let base = isolated ? "Isolated Terminal" : "Terminal"
+        if !titles.contains(base) { return base }
+        var index = 2
+        while titles.contains("\(base) \(index)") { index += 1 }
+        return "\(base) \(index)"
+    }
+
+    func openShell(_ record: SessionRecord, in project: WorkspaceProject?) {
+        guard !isShuttingDown, runs[record.id] == nil else { return }
+        let connectionID = record.connectionID ?? (record.directory == nil ? project?.connectionID : nil)
+        let connection = document.connections.first { $0.id == connectionID }
+        guard connectionID == nil || connection != nil else {
+            showError("Couldn’t open remote terminal", RemoteFailure("This session’s SSH connection is missing."))
+            return
+        }
+        let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance, connection: connection)
+        runs[record.id] = run
+        for tab in run.terminalTabs { configureLayout(tab.layout, in: run) }
+        refresh(record, focus: true)
+        if connection != nil {
+            for pane in run.panes.values { launch(pane, in: run) }
+        } else if let pane = run.focusedPane {
+            launch(pane, in: run)
+        }
+    }
+
+    func configureLayout(_ layout: TerminalSplitView, in run: WorkspaceSession) {
+        layout.onActivePaneChanged = { [weak self, weak run] id in
+            guard let self, let run, let pane = run.panes[id] else { return }
+            if pane.state == .saved { launch(pane, in: run) }
+            persistTerminalState(run)
+        }
+        layout.onSplit = { [weak self, weak run] id, direction in
+            guard let self, let run, let pane = run.addPane(beside: id, direction: direction) else { return }
+            launch(pane, in: run)
+            refresh(run.record)
+        }
+        layout.onClosePane = { [weak self, weak run] id in
+            guard let self, let run, let pane = run.panes[id] else { return }
+            removePane(pane, from: run)
+        }
+    }
+
+    var selectedRun: WorkspaceSession? {
+        guard activeTab == nil, composer == nil, let record = sidebar.selection as? SessionRecord else { return nil }
+        return runs[record.id]
+    }
+
+    func newTerminalTab() {
+        guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
+        let pane = run.addTerminalTab()
+        configureLayout(run.layout, in: run)
+        render(focus: true)
+        launch(pane, in: run)
+    }
+
+    func selectTerminalTab(_ id: UUID) {
+        guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
+        render(focus: true)
+        persistTerminalState(run)
+    }
+
+    func closeTerminalTab(_ id: UUID, remoteStopped: Bool = false) {
+        guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
+        if !remoteStopped, let connection = run.connection,
+           let tab = run.terminalTabs.first(where: { $0.id == id }), run.terminalTabs.count > 1 {
+            endRemotePanes(connection, ids: Array(tab.paneIDs)) { [weak self] in
+                guard let self, runs[run.record.id] === run else { return }
+                finishClosingTab(id, in: run)
+            }
+            return
+        }
+        finishClosingTab(id, in: run)
+    }
+
+    func finishClosingTab(_ id: UUID, in run: WorkspaceSession) {
+        let removed = run.removeTab(id)
+        guard !removed.isEmpty else { return }
+        for pane in removed {
+            AgentBrowserCoordinator.shared.revoke(pane.id)
+            pane.terminal.onExit = nil
+            pane.terminal.stop()
+            detail.agentOverview.forgetHiddenPane(pane.id)
+        }
+        refreshAgentOverview()
+        refresh(run.record, focus: true)
+    }
+
+    func launch(_ pane: WorkspacePane, in run: WorkspaceSession) {
+        guard !isShuttingDown, !pane.hasLaunched else { return }
+        pane.hasLaunched = true
+        pane.state = .running
+        pane.terminal.onProgramUpdate = { [weak self, weak run, weak pane] program, title in
+            guard let self, let run, let pane else { return }
+            updateProgram(program, title: title, for: pane, in: run)
+        }
+        pane.terminal.onExit = { [weak self, weak run, weak pane] status in
+            guard let self, let run, let pane else { return }
+            shellExited(pane, in: run, status: status)
+        }
+
+        if let connection = run.connection {
+            pane.terminal.showMessage("Connecting to \(connection.name)…")
+            remoteQueue.async { [weak self, weak run, weak pane] in
+                let result = Result { try RemoteExecution.prepare(connection) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let run, let pane, !isShuttingDown,
+                          runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
+                    do {
+                        try result.get()
+                        try pane.terminal.launch(shell: "/usr/bin/ssh", directory: NSHomeDirectory(), arguments:
+                            connection.arguments(interactive: true) + [RemoteExecution.terminalCommand(directory: run.workingDirectory, paneID: pane.id)])
+                    } catch {
+                        pane.state = .failed
+                        pane.terminal.showMessage(error.localizedDescription + " Choose Reconnect from the session menu to retry.")
+                        refresh(run.record)
+                    }
+                }
+            }
+            return
+        }
+        do {
+            let directory = pane.savedDirectory ?? run.workingDirectory
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory),
+                  isDirectory.boolValue else { throw CocoaError(.fileNoSuchFile) }
+            let environment = try AgentBrowserCoordinator.shared.environment(session: pane.id, label: run.agentTitle(for: pane))
+                .merging(MimpliControlCoordinator.shared.environment) { _, control in control }
+                .merging(["MIMPLI_PANE_ID": pane.id.uuidString]) { _, value in value }
+            let shell = TerminalPane.loginShell
+            let arguments = pane.resumeCodexThreadID.map {
+                AgentCommands.resumeArguments(thread: $0, directory: directory, shell: shell)
+            }
+            try pane.terminal.launch(shell: shell, directory: directory, environment: environment, arguments: arguments)
+        } catch {
+            pane.state = .failed
+            pane.terminal.showMessage("Couldn’t open a shell: \(error.localizedDescription)")
+            refresh(run.record)
+        }
+    }
+
+    func shellExited(_ pane: WorkspacePane, in run: WorkspaceSession, status: Int32) {
+        guard !isShuttingDown, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
+        if run.connection != nil {
+            pane.state = .failed
+            pane.program = nil
+            pane.terminal.showMessage("Disconnected. Choose Reconnect from the session menu to return to this remote terminal.")
+            refreshAgentOverview()
+            refresh(run.record)
+            return
+        }
+        if pane.restartRequested {
+            restartPane(pane, in: run)
+            return
+        }
+        if run.panes.count > 1 {
+            removePane(pane, from: run)
+            return
+        }
+
+        let wasAgent = pane.showsInAgentOverview
+        if composer == nil, isSelected(run.record) {
+            let stopped = pane.state == .stopping
+            if stopped || !pane.restartedAfterExit || pane.terminal.hasUserInput {
+                restartPane(pane, in: run, restartedAfterExit: !stopped)
+                return
+            }
+            pane.state = .failed
+            pane.terminal.showMessage("Shell exited again before receiving input (\(ProcessExit.description(status))). Choose Open Shell from the session menu to retry.")
+        } else {
+            runs.removeValue(forKey: run.record.id)
+            if pane.id != run.record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
+        }
+        if wasAgent { refreshAgentOverview() }
+        refresh(run.record)
+    }
+
+    func restartPane(_ pane: WorkspacePane, in run: WorkspaceSession, restartedAfterExit: Bool = false) {
+        let replacement = run.replace(pane, restartedAfterExit: restartedAfterExit)
+        if pane.showsInAgentOverview { refreshAgentOverview() }
+        refresh(run.record, focus: run.layout.activeID == pane.id)
+        launch(replacement, in: run)
+    }
+
+    func removePane(_ pane: WorkspacePane, from run: WorkspaceSession, remoteStopped: Bool = false) {
+        guard run.panes.count > 1 else { return }
+        if !remoteStopped, let connection = run.connection {
+            endRemotePanes(connection, ids: [pane.id]) { [weak self] in
+                self?.removePane(pane, from: run, remoteStopped: true)
+            }
+            return
+        }
+        AgentBrowserCoordinator.shared.revoke(pane.id)
+        pane.terminal.onExit = nil
+        pane.terminal.stop()
+        run.removePane(pane)
+        detail.agentOverview.forgetHiddenPane(pane.id)
+        if pane.showsInAgentOverview || (run.panes.count == 1 && run.hasAgents) { refreshAgentOverview() }
+        refresh(run.record)
+    }
+
+    func sessionActionLabel(_ record: SessionRecord) -> String? {
+        if record.connectionID != nil {
+            return runs[record.id]?.hasActiveShell == true ? "Disconnect" : "Reconnect"
+        }
+        guard let run = runs[record.id] else { return "Open Shell" }
+        if isSelected(record), composer == nil, let pane = run.focusedPane {
+            switch pane.state {
+            case .running: return run.panes.count > 1 ? "Restart Pane" : "Restart Shell"
+            case .stopping: return nil
+            case .failed: return "Open Shell"
+            case .saved: return "Open Shell"
+            }
+        }
+        if run.panes.values.contains(where: { $0.state == .running }) {
+            return run.panes.count > 1 ? "Stop Session" : "Stop Shell"
+        }
+        return run.hasActiveShell ? nil : "Open Shell"
+    }
+
+    func performSessionAction(_ record: SessionRecord) {
+        guard let run = runs[record.id] else {
+            if let location = sessionIndex[record.id] { openShell(record, in: location.project) }
+            return
+        }
+        if run.connection != nil {
+            if run.hasActiveShell { stopPanes(Array(run.panes.values), in: run) }
+            else { for pane in Array(run.panes.values) { restartPane(pane, in: run) } }
+            return
+        }
+        if isSelected(record), composer == nil, let pane = run.focusedPane {
+            switch pane.state {
+            case .running:
+                pane.restartRequested = true
+                stopPanes([pane], in: run)
+            case .failed: restartPane(pane, in: run)
+            case .saved: launch(pane, in: run)
+            case .stopping: break
+            }
+        } else if run.hasActiveShell {
+            stopPanes(Array(run.panes.values), in: run)
+        } else if let pane = run.focusedPane {
+            restartPane(pane, in: run)
+        }
+    }
+
+    func stopPanes(_ panes: [WorkspacePane], in run: WorkspaceSession) {
+        let hadAgents = panes.contains(where: \.showsInAgentOverview)
+        for pane in panes where pane.state == .running {
+            AgentBrowserCoordinator.shared.revoke(pane.id)
+            pane.state = .stopping
+            pane.terminal.stop()
+            if run.connection != nil { pane.state = .failed }
+        }
+        if hadAgents { refreshAgentOverview() }
+        refresh(run.record)
+    }
+}

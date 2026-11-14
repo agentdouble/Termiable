@@ -1,0 +1,290 @@
+import AppKit
+import Darwin
+
+extension WorkspaceController {
+    func newSpace() {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveTab()
+        composer = .newSpace
+        detail.compose(title: "", prompt: "New space", placeholder: "Space name",
+                       fieldLabel: "Space name", button: "Create Space",
+                       submit: { [weak self] in self?.createSpace(named: $0) },
+                       cancel: { [weak self] in self?.cancelComposer() })
+    }
+
+    func renameProject(_ project: WorkspaceProject) {
+        promptForName(title: "Rename Project", name: project.name) { [weak self] name in
+            guard let self else { return }
+            let previous = project.displayName
+            project.displayName = name
+            do { try store.save(document) }
+            catch { project.displayName = previous; throw error }
+        }
+    }
+
+    func renameSpace(_ space: WorkspaceSpace) {
+        promptForName(title: "Rename Space", name: space.name) { [weak self] name in
+            guard let self else { return }
+            let previous = space.name
+            space.name = name
+            do { try store.save(document) }
+            catch { space.name = previous; throw error }
+        }
+    }
+
+    func promptForName(title: String, name: String, save: @escaping (String) throws -> Void) {
+        guard canSave, let window = view.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: name)
+        field.font = WorkspaceTheme.ui(13)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        field.setAccessibilityLabel("Name")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            do {
+                try save(WorkspaceName.validated(field.stringValue))
+                updateSidebar(selecting: sidebar.selection as AnyObject?)
+                refreshAgentOverview()
+                render()
+            } catch { showError("Couldn’t rename", error) }
+        }
+        field.selectText(nil)
+    }
+
+    func createSpace(named name: String) {
+        do {
+            let space = try WorkspaceSpace(name: name)
+            var updated = document
+            updated.spaces.append(space)
+            try store.save(updated)
+            document = updated
+            composer = nil
+            updateSidebar(selecting: space)
+            render()
+        } catch {
+            showError("Couldn’t create space", error)
+        }
+    }
+
+    func addProject(in space: WorkspaceSpace? = nil) {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveTab()
+        composer = .newProject
+        composerConnection = nil
+        detail.compose(title: settings.projectsRoot, prompt: "New project", placeholder: "Project name",
+                       fieldLabel: "Project name", button: "Create Project",
+                       submit: { [weak self] in self?.createProject(named: $0, in: space) },
+                       cancel: { [weak self] in self?.cancelComposer() },
+                       browseTitle: "Existing Folder", browse: { [weak self] in self?.attachProject(in: space) },
+                       connections: document.connections, onMachine: { [weak self] connection in
+                           self?.composerConnection = connection
+                           self?.detail.updateHeading(connection?.projectsRoot ?? self?.settings.projectsRoot ?? "")
+                       })
+    }
+
+    func createProject(named name: String, in space: WorkspaceSpace?) {
+        if let connection = composerConnection {
+            remoteQueue.async { [weak self] in
+                let result = Result { try RemoteExecution.createFolder(connection, name: name) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !isShuttingDown else { return }
+                    do { try registerProject(URL(fileURLWithPath: result.get()), in: space, connection: connection) }
+                    catch { showError("Couldn’t create project", error) }
+                }
+            }
+            return
+        }
+        do {
+            let folder = try ProjectDirectories.create(named: name, under: settings.projectsRoot)
+            do { try registerProject(folder, in: space) }
+            catch {
+                _ = rmdir(folder.path)
+                throw error
+            }
+        } catch {
+            showError("Couldn’t create project", error)
+        }
+    }
+
+    func attachProject(in space: WorkspaceSpace?) {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveTab()
+        composer = .existingFolder
+        composerConnection = nil
+        detail.compose(title: "", prompt: "Attach a folder", placeholder: "/Users/you/Projects/my-project",
+                       fieldLabel: "Project folder path", button: "Add Project", preferredFieldWidth: 520,
+                       submit: { [weak self] in self?.addFolder(at: $0, in: space) },
+                       cancel: { [weak self] in self?.cancelComposer() },
+                       browse: { [weak self] in self?.browseForProject(in: space) },
+                       connections: document.connections, onMachine: { [weak self] connection in
+                           self?.composerConnection = connection
+                           self?.detail.updateHeading(connection?.projectsRoot ?? "")
+                       })
+    }
+
+    func browseForProject(in space: WorkspaceSpace?) {
+        guard let window = view.window, window.attachedSheet == nil else { return }
+        if let connection = composerConnection {
+            let picker = RemoteFolderPicker(connection: connection)
+            remoteFolderPicker = picker
+            picker.onChoose = { [weak self] path in
+                do { try self?.registerProject(URL(fileURLWithPath: path), in: space, connection: connection) }
+                catch { self?.showError("Couldn’t add project", error) }
+            }
+            picker.onClose = { [weak self] in self?.remoteFolderPicker = nil }
+            picker.present(on: window)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "Add Project"
+        panel.prompt = "Add"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.addFolder(at: url.path, in: space)
+        }
+    }
+
+    func addFolder(at input: String, in space: WorkspaceSpace?) {
+        if let connection = composerConnection {
+            remoteQueue.async { [weak self] in
+                let result = Result { try RemoteExecution.folders(connection, at: input).path }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !isShuttingDown else { return }
+                    do { try registerProject(URL(fileURLWithPath: result.get()), in: space, connection: connection) }
+                    catch { showError("Couldn’t add project", error) }
+                }
+            }
+            return
+        }
+        do { try registerProject(ProjectDirectories.existing(input.trimmingCharacters(in: .whitespacesAndNewlines)), in: space) }
+        catch { showError("Couldn’t add project", error) }
+    }
+
+    @discardableResult
+    func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil) throws -> WorkspaceProject {
+        guard !archiveIsMoving(url.path, connectionID: connection?.id) else {
+            throw RemoteFailure("Wait for this worktree's archive operation to finish.")
+        }
+        let path = connection == nil ? url.resolvingSymlinksInPath().standardizedFileURL.path : url.path
+        let project: WorkspaceProject
+        if let existing = document.projects.first(where: { $0.path == path && $0.connectionID == connection?.id }) {
+            project = existing
+            if let space { try assign(project, to: space) }
+        } else {
+            project = WorkspaceProject(path: path, spaceID: space?.id, connectionID: connection?.id)
+            var updated = document
+            updated.projects.append(project)
+            try store.save(updated)
+            document = updated
+        }
+        composer = nil
+        updateSidebar(selecting: project, expanding: project)
+        render()
+        if connection != nil { refreshRemoteSessions(project) }
+        return project
+    }
+
+    func performDrop(_ drop: WorkspaceDrop) -> Bool {
+        guard canSave, view.window?.attachedSheet == nil, !isShuttingDown else { return false }
+        let selected = sidebar.selection as AnyObject?
+        do {
+            let undo = try WorkspaceMove.apply(drop, to: &document)
+            do { try store.save(document) }
+            catch { undo.apply(to: &document); throw error }
+            if drop.item.kind == .session, let run = runs[drop.item.id] {
+                let project = document.projects.first { $0.sessions.contains { $0.id == run.record.id } }
+                run.move(to: project)
+            }
+            let moved = WorkspaceMove.object(drop.item, in: document)
+            let selection = selected ?? moved
+            let project = (selection as? WorkspaceProject) ?? document.projects.first { project in
+                project.sessions.contains { $0 === selection }
+            }
+            updateSidebar(selecting: selection, expanding: project)
+            sidebar.reveal(drop.destination)
+            if let activeTab { sidebar.selectTab(activeTab) }
+            refreshAgentOverview()
+            render(focus: false)
+            return true
+        } catch {
+            showError("Couldn’t move item", error)
+            return false
+        }
+    }
+
+    func assign(_ project: WorkspaceProject, to space: WorkspaceSpace?) throws {
+        let previous = project.spaceID
+        guard previous != space?.id else { return }
+        project.spaceID = space?.id
+        do { try store.save(document) }
+        catch {
+            project.spaceID = previous
+            throw error
+        }
+    }
+
+    func confirmProjectRemoval(_ project: WorkspaceProject) {
+        guard canSave, let window = view.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Remove “\(project.name)” from Mimpli?"
+        alert.informativeText = project.sessions.isEmpty
+            ? "Its folder and files will stay on disk."
+            : "Mimpli will close its sessions and archive their isolated worktrees. The project folder and its files will stay on disk."
+        let remove = alert.addButton(withTitle: "Remove Project")
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.removeProject(project) }
+        }
+    }
+
+    func removeProject(_ project: WorkspaceProject, remoteStopped: Bool = false) {
+        if !remoteStopped, endRemoteSessions(project.sessions, in: project, then: { [weak self] in
+            self?.removeProject(project, remoteStopped: true)
+        }) { return }
+        guard let index = document.projects.firstIndex(where: { $0 === project }) else { return }
+        var updated = document
+        updated.projects.remove(at: index)
+        retainWorktreeArchives(project.sessions, project: project, in: &updated)
+        do {
+            try store.save(updated)
+        } catch {
+            showError("Couldn’t remove project", error)
+            return
+        }
+
+        let previousSelection = sidebar.selection
+        let selectedSession = previousSelection as? SessionRecord
+        let removesSelection = (previousSelection as? WorkspaceProject) === project
+            || project.sessions.contains { $0 === selectedSession }
+        let selection: AnyObject?
+        if removesSelection {
+            selection = updated.space(withID: project.spaceID).map { $0 as AnyObject }
+                ?? updated.projects.first.map { $0 as AnyObject }
+                ?? updated.spaces.first
+        } else {
+            selection = previousSelection as AnyObject?
+        }
+
+        document = updated
+        for record in project.sessions { discardSession(record) }
+        refreshWorktreeArchives(for: project.sessions)
+        updateSidebar(selecting: selection)
+        refreshAgentOverview()
+        render(focus: removesSelection)
+    }
+
+    func cancelComposer() {
+        composer = nil
+        render(focus: true)
+    }
+}
