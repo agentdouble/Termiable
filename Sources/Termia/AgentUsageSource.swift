@@ -45,6 +45,15 @@ enum AgentUsageSource {
     }
 
     private static func claudeToken() throws -> String {
+        try ClaudeUsageCredentials.load(readSources: readClaudeCredentials) {
+            guard let cli = UsageCommand.executable(named: "claude") else { throw AgentUsageError.expiredSession(.claude) }
+            // Initializes the existing login, with no conversation, inference,
+            // hooks, plugins or MCP servers. Claude Code owns token renewal.
+            _ = try UsageCommand.run(cli, arguments: ["--safe-mode", "--init-only", "--settings", "{\"disableAllHooks\":true}"], timeout: 20)
+        }
+    }
+
+    private static func readClaudeCredentials() -> [Data] {
         // Claude Code on macOS keeps its current login in Keychain; the file can be stale.
         let keychain = try? UsageCommand.run(URL(fileURLWithPath: "/usr/bin/security"),
                                             arguments: ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
@@ -52,14 +61,7 @@ enum AgentUsageSource {
         let directory = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
         let file = try? Data(contentsOf: directory.appendingPathComponent(".credentials.json"))
-        for data in [keychain, file].compactMap({ $0 }) {
-            guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let oauth = root["claudeAiOauth"] as? [String: Any],
-                  let token = oauth["accessToken"] as? String, !token.isEmpty else { continue }
-            if let expiry = oauth["expiresAt"] as? Double, expiry / 1000 <= Date().timeIntervalSince1970 { continue }
-            return token
-        }
-        throw AgentUsageError.signIn(.claude)
+        return [keychain, file].compactMap { $0 }
     }
 }
 

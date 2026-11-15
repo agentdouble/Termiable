@@ -67,6 +67,7 @@ final class AgentUsageMonitor {
                 state.error = (error as? AgentUsageError)?.errorDescription ?? "Unable to refresh usage."
                 if case AgentUsageError.rateLimited(let until) = error { self.retryAfter[agent] = until }
                 if case AgentUsageError.signIn = error { state.snapshot = nil }
+                if case AgentUsageError.expiredSession = error { state.snapshot = nil }
             }
             self.states[agent] = state
             self.tasks[agent] = nil

@@ -85,6 +85,18 @@ Le périmètre des machines, comptes et usages vérifiés est dans
 
 ## Projets et sessions
 
+### Quotas Codex et Claude
+
+Les jauges du pied de barre latérale interrogent les installations réelles des
+CLI, même avec le PATH minimal fourni par Finder. Les lanceurs interactifs
+embarqués de Mimpli sont exclus de cette résolution.
+
+Si la connexion Claude existe mais que son jeton d'accès a expiré, Mimpli demande
+au CLI officiel de l'initialiser avec `--safe-mode --init-only`, sans conversation,
+inférence, hooks, plugins ou MCP, puis relit sa connexion. Claude Code gère seul
+le renouvellement et l'écriture des identifiants. Si cette opération échoue,
+la jauge indique que la session a expiré et invite à ouvrir le CLI.
+
 ### Machines distantes
 
 **Settings → Connections** permet d’ajouter une connexion SSH : nom, hôte ou

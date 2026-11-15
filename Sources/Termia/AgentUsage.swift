@@ -80,15 +80,17 @@ struct AgentUsageSnapshot: Equatable {
 }
 
 enum AgentUsageError: Error, LocalizedError {
-    case notInstalled, signIn(SessionAgent), unavailable, timedOut, rateLimited(Date)
+    case notInstalled, signIn(SessionAgent), expiredSession(SessionAgent), unavailable, timedOut, rateLimited(Date), commandFailed(Int32)
 
     var errorDescription: String? {
         switch self {
         case .notInstalled: return "Install Codex CLI to read its usage."
         case .signIn(let agent): return "Open \(agent.title) and sign in to read usage."
+        case .expiredSession(let agent): return "\(agent.title) session expired. Open its CLI to renew it, then refresh."
         case .unavailable: return "Usage is currently unavailable."
         case .timedOut: return "Usage request timed out."
         case .rateLimited: return "Usage refresh is temporarily rate limited."
+        case .commandFailed(let status): return "Usage helper exited with status \(status)."
         }
     }
 }
