@@ -5,6 +5,7 @@ import NativeChromium
 @MainActor
 public final class ChromiumEngine {
     public static let shared = ChromiumEngine()
+    lazy var passwords = ChromiumPasswords(engine: self)
     public var onCreated: ((ChromiumTab) -> Void)?
     public var onChanged: ((ChromiumTab) -> Void)?
     public var onClosed: ((UUID) -> Void)?
@@ -221,6 +222,7 @@ public final class ChromiumEngine {
         guard let id = UUID(uuidString: page) else { return }
         let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
         if event == "devtools" {
+            if object["id"] == nil { passwords.event(id, object); return }
             guard let number = object["id"] as? Int, let command = commands.removeValue(forKey: number), command.0 == id else { return }
             commandMethods.removeValue(forKey: number)
             timeouts.removeValue(forKey: number)?.cancel()
@@ -236,6 +238,7 @@ public final class ChromiumEngine {
             if tabs[id] == nil { mc_close(page) }
             else if popupSelection.remove(id) != nil { onShow?(id) }
         case "closed":
+            passwords.closed(id)
             nativePopups.remove(id); nativePending.remove(id); popupSelection.remove(id)
             onState.removeValue(forKey: id)
             loading.removeValue(forKey: id); errors.removeValue(forKey: id); dialogs.removeValue(forKey: id)
@@ -251,6 +254,7 @@ public final class ChromiumEngine {
             tabs[id] = tab
             if previous != tab { onChanged?(tab) }
         case "loading":
+            if object["loading"] as? Bool == false { Task { await passwords.installCapture(id) } }
             if object["loading"] as? Bool == true { errors.removeValue(forKey: id) }
             loading[id] = (object["loading"] as? Bool ?? false, object["back"] as? Bool ?? false, object["forward"] as? Bool ?? false)
         case "error": errors[id] = object["message"] as? String

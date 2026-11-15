@@ -4,6 +4,13 @@ import Foundation
 public enum BrowserPageAutomation {
     public typealias Call = (String, [String: Any]) async throws -> [String: Any]
 
+    public static func target(ref: String, call: Call) async throws -> [String: Any] {
+        let result = try await perform("browser_target", arguments: ["ref": ref], call: call)
+        guard let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String,
+              let target = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { throw BrowserFailure("Target unavailable. Read the page again.") }
+        return target
+    }
+
     public static func perform(_ tool: String, arguments: [String: Any], call: Call) async throws -> [String: Any] {
         switch tool {
         case "browser_screenshot":
@@ -33,21 +40,22 @@ public enum BrowserPageAutomation {
         func evaluate(_ script: String) async throws -> Any {
             let response = try await call("Runtime.evaluate", ["expression": script, "awaitPromise": true,
                                                               "returnByValue": true, "contextId": context])
-            if let exception = response["exceptionDetails"] as? [String: Any] {
-                let detail = exception["exception"] as? [String: Any]
-                throw BrowserFailure(detail?["description"] as? String ?? "The page changed. Read it again.")
+            if response["exceptionDetails"] != nil {
+                throw BrowserFailure("The page or element changed, or this field requires the user. Read the page again.")
             }
             return (response["result"] as? [String: Any])?["value"] ?? NSNull()
         }
         _ = try await evaluate(BrowserResources.pageScript)
         switch tool {
+        case "browser_target":
+            return try BrowserTools.text(await evaluate("__termishPage.target(\(try BrowserJSON.string(arguments["ref"] as! String)))"))
         case "browser_read": return try BrowserTools.text(await evaluate("__termishPage.read()"))
         case "browser_fill":
-            let args = try BrowserJSON.string([arguments["ref"] as! String, arguments["value"] as! String])
+            let args = try BrowserJSON.string([arguments["ref"] as! String, arguments["value"] as! String, arguments["expected"] ?? NSNull()])
             return try BrowserTools.text(await evaluate("__termishPage.fill(...\(args))"))
         case "browser_click":
             let ref = try BrowserJSON.string(arguments["ref"] as! String)
-            let point = try await evaluate("__termishPage.point(\(ref))") as? [String: Any]
+            let point = try await evaluate("__termishPage.point(\(ref), \(try BrowserJSON.string(arguments["expected"] ?? NSNull())))") as? [String: Any]
             guard let x = point?["x"], let y = point?["y"] else { throw BrowserFailure("Element has no clickable position.") }
             // Decoration is best-effort and stays inside this owned page. It
             // never moves the Mac pointer or turns a successful click into an error.
@@ -55,6 +63,12 @@ public enum BrowserPageAutomation {
             let coordinates = try BrowserJSON.string([x, y])
             if (try? await evaluate("__mimpliAgentPointer.show(...\(coordinates))")) as? Bool == true {
                 try await Task.sleep(nanoseconds: 110_000_000)
+            }
+            if let expected = arguments["expected"] {
+                let verification = try BrowserJSON.string([arguments["ref"]!, expected, x, y])
+                guard try await evaluate("__termishPage.verifyPoint(...\(verification))") as? Bool == true else {
+                    throw BrowserFailure("The approved target moved or changed. Read the page again.")
+                }
             }
             for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
                 var params: [String: Any] = ["type": type, "x": x, "y": y]

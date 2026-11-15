@@ -1,0 +1,144 @@
+import AppKit
+import NativePasswords
+import AgentBrowserCore
+import NativeChromium
+
+@MainActor
+final class ChromiumPasswords {
+    private unowned let engine: ChromiumEngine
+    let broker: PasswordBroker
+    let panel: PasswordPanelModel
+    var prompts: [UUID: () -> Void] = [:]
+    private var humanIntent: [UUID: (Date, String)] = [:]
+    private var contexts: [UUID: Set<Int>] = [:]
+    private var scripts: [UUID: String] = [:]
+    private var installing = Set<UUID>()
+    var enabled: Bool { panel.enabled }
+    var enforced: Bool { UserDefaults.standard.bool(forKey: "pfa.native.required.v1") }
+
+    init(engine: ChromiumEngine, broker: PasswordBroker = PasswordBroker()) {
+        self.engine = engine
+        self.broker = broker; panel = PasswordPanelModel(broker: broker)
+        panel.changed = { [weak self] in
+            guard let self else { return }
+            for id in engine.tabs.keys { Task { await self.installCapture(id) } }
+        }
+    }
+    func gesture(_ id: UUID) {
+        guard enabled, let tab = engine.tabs[id], !engine.automating.contains(tab.ownerID), let origin = Self.origin(tab.url) else { return }
+        humanIntent[id] = (Date(), origin)
+    }
+    func agentStarted(_ owner: UUID) {
+        for tab in engine.ownedTabs(owner) { humanIntent.removeValue(forKey: tab.id) }
+    }
+    static func origin(_ text: String) -> String? {
+        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), let host = url.host else { return nil }
+        let normalizedHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let port = url.port.flatMap { ($0 == 443 && scheme == "https") || ($0 == 80 && scheme == "http") ? nil : ":\($0)" } ?? ""
+        return scheme + "://" + normalizedHost.lowercased() + port
+    }
+    func installCapture(_ id: UUID) async {
+        guard enabled, installing.insert(id).inserted else { return }
+        defer { installing.remove(id) }
+        guard let origin = engine.tabs[id].flatMap({ Self.origin($0.url) }) else { return }
+        do {
+            let bootstrap = try await broker.call("bootstrap", ["origin": origin])
+            guard engine.tabs[id].flatMap({ Self.origin($0.url) }) == origin else { return }
+            if let previous = scripts.removeValue(forKey: id) { _ = try? await engine.command(id, "Page.removeScriptToEvaluateOnNewDocument", ["identifier": previous]) }
+            guard bootstrap["enabled"] as? Bool == true, let script = bootstrap["script"] as? String else { return }
+            _ = try await engine.command(id, "Runtime.enable")
+            _ = try await engine.command(id, "Runtime.addBinding", ["name": "__pfaCaptureV1", "executionContextName": "MimpliPFA"])
+            let result = try await engine.command(id, "Page.addScriptToEvaluateOnNewDocument", ["source": script, "worldName": "MimpliPFA", "runImmediately": true])
+            scripts[id] = result["identifier"] as? String
+        } catch { /* Capture failure never exports page data or credential errors. */ }
+    }
+    func event(_ id: UUID, _ message: [String: Any]) {
+        let method = message["method"] as? String
+        let args = message["params"] as? [String: Any] ?? [:]
+        if method == "Runtime.executionContextsCleared" { contexts[id] = []; return }
+        if method == "Runtime.executionContextCreated", let context = args["context"] as? [String: Any],
+           context["name"] as? String == "MimpliPFA", let number = context["id"] as? Int,
+           (context["auxData"] as? [String: Any])?["isDefault"] as? Bool == false { contexts[id, default: []].insert(number); return }
+        if method == "Runtime.executionContextDestroyed", let number = args["executionContextId"] as? Int { contexts[id]?.remove(number); return }
+        guard method == "Runtime.bindingCalled", args["name"] as? String == "__pfaCaptureV1", enabled,
+              let context = args["executionContextId"] as? Int, contexts[id]?.contains(context) == true,
+              let tab = engine.tabs[id], !engine.automating.contains(tab.ownerID),
+              let intent = humanIntent.removeValue(forKey: id), Date().timeIntervalSince(intent.0) < 1.5,
+              let payload = args["payload"] as? String, payload.utf8.count <= 16384,
+              let capture = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any],
+              capture["origin"] as? String == intent.1 else { return }
+        Task { @MainActor in
+            do { _ = try await broker.call("capture", ["capture": capture]); prompts[id]?() }
+            catch { /* Pending credentials are never logged, persisted or returned to tools. */ }
+        }
+    }
+    func humanNavigation(_ id: UUID) async {
+        if enforced, let tab = engine.tabs[id] {
+            _ = try? await broker.call("release", ["owner": tab.ownerID.uuidString, "tab": id.uuidString])
+        }
+        humanIntent.removeValue(forKey: id)
+        mc_restrict_origin(id.uuidString, "")
+    }
+    func closed(_ id: UUID) {
+        humanIntent.removeValue(forKey: id); contexts.removeValue(forKey: id)
+        scripts.removeValue(forKey: id); prompts.removeValue(forKey: id)
+    }
+    private func live(_ tab: ChromiumTab) throws -> ChromiumTab {
+        guard engine.ownerSession?(tab.ownerID) == tab.sessionID, let current = engine.tabs[tab.id],
+              current.ownerID == tab.ownerID, current.sessionID == tab.sessionID else { throw PasswordBrokerError("Cet onglet n’appartient plus à cette session.") }
+        return current
+    }
+    func args(_ tab: ChromiumTab) -> [String: Any] { ["owner": tab.ownerID.uuidString, "tab": tab.id.uuidString, "url": tab.url] }
+    func authorize(_ tab: ChromiumTab, tool: String, target: String = "", value: String = "") async throws -> String {
+        let current = try live(tab)
+        var args = args(current); args["tool"] = tool; args["target"] = target; args["value"] = value
+        let response = try await broker.call("authorize", args)
+        guard Self.origin(try live(tab).url) == Self.origin(current.url) else { throw PasswordBrokerError("La page a changé pendant la validation.") }
+        guard let revision = response["revision"] as? String else { throw PasswordBrokerError("Réponse du coffre invalide.") }
+        return revision
+    }
+    func check(_ tab: ChromiumTab, revision: String) async throws {
+        let current = try live(tab)
+        var args = args(current); args["revision"] = revision
+        _ = try await broker.call("check", args)
+        guard Self.origin(try live(tab).url) == Self.origin(current.url) else { throw PasswordBrokerError("La page a changé pendant la validation.") }
+    }
+    func sanitize(_ result: [String: Any], tab: ChromiumTab, revision: String) async throws -> [String: Any] {
+        let current = try live(tab)
+        var args = args(current); args["revision"] = revision; args["result"] = result
+        let response = try await broker.call("sanitize", args)
+        _ = try live(tab)
+        guard let result = response["result"] as? [String: Any] else { throw PasswordBrokerError("Réponse du coffre invalide.") }
+        return result
+    }
+    func login(_ tab: ChromiumTab, account: String) async throws -> [String: Any] {
+        var args = args(try live(tab)); args["account"] = account
+        let response = try await broker.call("login", args)
+        guard let script = response["script"] as? String, let origin = response["origin"] as? String,
+              let revision = response["revision"] as? String else { throw PasswordBrokerError("Connexion native indisponible.") }
+        try await check(tab, revision: revision)
+        mc_restrict_origin(tab.id.uuidString, origin)
+        do {
+            func command(_ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
+                try await check(tab, revision: revision)
+                _ = try live(tab)
+                return try await engine.command(tab.id, method, params)
+            }
+            let tree = try await command("Page.getFrameTree")
+            guard let frame = ((tree["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String else { throw PasswordBrokerError("Page indisponible.") }
+            let context = try await command("Page.createIsolatedWorld", ["frameId": frame, "worldName": "MimpliPFA"])
+            guard let number = context["executionContextId"] as? Int else { throw PasswordBrokerError("Page indisponible.") }
+            try await check(tab, revision: revision)
+            let result = try await command("Runtime.evaluate", ["expression": script, "contextId": number, "returnByValue": true])
+            guard (result["result"] as? [String: Any])?["value"] as? String == "credentials_submitted" else { throw PasswordBrokerError("Ce formulaire nécessite une connexion manuelle dans Mimpli.") }
+            // No post-submit JS: a modal or navigation may already be pending.
+            guard let current = engine.tabs[tab.id], current.ownerID == tab.ownerID, current.sessionID == tab.sessionID else { throw PasswordBrokerError("L’onglet a été fermé.") }
+            try await check(current, revision: revision)
+            return try BrowserTools.text(["status": "credentials_submitted", "note": "Formulaire envoyé. Relis la page pour vérifier la connexion."])
+        } catch {
+            // CDP/JS errors can contain source code. Never forward them when a
+            // credential script has been evaluated.
+            throw PasswordBrokerError("Connexion non confirmée. Vérifie le site dans Mimpli et réessaie.")
+        }
+    }
+}

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum BrowserTools {
-    public static let instructions = "Use these tools for this Mimpli agent's browser tabs. In a local workspace these are the same Chrome tabs shown inside Mimpli. Other agents' tabs are inaccessible through this connection. Read a page to get fresh element refs before interacting. Calls do not activate another app. Cookies are shared within the dedicated agent profile. Handle site sign-in and sensitive fields with the user."
+    public static let instructions = "Use these tools for this Mimpli agent's browser tabs. In a local workspace these are the same Chrome tabs shown inside Mimpli. Other agents' tabs are inaccessible through this connection. Read a page to get fresh element refs before interacting. Calls do not activate another app. Cookies are shared within the dedicated agent profile. Use browser_accounts and browser_login for explicitly authorized Password for Agents accounts in the embedded browser; credentials never appear in tool results. Handle other sign-ins and sensitive fields with the user."
 
     public static var definitions: [[String: Any]] {
         func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], _ required: [String] = [], readOnly: Bool = false) -> [String: Any] {
@@ -13,6 +13,8 @@ public enum BrowserTools {
         let ref: [String: Any] = ["type": "string", "description": "Element ref from the latest browser_read for this tab."]
         let url: [String: Any] = ["type": "string", "description": "An http or https URL, or about:blank."]
         return [
+            tool("browser_accounts", "List opaque references for accounts explicitly authorized in the native Password for Agents panel.", readOnly: true),
+            tool("browser_login", "Submit an authorized account in this owned tab at its exact saved origin. Never returns credentials. First call browser_accounts, then open the account origin and call this tool. A submitted form is not proof of successful login.", ["tab": tab, "account": ["type": "string"]], ["tab", "account"]),
             tool("browser_tabs", "List only this agent's tabs.", readOnly: true),
             tool("browser_open", "Open a Chrome tab attached to this agent, in the background.", ["url": url], ["url"]),
             tool("browser_read", "Read visible page text and interactive elements. References expire after navigation or another read. Cross-origin frame contents are not included.", ["tab": tab], ["tab"], readOnly: true),

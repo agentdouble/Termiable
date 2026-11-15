@@ -9,36 +9,65 @@
     for (const el of [...result]) if (el.shadowRoot) result.push(...roots(el.shadowRoot));
     return result;
   };
+  const sensitive = el => ['password', 'hidden', 'file'].includes((el.type || '').toLowerCase()) ||
+    /password|passcode|passwd|one.time|otp|secret|token|verification|cvv|mot de passe|code de sécurité/i.test([el.name, el.id, el.autocomplete, el.getAttribute('aria-label')].join(' '));
+  const label = el => clean(el.getAttribute('aria-label') || el.labels?.[0]?.innerText || ((['INPUT','TEXTAREA','SELECT'].includes(el.tagName) || el.isContentEditable) ? '' : el.innerText) || el.getAttribute('placeholder') || el.getAttribute('title'));
+  const text = () => {
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    const pieces = []; let node, count = 0;
+    while ((node = walker.nextNode()) && count < 18000) {
+      const el = node.parentElement;
+      if (!el || el.closest('script,style,noscript,input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]') || !visible(el)) continue;
+      const value = clean(node.textContent);
+      if (value) { pieces.push(value); count += value.length + 1; }
+    }
+    return pieces.join('\n').slice(0, 18000);
+  };
   state.read = () => {
     state.nodes.clear(); state.version++;
     const elements = [];
     for (const el of roots(document)) {
-      if (!visible(el) || !el.matches('a,button,input,select,textarea,summary,[role],[contenteditable=true],h1,h2,h3,iframe')) continue;
+      if (!visible(el) || sensitive(el) || !el.matches('a,button,input,select,textarea,summary,[role],[contenteditable=true],h1,h2,h3,iframe')) continue;
       if (elements.length >= 400) break;
       const ref = `r${state.prefix}_${state.version}_${elements.length + 1}`;
       state.nodes.set(ref, el);
       elements.push({ref, tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), type: el.getAttribute('type'),
-        name: clean(el.getAttribute('aria-label') || el.labels?.[0]?.innerText || el.innerText || el.getAttribute('placeholder') || el.getAttribute('title')),
-        ...(el.type === 'password' ? {} : {value: clean(el.value)}),
+        name: label(el),
         ...(el.href ? {href: el.href} : {}), ...(el.disabled ? {disabled: true} : {})});
     }
-    return {title: document.title, url: location.href, readyState: document.readyState, text: (document.body?.innerText || '').slice(0, 18000), elements};
+    return {title: document.title, url: location.href, readyState: document.readyState, text: text(), elements};
   };
   state.element = ref => {
     const el = state.nodes.get(ref);
     if (!el?.isConnected) throw Error('Element reference expired. Read the page again.');
+    if (sensitive(el)) throw Error('Sensitive field requires native sign-in.');
     return el;
   };
-  state.point = async ref => {
+  state.target = ref => {
+    const el = state.element(ref);
+    return {label: label(el), fingerprint: JSON.stringify({ref, tag: el.tagName, type: el.type || '', href: el.href || '', label: label(el)})};
+  };
+  const expectedTarget = (ref, expected) => {
+    if (expected && state.target(ref).fingerprint !== expected) throw Error('Target changed after approval.');
+  };
+  state.point = async (ref, expected) => {
+    expectedTarget(ref, expected);
     const el = state.element(ref);
     if (el.type === 'file') throw Error('File chooser requires user interaction.');
     el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expectedTarget(ref, expected);
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) throw Error('Element is not visible. Read the page again.');
     return {x: r.x + r.width / 2, y: r.y + r.height / 2};
   };
-  state.fill = (ref, value) => {
+  state.verifyPoint = (ref, expected, x, y) => {
+    expectedTarget(ref, expected);
+    const el = state.element(ref), hit = document.elementFromPoint(x, y);
+    return hit === el || el.contains(hit);
+  };
+  state.fill = (ref, value, expected) => {
+    expectedTarget(ref, expected);
     const el = state.element(ref);
     if (el.disabled || el.readOnly) throw Error('This field cannot be edited.');
     el.focus({preventScroll: true});

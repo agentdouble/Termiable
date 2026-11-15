@@ -7,6 +7,7 @@
 #include "include/cef_client.h"
 #include "include/cef_cookie.h"
 #include "include/cef_request_context.h"
+#include "include/cef_request_handler.h"
 #include <atomic>
 #include <memory>
 #include "include/cef_parser.h"
@@ -32,6 +33,19 @@ struct Page {
 };
 std::map<std::string, Page> pages;
 std::set<std::string> pending_pages;
+std::map<std::string, std::string> restricted_origins;
+std::string origin_of(const std::string& value) {
+    CefURLParts parts;
+    if (!CefParseURL(value, parts)) return "";
+    std::string scheme = CefString(&parts.scheme), host = CefString(&parts.host), port = CefString(&parts.port);
+    if ((scheme != "https" && scheme != "http") || host.empty()) return "";
+    if ((scheme == "https" && port == "443") || (scheme == "http" && port == "80")) port.clear();
+    return scheme + "://" + host + (port.empty() ? "" : ":" + port);
+}
+bool permitted_navigation(const std::string& id, const std::string& url) {
+    auto restriction = restricted_origins.find(id);
+    return restriction == restricted_origins.end() || url == "about:blank" || origin_of(url) == restriction->second;
+}
 std::map<std::pair<std::string, int>, std::string> pending_popups;
 
 void emit(const std::string& id, const char *type, NSDictionary *value = @{}) {
@@ -102,7 +116,7 @@ private:
 
 class PageClient final : public CefClient, public CefLifeSpanHandler,
                          public CefDisplayHandler, public CefLoadHandler,
-                         public CefDownloadHandler, public CefJSDialogHandler {
+                         public CefDownloadHandler, public CefJSDialogHandler, public CefRequestHandler {
     std::string identifier;
 public:
     explicit PageClient(std::string id) : identifier(std::move(id)) {}
@@ -111,6 +125,12 @@ public:
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
     CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+    CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request, bool, bool) override {
+        if (permitted_navigation(identifier, request->GetURL())) return false;
+        emit(identifier, "error", @{ @"message": @"Password for Agents: destination outside the authorized account origin." });
+        return true;
+    }
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
         pending_pages.erase(identifier);
         for (auto entry = pending_popups.begin(); entry != pending_popups.end();) {
@@ -138,14 +158,14 @@ public:
         return true;
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>) override {
-        pages.erase(identifier);
+        pages.erase(identifier); restricted_origins.erase(identifier);
         emit(identifier, "closed");
     }
     bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int popup_id,
                        const CefString& url, const CefString&, WindowOpenDisposition, bool,
                        const CefPopupFeatures&, CefWindowInfo& info, CefRefPtr<CefClient>& client,
                        CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
-        if (!popup_callback || stopping) return true;
+        if (!popup_callback || stopping || !permitted_navigation(identifier, url)) return true;
         char id[128] = {};
         void *parent = popup_callback(event_context, identifier.c_str(), url.ToString().c_str(), id, sizeof(id));
         if (!parent || !id[0]) return true;
@@ -271,6 +291,12 @@ void mc_resize(const char *id, int width, int height) {
     }
 }
 void mc_focus(const char *id) { if (auto b = browser_for(id)) b->GetHost()->SetFocus(true); }
+void mc_restrict_origin(const char *id, const char *origin) {
+    if (!id) return;
+    const auto value = origin_of(origin ?: "");
+    if (value.empty()) restricted_origins.erase(id);
+    else restricted_origins[id] = value;
+}
 void mc_navigate(const char *id, const char *url) { if (auto b = browser_for(id)) b->GetMainFrame()->LoadURL(url); }
 void mc_back(const char *id) { if (auto b = browser_for(id)) b->GoBack(); }
 void mc_forward(const char *id) { if (auto b = browser_for(id)) b->GoForward(); }
@@ -335,6 +361,7 @@ const char *mc_start(const char*, const char*, const char*, mc_event_callback, m
 int mc_create(const char*, void*, const char*) { return 0; }
 void mc_resize(const char*, int, int) {}
 void mc_focus(const char*) {}
+void mc_restrict_origin(const char*, const char*) {}
 void mc_navigate(const char*, const char*) {}
 void mc_back(const char*) {}
 void mc_forward(const char*) {}

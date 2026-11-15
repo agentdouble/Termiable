@@ -12,6 +12,7 @@ const char *mc_start(const char *framework, const char *helper, const char *prof
 int mc_create(const char *identifier, void *parent_view, const char *url);
 void mc_resize(const char *identifier, int width, int height);
 void mc_focus(const char *identifier);
+void mc_restrict_origin(const char *identifier, const char *origin);
 void mc_navigate(const char *identifier, const char *url);
 void mc_back(const char *identifier);
 void mc_forward(const char *identifier);

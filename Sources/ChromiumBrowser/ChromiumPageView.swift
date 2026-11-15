@@ -1,5 +1,7 @@
 import AppKit
 import NativeChromium
+import NativePasswords
+import SwiftUI
 
 @MainActor
 public final class ChromiumPageView: NSView {
@@ -10,6 +12,9 @@ public final class ChromiumPageView: NSView {
     private let forward = NSButton()
     private let reload = NSButton()
     private let downloads = NSButton()
+    private let passwords = NSButton()
+    private var passwordPopover: NSPopover?
+    private var humanMonitor: Any?
     private let content = NSView()
     private let overlay = NSStackView()
     private let progress = NSProgressIndicator()
@@ -31,7 +36,8 @@ public final class ChromiumPageView: NSView {
             (back, "chevron.left", "Back", #selector(goBack)),
             (forward, "chevron.right", "Forward", #selector(goForward)),
             (reload, "arrow.clockwise", "Reload", #selector(reloadPage)),
-            (downloads, "arrow.down.circle", "Downloads", #selector(openDownloads))
+            (downloads, "arrow.down.circle", "Downloads", #selector(openDownloads)),
+            (passwords, "key.fill", "Password for Agents", #selector(openPasswords))
         ] {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
             button.isBordered = false; button.target = self; button.action = action
@@ -44,7 +50,7 @@ public final class ChromiumPageView: NSView {
         address.target = self; address.action = #selector(navigate)
         address.cell?.isScrollable = true
         address.cell?.usesSingleLineMode = true
-        let toolbar = NSStackView(views: [back, forward, reload, address, downloads])
+        let toolbar = NSStackView(views: [back, forward, reload, address, passwords, downloads])
         toolbar.spacing = 6
         toolbar.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
         progress.style = .spinning; progress.controlSize = .small
@@ -68,10 +74,22 @@ public final class ChromiumPageView: NSView {
             overlay.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
         ])
         engine.onState[pageID] = { [weak self] in self?.refresh() }
+        engine.passwords.prompts[pageID] = { [weak self] in self?.openPasswords() }
+        humanMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, event.window === self.window, self.window?.isKeyWindow == true,
+                      event.type == .leftMouseDown || (event.type == .keyDown && event.keyCode == 36) else { return }
+                let inside = event.type == .leftMouseDown
+                    ? self.content.bounds.contains(self.content.convert(event.locationInWindow, from: nil))
+                    : (self.window?.firstResponder as? NSView)?.isDescendant(of: self.content) == true
+                if inside { self.engine.passwords.gesture(self.pageID) }
+            }
+            return event
+        }
         refresh()
     }
     required init?(coder: NSCoder) { nil }
-    deinit { opening?.cancel() }
+    deinit { opening?.cancel(); if let humanMonitor { NSEvent.removeMonitor(humanMonitor) } }
 
     public func focus() {
         if engine.tabs[pageID]?.url == "about:blank" { window?.makeFirstResponder(address); address.selectText(nil) }
@@ -158,19 +176,28 @@ public final class ChromiumPageView: NSView {
             }
         }
     }
+    @objc private func openPasswords() {
+        guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor else { return }
+        if passwordPopover?.isShown == true { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: PasswordPanel(model: engine.passwords.panel, origin: engine.tabs[pageID].flatMap { ChromiumPasswords.origin($0.url) }))
+        passwordPopover = popover
+        popover.show(relativeTo: passwords.bounds, of: passwords, preferredEdge: .minY)
+    }
     @objc private func navigate() {
         do {
             let url = try ChromiumNavigation.url(for: address.stringValue)
             engine.errors.removeValue(forKey: pageID)
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                do { try await engine.navigate(pageID, to: url); focus() }
+                do { await engine.passwords.humanNavigation(pageID); try await engine.navigate(pageID, to: url); focus() }
                 catch { engine.errors[pageID] = error.localizedDescription; refresh() }
             }
         } catch { engine.errors[pageID] = error.localizedDescription; refresh() }
     }
-    @objc private func goBack() { mc_back(pageID.uuidString) }
-    @objc private func goForward() { mc_forward(pageID.uuidString) }
+    @objc private func goBack() { Task { await engine.passwords.humanNavigation(pageID); mc_back(pageID.uuidString) } }
+    @objc private func goForward() { Task { await engine.passwords.humanNavigation(pageID); mc_forward(pageID.uuidString) } }
     @objc private func reloadPage() {
         engine.errors.removeValue(forKey: pageID)
         if engine.loading[pageID]?.0 == true { mc_stop(pageID.uuidString) }

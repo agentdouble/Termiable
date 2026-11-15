@@ -454,3 +454,10 @@ tmux conservent leur nom technique `termish` pour retrouver les sessions
 existantes. Les anciens lanceurs `termia-codex`, `termia-claude`,
 `termish-codex` et `termish-claude` restent des alias des lanceurs Mimpli.
 Les clés de provenance du bundle restent `TermishChannel` et `TermishCommit`.
+
+### Password for Agents
+
+Le navigateur embarqué propose un panneau natif via son bouton de clé. Le coffre
+et ses autorisations restent dans le compagnon indépendant Password for Agents.
+Voir [le connecteur natif](docs/PasswordForAgents.md) pour l’appairage, le contrat
+versionné et les tests. Aucun dépôt ni code du coffre n’est requis pour compiler Mimpli.

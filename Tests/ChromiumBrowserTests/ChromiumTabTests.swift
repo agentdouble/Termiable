@@ -31,9 +31,11 @@ final class ChromiumTabTests: XCTestCase {
         let text = try XCTUnwrap(contents.first?["text"] as? String)
         let listed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
         XCTAssertEqual(listed.map { $0["id"] as? String }, [firstTab.id.uuidString])
-        for tool in ["browser_read", "browser_close", "browser_screenshot"] {
+        for tool in ["browser_read", "browser_close", "browser_screenshot", "browser_login"] {
             do {
-                _ = try await backend.perform(owner: first.uuidString, tool: tool, arguments: ["tab": secondTab.id.uuidString])
+                var args: [String: Any] = ["tab": secondTab.id.uuidString]
+                if tool == "browser_login" { args["account"] = "foreign-ref" }
+                _ = try await backend.perform(owner: first.uuidString, tool: tool, arguments: args)
                 XCTFail("Foreign page accepted: \(tool)")
             } catch { XCTAssertTrue(error.localizedDescription.contains("belong")) }
         }
