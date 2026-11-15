@@ -8,7 +8,13 @@ final class MimpliControlCoordinator {
 
     @MainActor func start(workspace: WorkspaceController) throws {
         guard service == nil else { return }
-        let config = ControlAccess.configuration(dev: Bundle.main.bundleIdentifier != "com.agentdouble.termia")
+        let bundle = Bundle.main.bundleIdentifier ?? ""
+        // Disposable integration apps use their own discovery file so a test
+        // cannot replace another checkout's live Dev connection.
+        let testPath = bundle != "com.agentdouble.termia" && bundle != "com.agentdouble.termish.dev"
+            ? ProcessInfo.processInfo.environment["MIMPLI_TEST_CONTROL_CONFIG"] : nil
+        let config = testPath.map { URL(fileURLWithPath: $0) }
+            ?? ControlAccess.configuration(dev: bundle != "com.agentdouble.termia")
         try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: config.deletingLastPathComponent().path)
         let created = try ControlService { [weak workspace] tool, arguments in

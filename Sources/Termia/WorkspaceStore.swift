@@ -18,6 +18,7 @@ final class SessionRecord: Codable {
     var localTerminalState: LocalTerminalState?
     var chromeTabs: [ChromiumTab]?
     var selectedChromeTabID: UUID?
+    var dockLayout: SessionDockLayout?
 
     var displayTitle: String { conversationTitle ?? title }
     var agentKinds: [SessionAgent] {

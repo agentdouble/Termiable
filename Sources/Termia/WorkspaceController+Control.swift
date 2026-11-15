@@ -23,6 +23,7 @@ extension WorkspaceController {
         case "mimpli_session_create": return try await controlSession(args)
         case "mimpli_rename": return try controlRename(args)
         case "mimpli_move": return try controlMove(args)
+        case "mimpli_tab_move": return try controlMoveTab(args)
         case "mimpli_select":
             let id = controlID(args, "id")!
             if args["kind"] as? String == "tab" {

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the bundled browser through real MCP clients in a disposable app.
 
-Temporarily stops only the checkout's Dev instance, then restores it. Stable and
-personal browser data are untouched. All test pages are served on loopback.
+Uses a separate control discovery file, profile and encryption key. Live Dev,
+stable and personal browser data stay independent. Test pages use loopback.
 """
 import argparse
 import base64
@@ -41,20 +41,6 @@ def pids(pattern):
     return [int(pid) for pid in result.stdout.split()]
 
 
-def stop(pid):
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    def exited():
-        try:
-            os.kill(pid, 0)
-            return False
-        except ProcessLookupError:
-            return True
-    wait_for(exited, "application shutdown")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, default=ROOT / "dist/Mimpli Dev.app")
@@ -66,6 +52,7 @@ def main():
     identifier = "com.agentdouble.mimpli.browser-test." + uuid.uuid4().hex
     data = Path.home() / "Library/Application Support" / identifier
     app = temporary / "Mimpli Browser Test.app"
+    control_configuration = temporary / "control.json"
     project = temporary / "fixture"
     project.mkdir()
     download_name = "mimpli-browser-check-" + uuid.uuid4().hex + ".txt"
@@ -74,7 +61,6 @@ def main():
     cookie_value = uuid.uuid4().hex
     session_cookie = cookie + "_session"
     application = None
-    stopped_dev = False
     server = None
     log = (temporary / "application.log").open("wb")
 
@@ -112,9 +98,6 @@ def main():
         metadata.update(CFBundleIdentifier=identifier, CFBundleName="Mimpli Browser Test")
         info.write_bytes(plistlib.dumps(metadata))
         subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True, stderr=log)
-        for pid in pids("^" + re.escape(str(original / "Contents/MacOS/Mimpli")) + "$"):
-            stop(pid)
-            stopped_dev = True
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = "http://127.0.0.1:" + str(server.server_port)
@@ -123,19 +106,20 @@ def main():
         browser = app / "Contents/MacOS/MimpliBrowser"
 
         def state():
-            response = subprocess.run([str(control), "--dev", "state", "--full"], capture_output=True, text=True)
+            response = subprocess.run([str(control), "--config", str(control_configuration), "state", "--full"], capture_output=True, text=True)
             if response.returncode:
                 return None
             result = json.loads(response.stdout)
             return result if result["app"] == "Mimpli Browser Test" else None
 
         def launch():
-            process = subprocess.Popen(["arch", "-" + options.arch, str(executable), "-agentBrowserEnabled", "YES", "-projectsRoot", str(project)], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            environment = os.environ | {"MIMPLI_TEST_CONTROL_CONFIG": str(control_configuration)}
+            process = subprocess.Popen(["arch", "-" + options.arch, str(executable), "-agentBrowserEnabled", "YES", "-projectsRoot", str(project)], stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=environment)
             wait_for(state, "test application startup")
             return process
 
         def cli(action, **arguments):
-            result = subprocess.run([str(control), "--dev", "call", action, json.dumps(arguments)], capture_output=True, text=True, check=True)
+            result = subprocess.run([str(control), "--config", str(control_configuration), "call", action, json.dumps(arguments)], capture_output=True, text=True, check=True)
             return json.loads(result.stdout)
 
         def raw(owner, tool, **arguments):
@@ -208,8 +192,7 @@ def main():
         call(a, "browser_dialog", tab=tab, accept=True)
         read(a, tab, "Confirmed")
         click(a, tab, "Download check")
-        wait_for(download.exists, "download")
-        assert download.read_bytes() == b"Mimpli browser integration download\n"
+        wait_for(lambda: download.exists() and download.read_bytes() == b"Mimpli browser integration download\n", "completed download")
         call(a, "browser_scroll", tab=tab, direction="down")
         call(a, "browser_key", tab=tab, key="Home")
         call(a, "browser_navigate", tab=tab, url=url + "/second")
@@ -218,6 +201,12 @@ def main():
         call(a, "browser_navigate", tab=tab, url=url + "/persist")
         read(a, tab, cookie_value)
         cli("select", kind="tab", id=tab)
+        cli("tab_move", tab_id=tab, target_tab_id=a, position="right")
+        arranged = next(item for item in state()["projects"] if item["id"] == attached["id"])["sessions"][0]
+        assert len(arranged["dock_groups"]) == 2
+        read(a, tab, cookie_value)
+        cli("tab_move", tab_id=tab, target_tab_id=a, position="bottom")
+        arranged_groups = next(item for item in state()["projects"] if item["id"] == attached["id"])["sessions"][0]["dock_groups"]
         old = application
         os.kill(old.pid, signal.SIGTERM)
         old.wait(timeout=15)
@@ -226,12 +215,13 @@ def main():
         for database in databases:
             with sqlite3.connect(database) as connection:
                 rows = connection.execute("SELECT length(value), length(encrypted_value), is_persistent FROM cookies WHERE name IN (?,?) ORDER BY is_persistent", (cookie, session_cookie)).fetchall()
-                assert len(rows) == 2 and all(row[0] == 0 and row[1] > 0 for row in rows), "Cookies were not encrypted on disk"
+                assert len(rows) == 2 and all(row[0] == 0 and row[1] > 0 for row in rows), "Cookie store lengths/persistence: " + repr(rows)
                 assert [row[2] for row in rows] == [0, 1]
         print("PASS persistent and session cookies encrypted on disk", flush=True)
         application = launch()
         restored = next(item for item in state()["projects"] if item["id"] == attached["id"])["sessions"][0]
         assert restored["selected_tab_id"] == tab
+        assert restored["dock_groups"] == arranged_groups, "Restart changed the saved tab groups"
         assert not any(pane["running"] for item in restored["tabs"] for pane in item["panes"]), "Chrome restoration started a shell"
         cli("select", kind="pane", id=a)
         cli("select", kind="tab", id=tab)
@@ -262,8 +252,6 @@ def main():
         subprocess.run(["security", "delete-generic-password", "-s", identifier + ".chromium.safe-storage", "-a", identifier], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["defaults", "delete", identifier], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         shutil.rmtree(temporary)
-        if stopped_dev:
-            subprocess.run(["swift", str(ROOT / "scripts/restart-dev.swift"), str(original)], check=True)
 
 
 if __name__ == "__main__":

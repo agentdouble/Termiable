@@ -41,6 +41,11 @@ Local sessions can also contain Chrome tabs. `state panes SESSION_UUID` includes
 MCP tools control page content and enforce pane ownership. Use those tools for
 web actions; the CLI controls which tab is shown.
 
+`state panes SESSION_UUID` also reports `dock_groups`. Use `tab_move` with
+`tab_id`, `target_tab_id` and `position` (`left`, `right`, `top`, `bottom`, or
+`center` to merge) to arrange tabs in the same open session. Moving preserves
+running processes, browser ownership and the saved layout.
+
 For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send
 only confirms input delivery; read the pane afterwards to verify execution.

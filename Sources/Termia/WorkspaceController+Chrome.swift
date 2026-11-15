@@ -21,7 +21,7 @@ extension WorkspaceController {
             guard let self, !isShuttingDown, let record = chromeRecord(tab.sessionID),
                   let index = record.chromeTabs?.firstIndex(where: { $0.id == tab.id }), record.chromeTabs?[index] != tab else { return }
             record.chromeTabs?[index] = tab
-            if isSelected(record) { detail.terminalTabs.updateTitle(tab.title, for: tab.id) }
+            if isSelected(record) { detail.dock.updateTitle(tab.title, for: tab.id) }
             checkpointChromeTabs()
         }
         engine.onClosed = { [weak self] id in

@@ -9,6 +9,10 @@ extension WorkspaceController {
                 "project_id": optional(project?.id), "space_id": optional(record.spaceID),
                 "connection_id": optional(record.connectionID ?? project?.connectionID), "directory": record.workingDirectory(in: project),
                 "open": run != nil, "selected_tab_id": optional(record.selectedChromeTabID ?? run?.selectedTabID),
+                "dock_groups": (record.dockLayout?.root.groups ?? []).map { group in
+                    ["id": group.id.uuidString, "tabs": group.tabs.map(\.uuidString), "selected_tab_id": group.selected.uuidString,
+                     "active": record.dockLayout?.activeGroup == group.id] as [String: Any]
+                },
                 "chrome_tabs": (record.chromeTabs ?? []).map { tab in
                     ["id": tab.id.uuidString, "title": tab.title, "url": tab.url,
                      "owner_id": tab.ownerID.uuidString, "selected": record.selectedChromeTabID == tab.id] as [String: Any]

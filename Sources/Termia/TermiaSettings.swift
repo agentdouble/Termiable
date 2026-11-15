@@ -88,6 +88,11 @@ final class TermiaSettings {
         onInterfaceAppearanceChanged?(appearance)
     }
 
+    var sidebarCollapsed: Bool {
+        get { defaults.bool(forKey: "sidebarCollapsed") }
+        set { defaults.set(newValue, forKey: "sidebarCollapsed") }
+    }
+
     var agentBrowserEnabled: Bool { defaults.bool(forKey: Self.browserKey) }
 
     func setAgentBrowserEnabled(_ enabled: Bool) throws {

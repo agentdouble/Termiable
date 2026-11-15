@@ -37,7 +37,7 @@ private final class SidebarOutlineView: NSOutlineView {
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline: NSOutlineView = SidebarOutlineView()
     /// Shares the title band in windowed mode and stays above the list in full screen.
-    private let add = WorkspaceButton(symbol: "plus", help: "New", symbolSize: 15)
+    private let add = WorkspaceButton("Nouveau")
     private var addCenterY: NSLayoutConstraint?
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
@@ -136,11 +136,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let scrollTop = scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4)
         scrollTop.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            // Same column as the + of each space and project below.
-            add.centerXAnchor.constraint(equalTo: scroll.contentView.trailingAnchor,
-                                         constant: -SidebarLayout.gutter - SidebarLayout.buttonSize / 2),
+            add.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SidebarLayout.gutter),
             addCenterY,
-            add.widthAnchor.constraint(equalToConstant: 28),
+            add.widthAnchor.constraint(equalToConstant: 76),
             add.heightAnchor.constraint(equalToConstant: 26),
             scrollTop,
             scroll.topAnchor.constraint(greaterThanOrEqualTo: add.bottomAnchor, constant: 4),

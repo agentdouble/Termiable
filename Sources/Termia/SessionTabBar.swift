@@ -14,6 +14,8 @@ final class SessionTabBar: NSView {
     var onNewTerminal: (() -> Void)?
     var onNewChrome: (() -> Void)?
     var onBrowser: (() -> Void)?
+    var dragSessionID: UUID?
+    var allowsSingleTabClose = false
     var browserAvailable = true { didSet { refreshBrowserButton() } }
     private let browserButton = WorkspaceButton(symbol: "globe", help: "Show Agent Browser")
     private var browserObserver: NSObjectProtocol?
@@ -22,6 +24,7 @@ final class SessionTabBar: NSView {
     let addButton = WorkspaceButton(symbol: "plus", help: "New Tab")
     private var items: [Item] = []
     private var selectedID: UUID?
+    private var revealSelection = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -78,12 +81,21 @@ final class SessionTabBar: NSView {
         self.selectedID = selectedID
         for view in tabs.arrangedSubviews { tabs.removeArrangedSubview(view); view.removeFromSuperview() }
         for item in items {
-            let tab = SessionTabControl(item: item, selected: item.id == selectedID, canClose: items.count > 1 && item.canClose)
+            let tab = SessionTabControl(item: item, selected: item.id == selectedID, canClose: (items.count > 1 || allowsSingleTabClose) && item.canClose)
+            if let dragSessionID { tab.dragPayload = DockDrag(session: dragSessionID, tab: item.id) }
             tab.onSelect = { [weak self] in self?.onSelect?(item.id) }
             tab.onClose = { [weak self] in self?.onClose?(item.id) }
             tabs.addArrangedSubview(tab)
         }
-        layoutSubtreeIfNeeded()
+        revealSelection = true
+        needsLayout = true
+        if bounds.width > 100 { layoutSubtreeIfNeeded() }
+    }
+
+    override func layout() {
+        super.layout()
+        guard revealSelection, bounds.width > 100 else { return }
+        revealSelection = false
         if let index = items.firstIndex(where: { $0.id == selectedID }), index < tabs.arrangedSubviews.count {
             tabs.arrangedSubviews[index].scrollToVisible(tabs.arrangedSubviews[index].bounds)
         }
@@ -95,6 +107,11 @@ final class SessionTabBar: NSView {
               let control = tabs.arrangedSubviews[index] as? SessionTabControl else { return }
         items[index].title = title
         control.updateTitle(title)
+    }
+
+    func insertionIndex(at windowPoint: NSPoint) -> Int {
+        let point = tabs.convert(windowPoint, from: nil)
+        return tabs.arrangedSubviews.firstIndex { point.x < $0.frame.midX } ?? items.count
     }
 
     func creationMenu() -> NSMenu {
@@ -122,11 +139,15 @@ final class SessionTabBar: NSView {
 private final class SessionTabControl: NSView {
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
-    private let select: NSButton
+    private let select: DraggableTabButton
+    var dragPayload: DockDrag? {
+        get { select.dragPayload }
+        set { select.dragPayload = newValue }
+    }
     private let close = WorkspaceButton(symbol: "xmark", help: "Close Tab", symbolSize: 10)
 
     init(item: SessionTabBar.Item, selected: Bool, canClose: Bool) {
-        select = NSButton(title: item.title, target: nil, action: nil)
+        select = DraggableTabButton(title: item.title, target: nil, action: nil)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true

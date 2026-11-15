@@ -79,7 +79,7 @@ public enum ControlCLI {
             }.map { fields($0, ["id", "name", "title", "project_id", "space_id", "connection_id", "directory", "open"]) }]
         case "panes":
             guard let id, let session = sessions.first(where: { equalID($0, id) }) else { throw ControlFailure("Unknown session UUID. Refresh state sessions.") }
-            var result = fields(session, ["id", "name", "open", "selected_tab_id", "chrome_tabs"])
+            var result = fields(session, ["id", "name", "open", "selected_tab_id", "chrome_tabs", "dock_groups"])
             result["panes"] = (session["tabs"] as? [[String: Any]] ?? []).flatMap { tab in
                 (tab["panes"] as? [[String: Any]] ?? []).map { pane -> [String: Any] in
                     var result = pane; result["tab_id"] = tab["id"]; return result

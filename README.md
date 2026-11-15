@@ -8,6 +8,18 @@ terminal reste ouvert. **Chrome** ajoute un navigateur Chromium dans les session
 locales, partagé avec les outils de leur agent. Onglets et panneaux sont
 sauvegardés à la fermeture puis rouverts à la demande.
 
+Le bouton **Nouveau** du haut ouvre le menu de création. L'icône de barre latérale
+près des trois commandes macOS permet de la masquer et de la réafficher ; ce
+choix est conservé.
+
+Glissez un onglet Terminal ou Chrome vers le bord gauche, droit, haut ou bas
+du contenu pour créer un groupe visible à côté. La zone de dépôt est surlignée.
+Déposez-le au centre d'un autre groupe pour les réunir, ou dans sa barre pour
+réordonner les onglets. Les séparateurs se redimensionnent à la souris. Chaque
+session conserve ses groupes, leur sélection et leurs proportions. Le déplacement
+conserve les processus et le propriétaire des pages ; les onglets restent dans
+leur session. Le dernier terminal de la session reste protégé.
+
 Le moteur de terminal macOS est écrit depuis zéro, sans dépendance tierce.
 Le moteur VT et la session shell sont indépendants de la fenêtre AppKit.
 Le navigateur utilise un module CEF séparé, chargé au premier usage.
@@ -313,8 +325,8 @@ Chromium générique. Aucun mot de passe n'est récupéré par les scripts.
 
 Parcours réel dans une copie jetable de Dev, via MCP, avec serveur loopback,
 deux agents, contrôles croisés, popup liée, dialogue, téléchargement, persistance
-chiffrée, restauration et arrêt des sous-processus. La Dev du checkout est arrêtée
-pendant ce parcours puis rouverte ; la stable reste indépendante :
+chiffrée, restauration et arrêt des sous-processus. Son fichier de contrôle est
+séparé ; les instances Dev et stable déjà ouvertes restent indépendantes :
 
 ```sh
 python3 scripts/test-chromium-integration.py

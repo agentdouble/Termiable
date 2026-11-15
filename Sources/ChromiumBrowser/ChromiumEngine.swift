@@ -276,7 +276,8 @@ public final class ChromiumEngine {
         let tab = ChromiumTab(sessionID: parent.sessionID, ownerID: parent.ownerID, url: url)
         tabs[tab.id] = tab
         nativePopups.insert(tab.id)
-        if surfaces[opener]?.isPresented == true && surfaces[opener]?.window?.isVisible == true && !automating.contains(parent.ownerID) {
+        if surfaces[opener]?.isPresented == true && surfaces[opener]?.isHiddenOrHasHiddenAncestor == false
+            && surfaces[opener]?.window?.isVisible == true && !automating.contains(parent.ownerID) {
             popupSelection.insert(tab.id)
         }
         _ = surface(tab.id)
