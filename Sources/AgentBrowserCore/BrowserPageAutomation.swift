@@ -49,11 +49,24 @@ public enum BrowserPageAutomation {
             let ref = try BrowserJSON.string(arguments["ref"] as! String)
             let point = try await evaluate("__termishPage.point(\(ref))") as? [String: Any]
             guard let x = point?["x"], let y = point?["y"] else { throw BrowserFailure("Element has no clickable position.") }
-            for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
-                var params: [String: Any] = ["type": type, "x": x, "y": y]
-                if type != "mouseMoved" { params["button"] = "left"; params["clickCount"] = 1 }
-                _ = try await call("Input.dispatchMouseEvent", params)
+            // Decoration is best-effort and stays inside this owned page. It
+            // never moves the Mac pointer or turns a successful click into an error.
+            _ = try? await evaluate(BrowserResources.cursorScript)
+            let coordinates = try BrowserJSON.string([x, y])
+            if (try? await evaluate("__mimpliAgentPointer.show(...\(coordinates))")) as? Bool == true {
+                try await Task.sleep(nanoseconds: 110_000_000)
             }
+            do {
+                for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                    var params: [String: Any] = ["type": type, "x": x, "y": y]
+                    if type != "mouseMoved" { params["button"] = "left"; params["clickCount"] = 1 }
+                    _ = try await call("Input.dispatchMouseEvent", params)
+                }
+            } catch {
+                _ = try? await evaluate("__mimpliAgentPointer.finish()")
+                throw error
+            }
+            _ = try? await evaluate("__mimpliAgentPointer.finish()")
             return try BrowserTools.text(["clicked": arguments["ref"] as! String])
         case "browser_scroll":
             let direction = arguments["direction"] as! String
