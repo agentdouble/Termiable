@@ -15,6 +15,7 @@ final class BrowserCursorIntegrationTests: XCTestCase {
         let target = try XCTUnwrap(created["targetId"] as? String)
         let attached = try await chrome.call("Target.attachToTarget", ["targetId": target, "flatten": true])
         let session = try XCTUnwrap(attached["sessionId"] as? String)
+        _ = try await chrome.call("Emulation.setDeviceMetricsOverride", ["width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false], session: session)
         _ = try await chrome.call("Emulation.setFocusEmulationEnabled", ["enabled": true], session: session)
         func evaluate(_ expression: String) async throws -> Any? {
             let result = try await chrome.call("Runtime.evaluate", ["expression": expression, "returnByValue": true], session: session)
@@ -56,7 +57,7 @@ final class BrowserCursorIntegrationTests: XCTestCase {
         let png = try await perform("browser_screenshot")
         let image = try XCTUnwrap((png["content"] as? [[String: Any]])?.first?["data"] as? String)
         try XCTUnwrap(Data(base64Encoded: image)).write(to: URL(fileURLWithPath: "/tmp/mimpli-agent-cursor.png"))
-        _ = try await chrome.call("Input.dispatchMouseEvent", ["type": "mouseMoved", "x": 400, "y": 300], session: session)
+        _ = try await chrome.call("Input.dispatchMouseEvent", ["type": "mouseMoved", "x": 350, "y": 300], session: session)
         let hidden = try await evaluate("getComputedStyle(document.querySelector('mimpli-agent-pointer')).opacity") as? String
         XCTAssertEqual(hidden, "0", "Human movement after the action clears the marker")
         _ = try await chrome.call("Emulation.setEmulatedMedia", ["features": [["name": "prefers-reduced-motion", "value": "reduce"]]], session: session)
