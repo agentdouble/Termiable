@@ -184,7 +184,8 @@ final class FileExplorerTests: XCTestCase {
         waitUntil { view.selected != nil && view.outline.numberOfRows >= 2 }
         for width: CGFloat in [1000, 400] {
             window.setContentSize(NSSize(width: width, height: 650)); window.layoutIfNeeded(); view.layoutSubtreeIfNeeded()
-            XCTAssertGreaterThanOrEqual(view.outline.visibleRect.width, 100)
+            XCTAssertEqual(view.outline.bounds.width, view.sidebar.bounds.width, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(view.outline.visibleRect.width, 150)
             XCTAssertGreaterThan(view.editor.bounds.width, 140)
             XCTAssertEqual(view.editor.textView.string, try String(contentsOfFile: path, encoding: .utf8))
             XCTAssertGreaterThan(view.editor.textView.bounds.width, 100)

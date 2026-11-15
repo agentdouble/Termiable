@@ -81,7 +81,11 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             initialLayout = false; columns.adjustSubviews()
             columns.setPosition(min(250, bounds.width * 0.36), ofDividerAt: 0)
         }
-        outline.tableColumns.first?.width = max(100, outline.bounds.width)
+        // NSOutlineView starts with a 100-point document width. Match the actual
+        // sidebar, otherwise its cells truncate even though the pane has space.
+        let width = max(100, sidebar.bounds.width)
+        outline.setFrameSize(NSSize(width: width, height: outline.frame.height))
+        outline.tableColumns.first?.width = width
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -181,5 +185,11 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 150 }
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { max(150, splitView.bounds.width - 180) }
+    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+        let width = min(max(150, sidebar.frame.width), max(150, splitView.bounds.width - splitView.dividerThickness - 180))
+        sidebar.frame = NSRect(x: 0, y: 0, width: width, height: splitView.bounds.height)
+        editorArea.frame = NSRect(x: width + splitView.dividerThickness, y: 0,
+                                  width: max(0, splitView.bounds.width - width - splitView.dividerThickness), height: splitView.bounds.height)
+    }
 
 }
