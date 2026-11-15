@@ -216,8 +216,11 @@ final class FileExplorerTests: XCTestCase {
         var document = WorkspaceDocument(); document.sessions = [record]; document.selectedSessionID = record.id
         try store.save(document)
         let controller = WorkspaceController(settings: TermiaSettings(defaults: defaults), store: store)
-        _ = controller.view; controller.loadProjects()
-        defer { controller.stopAll() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentViewController = controller
+        window.layoutIfNeeded(); controller.loadProjects()
+        defer { controller.stopAll(); window.close() }
         let run = try XCTUnwrap(controller.runs[record.id])
         let explorerID = try XCTUnwrap(run.record.fileExplorer?.id)
         XCTAssertFalse(try XCTUnwrap(run.focusedPane).terminal.isRunning)

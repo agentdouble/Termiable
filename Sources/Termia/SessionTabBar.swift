@@ -90,7 +90,6 @@ final class SessionTabBar: NSView {
         }
         revealSelection = true
         needsLayout = true
-        if bounds.width > 100 { layoutSubtreeIfNeeded() }
     }
 
     override func layout() {
