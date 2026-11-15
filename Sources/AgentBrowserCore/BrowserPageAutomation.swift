@@ -56,17 +56,13 @@ public enum BrowserPageAutomation {
             if (try? await evaluate("__mimpliAgentPointer.show(...\(coordinates))")) as? Bool == true {
                 try await Task.sleep(nanoseconds: 110_000_000)
             }
-            do {
-                for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
-                    var params: [String: Any] = ["type": type, "x": x, "y": y]
-                    if type != "mouseMoved" { params["button"] = "left"; params["clickCount"] = 1 }
-                    _ = try await call("Input.dispatchMouseEvent", params)
-                }
-            } catch {
-                _ = try? await evaluate("__mimpliAgentPointer.finish()")
-                throw error
+            for type in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                var params: [String: Any] = ["type": type, "x": x, "y": y]
+                if type != "mouseMoved" { params["button"] = "left"; params["clickCount"] = 1 }
+                _ = try await call("Input.dispatchMouseEvent", params)
             }
-            _ = try? await evaluate("__mimpliAgentPointer.finish()")
+            // No post-click JavaScript: navigation may destroy this context,
+            // and a modal dialog must be returned before any further evaluation.
             return try BrowserTools.text(["clicked": arguments["ref"] as! String])
         case "browser_scroll":
             let direction = arguments["direction"] as! String

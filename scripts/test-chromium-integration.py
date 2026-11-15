@@ -187,7 +187,9 @@ def main():
         read(a, delayed, "Opener connected")
         assert state()["selection"] == selection, "Background popup took the user's selection"
         call(a, "browser_close", tab=delayed)
+        dialog_started = time.monotonic()
         result = click(a, tab, "Confirm dialog")
+        assert time.monotonic() - dialog_started < 5, "A click waited for the JavaScript dialog instead of returning it"
         assert "dialog" in result
         call(a, "browser_dialog", tab=tab, accept=True)
         read(a, tab, "Confirmed")

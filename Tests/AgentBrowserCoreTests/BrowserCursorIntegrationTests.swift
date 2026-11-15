@@ -21,7 +21,7 @@ final class BrowserCursorIntegrationTests: XCTestCase {
             return (result["result"] as? [String: Any])?["value"]
         }
         let fixture = """
-        document.body.innerHTML = '<h1>Cursor fixture</h1><button id="target" style="position:absolute;left:140px;top:120px;width:160px;height:50px">Apply</button>';
+        document.body.innerHTML = '<h1>Cursor fixture</h1><button id="target" style="position:absolute;left:140.25px;top:120.5px;width:160.5px;height:50px">Apply</button>';
         globalThis.received = [];
         document.querySelector('button').onclick = event => received.push({trusted:event.isTrusted,x:event.clientX,y:event.clientY});
         true
@@ -43,7 +43,8 @@ final class BrowserCursorIntegrationTests: XCTestCase {
         XCTAssertEqual(marker, "1", "The agent's own trusted CDP events must not hide the marker")
         let received = try await evaluate("received") as? [[String: Any]]
         XCTAssertEqual(received?.count, 1); XCTAssertEqual(received?.first?["trusted"] as? Bool, true)
-        XCTAssertEqual(received?.first?["x"] as? Int, 220); XCTAssertEqual(received?.first?["y"] as? Int, 145)
+        XCTAssertEqual(received?.first?["x"] as? Double ?? -1, 220.5, accuracy: 1)
+        XCTAssertEqual(received?.first?["y"] as? Double ?? -1, 145.5, accuracy: 1)
         let hit = try await evaluate("document.elementFromPoint(220,145).id") as? String
         XCTAssertEqual(hit, "target")
         let afterWidth = try await evaluate("document.documentElement.scrollWidth") as? Int
