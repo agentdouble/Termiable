@@ -12,7 +12,7 @@ final class WindowPreviewTests: XCTestCase {
         _ = NSApplication.shared
         for mode in [InterfaceAppearance.night, .day] {
             InterfaceAppearance.apply(mode)
-            for scene in ["session", "project", "agents", "settings", "empty"] {
+            for scene in ["session", "collapsed", "project", "agents", "settings", "empty"] {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
         }
@@ -79,9 +79,20 @@ final class WindowPreviewTests: XCTestCase {
         split.view.wantsLayer = true
         window.setContentSize(NSSize(width: 1040, height: 640))
         split.splitView.setPosition(270, ofDividerAt: 0)
+        let header = WorkspaceHeader()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        split.view.addSubview(header, positioned: .above, relativeTo: split.splitView)
+        window.layoutIfNeeded()
+        let placement = WorkspaceHeader.placement(in: split.view)
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: split.view.leadingAnchor, constant: placement.leading),
+            header.centerYAnchor.constraint(equalTo: split.view.topAnchor, constant: placement.centerFromTop),
+        ])
+        if scene == "collapsed" { sidebarItem.isCollapsed = true }
+        header.update(sidebarCollapsed: sidebarItem.isCollapsed)
 
         switch scene {
-        case "session":
+        case "session", "collapsed":
             sidebar.update(document, selecting: refonte, expanding: mimpli)
             let terminal = Terminal(columns: 90, rows: 30)
             let view = TerminalView(terminal: terminal, appearance: settings.terminalAppearance)

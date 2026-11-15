@@ -15,7 +15,6 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window.title = AppIdentity.displayName
         window.appearance = nil
         WorkspaceTheme.style(window, titleBar: WorkspaceTheme.skyTop, fullHeight: true)
-        window.addTitlebarAccessoryViewController(WorkspaceSidebarControl(workspace: workspace))
         window.contentMinSize = NSSize(width: 640, height: 340)
         window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false

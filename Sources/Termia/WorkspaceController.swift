@@ -6,6 +6,11 @@ import ChromiumBrowser
 final class WorkspaceController: NSSplitViewController {
     let sidebar = ProjectSidebar()
     let detail: WorkspaceDetail
+    /// Sidebar toggle and New, fixed after the traffic lights above both panes.
+    let header = WorkspaceHeader()
+    private var headerLeading: NSLayoutConstraint?
+    private var headerCenterY: NSLayoutConstraint?
+    private var sidebarCollapse: NSKeyValueObservation?
     let store: WorkspaceStore
     let codexTitles = CodexConversationStore()
     let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
@@ -66,6 +71,7 @@ final class WorkspaceController: NSSplitViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        configureHeader()
         configureWorktreeArchives()
         configureChromeTabs()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
@@ -190,6 +196,45 @@ final class WorkspaceController: NSSplitViewController {
 
     func showAgents() {
         showTab(.agents)
+    }
+
+    private func configureHeader() {
+        header.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(header, positioned: .above, relativeTo: splitView)
+        let leading = header.leadingAnchor.constraint(equalTo: view.leadingAnchor,
+                                                      constant: SidebarLayout.gutter - SidebarLayout.symbolInset)
+        let centerY = header.centerYAnchor.constraint(equalTo: view.topAnchor, constant: WorkspaceHeader.bandHeight / 2)
+        headerLeading = leading
+        headerCenterY = centerY
+        NSLayoutConstraint.activate([leading, centerY])
+        header.sidebarToggle.target = self
+        header.sidebarToggle.action = #selector(toggleSidebar(_:))
+        header.new.target = self
+        header.new.action = #selector(showNewMenu)
+        // Also follows a collapse made by dragging the divider, and keeps the choice per channel.
+        sidebarCollapse = splitViewItems.first?.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
+            guard let self else { return }
+            header.update(sidebarCollapsed: item.isCollapsed)
+            if settings.sidebarCollapsed != item.isCollapsed { settings.sidebarCollapsed = item.isCollapsed }
+        }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let placement = WorkspaceHeader.placement(in: view)
+        if abs((headerLeading?.constant ?? 0) - placement.leading) > 0.5 { headerLeading?.constant = placement.leading }
+        if abs((headerCenterY?.constant ?? 0) - placement.centerFromTop) > 0.5 {
+            headerCenterY?.constant = placement.centerFromTop
+        }
+    }
+
+    override func toggleSidebar(_ sender: Any?) {
+        guard let item = splitViewItems.first else { return }
+        item.isCollapsed.toggle()
+    }
+
+    @objc private func showNewMenu() {
+        sidebar.showAddMenu(below: header.new)
     }
 
     func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
