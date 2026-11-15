@@ -106,6 +106,7 @@ Task { @MainActor in
         _ = try? await engine.command(tab.id, "Page.navigate", ["url": "https://example.invalid/"])
         try await Task.sleep(nanoseconds: 300_000_000)
         try require(ChromiumPasswords.origin(engine.tabs[tab.id]!.url) == ChromiumPasswords.origin(fixtureURL), "cross-origin-navigation-blocked")
+        checks += try await PopupChecks.run(engine: engine, backend: backend, parent: tab, origin: fixtureURL)
         // Enable manual capture, then leave an unsaved fake form for the UI check.
         var state = try await broker.call("state")
         _ = try await broker.call("ui", ["action": "site-access", "arguments": ["origin": fixtureURL, "enabled": true, "revision": state["revision"]!]])

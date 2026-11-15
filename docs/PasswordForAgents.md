@@ -26,6 +26,12 @@ Agents list opaque account references, open the saved origin in an owned tab, ca
 need a one-use native decision. MFA, passkeys, CAPTCHA, nonstandard forms and
 protected screenshots/keyboard/dialog actions require the user.
 
+Popups inherit the exact-origin navigation restriction before their first load,
+including redirects and nested popups. They receive no account lease. An inherited
+`about:blank` window stays protected even if the opener writes content into it;
+agent content actions are denied until it loads the authorized site and obtains
+its own lease. Closing it remains available.
+
 After initial use, a locked, missing, incompatible or unpaired broker fails closed
 for agent content actions. Disconnecting does not clear this requirement or site
 cookies. Reconnect the companion to resume browsing. Public browsing works without
@@ -62,3 +68,5 @@ fixture uses its own app ID, profile and socket. There is no production environm
 flag to bypass signature verification or redirect the credential socket. Use
 `--leave-open` for a native UI/capture check at 390 points and stop it via the
 printed disposable `stop` path.
+The journey checks popup redirects against a second loopback origin, nested and
+same-origin popups, separate leases and denied reads/images/keys on blank popups.

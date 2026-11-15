@@ -12,6 +12,7 @@ final class ChromiumPasswords {
     private var humanIntent: [UUID: (Date, String)] = [:]
     private var contexts: [UUID: Set<Int>] = [:]
     private var scripts: [UUID: String] = [:]
+    private var protectedOrigins: [UUID: String] = [:]
     private var installing = Set<UUID>()
     var enabled: Bool { panel.enabled }
     var enforced: Bool { UserDefaults.standard.bool(forKey: "pfa.native.required.v1") }
@@ -77,21 +78,34 @@ final class ChromiumPasswords {
             _ = try? await broker.call("release", ["owner": tab.ownerID.uuidString, "tab": id.uuidString])
         }
         humanIntent.removeValue(forKey: id)
+        protectedOrigins.removeValue(forKey: id)
         mc_restrict_origin(id.uuidString, "")
+    }
+    func inheritProtection(from parent: UUID, to child: UUID) {
+        // An about:blank popup can contain its opener's authenticated content.
+        // Carry policy, never the account lease, into every generation of popup.
+        protectedOrigins[child] = protectedOrigins[parent]
     }
     func closed(_ id: UUID) {
         humanIntent.removeValue(forKey: id); contexts.removeValue(forKey: id)
         scripts.removeValue(forKey: id); prompts.removeValue(forKey: id)
+        protectedOrigins.removeValue(forKey: id)
     }
     private func live(_ tab: ChromiumTab) throws -> ChromiumTab {
         guard engine.ownerSession?(tab.ownerID) == tab.sessionID, let current = engine.tabs[tab.id],
               current.ownerID == tab.ownerID, current.sessionID == tab.sessionID else { throw PasswordBrokerError("Cet onglet n’appartient plus à cette session.") }
+        if let origin = protectedOrigins[tab.id], Self.origin(current.url) != origin {
+            throw PasswordBrokerError("Cette fenêtre est protégée. Ouvre le site du compte autorisé dans un onglet, puis utilise browser_login.")
+        }
         return current
     }
-    func args(_ tab: ChromiumTab) -> [String: Any] { ["owner": tab.ownerID.uuidString, "tab": tab.id.uuidString, "url": tab.url] }
+    func args(_ tab: ChromiumTab) throws -> [String: Any] {
+        let current = try live(tab)
+        return ["owner": current.ownerID.uuidString, "tab": current.id.uuidString, "url": current.url]
+    }
     func authorize(_ tab: ChromiumTab, tool: String, target: String = "", value: String = "") async throws -> String {
         let current = try live(tab)
-        var args = args(current); args["tool"] = tool; args["target"] = target; args["value"] = value
+        var args = try args(current); args["tool"] = tool; args["target"] = target; args["value"] = value
         let response = try await broker.call("authorize", args)
         guard Self.origin(try live(tab).url) == Self.origin(current.url) else { throw PasswordBrokerError("La page a changé pendant la validation.") }
         guard let revision = response["revision"] as? String else { throw PasswordBrokerError("Réponse du coffre invalide.") }
@@ -99,24 +113,25 @@ final class ChromiumPasswords {
     }
     func check(_ tab: ChromiumTab, revision: String) async throws {
         let current = try live(tab)
-        var args = args(current); args["revision"] = revision
+        var args = try args(current); args["revision"] = revision
         _ = try await broker.call("check", args)
         guard Self.origin(try live(tab).url) == Self.origin(current.url) else { throw PasswordBrokerError("La page a changé pendant la validation.") }
     }
     func sanitize(_ result: [String: Any], tab: ChromiumTab, revision: String) async throws -> [String: Any] {
         let current = try live(tab)
-        var args = args(current); args["revision"] = revision; args["result"] = result
+        var args = try args(current); args["revision"] = revision; args["result"] = result
         let response = try await broker.call("sanitize", args)
         _ = try live(tab)
         guard let result = response["result"] as? [String: Any] else { throw PasswordBrokerError("Réponse du coffre invalide.") }
         return result
     }
     func login(_ tab: ChromiumTab, account: String) async throws -> [String: Any] {
-        var args = args(try live(tab)); args["account"] = account
+        var args = try args(tab); args["account"] = account
         let response = try await broker.call("login", args)
         guard let script = response["script"] as? String, let origin = response["origin"] as? String,
               let revision = response["revision"] as? String else { throw PasswordBrokerError("Connexion native indisponible.") }
         try await check(tab, revision: revision)
+        protectedOrigins[tab.id] = origin
         mc_restrict_origin(tab.id.uuidString, origin)
         do {
             func command(_ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {

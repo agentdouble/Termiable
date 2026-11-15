@@ -169,6 +169,10 @@ public:
         char id[128] = {};
         void *parent = popup_callback(event_context, identifier.c_str(), url.ToString().c_str(), id, sizeof(id));
         if (!parent || !id[0]) return true;
+        // Install policy before CEF creates/navigates the child. Checking only
+        // the initial URL would let an allowed popup redirect to another origin.
+        auto restriction = restricted_origins.find(identifier);
+        if (restriction != restricted_origins.end()) restricted_origins[id] = restriction->second;
         NSView *view = (__bridge NSView *)parent;
         info.SetAsChild(parent, CefRect(0, 0, MAX(1, view.bounds.size.width), MAX(1, view.bounds.size.height)));
         info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
@@ -181,7 +185,7 @@ public:
         auto found = pending_popups.find({identifier, popup_id});
         if (found == pending_popups.end()) return;
         auto id = found->second;
-        pending_popups.erase(found); pending_pages.erase(id);
+        pending_popups.erase(found); pending_pages.erase(id); restricted_origins.erase(id);
         emit(id, "closed");
     }
     void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& url) override {

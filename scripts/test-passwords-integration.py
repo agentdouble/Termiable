@@ -31,12 +31,38 @@ def main():
     profile = Path.home() / "Library/Application Support" / identifier
     report = root / "report.json"
     processes = []
+    outside_hits = []
+
+    class Outside(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            outside_hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"Foreign origin must never be reached")
+
+    outside = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Outside)
+    threading.Thread(target=outside.serve_forever, daemon=True).start()
+    outside_origin = "http://127.0.0.1:" + str(outside.server_port)
 
     class Site(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
 
         def do_GET(self):
+            if self.path == "/popup-redirect":
+                self.send_response(302)
+                self.send_header("Location", outside_origin + "/escaped-popup")
+                self.end_headers()
+                return
+            if self.path == "/popup-ok":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"<title>Same-origin popup</title><h1>Popup fixture</h1>")
+                return
             body = b'''<!doctype html><title>Native password fixture</title><h1>Test account</h1><form method="post" action="/account"><label>Identifiant<input name="username" autocomplete="username"></label><label>Password<input name="password" type="password" autocomplete="current-password"></label><button>Connexion fictive</button></form>'''
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -85,6 +111,8 @@ def main():
         result = json.loads(report.read_text())
         print(json.dumps(dict(result, artifact=str(root)), indent=2), flush=True)
         assert result["ok"], "Native contract journey failed"
+        assert not outside_hits, "Protected popup reached a foreign origin: " + repr(outside_hits)
+        print("No foreign-origin requests from protected popups", flush=True)
         if args.leave_open:
             print("Visible fake account fixture. Create " + str(root / "stop") + " to finish.", flush=True)
             deadline = time.monotonic() + 600
@@ -102,6 +130,7 @@ def main():
         # profile's helper processes are matched.
         subprocess.run(["pkill", "-f", str(app / "Contents/Frameworks")], check=False)
         server.shutdown()
+        outside.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
         subprocess.run(["defaults", "delete", identifier], capture_output=True)
 

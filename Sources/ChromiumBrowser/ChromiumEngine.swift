@@ -279,6 +279,7 @@ public final class ChromiumEngine {
         guard let parent = tabs[opener], !stopping else { return nil }
         let tab = ChromiumTab(sessionID: parent.sessionID, ownerID: parent.ownerID, url: url)
         tabs[tab.id] = tab
+        passwords.inheritProtection(from: opener, to: tab.id)
         nativePopups.insert(tab.id)
         if surfaces[opener]?.isPresented == true && surfaces[opener]?.isHiddenOrHasHiddenAncestor == false
             && surfaces[opener]?.window?.isVisible == true && !automating.contains(parent.ownerID) {
