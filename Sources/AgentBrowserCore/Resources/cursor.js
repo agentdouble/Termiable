@@ -18,13 +18,19 @@
   const arrow = document.createElementNS(svg.namespaceURI, 'path');
   for (const [name, value] of Object.entries({d: 'M1 1L1 24L7 18L13 30L18 27L12 16L23 16Z', fill: '#7c3aed', stroke: 'white', 'stroke-width': '1.6', 'stroke-linejoin': 'round'})) arrow.setAttribute(name, value);
   svg.append(arrow); position.append(ring, svg); shadow.append(style, position);
-  let expiry, pulse, visible = false, agentInput = false;
+  let expiry, pulse, visible = false, target, agentEvents = new Set();
   function hide() {
-    clearTimeout(expiry); pulse?.cancel(); visible = false; agentInput = false;
+    clearTimeout(expiry); pulse?.cancel(); visible = false; agentEvents.clear();
     host.style.setProperty('opacity', '0', 'important');
   }
   // Human input immediately clears the marker. No polling or animation loop.
-  for (const event of ['pointermove', 'pointerdown', 'keydown', 'wheel']) document.addEventListener(event, input => { if (input.isTrusted && !agentInput) hide(); }, {capture: true, passive: true});
+  for (const event of ['pointermove', 'pointerdown', 'keydown', 'wheel']) document.addEventListener(event, input => {
+    if (!input.isTrusted) return;
+    // CDP's own input is trusted too. Ignore only its expected move/press at
+    // this click point; any human movement elsewhere clears the marker.
+    if (agentEvents.has(event) && Math.abs(input.clientX - target.x) < 1 && Math.abs(input.clientY - target.y) < 1) { agentEvents.delete(event); return; }
+    hide();
+  }, {capture: true, passive: true});
   document.addEventListener('scroll', hide, {capture: true, passive: true});
   globalThis.__mimpliAgentPointer = {
     document,
@@ -35,14 +41,14 @@
       // Do not animate the first appearance from the viewport's top-left corner.
       position.style.transitionDuration = visible ? '' : '0ms';
       position.style.transform = `translate3d(${x}px,${y}px,0)`;
-      host.style.setProperty('opacity', '1', 'important'); visible = true; agentInput = true;
+      host.style.setProperty('opacity', '1', 'important'); visible = true;
+      target = {x, y}; agentEvents = new Set(['pointermove', 'pointerdown']);
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
         pulse = ring.animate([{transform: 'scale(.45)', opacity: 1}, {transform: 'scale(1.5)', opacity: 0}], {duration: 650, delay: 110, fill: 'forwards'});
       }
       expiry = setTimeout(hide, 1800);
       return !document.hidden;
     },
-    finish() { agentInput = false; },
     hide
   };
 })();
