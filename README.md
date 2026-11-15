@@ -8,9 +8,9 @@ terminal reste ouvert. **Chrome** ajoute un navigateur Chromium dans les session
 locales, partagé avec les outils de leur agent. Onglets et panneaux sont
 sauvegardés à la fermeture puis rouverts à la demande.
 
-Le bouton **Nouveau** du haut ouvre le menu de création. L'icône de barre latérale
-près des trois commandes macOS permet de la masquer et de la réafficher ; ce
-choix est conservé.
+Juste après les trois commandes macOS, l'icône de barre latérale la masque ou
+la réaffiche, et **New** ouvre le menu de création. Les deux gardent cette place,
+barre latérale masquée comme en plein écran. Le masquage est conservé.
 
 Glissez un onglet Terminal ou Chrome vers le bord gauche, droit, haut ou bas
 du contenu pour créer un groupe visible à côté. La zone de dépôt est surlignée.

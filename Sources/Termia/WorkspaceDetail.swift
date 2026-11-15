@@ -53,11 +53,15 @@ final class WorkspaceDetail: NSViewController {
         view.addSubview(sky)
         panel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panel)
+        // The title band above stays open sky for moving the window and for the window
+        // header, also in full screen where the safe area disappears; clouds peek out below.
+        let panelTop = panel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2)
+        panelTop.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            // The title band above stays open sky for moving the window; clouds peek out below.
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            panel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
+            panelTop,
+            panel.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor, constant: WorkspaceHeader.bandHeight + 2),
             panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -26),
         ])
         panel.embed(terminalContainer)

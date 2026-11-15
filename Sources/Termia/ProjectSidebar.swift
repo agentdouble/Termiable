@@ -2,7 +2,7 @@ import AppKit
 
 /// Every left edge (header text, chevrons, footer icons) starts on `gutter`;
 /// every trailing action ends on `gutter` from the right.
-private enum SidebarLayout {
+enum SidebarLayout {
     static let gutter: CGFloat = 12
     static let buttonSize: CGFloat = 24
     static let buttonGap: CGFloat = 4
@@ -36,9 +36,6 @@ private final class SidebarOutlineView: NSOutlineView {
 
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline: NSOutlineView = SidebarOutlineView()
-    /// Shares the title band in windowed mode and stays above the list in full screen.
-    private let add = WorkspaceButton("Nouveau")
-    private var addCenterY: NSLayoutConstraint?
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
     private let usageMonitor = AgentUsageMonitor()
@@ -88,8 +85,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         sky.autoresizingMask = [.width, .height]
         view.addSubview(sky)
 
-        add.target = self
-        add.action = #selector(showAddMenu)
         settings.target = self
         settings.action = #selector(showSettings)
         agents.target = self
@@ -127,21 +122,17 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         }
         codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
         claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }
-        for child in [add, scroll, settings, agents, codexUsage, claudeUsage] as [NSView] {
+        for child in [scroll, settings, agents, codexUsage, claudeUsage] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
-        let addCenterY = add.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 16)
-        self.addCenterY = addCenterY
+        // The list starts under the title band, which the window header (sidebar toggle,
+        // New) keeps even in full screen where the safe area disappears.
         let scrollTop = scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4)
         scrollTop.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            add.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SidebarLayout.gutter),
-            addCenterY,
-            add.widthAnchor.constraint(equalToConstant: 76),
-            add.heightAnchor.constraint(equalToConstant: 26),
             scrollTop,
-            scroll.topAnchor.constraint(greaterThanOrEqualTo: add.bottomAnchor, constant: 4),
+            scroll.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor, constant: WorkspaceHeader.bandHeight + 4),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
@@ -162,20 +153,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
                 button.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
             ])
         }
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        // Full-screen traffic lights live in an auto-hidden title bar; their coordinates
-        // can fall outside our content. Keep New in its own visible header instead.
-        var fromTop: CGFloat = 16
-        if let window = view.window, !window.styleMask.contains(.fullScreen),
-           let close = window.standardWindowButton(.closeButton), !close.isHiddenOrHasHiddenAncestor,
-           let bar = close.superview {
-            let center = view.convert(NSPoint(x: close.frame.midX, y: close.frame.midY), from: bar)
-            fromTop = view.isFlipped ? center.y : view.bounds.height - center.y
-        }
-        if abs((addCenterY?.constant ?? 0) - fromTop) > 0.5 { addCenterY?.constant = fromTop }
     }
 
     override func viewDidAppear() {
@@ -280,7 +257,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         cell?.setStatus(presentation?(record), workspace: record.workspace, agents: record.agentKinds)
     }
 
-    @objc private func showAddMenu() {
+    /// The creation menu behind the window header's New button.
+    func showAddMenu(below anchor: NSView) {
         let menu = NSMenu()
         let space = menu.addItem(withTitle: "Space", action: #selector(newSpace), keyEquivalent: "")
         space.target = self
@@ -298,7 +276,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
         menu.appearance = NSApp.effectiveAppearance  // menus follow Day / Night, not the sidebar's sky
 
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.minY - 4), in: add)
+        let y = anchor.isFlipped ? anchor.bounds.maxY + 4 : anchor.bounds.minY - 4
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: anchor)
     }
 
     @objc private func addProject() { onAddProject?(nil) }
