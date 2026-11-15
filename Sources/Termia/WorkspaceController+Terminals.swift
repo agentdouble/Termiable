@@ -130,6 +130,7 @@ extension WorkspaceController {
     }
 
     func discardSession(_ record: SessionRecord) {
+        fileExplorers.removeValue(forKey: record.id)?.checkpoint()
         closeChromeTabs(in: record)
         detail.agentOverview.forgetHiddenPane(record.id)
         guard let run = runs.removeValue(forKey: record.id) else { return }
@@ -164,7 +165,7 @@ extension WorkspaceController {
         refresh(record, focus: true)
         if connection != nil {
             for pane in run.panes.values { launch(pane, in: run) }
-        } else if record.selectedChromeTabID == nil, let pane = run.focusedPane {
+        } else if selectedExplorerID(run) == nil, record.selectedChromeTabID == nil, let pane = run.focusedPane {
             launch(pane, in: run)
         }
     }
@@ -200,6 +201,7 @@ extension WorkspaceController {
     }
 
     func selectTerminalTab(_ id: UUID) {
+        if selectFileExplorer(id) { return }
         if selectChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
         render(focus: true)
@@ -207,6 +209,7 @@ extension WorkspaceController {
     }
 
     func closeTerminalTab(_ id: UUID, remoteStopped: Bool = false) {
+        if closeFileExplorer(id) { return }
         if closeChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
         if !remoteStopped, let connection = run.connection,

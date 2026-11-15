@@ -8,7 +8,7 @@ extension WorkspaceController {
             return ["id": record.id.uuidString, "name": record.title, "title": record.displayTitle,
                 "project_id": optional(project?.id), "space_id": optional(record.spaceID),
                 "connection_id": optional(record.connectionID ?? project?.connectionID), "directory": record.workingDirectory(in: project),
-                "open": run != nil, "selected_tab_id": optional(record.selectedChromeTabID ?? run?.selectedTabID),
+                "open": run != nil, "selected_tab_id": optional(run.flatMap { selectedExplorerID($0) } ?? record.selectedChromeTabID ?? run?.selectedTabID),
                 "chrome_tabs": (record.chromeTabs ?? []).map { tab in
                     ["id": tab.id.uuidString, "title": tab.title, "url": tab.url,
                      "owner_id": tab.ownerID.uuidString, "selected": record.selectedChromeTabID == tab.id] as [String: Any]

@@ -13,6 +13,7 @@ final class SessionTabBar: NSView {
     var onClose: ((UUID) -> Void)?
     var onNewTerminal: (() -> Void)?
     var onNewChrome: (() -> Void)?
+    var onFileExplorer: (() -> Void)?
     var onBrowser: (() -> Void)?
     var browserAvailable = true { didSet { refreshBrowserButton() } }
     private let browserButton = WorkspaceButton(symbol: "globe", help: "Show Agent Browser")
@@ -108,6 +109,9 @@ final class SessionTabBar: NSView {
         browser.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         browser.isEnabled = browserAvailable
         browser.toolTip = browserAvailable ? "Open Chrome in this agent session" : "Chrome tabs are available for local agent sessions."
+        let explorer = menu.addItem(withTitle: "File Explorer", action: #selector(showFileExplorer), keyEquivalent: "")
+        explorer.target = self
+        explorer.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
         return menu
     }
 
@@ -117,6 +121,7 @@ final class SessionTabBar: NSView {
 
     @objc private func newTerminal() { onNewTerminal?() }
     @objc private func newChrome() { onNewChrome?() }
+    @objc private func showFileExplorer() { onFileExplorer?() }
 }
 
 private final class SessionTabControl: NSView {

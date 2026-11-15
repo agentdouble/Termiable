@@ -1,0 +1,147 @@
+import AppKit
+
+extension FileExplorerView {
+    func refreshRoots() {
+        let paths = directories?() ?? []
+        guard !rootRequest, !paths.isEmpty else { return }
+        if filesystem.connection == nil { setRoots(paths); return }
+        rootRequest = true
+        let ids = remotePaneIDs?() ?? []
+        queue.async { [weak self, filesystem] in
+            let result = Result { try filesystem.remoteDirectories(panes: ids, fallback: paths[0]) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }; rootRequest = false
+                switch result {
+                case .success(let paths): setRoots(paths)
+                case .failure(let error): show(error); if roots.isEmpty { setRoots(paths) }
+                }
+            }
+        }
+    }
+    func setRoots(_ paths: [String]) {
+        var unique: [String] = []
+        for path in paths where !unique.contains(path) { unique.append(path) }
+        guard unique != roots.map({ $0.entry.path }) else { return }
+        roots = unique.map { path in
+            roots.first { $0.entry.path == path } ?? ExplorerNode(ExplorerEntry(path: path,
+                name: URL(fileURLWithPath: path).lastPathComponent, directory: true))
+        }
+        outline.reloadData()
+        for root in roots { outline.expandItem(root); load(root) }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        guard let node = item as? ExplorerNode else { return roots.count }
+        if node.children == nil { load(node) }
+        return node.children?.count ?? 0
+    }
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        (item as? ExplorerNode)?.children?[index] ?? roots[index]
+    }
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? ExplorerNode)?.entry.directory == true }
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let node = item as? ExplorerNode else { return nil }
+        let cell = NSTableCellView()
+        let icon = NSImageView()
+        icon.image = Self.icon(node.entry)
+        let label = WorkspaceTheme.label(node.entry.name, size: 13, weight: roots.contains(node) ? .semibold : .regular)
+        label.lineBreakMode = .byTruncatingMiddle
+        cell.imageView = icon; cell.textField = label
+        for view in [icon, label] { view.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview(view) }
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 3), icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16), icon.heightAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6), label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        cell.toolTip = node.entry.path
+        cell.setAccessibilityLabel(node.entry.name)
+        return cell
+    }
+    static func icon(_ entry: ExplorerEntry) -> NSImage? {
+        let symbol: String
+        let color: NSColor
+        if entry.directory { symbol = "folder"; color = .systemBlue }
+        else {
+            switch URL(fileURLWithPath: entry.path).pathExtension.lowercased() {
+            case "swift": symbol = "swift"; color = .systemOrange
+            case "json", "yaml", "yml", "toml": symbol = "curlybraces"; color = .systemYellow
+            case "js", "jsx", "ts", "tsx", "py", "go", "rs", "html", "css", "sh": symbol = "chevron.left.forwardslash.chevron.right"; color = .systemGreen
+            case "png", "jpg", "jpeg", "gif", "heic", "webp", "svg": symbol = "photo"; color = .systemPurple
+            default: symbol = "doc.text"; color = WorkspaceTheme.muted
+            }
+        }
+        return WorkspaceTheme.symbol(symbol, size: 14, color: color)
+    }
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        if let node = notification.userInfo?["NSObject"] as? ExplorerNode { expandedPaths.insert(node.entry.path); load(node); publishState() }
+    }
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        if let node = notification.userInfo?["NSObject"] as? ExplorerNode { expandedPaths.remove(node.entry.path); publishState() }
+    }
+    func load(_ node: ExplorerNode, refresh: Bool = false) {
+        guard node.entry.directory, !node.loading, refresh || node.children == nil else { return }
+        node.loading = true
+        queue.async { [weak self, filesystem, weak node] in
+            guard let node else { return }
+            let result = Result { try filesystem.list(node.entry.path) }
+            DispatchQueue.main.async { [weak self, weak node] in
+                guard let self, let node else { return }; node.loading = false
+                switch result {
+                case .success(let entries):
+                    guard entries != node.children?.map(\.entry) else { return }
+                    let previous = node.children ?? []
+                    node.children = entries.map { entry in previous.first { $0.entry == entry } ?? ExplorerNode(entry) }
+                    let selection = selectedNode?.entry.path
+                    outline.reloadItem(node, reloadChildren: true)
+                    restoreExpansion(node)
+                    if let selection { selectInTree(selection) }
+                    message.stringValue = ""
+                case .failure(let error):
+                    if !refresh { node.children = []; outline.reloadItem(node, reloadChildren: true) }
+                    show(error)
+                }
+            }
+        }
+    }
+    func restoreExpansion(_ node: ExplorerNode) {
+        for child in node.children ?? [] where expandedPaths.contains(child.entry.path) {
+            outline.expandItem(child); load(child); restoreExpansion(child)
+        }
+    }
+    func refreshLoadedDirectories() {
+        func visit(_ node: ExplorerNode) {
+            load(node, refresh: true)
+            for child in node.children ?? [] where outline.isItemExpanded(child) { visit(child) }
+        }
+        for root in roots { visit(root) }
+    }
+    @objc func refreshAll() {
+        refreshRoots(); refreshLoadedDirectories()
+        if let selected, !selected.dirty {
+            perform({ [filesystem] in try filesystem.read(selected.path) }) { [weak self] file in
+                guard let self, !selected.dirty else { return }
+                if selected.original != file.data {
+                    let replacement = ExplorerDocument(path: selected.path, file: file, preview: selected.preview)
+                    if let index = documents.firstIndex(where: { $0 === selected }) { documents[index] = replacement }
+                    select(replacement)
+                }
+            }
+        }
+    }
+    @objc func collapseAll() {
+        expandedPaths.removeAll(); outline.collapseItem(nil, collapseChildren: true); publishState()
+    }
+    var selectedNode: ExplorerNode? { outline.item(atRow: outline.selectedRow) as? ExplorerNode }
+    @objc func clicked() { openSelection(pinned: false) }
+    @objc func doubleClicked() { openSelection(pinned: true) }
+    func openSelection(pinned: Bool) {
+        guard let node = selectedNode else { return }
+        if node.entry.directory {
+            if pinned {
+                if outline.isItemExpanded(node) { outline.collapseItem(node) } else { outline.expandItem(node) }
+            }
+        } else { open(node.entry.path, pinned: pinned) }
+    }
+
+}

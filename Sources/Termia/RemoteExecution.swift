@@ -10,12 +10,27 @@ struct RemoteFolder: Decodable {
 enum RemoteExecution {
     static let pathSetup = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
 
-    static func run(_ connection: SSHConnection, command: String, timeout: TimeInterval = 25) throws -> Data {
+    static func run(_ connection: SSHConnection, command: String, timeout: TimeInterval = 25, input: Data? = nil) throws -> Data {
         let connection = try connection.validated()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         process.arguments = connection.arguments(interactive: false) + [pathSetup + command]
         process.standardInput = FileHandle.nullDevice
+        // A file avoids pipe deadlocks and argv limits when an editor saves over SSH.
+        var inputURL: URL?
+        var inputHandle: FileHandle?
+        defer {
+            try? inputHandle?.close()
+            if let inputURL { try? FileManager.default.removeItem(at: inputURL) }
+        }
+        if let input {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("mimpli-ssh-" + UUID().uuidString)
+            inputURL = url
+            FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            try input.write(to: url)
+            inputHandle = try FileHandle(forReadingFrom: url)
+            process.standardInput = inputHandle
+        }
         let output = Pipe(), errors = Pipe()
         process.standardOutput = output
         process.standardError = errors

@@ -1,0 +1,185 @@
+import AppKit
+
+final class ExplorerNode: NSObject {
+    let entry: ExplorerEntry
+    var children: [ExplorerNode]?
+    var loading = false
+    init(_ entry: ExplorerEntry) { self.entry = entry }
+}
+
+/// One lazy explorer and its editor buffers per session; switching tabs keeps them alive.
+final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate {
+    let outline = ExplorerOutlineView()
+    let editor = FileExplorerEditor()
+    let secondary = FileExplorerEditor()
+    let columns = NSSplitView()
+    let editors = NSSplitView()
+    let sidebar = NSView()
+    let editorArea = NSView()
+    let tabsScroll = NSScrollView()
+    let tabs = NSStackView()
+    let message = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
+    let filesystem: FileExplorerFileSystem
+    let recovery: ExplorerRecovery
+    let queue = DispatchQueue(label: "Mimpli.FileExplorer", qos: .userInitiated)
+    var roots: [ExplorerNode] = []
+    var documents: [ExplorerDocument] = []
+    var selected: ExplorerDocument?
+    var sideDocument: ExplorerDocument?
+    var request = UUID()
+    var rootRequest = false
+    var draftWork: [UUID: DispatchWorkItem] = [:]
+    var saving: Set<UUID> = []
+    var timer: Timer?
+    var initialLayout = true
+    var restored = false
+    var expandedPaths: Set<String>
+    var state: FileExplorerState
+    var directories: (() -> [String])?
+    var remotePaneIDs: (() -> [UUID])?
+    var onState: ((FileExplorerState) -> Void)?
+
+    init(state: FileExplorerState, session: UUID, connection: SSHConnection?, recoveryRoot: URL? = nil) {
+        self.state = state; filesystem = FileExplorerFileSystem(connection: connection)
+        recovery = ExplorerRecovery(session: session, root: recoveryRoot)
+        expandedPaths = Set(state.expandedPaths)
+        super.init(frame: .zero)
+        WorkspaceTheme.fill(sidebar, color: WorkspaceTheme.sidebar)
+        WorkspaceTheme.fill(editorArea, color: WorkspaceTheme.canvas)
+        columns.isVertical = true; columns.dividerStyle = .thin; columns.delegate = self
+        columns.addArrangedSubview(sidebar); columns.addArrangedSubview(editorArea)
+        columns.frame = bounds; columns.autoresizingMask = [.width, .height]; addSubview(columns)
+        buildSidebar(); buildEditors()
+        outline.onOpen = { [weak self] pinned in self?.openSelection(pinned: pinned) }
+        outline.onRename = { [weak self] in self?.renameItem(nil) }
+        outline.onTrash = { [weak self] in self?.trashItem(nil) }
+        outline.makeMenu = { [weak self] in self?.contextMenu() ?? NSMenu() }
+        for view in [editor, secondary] {
+            view.onEdit = { [weak self] document in
+                guard let self else { return }
+                editor.synchronize(document); secondary.synchronize(document)
+                scheduleDraft(document); updateTabs(); publishState()
+            }
+            view.onSave = { [weak self, weak view] in
+                guard let self else { return }
+                save(view === secondary ? sideDocument : selected)
+            }
+            view.onClose = { [weak self, weak view] in
+                guard let self else { return }
+                if view === secondary { closeSide() } else if let selected { close(selected) }
+            }
+            view.onSplit = { [weak self] in self?.splitEditor() }
+        }
+        editor.show(nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    deinit { timer?.invalidate() }
+    override func layout() {
+        super.layout()
+        if initialLayout, bounds.width > 0 {
+            initialLayout = false; columns.adjustSubviews()
+            columns.setPosition(min(250, bounds.width * 0.36), ofDividerAt: 0)
+        }
+        outline.tableColumns.first?.width = max(100, outline.bounds.width)
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        timer?.invalidate(); timer = nil
+        if window != nil {
+            let restorePaths = state.paths
+            let selectedPath = state.selectedPath.flatMap { restorePaths.contains($0) ? $0 : nil } ?? restorePaths.first
+            refreshRoots()
+            timer = Timer.scheduledTimer(withTimeInterval: filesystem.connection == nil ? 2 : 5, repeats: true) { [weak self] _ in
+                guard let self, !isHiddenOrHasHiddenAncestor else { return }
+                refreshRoots(); refreshLoadedDirectories()
+            }
+            if !restored {
+                restored = true
+                for path in restorePaths { open(path, pinned: true, activate: path == selectedPath) }
+            }
+        }
+    }
+
+    func buildSidebar() {
+        let title = WorkspaceTheme.label("Explorer", size: 13, weight: .semibold)
+        title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let newFile = button("doc.badge.plus", "New File", #selector(createFile))
+        let newFolder = button("folder.badge.plus", "New Folder", #selector(createFolder))
+        let refresh = button("arrow.clockwise", "Refresh Explorer", #selector(refreshAll))
+        let collapse = button("rectangle.compress.vertical", "Collapse Folders", #selector(collapseAll))
+        let header = NSStackView(views: [title, newFile, newFolder, refresh, collapse])
+        header.spacing = 2; header.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 5)
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("files"))
+        column.resizingMask = .autoresizingMask
+        outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        outline.addTableColumn(column); outline.outlineTableColumn = column
+        outline.headerView = nil; outline.rowHeight = 26; outline.indentationPerLevel = 15
+        outline.backgroundColor = WorkspaceTheme.sidebar
+        outline.style = .plain; outline.intercellSpacing = NSSize(width: 0, height: 0)
+        outline.dataSource = self; outline.delegate = self
+        outline.target = self; outline.action = #selector(clicked); outline.doubleAction = #selector(doubleClicked)
+        outline.setAccessibilityLabel("File Explorer")
+        outline.registerForDraggedTypes([Self.dragType])
+        outline.setDraggingSourceOperationMask(.move, forLocal: true)
+        let scroll = NSScrollView(); scroll.documentView = outline
+        scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true; scroll.drawsBackground = false
+        message.lineBreakMode = .byTruncatingMiddle
+        message.setAccessibilityLabel("Explorer status")
+        for view in [header, scroll, message] { view.translatesAutoresizingMaskIntoConstraints = false; sidebar.addSubview(view) }
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), header.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            header.topAnchor.constraint(equalTo: sidebar.topAnchor), header.heightAnchor.constraint(equalToConstant: 34),
+            scroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor), scroll.bottomAnchor.constraint(equalTo: message.topAnchor, constant: -3),
+            message.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 8), message.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -8),
+            message.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -5), message.heightAnchor.constraint(equalToConstant: 16),
+        ])
+    }
+
+    func buildEditors() {
+        tabs.orientation = .horizontal; tabs.spacing = 0
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        tabsScroll.documentView = tabs; tabsScroll.drawsBackground = false
+        tabsScroll.hasHorizontalScroller = true; tabsScroll.autohidesScrollers = true
+        tabsScroll.scrollerStyle = .overlay
+        editors.isVertical = true; editors.dividerStyle = .thin
+        editors.addArrangedSubview(editor)
+        for view in [tabsScroll, editors] { view.translatesAutoresizingMaskIntoConstraints = false; editorArea.addSubview(view) }
+        NSLayoutConstraint.activate([
+            tabsScroll.leadingAnchor.constraint(equalTo: editorArea.leadingAnchor), tabsScroll.trailingAnchor.constraint(equalTo: editorArea.trailingAnchor),
+            tabsScroll.topAnchor.constraint(equalTo: editorArea.topAnchor), tabsScroll.heightAnchor.constraint(equalToConstant: 36),
+            tabs.leadingAnchor.constraint(equalTo: tabsScroll.contentView.leadingAnchor), tabs.topAnchor.constraint(equalTo: tabsScroll.contentView.topAnchor),
+            tabs.heightAnchor.constraint(equalTo: tabsScroll.contentView.heightAnchor),
+            editors.leadingAnchor.constraint(equalTo: editorArea.leadingAnchor), editors.trailingAnchor.constraint(equalTo: editorArea.trailingAnchor),
+            editors.topAnchor.constraint(equalTo: tabsScroll.bottomAnchor), editors.bottomAnchor.constraint(equalTo: editorArea.bottomAnchor),
+        ])
+    }
+    func button(_ symbol: String, _ help: String, _ action: Selector) -> NSButton {
+        let button = WorkspaceButton(symbol: symbol, help: help, symbolSize: 12)
+        button.target = self; button.action = action
+        return button
+    }
+    func focus() { window?.makeFirstResponder(outline) }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            let side = window?.firstResponder === secondary.textView
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "s": save(side ? sideDocument : selected); return true
+            case "w":
+                if side { closeSide() } else if let selected { close(selected) }
+                return true
+            case "f":
+                let active = side ? secondary : editor
+                active.focus(); return active.textView.performKeyEquivalent(with: event)
+            case "\\": splitEditor(); return true
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 150 }
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { max(150, splitView.bounds.width - 180) }
+
+}

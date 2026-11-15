@@ -337,6 +337,34 @@ sans arrêter l’agent et **Show Hidden** réaffiche les cartes masquées.
 Mimpli conserve les dossiers et les noms des sessions entre les lancements.
 Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
+### Explorateur de fichiers
+
+Le menu **+ → File Explorer** ouvre une arborescence et un éditeur dans la session.
+Les racines sont les dossiers actuels de ses terminaux, sans doublons, y compris
+les terminaux des autres onglets. Pour SSH, les dossiers et fichiers sont lus
+sur la machine distante ; aucun chemin distant n'est interprété sur le Mac.
+
+- Clic simple : aperçu réutilisable, titre en italique. Double-clic ou première
+  modification : onglet conservé. Les fichiers cachés sont visibles, les dossiers
+  se déplient à la demande et l'arborescence s'actualise pendant son affichage.
+- Édition native avec numéros de ligne, coloration simple, recherche `⌘F`,
+  annulation/rétablissement et sauvegarde `⌘S`. Le bouton Split Editor et
+  **Open to the Side** affichent un second éditeur. `⌘W` ferme le fichier actif.
+- Le menu contextuel permet création, renommage, déplacement par glisser-déposer,
+  mise à la corbeille, copie du chemin et, en local, ouverture externe/Finder.
+- Images et PDF ont un aperçu ; les autres binaires restent non éditables.
+  L'ouverture est limitée à 10 Mo. Les encodages UTF-8/UTF-16, BOM et fins de ligne
+  existantes sont conservés. Une sauvegarde refuse d'écraser une version modifiée
+  sur disque depuis l'ouverture.
+- Les onglets conservés sont restaurés par session. Les modifications non
+  enregistrées sont récupérables dans des fichiers privés `ExplorerRecovery`
+  propres au canal ; elles ne sont pas stockées dans `workspace.json`.
+
+L'éditeur ne comprend pas le moteur d'extensions, IntelliSense ou le débogueur de
+VS Code. Le test SSH opt-in `FileExplorerSSHTests` crée et nettoie son propre
+dossier distant, vérifie les chemins littéraux, les sauvegardes via stdin et le
+dossier courant d'un terminal tmux.
+
 ### Reprise des terminaux locaux
 
 Quitter l’application arrête les processus locaux et sauvegarde la disposition
