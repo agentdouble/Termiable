@@ -239,4 +239,25 @@ final class FileExplorerTests: XCTestCase {
         XCTAssertEqual(run.record.fileExplorer?.isOpen, true)
         XCTAssertEqual(controller.dockLayout(for: run).selected, explorerID)
     }
+    func testLazyTreeCellsUseTheWholeSidebarWidth() throws {
+        _ = NSApplication.shared
+        let root = try temporaryDirectory()
+        let folder = root.appendingPathComponent("Sources")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try "example".write(to: folder.appendingPathComponent("main.swift"), atomically: true, encoding: .utf8)
+        try "example".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        let view = FileExplorerView(state: FileExplorerState(), session: UUID(), connection: nil, recoveryRoot: root)
+        view.directories = { [root.path] }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = view
+        defer { window.close() }
+        waitUntil { view.outline.numberOfRows == 3 }
+        let child = try XCTUnwrap(view.outline.item(atRow: 1))
+        view.outline.expandItem(child)
+        waitUntil { view.outline.numberOfRows == 4 }
+        for row in 0..<view.outline.numberOfRows {
+            let cell = try XCTUnwrap(view.outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)
+            XCTAssertGreaterThan(try XCTUnwrap(cell.textField).bounds.width, 120)
+        }
+    }
 }

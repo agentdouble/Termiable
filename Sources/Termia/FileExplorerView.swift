@@ -115,8 +115,9 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let header = NSStackView(views: [title, newFile, newFolder, refresh, collapse])
         header.spacing = 2; header.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 5)
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("files"))
-        column.resizingMask = .autoresizingMask
-        outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        column.resizingMask = []
+        outline.columnAutoresizingStyle = .noColumnAutoresizing
+        outline.autoresizesOutlineColumn = false
         outline.addTableColumn(column); outline.outlineTableColumn = column
         outline.headerView = nil; outline.rowHeight = 26; outline.indentationPerLevel = 15
         outline.backgroundColor = WorkspaceTheme.sidebar
