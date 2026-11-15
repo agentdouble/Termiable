@@ -34,6 +34,7 @@ extension WorkspaceController {
 
     @MainActor func controlRemove(_ args: [String: Any]) async throws -> [String: Any] {
         let kind = args["kind"] as! String, id = controlID(args, "id")!
+        if kind == "tab", closeFileExplorer(id) { return ["removed": id.uuidString, "kind": kind] }
         if kind == "tab", closeChromeTab(id) { return ["removed": id.uuidString, "kind": kind] }
         if kind == "pane" || kind == "tab" {
             let run: WorkspaceSession, ids: [UUID]

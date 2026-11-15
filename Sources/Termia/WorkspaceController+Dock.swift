@@ -1,0 +1,122 @@
+import AppKit
+import MimpliControlCore
+
+extension WorkspaceController {
+    func controlMoveTab(_ arguments: [String: Any]) throws -> [String: Any] {
+        guard view.window?.attachedSheet == nil else { throw ControlFailure("Close the current dialog before arranging tabs.") }
+        let tab = controlID(arguments, "tab_id")!, target = controlID(arguments, "target_tab_id")!
+        let edge = DockEdge(rawValue: arguments["position"] as! String)!
+        guard let run = runs.values.first(where: { run in
+            run.terminalTabs.contains { $0.id == tab } || run.record.chromeTabs?.contains { $0.id == tab } == true
+                || (run.record.fileExplorer?.id == tab && run.record.fileExplorer?.isOpen == true)
+        }) else { throw ControlFailure("Open this session before arranging its tabs.") }
+        var layout = dockLayout(for: run)
+        guard let group = layout.root.groups.first(where: { $0.tabs.contains(target) }),
+              layout.move(tab, to: group.id, edge: edge) else {
+            throw ControlFailure("Use two tabs from the same session, or merge a tab into its existing group.")
+        }
+        run.record.dockLayout = layout
+        selectDockTab(tab, in: run)
+        if isSelected(run.record) { render(focus: true) }
+        saveDockLayout(run)
+        return controlSnapshot()
+    }
+
+    func configureDock() {
+        detail.dock.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
+        detail.dock.onClose = { [weak self] id in self?.closeTerminalTab(id) }
+        detail.dock.onNewTerminal = { [weak self] group in
+            self?.activateDockGroup(group)
+            self?.newTerminalTab()
+        }
+        detail.dock.onNewChrome = { [weak self] group in
+            self?.activateDockGroup(group)
+            self?.newChromeTab()
+        }
+        detail.dock.onFileExplorer = { [weak self] group in
+            self?.activateDockGroup(group)
+            self?.showFileExplorer()
+        }
+        detail.dock.onBrowser = { [weak self] group in
+            guard let self else { return }
+            activateDockGroup(group)
+            guard let run = selectedRun, run.connection == nil, let pane = run.focusedPane else { return }
+            showChrome(owner: pane.id, in: run)
+        }
+        detail.dock.onDrop = { [weak self] tab, group, edge, index in
+            guard let self, let run = selectedRun, view.window?.attachedSheet == nil else { return }
+            var layout = dockLayout(for: run)
+            guard layout.move(tab, to: group, edge: edge, index: index) else { return }
+            run.record.dockLayout = layout
+            selectDockTab(tab, in: run)
+            render(focus: true)
+            saveDockLayout(run)
+        }
+        detail.dock.onResize = { [weak self] id, fraction in
+            guard let self, let run = selectedRun, var layout = run.record.dockLayout else { return }
+            layout.resize(id, fraction: fraction)
+            guard run.record.dockLayout != layout else { return }
+            run.record.dockLayout = layout
+            dockCheckpoint?.cancel()
+            let checkpoint = DispatchWorkItem { [weak self, weak run] in
+                guard let self, let run, !isShuttingDown else { return }
+                dockCheckpoint = nil
+                saveDockLayout(run)
+            }
+            dockCheckpoint = checkpoint
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: checkpoint)
+        }
+    }
+
+    func dockLayout(for run: WorkspaceSession) -> SessionDockLayout {
+        let tabs = run.terminalTabs.map(\.id) + (run.record.chromeTabs ?? []).map(\.id) + explorerTabItems(run).map(\.id)
+        let selected = selectedExplorerID(run) ?? run.record.selectedChromeTabID ?? run.selectedTabID
+        var layout = run.record.dockLayout ?? SessionDockLayout(tabs: tabs, selected: selected)
+        layout.reconcile(tabs: tabs, selected: selected)
+        run.record.dockLayout = layout
+        return layout
+    }
+
+    private func selectDockTab(_ tab: UUID, in run: WorkspaceSession) {
+        if run.record.fileExplorer?.id == tab, run.record.fileExplorer?.isOpen == true {
+            run.record.fileExplorerSelected = true
+            run.record.selectedChromeTabID = nil
+        } else if !run.selectTab(tab), run.record.chromeTabs?.contains(where: { $0.id == tab }) == true {
+            run.record.selectedChromeTabID = tab
+            run.record.fileExplorerSelected = nil
+        }
+        run.record.dockLayout?.select(tab)
+    }
+
+    private func activateDockGroup(_ id: UUID) {
+        guard let run = selectedRun, let group = run.record.dockLayout?.root.groups.first(where: { $0.id == id }) else { return }
+        selectDockTab(group.selected, in: run)
+    }
+
+    private func saveDockLayout(_ run: WorkspaceSession) {
+        guard canSave else { return }
+        if run.connection == nil { run.saveLocalState(inspectForeground: false) }
+        else { run.saveRemoteLayout() }
+        do { try store.save(document) }
+        catch { showError("Couldn’t save tab arrangement", error) }
+    }
+
+    func showDock(in run: WorkspaceSession, focus: Bool) {
+        let layout = dockLayout(for: run)
+        let terminals = run.terminalTabs.map { SessionTabBar.Item(id: $0.id, title: $0.title, canClose: run.terminalTabs.count > 1) }
+        let browsers = (run.record.chromeTabs ?? []).map { SessionTabBar.Item(id: $0.id, title: $0.title, symbol: "globe") }
+        detail.show(docked: true)
+        detail.dock.update(session: run.record.id, layout: layout, items: terminals + browsers + explorerTabItems(run),
+                           browserAvailable: run.connection == nil) { id in
+            if let tab = run.terminalTabs.first(where: { $0.id == id }) { return tab.layout }
+            if let tab = run.record.chromeTabs?.first(where: { $0.id == id }) { return chromeView(for: tab) }
+            if run.record.fileExplorer?.id == id, run.record.fileExplorer?.isOpen == true { return fileExplorerView(in: run) }
+            return nil
+        }
+        if focus {
+            if selectedExplorerID(run) != nil { fileExplorerView(in: run).focus() }
+            else if let id = run.record.selectedChromeTabID, let page = chromeViews[id] { page.focus() }
+            else { run.layout.focus() }
+        }
+    }
+}

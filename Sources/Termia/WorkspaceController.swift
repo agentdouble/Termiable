@@ -30,6 +30,7 @@ final class WorkspaceController: NSSplitViewController {
     var chromeCheckpoint: DispatchWorkItem?
     var fileExplorers: [UUID: FileExplorerView] = [:]
     var explorerCheckpoint: DispatchWorkItem?
+    var dockCheckpoint: DispatchWorkItem?
 
     init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore()) {
         self.settings = settings
@@ -46,12 +47,13 @@ final class WorkspaceController: NSSplitViewController {
         sidebarItem.minimumThickness = 220
         sidebarItem.maximumThickness = 380
         sidebarItem.preferredThicknessFraction = 0.27
-        sidebarItem.canCollapse = false
+        sidebarItem.canCollapse = true
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
         addSplitViewItem(sidebarItem)
         let detailItem = NSSplitViewItem(viewController: detail)
         detailItem.minimumThickness = 400
         addSplitViewItem(detailItem)
+        sidebarItem.isCollapsed = settings.sidebarCollapsed
         settings.onProjectsRootChanged = { [weak self] in
             guard let self, composer == .newProject else { return }
             detail.updateHeading(self.settings.projectsRoot)
@@ -67,6 +69,7 @@ final class WorkspaceController: NSSplitViewController {
         configureWorktreeArchives()
         configureChromeTabs()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
+        configureDock()
 
         detail.settingsPanel.connectionsView.read = { [weak self] in self?.document.connections ?? [] }
         detail.settingsPanel.connectionsView.onSave = { [weak self] connection in
@@ -168,6 +171,7 @@ final class WorkspaceController: NSSplitViewController {
         explorerCheckpoint?.cancel(); explorerCheckpoint = nil
         for explorer in fileExplorers.values { explorer.checkpoint() }
         chromeCheckpoint?.cancel(); chromeCheckpoint = nil
+        dockCheckpoint?.cancel(); dockCheckpoint = nil
         document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id ?? document.selectedSessionID
         for run in runs.values {
             if run.connection == nil {
@@ -332,19 +336,7 @@ final class WorkspaceController: NSSplitViewController {
                 openShell(record, in: location.project)
                 return
             }
-            detail.terminalTabs.browserAvailable = run.connection == nil
-            let terminalItems = run.terminalTabs.map { SessionTabBar.Item(id: $0.id, title: $0.title, canClose: run.terminalTabs.count > 1) }
-            let chromeItems = (run.record.chromeTabs ?? []).map { SessionTabBar.Item(id: $0.id, title: $0.title, symbol: "globe") }
-            detail.terminalTabs.update(terminalItems + chromeItems + explorerTabItems(run), selectedID: selectedExplorerID(run) ?? run.record.selectedChromeTabID ?? run.selectedTabID)
-            if selectedExplorerID(run) != nil {
-                let explorer = fileExplorerView(in: run)
-                detail.show(browser: explorer)
-                if focus { explorer.focus() }
-            } else if let id = run.record.selectedChromeTabID, let tab = run.record.chromeTabs?.first(where: { $0.id == id }) {
-                let page = chromeView(for: tab)
-                detail.show(browser: page)
-                if focus { page.focus() }
-            } else { detail.show(terminals: run.layout, focus: focus) }
+            showDock(in: run, focus: focus)
             if selectedExplorerID(run) == nil, run.record.selectedChromeTabID == nil, let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",

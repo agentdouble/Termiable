@@ -20,6 +20,7 @@ final class SessionRecord: Codable {
     var selectedChromeTabID: UUID?
     var fileExplorer: FileExplorerState?
     var fileExplorerSelected: Bool?
+    var dockLayout: SessionDockLayout?
 
     var displayTitle: String { conversationTitle ?? title }
     var agentKinds: [SessionAgent] {

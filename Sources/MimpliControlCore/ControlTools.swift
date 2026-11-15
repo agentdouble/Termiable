@@ -35,7 +35,7 @@ public enum ControlTools {
              ["kind": string(["space", "project", "session"]), "id": string(), "destination_kind": string(["root", "space", "project"]), "destination_id": string(), "index": integer(-1, 100000)], ["kind", "id", "destination_kind"]),
         tool("mimpli_session_create", "Open a terminal in a project, space or at the root. Optional isolated creates a Git worktree in a project. Returns session and pane IDs.",
              ["project_id": string(), "space_id": string(), "name": string(), "isolated": boolean]),
-        tool("mimpli_select", "Select a space, project, session, terminal pane or Chrome tab in the main window.",
+        tool("mimpli_select", "Select a space, project, session, terminal pane, Chrome tab or File Explorer tab in the main window.",
              ["kind": string(["space", "project", "session", "pane", "tab"]), "id": string()], ["kind", "id"]),
         tool("mimpli_disclosure", "Expand/collapse a space or project. Collapsing a space also folds its projects, keeping their terminals running.",
              ["kind": string(["space", "project"]), "id": string(), "expanded": boolean], ["kind", "id", "expanded"]),
@@ -47,6 +47,8 @@ public enum ControlTools {
         tool("mimpli_terminal_split", "Split a pane and start another terminal in the same session.",
              ["pane_id": string(), "direction": string(["right", "down"])], ["pane_id", "direction"]),
         tool("mimpli_terminal_tab_create", "Add a terminal tab to an open session.", ["session_id": string()], ["session_id"]),
+        tool("mimpli_tab_move", "Move a Terminal, Chrome or File Explorer tab beside another tab, or merge into its group. Both tabs must belong to the same open session. Keeps their processes and ownership.",
+             ["tab_id": string(), "target_tab_id": string(), "position": string(["left", "right", "top", "bottom", "center"])], ["tab_id", "target_tab_id", "position"]),
         tool("mimpli_remove", "Remove a space (ungroup its contents), project, session, pane or tab. Stops removed terminals; remote processes are terminated too. Keeps project files and archives isolated worktrees on their machine. Cannot remove the last pane/tab; remove its session instead.",
              ["kind": string(["space", "project", "session", "pane", "tab"]), "id": string()], ["kind", "id"], destructive: true),
     ] }

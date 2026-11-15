@@ -43,18 +43,26 @@ extension WorkspaceController {
     }
     @discardableResult
     func selectFileExplorer(_ id: UUID) -> Bool {
-        guard let run = selectedRun, run.record.fileExplorer?.id == id, view.window?.attachedSheet == nil else { return false }
-        run.record.fileExplorerSelected = true; run.record.selectedChromeTabID = nil
+        guard let record = explorerRecord(id), view.window?.attachedSheet == nil else { return false }
+        leaveTab(restoreSelection: false); composer = nil
+        sidebar.select(record, expanding: project(containing: record))
+        record.fileExplorerSelected = true; record.selectedChromeTabID = nil
+        document.selectedSessionID = record.id
         saveExplorerState(); render(focus: true); return true
     }
     @discardableResult
     func closeFileExplorer(_ id: UUID) -> Bool {
-        guard let run = selectedRun, run.record.fileExplorer?.id == id, view.window?.attachedSheet == nil else { return false }
+        guard let record = explorerRecord(id), view.window?.attachedSheet == nil else { return false }
         // Closing the workspace tab preserves buffers and recovery, like leaving a session.
-        fileExplorers[run.record.id]?.checkpoint()
-        run.record.fileExplorerSelected = nil
-        run.record.fileExplorer?.isOpen = false
-        saveExplorerState(); render(focus: true); return true
+        fileExplorers[record.id]?.checkpoint()
+        record.fileExplorerSelected = nil
+        record.fileExplorer?.isOpen = false
+        saveExplorerState()
+        if isSelected(record) { render(focus: true) }
+        return true
+    }
+    private func explorerRecord(_ id: UUID) -> SessionRecord? {
+        (document.sessions + document.projects.flatMap(\.sessions)).first { $0.fileExplorer?.id == id && $0.fileExplorer?.isOpen == true }
     }
     private func saveExplorerState() {
         guard canSave else { return }

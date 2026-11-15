@@ -23,10 +23,11 @@ extension WorkspaceController {
         case "mimpli_session_create": return try await controlSession(args)
         case "mimpli_rename": return try controlRename(args)
         case "mimpli_move": return try controlMove(args)
+        case "mimpli_tab_move": return try controlMoveTab(args)
         case "mimpli_select":
             let id = controlID(args, "id")!
             if args["kind"] as? String == "tab" {
-                guard selectChromeTab(id) else { throw ControlFailure("Unknown Chrome tab ID. Refresh mimpli_state.") }
+                guard selectFileExplorer(id) || selectChromeTab(id) else { throw ControlFailure("Unknown session tab ID. Refresh mimpli_state.") }
             } else if args["kind"] as? String == "pane" {
                 let (run, _) = try controlPane(id)
                 openAgentPane(sessionID: run.record.id, paneID: id)

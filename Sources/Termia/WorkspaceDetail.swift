@@ -19,6 +19,7 @@ final class WorkspaceDetail: NSViewController {
     private let sky = SkyView()
     let panel = FloatingPanel()
     let terminalTabs = SessionTabBar()
+    let dock = SessionDockView()
     private let terminalContainer = NSView()
     private let terminalBody = NSView()
     private let vignette = HalftoneVignette()
@@ -147,6 +148,7 @@ final class WorkspaceDetail: NSViewController {
 
 
     func show(title: String = "", terminals: TerminalSplitView? = nil, browser: NSView? = nil,
+              docked: Bool = false,
               placeholder text: String = "", button: String? = nil,
               perform: (() -> Void)? = nil, secondaryButton: String? = nil,
               secondaryPerform: (() -> Void)? = nil, focus: Bool = false) {
@@ -164,8 +166,23 @@ final class WorkspaceDetail: NSViewController {
         cancel.isHidden = true
         browse.title = secondaryButton ?? ""
         browse.isHidden = secondaryButton == nil
-        placeholder.isHidden = terminals != nil || browser != nil
-        terminalContainer.isHidden = terminals == nil && browser == nil
+        placeholder.isHidden = terminals != nil || browser != nil || docked
+        terminalContainer.isHidden = terminals == nil && browser == nil && !docked
+        terminalTabs.isHidden = docked
+        terminalBody.isHidden = docked
+        if docked {
+            if dock.superview == nil {
+                dock.translatesAutoresizingMaskIntoConstraints = false
+                terminalContainer.addSubview(dock)
+                NSLayoutConstraint.activate([
+                    dock.leadingAnchor.constraint(equalTo: terminalContainer.leadingAnchor),
+                    dock.trailingAnchor.constraint(equalTo: terminalContainer.trailingAnchor),
+                    dock.topAnchor.constraint(equalTo: terminalContainer.topAnchor),
+                    dock.bottomAnchor.constraint(equalTo: terminalContainer.bottomAnchor),
+                ])
+            }
+            dock.isHidden = false
+        } else { dock.isHidden = true }
         if self.browser !== browser {
             self.browser?.removeFromSuperview()
             self.browser = browser
@@ -205,6 +222,7 @@ final class WorkspaceDetail: NSViewController {
         browser = nil
         terminals?.removeFromSuperview()
         terminals = nil
+        dock.isHidden = true
         placeholder.isHidden = true
         terminalContainer.isHidden = true
 

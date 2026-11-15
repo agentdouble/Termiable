@@ -40,5 +40,6 @@ enum BrowserJSON {
 public enum BrowserResources {
     public static var extensionDirectory: URL { Bundle.module.url(forResource: "Resources", withExtension: nil)!.appendingPathComponent("ChromeExtension") }
     public static var pageScript: String { (try? String(contentsOf: Bundle.module.url(forResource: "Resources", withExtension: nil)!.appendingPathComponent("page.js"))) ?? "" }
+    static var cursorScript: String { (try? String(contentsOf: Bundle.module.url(forResource: "Resources", withExtension: nil)!.appendingPathComponent("cursor.js"))) ?? "" }
     static var popupScript: String { (try? String(contentsOf: Bundle.module.url(forResource: "Resources", withExtension: nil)!.appendingPathComponent("popups.js"))) ?? "" }
 }

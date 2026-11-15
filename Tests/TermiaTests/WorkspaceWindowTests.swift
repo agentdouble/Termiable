@@ -35,8 +35,8 @@ final class WorkspaceWindowTests: XCTestCase {
         let sidebar = try XCTUnwrap(controller.workspace.splitViewItems.first?.viewController.view)
         XCTAssertEqual(sidebar.appearance?.name, .darkAqua, "light text on the sky in Day and Night")
 
-        // New is a + level with the window buttons, in the column of the rows' + buttons.
-        let new = try XCTUnwrap(views.compactMap { $0 as? WorkspaceButton }.first { $0.toolTip == "New" })
+        // Nouveau shares the window buttons' baseline and leaves room for the sidebar control.
+        let new = try XCTUnwrap(views.compactMap { $0 as? WorkspaceButton }.first { $0.title == "Nouveau" })
         let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
         let newFrame = new.convert(new.bounds, to: nil)
         let closeFrame = close.convert(close.bounds, to: nil)
@@ -57,7 +57,7 @@ final class WorkspaceWindowTests: XCTestCase {
         sidebar.view.layoutSubtreeIfNeeded()
 
         let new = try XCTUnwrap(sidebar.view.subviews.compactMap { $0 as? WorkspaceButton }
-            .first { $0.toolTip == "New" })
+            .first { $0.title == "Nouveau" })
         let scroll = try XCTUnwrap(sidebar.outline.enclosingScrollView)
         let newFrame = new.convert(new.bounds, to: nil)
         let scrollFrame = scroll.convert(scroll.bounds, to: nil)

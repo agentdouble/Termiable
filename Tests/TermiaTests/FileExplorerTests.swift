@@ -199,4 +199,40 @@ final class FileExplorerTests: XCTestCase {
             try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: output).appendingPathComponent("explorer.png"))
         }
     }
+    func testExplorerRestoresWithoutStartingShellsAndSharesDockGroups() throws {
+        _ = NSApplication.shared
+        let directory = try temporaryDirectory()
+        let defaultsName = "Mimpli.ExplorerTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let store = WorkspaceStore(url: directory.appendingPathComponent("workspace.json"))
+        let record = SessionRecord(title: "Explorer restored")
+        record.directory = directory.path
+        record.fileExplorer = FileExplorerState()
+        record.fileExplorerSelected = true
+        record.localTerminalState = LocalTerminalState(tabs: [
+            TerminalTabSnapshot(id: record.id, number: 1, layout: .pane(record.id), activePaneID: record.id)
+        ], selectedTabID: record.id, panes: [LocalTerminalPane(id: record.id, directory: directory.path, codexThreadID: nil)])
+        var document = WorkspaceDocument(); document.sessions = [record]; document.selectedSessionID = record.id
+        try store.save(document)
+        let controller = WorkspaceController(settings: TermiaSettings(defaults: defaults), store: store)
+        _ = controller.view; controller.loadProjects()
+        defer { controller.stopAll() }
+        let run = try XCTUnwrap(controller.runs[record.id])
+        let explorerID = try XCTUnwrap(run.record.fileExplorer?.id)
+        XCTAssertFalse(try XCTUnwrap(run.focusedPane).terminal.isRunning)
+        XCTAssertEqual(controller.dockLayout(for: run).selected, explorerID)
+        XCTAssertNotNil(controller.detail.dock.onFileExplorer)
+        _ = try controller.controlMoveTab(["tab_id": explorerID.uuidString, "target_tab_id": run.selectedTabID.uuidString, "position": "right"])
+        XCTAssertEqual(run.record.dockLayout?.root.groups.count, 2)
+        XCTAssertEqual(Set(run.record.dockLayout?.root.groups.flatMap(\.tabs) ?? []), [run.selectedTabID, explorerID])
+        run.focusedPane?.state = .failed
+        XCTAssertTrue(controller.closeFileExplorer(explorerID))
+        XCTAssertEqual(run.record.dockLayout?.root.groups.count, 1)
+        XCTAssertEqual(run.panes.count, 1)
+        XCTAssertEqual(run.record.fileExplorer?.isOpen, false)
+        controller.showFileExplorer()
+        XCTAssertEqual(run.record.fileExplorer?.isOpen, true)
+        XCTAssertEqual(controller.dockLayout(for: run).selected, explorerID)
+    }
 }

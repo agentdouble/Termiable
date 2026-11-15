@@ -9,12 +9,18 @@ extension WorkspaceController {
                 "project_id": optional(project?.id), "space_id": optional(record.spaceID),
                 "connection_id": optional(record.connectionID ?? project?.connectionID), "directory": record.workingDirectory(in: project),
                 "open": run != nil, "selected_tab_id": optional(run.flatMap { selectedExplorerID($0) } ?? record.selectedChromeTabID ?? run?.selectedTabID),
+                "dock_groups": (record.dockLayout?.root.groups ?? []).map { group in
+                    ["id": group.id.uuidString, "tabs": group.tabs.map(\.uuidString), "selected_tab_id": group.selected.uuidString,
+                     "active": record.dockLayout?.activeGroup == group.id] as [String: Any]
+                },
                 "chrome_tabs": (record.chromeTabs ?? []).map { tab in
                     ["id": tab.id.uuidString, "title": tab.title, "url": tab.url,
                      "owner_id": tab.ownerID.uuidString, "selected": record.selectedChromeTabID == tab.id] as [String: Any]
                 },
+                "file_explorer": record.fileExplorer.flatMap { explorer in explorer.isOpen
+                    ? ["id": explorer.id.uuidString, "selected": record.fileExplorerSelected == true] as [String: Any] : nil } as Any? ?? NSNull(),
                 "tabs": run?.terminalTabs.map { tab in
-                    ["id": tab.id.uuidString, "name": tab.title, "selected": record.selectedChromeTabID == nil && run?.selectedTabID == tab.id,
+                    ["id": tab.id.uuidString, "name": tab.title, "selected": record.fileExplorerSelected != true && record.selectedChromeTabID == nil && run?.selectedTabID == tab.id,
                      "panes": tab.layout.snapshot.paneIDs.compactMap { id -> [String: Any]? in
                          guard let pane = run?.panes[id] else { return nil }
                          return ["id": id.uuidString, "state": String(describing: pane.state), "running": pane.terminal.isRunning,

@@ -150,8 +150,8 @@ Les fenêtres shell autonomes conservent le contrôleur Chrome séparé.
   de session chiffrés, redémarrage, identités conservées, terminal restant arrêté
   lors d'une restauration Chrome et arrêt de tous les helpers.
 - `scripts/test-chromium-integration.py` lance une copie jetable distincte avec
-  des pages loopback et sa propre clé de chiffrement. Il restaure ensuite la Dev
-  du checkout et nettoie uniquement ses données de test.
+  des pages loopback, son fichier de contrôle et sa propre clé de chiffrement.
+  Il nettoie uniquement ses données de test.
 - Vérification native supplémentaire : menu **+ → Chrome**, aller/retour entre
   terminal et navigateur avec accessibilité conservée, saisie humaine et agent
   sur la même page, **⌘L**, précédent/suivant et saisie terminal pendant une action
@@ -164,3 +164,23 @@ Google Sync, extensions Chrome et DRM ne sont pas annoncés comme pris en charge
 Les authentifications des comptes réels ne sont pas couvertes par les fixtures.
 Un Mac Intel physique et macOS 13 réel restent à vérifier ; Rosetta et les cibles
 Mach-O ne constituent pas cette vérification matérielle.
+
+## Agencement des onglets — 15 novembre 2026
+
+- Barre latérale repliable depuis la barre de titre, état conservé ; bouton
+  **Nouveau** aligné sur les commandes de fenêtre et visible sans barre de titre.
+- Groupes Terminal/Chrome imbriqués, dépôt aux quatre bords, regroupement central,
+  réorganisation dans la barre et séparateurs redimensionnables. Identités,
+  sélection et proportions sont sauvegardées dans chaque session.
+- **170 tests ARM réussis** ; **166 réussis en Intel/Rosetta et quatre optionnels
+  ignorés**. Le routage natif du dépôt rejette les autres sessions et sources
+  externes ; 1 000 déplacements conservent tous les onglets sans duplication.
+- Parcours réel Chromium/MCP ARM et Intel réussi avec déplacement du navigateur
+  à droite puis dessous, restauration des groupes et cookies chiffrés. Le PID
+  d'un vrai shell est conservé après déplacement à gauche puis dessous.
+- Contrôle visuel natif : repli/réouverture, deux terminaux côte à côte, Chrome
+  sous le terminal et saisie du formulaire après déplacement. Le geste physique
+  de glisser-déposer n'a pas pu être confirmé par CUA (`noWindowsAvailable`) ;
+  les tests natifs du pasteboard/destinataire ne prouvent pas ce geste complet.
+- Les copies de test disposent de leur propre fichier de contrôle. Elles ne
+  remplacent plus la connexion de contrôle d'une Dev ouverte dans un autre checkout.
