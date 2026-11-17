@@ -16,10 +16,11 @@ public final class ChromiumPageView: NSView {
     private var passwordPopover: NSPopover?
     private var humanMonitor: Any?
     private let content = NSView()
-    private let overlay = NSStackView()
+    private let overlay = ChromiumNoticeView()
     private let progress = NSProgressIndicator()
     private let message = NSTextField(wrappingLabelWithString: "Preparing Chrome…")
     private let retry = NSButton(title: "Retry", target: nil, action: nil)
+    private let continueNavigation = NSButton(title: "Ouvrir ce site", target: nil, action: nil)
     private var opening: Task<Void, Never>?
     private var ready = false
     private var dialog: NSAlert?
@@ -60,8 +61,11 @@ public final class ChromiumPageView: NSView {
         message.maximumNumberOfLines = 4
         retry.target = self; retry.action = #selector(retryOpening)
         retry.isHidden = true
+        continueNavigation.target = self; continueNavigation.action = #selector(continueToSite)
+        continueNavigation.isHidden = true
         overlay.orientation = .vertical; overlay.spacing = 12
-        overlay.addArrangedSubview(progress); overlay.addArrangedSubview(message); overlay.addArrangedSubview(retry)
+        overlay.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        overlay.addArrangedSubview(progress); overlay.addArrangedSubview(message); overlay.addArrangedSubview(retry); overlay.addArrangedSubview(continueNavigation)
         for view in [toolbar, content, overlay] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         NSLayoutConstraint.activate([
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -152,7 +156,12 @@ public final class ChromiumPageView: NSView {
         let reloadLabel = state.0 ? "Stop" : "Reload"
         reload.image = NSImage(systemSymbolName: state.0 ? "xmark" : "arrow.clockwise", accessibilityDescription: reloadLabel)
         reload.toolTip = reloadLabel; reload.setAccessibilityLabel(reloadLabel)
-        if let error = engine.errors[pageID] {
+        continueNavigation.isHidden = true
+        if let destination = engine.blockedNavigations[pageID], let origin = ChromiumPasswords.origin(destination) {
+            message.stringValue = "Continuer vers \(origin) ?"
+            overlay.isHidden = false; retry.isHidden = true; continueNavigation.isHidden = false
+            progress.stopAnimation(nil); progress.isHidden = true
+        } else if let error = engine.errors[pageID] {
             message.stringValue = error; overlay.isHidden = false
             retry.isHidden = false; progress.stopAnimation(nil); progress.isHidden = true
         } else if ready { overlay.isHidden = true; progress.stopAnimation(nil) }
@@ -195,6 +204,15 @@ public final class ChromiumPageView: NSView {
                 catch { engine.errors[pageID] = error.localizedDescription; refresh() }
             }
         } catch { engine.errors[pageID] = error.localizedDescription; refresh() }
+    }
+    @objc private func continueToSite() {
+        guard let destination = engine.blockedNavigations[pageID] else { return }
+        Task { @MainActor [weak self] in
+            guard let self, engine.blockedNavigations[pageID] == destination else { return }
+            await engine.passwords.humanNavigation(pageID)
+            do { try await engine.navigate(pageID, to: destination); focus() }
+            catch { engine.errors[pageID] = error.localizedDescription; refresh() }
+        }
     }
     @objc private func goBack() { Task { await engine.passwords.humanNavigation(pageID); mc_back(pageID.uuidString) } }
     @objc private func goForward() { Task { await engine.passwords.humanNavigation(pageID); mc_forward(pageID.uuidString) } }

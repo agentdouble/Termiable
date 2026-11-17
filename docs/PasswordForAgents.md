@@ -26,6 +26,17 @@ Agents list opaque account references, open the saved origin in an owned tab, ca
 need a one-use native decision. MFA, passkeys, CAPTCHA, nonstandard forms and
 protected screenshots/keyboard/dialog actions require the user.
 
+A protected click or fill brings its owned tab and native key panel forward inside
+Mimpli. The browser transport allows the companion's 45-second one-use decision
+to finish before its response deadline. A response timeout is reported separately
+from a missing controller; read the tab before retrying an uncertain action.
+
+An off-origin sign-in redirect stays blocked and shows its destination origin in
+the tab and agent result. The user can choose “Ouvrir ce site” in the native browser
+to release this tab's account lease and continue. This does not authorize credentials
+on the destination, persist a new grant, or relax popup origin restrictions. Redirect
+paths and query parameters remain native data and are omitted from the agent notice.
+
 Popups inherit the exact-origin navigation restriction before their first load,
 including redirects and nested popups. They receive no account lease. An inherited
 `about:blank` window stays protected even if the opener writes content into it;
@@ -68,5 +79,7 @@ fixture uses its own app ID, profile and socket. There is no production environm
 flag to bypass signature verification or redirect the credential socket. Use
 `--leave-open` for a native UI/capture check at 390 points and stop it via the
 printed disposable `stop` path.
+Add `--leave-open --navigation-preview` to inspect the blocked destination and
+exercise the native handoff at 390 points using only the disposable test sites.
 The journey checks popup redirects against a second loopback origin, nested and
 same-origin popups, separate leases and denied reads/images/keys on blank popups.

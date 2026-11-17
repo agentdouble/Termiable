@@ -16,6 +16,7 @@ public final class ChromiumEngine {
     var onState: [UUID: () -> Void] = [:]
     var loading: [UUID: (Bool, Bool, Bool)] = [:]
     var errors: [UUID: String] = [:]
+    var blockedNavigations: [UUID: String] = [:]
     var dialogs: [UUID: [String: Any]] = [:]
     private var surfaces: [UUID: ChromiumSurface] = [:]
     private var created = Set<UUID>()
@@ -145,6 +146,7 @@ public final class ChromiumEngine {
         tabs.removeValue(forKey: id)
         onState.removeValue(forKey: id)
         loading.removeValue(forKey: id); errors.removeValue(forKey: id); dialogs.removeValue(forKey: id)
+        blockedNavigations.removeValue(forKey: id)
         popupSelection.remove(id)
         if created.contains(id) { mc_close(id.uuidString) }
         else if !nativePending.contains(id) && !nativePopups.contains(id) { surfaces.removeValue(forKey: id)?.removeFromSuperview() }
@@ -154,7 +156,7 @@ public final class ChromiumEngine {
     func navigate(_ id: UUID, to url: String) async throws {
         try BrowserTools.validateURL(url)
         guard var tab = tabs[id] else { throw BrowserFailure("This Chrome tab is closed.") }
-        tab.url = url; tabs[id] = tab; errors.removeValue(forKey: id); onChanged?(tab)
+        tab.url = url; tabs[id] = tab; errors.removeValue(forKey: id); blockedNavigations.removeValue(forKey: id); onChanged?(tab)
         try await open(id)
         guard tabs[id] != nil else { return }
         mc_navigate(id.uuidString, url)
@@ -242,6 +244,7 @@ public final class ChromiumEngine {
             nativePopups.remove(id); nativePending.remove(id); popupSelection.remove(id)
             onState.removeValue(forKey: id)
             loading.removeValue(forKey: id); errors.removeValue(forKey: id); dialogs.removeValue(forKey: id)
+            blockedNavigations.removeValue(forKey: id)
             created.remove(id)
             surfaces.removeValue(forKey: id)?.removeFromSuperview()
             failCommands(for: id, error: BrowserFailure("Chrome page was closed."))
@@ -249,14 +252,19 @@ public final class ChromiumEngine {
         case "address", "title":
             guard var tab = tabs[id] else { return }
             let previous = tab
-            if let url = object["url"] as? String { tab.url = url; errors.removeValue(forKey: id) }
+            if let url = object["url"] as? String { tab.url = url; errors.removeValue(forKey: id); blockedNavigations.removeValue(forKey: id) }
             if let title = object["title"] as? String { tab.title = title.isEmpty || title == "about:blank" ? "Chrome" : String(title.prefix(160)) }
             tabs[id] = tab
             if previous != tab { onChanged?(tab) }
         case "loading":
             if object["loading"] as? Bool == false { Task { await passwords.installCapture(id) } }
-            if object["loading"] as? Bool == true { errors.removeValue(forKey: id) }
+            if object["loading"] as? Bool == true { errors.removeValue(forKey: id); blockedNavigations.removeValue(forKey: id) }
             loading[id] = (object["loading"] as? Bool ?? false, object["back"] as? Bool ?? false, object["forward"] as? Bool ?? false)
+        case "navigation_blocked":
+            guard let url = object["url"] as? String, (try? BrowserTools.validateURL(url)) != nil,
+                  ChromiumPasswords.origin(url) != nil else { return }
+            blockedNavigations[id] = url
+            onShow?(id)
         case "error": errors[id] = object["message"] as? String
         case "dialog":
             dialogs[id] = object

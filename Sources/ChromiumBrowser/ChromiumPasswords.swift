@@ -32,6 +32,11 @@ final class ChromiumPasswords {
     func agentStarted(_ owner: UUID) {
         for tab in engine.ownedTabs(owner) { humanIntent.removeValue(forKey: tab.id) }
     }
+    func presentApproval(_ id: UUID) {
+        guard engine.tabs[id] != nil else { return }
+        engine.onShow?(id)
+        prompts[id]?()
+    }
     static func origin(_ text: String) -> String? {
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), let host = url.host else { return nil }
         let normalizedHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
@@ -79,6 +84,7 @@ final class ChromiumPasswords {
         }
         humanIntent.removeValue(forKey: id)
         protectedOrigins.removeValue(forKey: id)
+        engine.blockedNavigations.removeValue(forKey: id)
         mc_restrict_origin(id.uuidString, "")
     }
     func inheritProtection(from parent: UUID, to child: UUID) {

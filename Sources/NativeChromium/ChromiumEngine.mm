@@ -126,9 +126,9 @@ public:
     CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
     CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
-    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request, bool, bool) override {
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool, bool) override {
         if (permitted_navigation(identifier, request->GetURL())) return false;
-        emit(identifier, "error", @{ @"message": @"Password for Agents: destination outside the authorized account origin." });
+        if (frame->IsMain()) emit(identifier, "navigation_blocked", @{ @"url": @(request->GetURL().ToString().c_str()) });
         return true;
     }
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {

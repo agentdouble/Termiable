@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--pfa", type=Path, required=True)
     parser.add_argument("--app", type=Path)
     parser.add_argument("--leave-open", action="store_true")
+    parser.add_argument("--navigation-preview", action="store_true")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parent.parent
     root = Path(tempfile.mkdtemp(prefix="pfa-native-fixture-", dir="/tmp"))
@@ -40,8 +41,9 @@ def main():
         def do_GET(self):
             outside_hits.append(self.path)
             self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(b"Foreign origin must never be reached")
+            self.wfile.write(b"<title>Destination approved</title><h1>Destination approved</h1>")
 
     outside = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Outside)
     threading.Thread(target=outside.serve_forever, daemon=True).start()
@@ -102,7 +104,10 @@ def main():
             time.sleep(0.1)
         assert (root / "broker.sock").exists(), "MemoryVault fixture did not start"
         with (root / "application.log").open("wb") as log:
-            processes.append(subprocess.Popen([str(app / "Contents/MacOS/MimpliPasswordsFixture"), str(root / "broker.sock"), origin, str(report)], stdout=log, stderr=log))
+            command = [str(app / "Contents/MacOS/MimpliPasswordsFixture"), str(root / "broker.sock"), origin, str(report)]
+            if args.navigation_preview:
+                command.append("--navigation-preview")
+            processes.append(subprocess.Popen(command, stdout=log, stderr=log))
         deadline = time.monotonic() + 60
         while not report.exists() and time.monotonic() < deadline:
             assert processes[-1].poll() is None, "CEF fixture terminated: " + str(root)

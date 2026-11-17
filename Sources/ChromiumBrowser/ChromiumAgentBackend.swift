@@ -61,6 +61,7 @@ public final class ChromiumAgentBackend {
         }
         var checkedArguments = arguments
         var revision: String?
+        var navigationForUser: String?
         if passwords.enforced {
             // Preflight establishes that an active account lease covers this
             // origin, before any page content or target can be inspected.
@@ -71,21 +72,38 @@ public final class ChromiumAgentBackend {
                     return try await engine.command(id, method, params)
                 }
                 checkedArguments["expected"] = target["fingerprint"]
-                passwords.prompts[id]?()
+                passwords.presentApproval(id)
                 revision = try await passwords.authorize(tab, tool: tool, target: target["label"] as? String ?? "", value: arguments["value"] as? String ?? "")
             } else { revision = try await passwords.authorize(tab, tool: tool) }
             if first["protected"] as? Bool == true, tool == "browser_navigate",
                ChromiumPasswords.origin(arguments["url"] as! String) != ChromiumPasswords.origin(tab.url) {
-                throw BrowserFailure("La navigation doit rester sur le site du compte autorisé.")
+                let destination = arguments["url"] as! String
+                try BrowserTools.validateURL(destination)
+                guard ChromiumPasswords.origin(destination) != nil else { throw BrowserFailure("Ouvre cette destination manuellement dans l’onglet Mimpli.") }
+                navigationForUser = destination
             }
         }
         func safe(_ result: [String: Any]) async throws -> [String: Any] {
+            var result = result
+            if let destination = engine.blockedNavigations[id], let origin = ChromiumPasswords.origin(destination) {
+                var content = result["content"] as? [[String: Any]] ?? []
+                let notice = try BrowserTools.text(["status": "navigation_approval_required", "origin": origin,
+                    "next": "L’utilisateur doit choisir « Ouvrir ce site » dans cet onglet Mimpli pour continuer. Ne relance pas la connexion."])
+                content += notice["content"] as? [[String: Any]] ?? []
+                result["content"] = content
+            }
             guard let revision else { return result }
             guard engine.ownerSession?(ownerID) == session, let current = engine.tabs[id], current.ownerID == ownerID, current.sessionID == session else { throw BrowserFailure("This tab is closed.") }
             // Binary screenshots are only admitted on unprotected origins. They
             // cannot pass through a textual redactor, so recheck policy afterwards.
             if tool == "browser_screenshot" { try await passwords.check(current, revision: revision); return result }
             return try await passwords.sanitize(result, tab: current, revision: revision)
+        }
+        if let destination = navigationForUser {
+            engine.blockedNavigations[id] = destination
+            engine.onShow?(id)
+            engine.onState[id]?()
+            return try await safe(["content": []])
         }
         if let dialog = engine.dialogs[id], tool != "browser_dialog" && tool != "browser_close" {
             return try await safe(BrowserTools.text(["dialog": dialog, "next": "Use browser_dialog to accept or dismiss this dialog."]))

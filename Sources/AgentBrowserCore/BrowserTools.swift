@@ -1,7 +1,7 @@
 import Foundation
 
 public enum BrowserTools {
-    public static let instructions = "Use these tools for this Mimpli agent's browser tabs. In a local workspace these are the same Chrome tabs shown inside Mimpli. Other agents' tabs are inaccessible through this connection. Read a page to get fresh element refs before interacting. Calls do not activate another app. Cookies are shared within the dedicated agent profile. Use browser_accounts and browser_login for explicitly authorized Password for Agents accounts in the embedded browser; credentials never appear in tool results. Handle other sign-ins and sensitive fields with the user."
+    public static let instructions = "Use these tools for this Mimpli agent's browser tabs. In a local workspace these are the same Chrome tabs shown inside Mimpli. Other agents' tabs are inaccessible through this connection. Read a page to get fresh element refs before interacting. Calls do not activate another app. Cookies are shared within the dedicated agent profile. Use browser_accounts and browser_login for explicitly authorized Password for Agents accounts in the embedded browser; credentials never appear in tool results. Protected clicks and fills show their tab and native key panel for a one-use user decision. A navigation_approval_required result means the user must choose Ouvrir ce site in that tab; do not resubmit login. Read the tab before retrying a timed-out action. Handle other sign-ins and sensitive fields with the user."
 
     public static var definitions: [[String: Any]] {
         func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], _ required: [String] = [], readOnly: Bool = false) -> [String: Any] {

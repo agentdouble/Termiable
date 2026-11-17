@@ -106,6 +106,13 @@ Task { @MainActor in
         _ = try? await engine.command(tab.id, "Page.navigate", ["url": "https://example.invalid/"])
         try await Task.sleep(nanoseconds: 300_000_000)
         try require(ChromiumPasswords.origin(engine.tabs[tab.id]!.url) == ChromiumPasswords.origin(fixtureURL), "cross-origin-navigation-blocked")
+        try require(engine.blockedNavigations[tab.id] == "https://example.invalid/", "blocked-destination-retained-for-human")
+        let blocked = try await perform("browser_read", ["tab": tab.id.uuidString])
+        let notices = blocked["content"] as? [[String: Any]] ?? []
+        try require(notices.contains { ($0["text"] as? String)?.contains("navigation_approval_required") == true }, "blocked-navigation-explained-to-agent")
+        let handoff = try await perform("browser_navigate", ["tab": tab.id.uuidString, "url": "https://example.invalid/account?code=fake-callback-token"])
+        let handoffText = try text(handoff)
+        try require(handoffText.contains("navigation_approval_required") && !handoffText.contains("fake-callback-token"), "agent-navigation-awaits-human-without-leaking-callback")
         checks += try await PopupChecks.run(engine: engine, backend: backend, parent: tab, origin: fixtureURL)
         // Enable manual capture, then leave an unsaved fake form for the UI check.
         var state = try await broker.call("state")
@@ -127,6 +134,14 @@ Task { @MainActor in
         do { _ = try await perform("browser_read", ["tab": tab.id.uuidString]); throw PasswordBrokerError("Locked read admitted") }
         catch { try require(error.localizedDescription.contains("Déverrouille"), "locked-read-denied") }
         _ = try await broker.call("ui", ["action": "unlock", "arguments": [:]])
+        if CommandLine.arguments.contains("--navigation-preview") {
+            _ = try await engine.command(tab.id, "Page.navigate", ["url": fixtureURL + "/popup-redirect"])
+            for _ in 0..<50 {
+                if engine.blockedNavigations[tab.id] != nil { break }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            try require(engine.blockedNavigations[tab.id] != nil, "native-navigation-preview-ready")
+        }
         // Real AppKit mouse/key intent and capture are exercised by the visible
         // disposable window, never by approving a real account.
         let data = try JSONSerialization.data(withJSONObject: ["ok": true, "checks": checks, "tab": tab.id.uuidString], options: .prettyPrinted)

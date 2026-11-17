@@ -3,6 +3,22 @@ import AgentBrowserCore
 @testable import ChromiumBrowser
 
 final class ChromiumTabTests: XCTestCase {
+    @MainActor func testApprovalRevealsTheOwnedTabBeforePresentingItsPanel() throws {
+        let engine = ChromiumEngine()
+        let tab = try engine.create(owner: UUID(), session: UUID())
+        var events: [String] = []
+        engine.onShow = { id in
+            XCTAssertEqual(id, tab.id)
+            events.append("shown")
+            engine.passwords.prompts[id] = { events.append("prompted") }
+        }
+        engine.passwords.presentApproval(tab.id)
+        XCTAssertEqual(events, ["shown", "prompted"])
+        engine.close(tab.id)
+        engine.passwords.presentApproval(tab.id)
+        XCTAssertEqual(events, ["shown", "prompted"])
+    }
+
     func testSavedTabRetainsWorkspaceAndAgentOwnership() throws {
         let tab = ChromiumTab(sessionID: UUID(), ownerID: UUID(), url: "https://example.com")
         XCTAssertEqual(try JSONDecoder().decode(ChromiumTab.self, from: JSONEncoder().encode(tab)), tab)

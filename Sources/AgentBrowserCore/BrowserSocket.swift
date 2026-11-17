@@ -14,10 +14,10 @@ enum BrowserSocket {
         return address
     }
 
-    static func protect(_ fd: Int32) {
+    static func protect(_ fd: Int32, responseTimeout: Int = 35) {
         var enabled: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout.size(ofValue: enabled)))
-        var timeout = timeval(tv_sec: 35, tv_usec: 0)
+        var timeout = timeval(tv_sec: responseTimeout, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout)))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout)))
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
@@ -28,6 +28,9 @@ enum BrowserSocket {
         while data.count < maximumMessage {
             let count = Darwin.read(fd, &buffer, buffer.count)
             if count < 0 && errno == EINTR { continue }
+            if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                throw BrowserFailure("The browser command timed out. Read this tab before retrying; the action may still be pending.")
+            }
             guard count > 0 else { throw BrowserFailure("The browser controller is unavailable. Open Mimpli and enable Agent Browser.") }
             data.append(contentsOf: buffer.prefix(count))
             if let end = data.firstIndex(of: 10) { return try BrowserJSON.object(Data(data[..<end])) }
@@ -55,7 +58,7 @@ public enum BrowserClient {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw POSIXError(.EIO) }
         defer { close(fd) }
-        BrowserSocket.protect(fd)
+        BrowserSocket.protect(fd, responseTimeout: ["browser_click", "browser_fill", "browser_login"].contains(tool) ? 90 : 35)
         var address = try BrowserSocket.address(access.socket)
         let result = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
