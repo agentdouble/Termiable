@@ -40,7 +40,52 @@ public final class Terminal {
         guard (0..<rows).contains(viewportRow) else { return [] }
         let index = historyCount - min(max(0, scrollback), historyCount) + viewportRow
         if index < historyCount { return history[index].expanded() }
-        return screen.lines[index - historyCount]
+        return screen.lines[index - historyCount].cells
+    }
+
+    public func hyperlinks(at viewportRow: Int, scrollback: Int = 0) -> [Int: String] {
+        guard (0..<rows).contains(viewportRow) else { return [:] }
+        let index = historyCount - min(max(0, scrollback), historyCount) + viewportRow
+        return storedLine(at: index).links
+    }
+
+    public func linkText(at viewportRow: Int, column: Int, scrollback: Int = 0) -> (text: String, offset: Int)? {
+        guard (0..<rows).contains(viewportRow), (0..<columns).contains(column) else { return nil }
+        let index = historyCount - min(max(0, scrollback), historyCount) + viewportRow
+        let clicked = storedLine(at: index)
+        guard clicked.cells.indices.contains(column), column < clicked.textWidth else { return nil }
+        let clickedColumn = clicked.cells[column].width == 0 ? column - 1 : column
+        guard clickedColumn >= 0, !clicked.cells[clickedColumn].text.isEmpty else { return nil }
+
+        var first = index
+        var last = index
+        while first > 0, storedLine(at: first - 1).wrappedAt != 0 {
+            guard index - first < 32 else { return nil }
+            first -= 1
+        }
+        while last + 1 < historyCount + rows, storedLine(at: last).wrappedAt != 0 {
+            guard last - index < 32 else { return nil }
+            last += 1
+        }
+        var text = ""
+        var offset = 0
+        for lineIndex in first...last {
+            let row = storedLine(at: lineIndex)
+            for column in 0..<row.textWidth {
+                if lineIndex == index, column == clickedColumn { offset = text.utf16.count }
+                if column >= row.cells.count {
+                    text.append(" ")
+                } else if row.cells[column].width > 0 {
+                    let glyph = row.cells[column].text
+                    text.append(contentsOf: glyph.isEmpty ? " " : glyph)
+                }
+            }
+        }
+        return (text, offset)
+    }
+
+    private func storedLine(at index: Int) -> ScreenLine {
+        index < historyCount ? history[index].line : screen.lines[index - historyCount]
     }
 
     public func text(lastLines limit: Int) -> String {
@@ -51,7 +96,7 @@ public final class Terminal {
         var text = ""
         for index in first..<total {
             if index > first { text.append("\n") }
-            let cells = index < historyCount ? history[index].cells : lines[index - historyCount]
+            let cells = index < historyCount ? history[index].cells : lines[index - historyCount].cells
             guard let last = cells.lastIndex(where: { cell in
                 cell.width != 0 && !cell.text.isEmpty && cell.text != " " &&
                     cell.text.unicodeScalars.contains { !$0.properties.isWhitespace }
@@ -118,6 +163,7 @@ public final class Terminal {
                 case .command(let final, let params, let privateMode):
                     applyCommand(final, params, privateMode, replies: &replies)
                 case .title(let value): title = value
+                case .hyperlink(let target): screen.hyperlink = target
                 case .programStatusQuery(let terminatedByBell):
                     replies.append(contentsOf: "\u{1b}]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth".utf8)
                     replies.append(contentsOf: (terminatedByBell ? "\u{7}" : "\u{1b}\\").utf8)
@@ -156,8 +202,10 @@ public final class Terminal {
         invalidate(min(previous, position.cursor.row)...max(previous, position.cursor.row))
     }
 
-    private func lineFeed() {
+    private func lineFeed(wrappedAt: Int = 0) {
         let position = screen
+        let row = position.cursor.row
+        if position.lines[row].wrappedAt != wrappedAt { position.lines[row].wrappedAt = wrappedAt }
         position.cursor.wrapPending = false
         if position.cursor.row == position.bottom {
             scroll(up: true, top: position.top, bottom: position.bottom)
@@ -168,7 +216,7 @@ public final class Terminal {
 
     private func scroll(up: Bool, top: Int, bottom: Int, count: Int = 1, saveHistory: Bool = true) {
         let position = screen
-        let blank = Screen.blank(columns: columns, style: position.cursor.style)
+        let blank = ScreenLine(Screen.blank(columns: columns, style: position.cursor.style))
         let amount = min(count, bottom - top + 1)
         // Inline TUIs (including Codex) keep a prompt below a top-anchored scroll region.
         let recordsHistory = saveHistory && alternate == nil && top == 0
@@ -354,17 +402,18 @@ public final class Terminal {
             return
         }
         let position = screen
-        let lower = from > 0 && position.lines[row][from].width == 0 ? from - 1 : from
-        let upper = position.lines[row][to].width == 2 ? min(to + 1, columns - 1) : to
+        let lower = from > 0 && position.lines[row].cells[from].width == 0 ? from - 1 : from
+        let upper = position.lines[row].cells[to].width == 2 ? min(to + 1, columns - 1) : to
         let blank = Cell(style: position.cursor.style)
-        for column in lower...upper { position.lines[row][column] = blank }
+        for column in lower...upper { position.lines[row].cells[column] = blank }
+        position.lines[row].setLink(nil, in: lower..<(upper + 1))
         invalidate(row...row)
     }
 
     private func clear(rows: Range<Int>) {
         guard let last = rows.last else { return }
         let position = screen
-        let blank = Screen.blank(columns: columns, style: position.cursor.style)
+        let blank = ScreenLine(Screen.blank(columns: columns, style: position.cursor.style))
         for row in rows { position.lines[row] = blank }
         invalidate(rows.lowerBound...last)
     }
@@ -374,7 +423,9 @@ public final class Terminal {
         let column = cursorColumn
         let count = min(count, columns - column)
         let position = screen
-        var line = position.lines[row]
+        var rowData = position.lines[row]
+        rowData.shiftLinks(at: column, count: count, inserting: inserting)
+        var line = rowData.cells
         let blank = Screen.blank(columns: count, style: position.cursor.style)
         if inserting {
             line.insert(contentsOf: blank, at: column)
@@ -386,11 +437,14 @@ public final class Terminal {
         for index in line.indices {
             if line[index].width == 2 && (index + 1 == columns || line[index + 1].width != 0) {
                 line[index] = Cell()
+                rowData.links[index] = nil
             } else if line[index].width == 0 && (index == 0 || line[index - 1].width != 2) {
                 line[index] = Cell()
+                rowData.links[index] = nil
             }
         }
-        position.lines[row] = line
+        rowData.cells = line
+        position.lines[row] = rowData
         invalidate(row...row)
     }
 
@@ -400,10 +454,10 @@ public final class Terminal {
             let position = screen
             let row = cursorRow
             var column = position.cursor.wrapPending ? cursorColumn : cursorColumn - 1
-            if column > 0 && position.lines[row][column].width == 0 { column -= 1 }
-            if column >= 0 && !position.lines[row][column].text.isEmpty,
-               position.lines[row][column].text.utf8.count < 64 {
-                position.lines[row][column].text.unicodeScalars.append(scalar)
+            if column > 0 && position.lines[row].cells[column].width == 0 { column -= 1 }
+            if column >= 0 && !position.lines[row].cells[column].text.isEmpty,
+               position.lines[row].cells[column].text.utf8.count < 64 {
+                position.lines[row].cells[column].text.unicodeScalars.append(scalar)
                 invalidate(row...row)
             }
             return
@@ -418,20 +472,24 @@ public final class Terminal {
         let position = screen
         let start = position.cursor.column
         let row = position.cursor.row
-        if insertMode || position.cursor.wrapPending || position.lines[row][start].width != 1 {
+        if insertMode || position.cursor.wrapPending || position.lines[row].cells[start].width != 1 {
             writeCell(Self.ascii[Int(first - 0x20)], width: 1)
             return iterator.next()
         }
 
         let style = position.cursor.style
+        let hyperlink = position.hyperlink
         var column = start
         var next: UInt8? = first
-        position.lines[row].withUnsafeMutableBufferPointer { line in
-            while column < line.count, let byte = next, (0x20...0x7e).contains(byte), line[column].width == 1 {
-                line[column] = Cell(text: Self.ascii[Int(byte - 0x20)], style: style)
-                column += 1
-                next = iterator.next()
+        position.lines.update(row) { line in
+            line.cells.withUnsafeMutableBufferPointer { cells in
+                while column < cells.count, let byte = next, (0x20...0x7e).contains(byte), cells[column].width == 1 {
+                    cells[column] = Cell(text: Self.ascii[Int(byte - 0x20)], style: style)
+                    column += 1
+                    next = iterator.next()
+                }
             }
+            line.setLink(hyperlink, in: start..<column)
         }
         position.cursor.column = min(columns - 1, column)
         position.cursor.wrapPending = column == columns
@@ -445,19 +503,23 @@ public final class Terminal {
         if position.cursor.wrapPending || cursorColumn + width > columns {
             guard autowrap || width == 1 else { return }
             if autowrap {
+                let wrapColumn = position.cursor.wrapPending ? columns : cursorColumn
                 position.cursor.column = 0
-                lineFeed()
+                lineFeed(wrappedAt: wrapColumn)
             }
         }
         let row = cursorRow
         let column = cursorColumn
         if insertMode { editCharacters(width, inserting: true) }
-        if position.lines[row][column].width != 1 ||
-            (width == 2 && position.lines[row][column + 1].width == 2) {
+        if position.lines[row].cells[column].width != 1 ||
+            (width == 2 && position.lines[row].cells[column + 1].width == 2) {
             clear(row: row, from: column, to: column + width - 1)
         }
-        position.lines[row][column] = Cell(text: text, style: position.cursor.style, width: UInt8(width))
-        if width == 2 { position.lines[row][column + 1] = Cell(style: position.cursor.style, width: 0) }
+        position.lines[row].cells[column] = Cell(text: text, style: position.cursor.style, width: UInt8(width))
+        if width == 2 { position.lines[row].cells[column + 1] = Cell(style: position.cursor.style, width: 0) }
+        if position.hyperlink != nil || !position.lines[row].links.isEmpty {
+            position.lines[row].setLink(position.hyperlink, in: column..<(column + width))
+        }
         position.cursor.column = min(columns - 1, column + width)
         position.cursor.wrapPending = column + width == columns
         invalidate(row...row)

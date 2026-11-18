@@ -1,11 +1,11 @@
 /// Rows keep their physical buffers while full-screen scrolling rotates their logical order.
 struct ScreenLines {
-    private var storage: [[Cell]]
+    private var storage: [ScreenLine]
     private var first = 0
 
-    init(_ lines: [[Cell]]) { storage = lines }
+    init(_ lines: [ScreenLine]) { storage = lines }
 
-    var ordered: [[Cell]] {
+    var ordered: [ScreenLine] {
         guard first != 0 else { return storage }
         return Array(storage[first...] + storage[..<first])
     }
@@ -15,7 +15,7 @@ struct ScreenLines {
         return index < storage.count ? index : index - storage.count
     }
 
-    subscript(row: Int) -> [Cell] {
+    subscript(row: Int) -> ScreenLine {
         _read { yield storage[index(row)] }
         _modify {
             let index = index(row)
@@ -23,8 +23,12 @@ struct ScreenLines {
         }
     }
 
-    mutating func scroll(up: Bool, top: Int, bottom: Int, count: Int, blank: [Cell],
-                         removed: ([Cell]) -> Void) {
+    mutating func update(_ row: Int, _ edit: (inout ScreenLine) -> Void) {
+        edit(&storage[index(row)])
+    }
+
+    mutating func scroll(up: Bool, top: Int, bottom: Int, count: Int, blank: ScreenLine,
+                         removed: (ScreenLine) -> Void) {
         if up {
             for row in top..<(top + count) { removed(self[row]) }
         }

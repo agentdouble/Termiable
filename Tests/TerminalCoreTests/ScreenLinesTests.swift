@@ -3,8 +3,8 @@ import XCTest
 
 final class ScreenLinesTests: XCTestCase {
     func testRotatedRowsAndEveryScrollRegionMatchLogicalOrder() {
-        let original = (0..<8).map { [Cell(text: "row \($0)")] }
-        let blank = [Cell()]
+        let original = (0..<8).map { ScreenLine([Cell(text: "row \($0)")]) }
+        let blank = ScreenLine([Cell()])
         var lines = ScreenLines(original)
         var expected = original
         for _ in 0..<3 {
@@ -15,7 +15,7 @@ final class ScreenLinesTests: XCTestCase {
                             for row in 0..<8 { lines[row] = original[row] }
                             expected = original
                             let snapshot = lines.ordered
-                            var removed: [[Cell]] = []
+                            var removed: [ScreenLine] = []
                             lines.scroll(up: up, top: top, bottom: bottom, count: count, blank: blank) {
                                 removed.append($0)
                             }

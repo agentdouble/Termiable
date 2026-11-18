@@ -11,9 +11,10 @@ final class Screen {
     var savedCursor = Cursor()
     var top = 0
     var bottom: Int
+    var hyperlink: String?
 
     init(rows: Int, columns: Int) {
-        lines = ScreenLines(Array(repeating: Self.blank(columns: columns), count: rows))
+        lines = ScreenLines(Array(repeating: ScreenLine(Self.blank(columns: columns)), count: rows))
         bottom = rows - 1
     }
 
@@ -21,7 +22,7 @@ final class Screen {
         Array(repeating: Cell(style: style), count: columns)
     }
 
-    func resize(rows: Int, columns: Int) -> ArraySlice<[Cell]> {
+    func resize(rows: Int, columns: Int) -> ArraySlice<ScreenLine> {
         var lines = self.lines.ordered
         let removedCount = max(0, cursor.row - rows + 1)
         let removed = lines.prefix(removedCount)
@@ -30,16 +31,20 @@ final class Screen {
             lines.removeLast(lines.count - rows)
         }
         for index in lines.indices {
-            if lines[index].count > columns {
-                lines[index].removeLast(lines[index].count - columns)
-                if lines[index][columns - 1].width == 2 {
-                    lines[index][columns - 1] = Cell()
+            let count = lines[index].cells.count
+            if count > columns {
+                lines[index].cells.removeLast(count - columns)
+                lines[index].setLink(nil, in: columns..<count)
+                lines[index].wrappedAt = 0
+                if lines[index].cells[columns - 1].width == 2 {
+                    lines[index].cells[columns - 1] = Cell()
+                    lines[index].links[columns - 1] = nil
                 }
-            } else if lines[index].count < columns {
-                lines[index].append(contentsOf: Self.blank(columns: columns - lines[index].count))
+            } else if count < columns {
+                lines[index].cells.append(contentsOf: Self.blank(columns: columns - count))
             }
         }
-        while lines.count < rows { lines.append(Self.blank(columns: columns)) }
+        while lines.count < rows { lines.append(ScreenLine(Self.blank(columns: columns))) }
         cursor.row -= removedCount
         savedCursor.row = max(0, savedCursor.row - removedCount)
         clamp(&cursor, rows: rows, columns: columns)
@@ -68,7 +73,7 @@ struct History {
         lines[(oldest + index) % lines.count]
     }
 
-    mutating func append(_ line: [Cell]) {
+    mutating func append(_ line: ScreenLine) {
         guard capacity > 0 else { return }
         if lines.count < capacity {
             lines.append(HistoryLine(line))

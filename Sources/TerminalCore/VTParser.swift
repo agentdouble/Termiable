@@ -5,6 +5,7 @@ enum VTEvent {
     case characterSet(Int, UInt8)
     case command(UInt8, [Int?], privateMode: Bool)
     case title(String)
+    case hyperlink(String?)
     case programStatusQuery(terminatedByBell: Bool)
     case programStatus(TerminalProgramStatus.Update)
 }
@@ -15,6 +16,7 @@ struct VTParser {
     private var inOSC = false
     private var designation: UInt8 = 0
     private var payload: [UInt8] = []
+    private var truncatedOSC = false
     private var utf8: [UInt8] = []
     private var utf8Length = 0
 
@@ -53,6 +55,7 @@ struct VTParser {
         switch state {
         case .escape:
             payload.removeAll(keepingCapacity: true)
+            truncatedOSC = false
             switch byte {
             case 0x1b: break
             case 0x5b: state = .csi
@@ -89,7 +92,11 @@ struct VTParser {
         case .osc, .string:
             if byte == 0x1b { state = .stringEscape }
             else if state == .osc && byte == 0x07 { endString(terminatedByBell: true, emit: emit) }
-            else if state == .osc && payload.count < 1024 { payload.append(byte) }
+            else if state == .osc {
+                if payload.count < 1024 || (payload.count < 8192 && payload[0] == 0x38 && payload[1] == 0x3b) {
+                    payload.append(byte)
+                } else { truncatedOSC = true }
+            }
         case .stringEscape:
             if byte == 0x5c { endString(terminatedByBell: false, emit: emit) }
             else {
@@ -153,6 +160,10 @@ struct VTParser {
         switch command {
         case "0", "2":
             emit(.title(String(value.unicodeScalars.filter { $0.properties.generalCategory != .control })))
+        case "8":
+            guard let separator = value.firstIndex(of: ";") else { return }
+            let target = value[value.index(after: separator)...]
+            emit(.hyperlink(truncatedOSC || target.isEmpty ? nil : String(target)))
         case "7501":
             if value == "?" {
                 emit(.programStatusQuery(terminatedByBell: terminatedByBell))

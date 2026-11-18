@@ -9,6 +9,7 @@ final class TerminalView: NSView {
     var onInput: ((Data) -> Void)?
     var onResize: ((Int, Int) -> Void)?
     var onFocusChanged: ((Bool) -> Void)?
+    var onOpenLink: (URL) -> Void = TerminalLinks.open
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     private static let boldFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
@@ -21,6 +22,7 @@ final class TerminalView: NSView {
     private var scrollInput = TerminalScrollInput()
     private var anchor: Int?
     private var selection: ClosedRange<Int>?
+    private var pressedLink: URL?
 
     init(terminal: Terminal, appearance: TerminalAppearance = TerminalAppearance(), interactive: Bool = true) {
         self.terminal = terminal
@@ -107,6 +109,7 @@ final class TerminalView: NSView {
     private func draw(row: Int, focused: Bool, palette: TerminalPalette, in context: CGContext) {
         context.setAlpha(1)
         let line = terminal.line(at: row, scrollback: scrollback)
+        let links = terminal.hyperlinks(at: row, scrollback: scrollback)
         let y = rowRect(row).minY
         let baseline = y + (cellHeight - Self.font.ascender - Self.font.descender) / 2
         let hasCursor = scrollback == 0 && terminal.cursorVisible && row == terminal.cursorRow
@@ -130,7 +133,7 @@ final class TerminalView: NSView {
             let text = cell.text
             let style = cell.style
             let hasGlyph = !text.isEmpty && text != " "
-            let underline = style.underline
+            let underline = style.underline || (!links.isEmpty && links[column] != nil)
             guard hasGlyph || underline else { continue }
             let x = x(for: column)
             let width = cellWidth * CGFloat(columns)
@@ -288,25 +291,63 @@ final class TerminalView: NSView {
         anchor = cellIndex(for: event)
         if selection != nil { needsDisplay = true }
         selection = nil
+        pressedLink = event.modifierFlags.intersection([.command, .control, .shift, .option]) == .command
+            ? link(at: event) : nil
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressedLink = nil }
+        guard let pressedLink, event.modifierFlags.contains(.command), pressedLink == link(at: event) else { return }
+        onOpenLink(pressedLink)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         var ancestor = superview
+        var paneMenu: NSMenu?
         while let current = ancestor {
             if let terminals = current as? TerminalSplitView {
                 window?.makeFirstResponder(self)
-                return terminals.contextMenu()
+                paneMenu = terminals.contextMenu()
+                break
             }
             ancestor = current.superview
         }
-        return super.menu(for: event)
+        let existing = paneMenu ?? super.menu(for: event)
+        guard let url = link(at: event) else { return existing }
+        let menu = existing ?? NSMenu()
+        if menu.numberOfItems > 0 { menu.insertItem(.separator(), at: 0) }
+        let item = NSMenuItem(title: url.isFileURL ? "Reveal in Finder" : "Open Link", action: #selector(openLink(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = url
+        menu.insertItem(item, at: 0)
+        return menu
     }
 
     override func mouseDragged(with event: NSEvent) {
+        pressedLink = nil
         guard let anchor else { return }
         let index = cellIndex(for: event)
         selection = min(anchor, index)...max(anchor, index)
         needsDisplay = true
+    }
+
+    @objc private func openLink(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { onOpenLink(url) }
+    }
+
+    private func link(at event: NSEvent) -> URL? {
+        guard interactive else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        let x = point.x - inset
+        let y = bounds.maxY - inset - point.y
+        guard x >= 0, y >= 0, x < CGFloat(terminal.columns) * cellWidth, y < CGFloat(terminal.rows) * cellHeight else { return nil }
+        let column = Int(x / cellWidth)
+        let row = Int(y / cellHeight)
+        if let value = terminal.hyperlinks(at: row, scrollback: scrollback)[column] {
+            return TerminalLinks.target(value)
+        }
+        guard let context = terminal.linkText(at: row, column: column, scrollback: scrollback) else { return nil }
+        return TerminalLinks.detected(in: context.text, at: context.offset)
     }
 
     private func cellIndex(for event: NSEvent) -> Int {

@@ -33,7 +33,7 @@ final class HistoryTests: XCTestCase {
         let blank = terminal.line(at: 1)
         let full = Array(repeating: styled[0], count: 80)
         for line in [styled, blank, full, [], Array(styled.prefix(8))] {
-            let restored = HistoryLine(line).expanded()
+            let restored = HistoryLine(ScreenLine(line)).expanded()
             XCTAssertEqual(restored, line)
             // Spaces and empty cells, including their original UTF-8, must stay distinct.
             XCTAssertEqual(restored.map { Array($0.text.utf8) }, line.map { Array($0.text.utf8) })
@@ -45,7 +45,7 @@ final class HistoryTests: XCTestCase {
         terminal.feed("original".utf8)
         var source = terminal.line(at: 0)
         let original = source
-        let stored = HistoryLine(source)
+        let stored = HistoryLine(ScreenLine(source))
         source[0] = Cell(text: "changed")
         var restored = stored.expanded()
         restored[79] = Cell(text: "changed tail")
