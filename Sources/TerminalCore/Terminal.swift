@@ -39,8 +39,35 @@ public final class Terminal {
     public func line(at viewportRow: Int, scrollback: Int = 0) -> [Cell] {
         guard (0..<rows).contains(viewportRow) else { return [] }
         let index = historyCount - min(max(0, scrollback), historyCount) + viewportRow
-        if index < historyCount { return history[index] }
+        if index < historyCount { return history[index].expanded() }
         return screen.lines[index - historyCount]
+    }
+
+    public func text(lastLines limit: Int) -> String {
+        let historyCount = self.historyCount
+        let total = historyCount + rows
+        let first = total - min(max(limit, 0), total)
+        let lines = screen.lines
+        var text = ""
+        for index in first..<total {
+            if index > first { text.append("\n") }
+            let cells = index < historyCount ? history[index].cells : lines[index - historyCount]
+            guard let last = cells.lastIndex(where: { cell in
+                cell.width != 0 && !cell.text.isEmpty && cell.text != " " &&
+                    cell.text.unicodeScalars.contains { !$0.properties.isWhitespace }
+            }) else { continue }
+            for cell in cells[..<last] where cell.width != 0 {
+                text.append(contentsOf: cell.text.isEmpty ? " " : cell.text)
+            }
+            let end = cells[last].text.unicodeScalars
+            if let scalar = end.last, scalar.properties.isWhitespace,
+               let lastContent = end.lastIndex(where: { !$0.properties.isWhitespace }) {
+                text.unicodeScalars.append(contentsOf: end[...lastContent])
+            } else {
+                text.append(contentsOf: cells[last].text)
+            }
+        }
+        return text
     }
 
     public func consumeDamage() -> ClosedRange<Int>? {

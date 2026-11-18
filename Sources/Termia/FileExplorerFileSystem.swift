@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-struct ExplorerEntry: Codable, Equatable {
+struct ExplorerEntry: Codable, Hashable {
     let path: String
     let name: String
     let directory: Bool
@@ -35,6 +35,23 @@ struct FileExplorerFileSystem {
             return ExplorerEntry(path: $0.path, name: $0.lastPathComponent,
                                  directory: values.isDirectory == true, symbolicLink: values.isSymbolicLink == true)
         })
+    }
+
+    func listDirectories(_ paths: [String]) throws -> [Result<[ExplorerEntry], Error>] {
+        struct Listing: Decodable {
+            let entries: [ExplorerEntry]?
+            let error: String?
+        }
+        guard connection != nil, paths.count > 1 else {
+            return paths.map { path in Result { try list(path) } }
+        }
+        let response = try remote("list-directories", ".", input: JSONEncoder().encode(paths))
+        let listings = try JSONDecoder().decode([Listing].self, from: response)
+        guard listings.count == paths.count else { throw RemoteFailure("The directory listing is incomplete.") }
+        return listings.map { listing in
+            if let entries = listing.entries { return .success(ExplorerEntry.sorted(entries)) }
+            return .failure(RemoteFailure(listing.error ?? "The directory listing is incomplete."))
+        }
     }
 
     func read(_ path: String) throws -> ExplorerFile {
@@ -104,6 +121,10 @@ struct FileExplorerFileSystem {
     action, path, extra = sys.argv[1:]
     path = os.path.abspath(os.path.expanduser(path))
     limit = 10 * 1024 * 1024
+    def list_entries(directory):
+        with os.scandir(directory) as entries:
+            return [{'path': e.path, 'name': e.name, 'directory': e.is_dir(), 'symbolicLink': e.is_symlink()}
+                    for e in entries if e.name not in ('.git', '.DS_Store')]
     def read():
         if not os.path.isfile(path): raise RuntimeError('This item is not a regular file.')
         with open(path, 'rb') as f: data = f.read(limit + 1)
@@ -111,9 +132,15 @@ struct FileExplorerFileSystem {
         return data
     try:
         if action == 'list':
-            entries = [{'path': e.path, 'name': e.name, 'directory': e.is_dir(), 'symbolicLink': e.is_symlink()}
-                       for e in os.scandir(path) if e.name not in ('.git', '.DS_Store')]
-            print(json.dumps(entries))
+            print(json.dumps(list_entries(path)))
+        elif action == 'list-directories':
+            listings = []
+            for directory in json.load(sys.stdin):
+                try:
+                    listings.append({'entries': list_entries(os.path.abspath(os.path.expanduser(directory)))})
+                except OSError as error:
+                    listings.append({'error': str(error)})
+            print(json.dumps(listings))
         elif action == 'read': sys.stdout.buffer.write(read())
         elif action == 'write':
             if hashlib.sha256(read()).hexdigest() != extra: raise RuntimeError('The file changed on disk. Your edits are kept; reopen the disk version before saving.')

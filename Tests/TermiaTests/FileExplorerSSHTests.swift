@@ -31,6 +31,11 @@ final class FileExplorerSSHTests: XCTestCase {
         let destination = URL(fileURLWithPath: folder).appendingPathComponent("renamed.txt").path
         try fs.move(path, to: destination)
         XCTAssertEqual(try fs.list(folder).map(\.path), [destination])
+        let missing = root + "/missing"
+        let listings = try fs.listDirectories([root, missing, folder])
+        XCTAssertEqual(try listings[0].get().map(\.path), [folder])
+        XCTAssertThrowsError(try listings[1].get())
+        XCTAssertEqual(try listings[2].get().map(\.path), [destination])
         XCTAssertThrowsError(try fs.create(in: folder, name: "renamed.txt", directory: false))
         _ = try RemoteExecution.run(connection, command: ShellQuote.command(["tmux", "-L", "termish", "new-session", "-d", "-s", session, "-c", folder]))
         XCTAssertEqual(try fs.remoteDirectories(panes: [pane], fallback: root), [folder])

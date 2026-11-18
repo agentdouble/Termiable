@@ -86,22 +86,26 @@ extension FileExplorerView {
             guard let node else { return }
             let result = Result { try filesystem.list(node.entry.path) }
             DispatchQueue.main.async { [weak self, weak node] in
-                guard let self, let node else { return }; node.loading = false
-                switch result {
-                case .success(let entries):
-                    guard entries != node.children?.map(\.entry) else { return }
-                    let previous = node.children ?? []
-                    node.children = entries.map { entry in previous.first { $0.entry == entry } ?? ExplorerNode(entry) }
-                    let selection = selectedNode?.entry.path
-                    outline.reloadItem(node, reloadChildren: true)
-                    restoreExpansion(node)
-                    if let selection { selectInTree(selection) }
-                    message.stringValue = ""
-                case .failure(let error):
-                    if !refresh { node.children = []; outline.reloadItem(node, reloadChildren: true) }
-                    show(error)
-                }
+                guard let node else { return }
+                self?.applyListing(result, to: node, refresh: refresh)
             }
+        }
+    }
+    private func applyListing(_ result: Result<[ExplorerEntry], Error>, to node: ExplorerNode, refresh: Bool) {
+        node.loading = false
+        switch result {
+        case .success(let entries):
+            if let children = node.children, entries.elementsEqual(children, by: { $0 == $1.entry }) { return }
+            let previous = Dictionary((node.children ?? []).map { ($0.entry, $0) }, uniquingKeysWith: { first, _ in first })
+            node.children = entries.map { previous[$0] ?? ExplorerNode($0) }
+            let selection = selectedNode?.entry.path
+            outline.reloadItem(node, reloadChildren: true)
+            restoreExpansion(node)
+            if let selection { selectInTree(selection) }
+            message.stringValue = ""
+        case .failure(let error):
+            if !refresh { node.children = []; outline.reloadItem(node, reloadChildren: true) }
+            show(error)
         }
     }
     func restoreExpansion(_ node: ExplorerNode) {
@@ -110,11 +114,36 @@ extension FileExplorerView {
         }
     }
     func refreshLoadedDirectories() {
+        var pending: [(path: String, complete: (Result<[ExplorerEntry], Error>) -> Void)] = []
         func visit(_ node: ExplorerNode) {
-            load(node, refresh: true)
+            if filesystem.connection == nil {
+                load(node, refresh: true)
+            } else if node.entry.directory, !node.loading {
+                node.loading = true
+                pending.append((node.entry.path, { [weak self, weak node] result in
+                    guard let node else { return }
+                    self?.applyListing(result, to: node, refresh: true)
+                }))
+            }
             for child in node.children ?? [] where outline.isItemExpanded(child) { visit(child) }
         }
         for root in roots { visit(root) }
+        guard !pending.isEmpty else { return }
+        queue.async { [filesystem, pending] in
+            let batchSize = 16
+            for start in stride(from: 0, to: pending.count, by: batchSize) {
+                let batch = pending[start..<min(start + batchSize, pending.count)]
+                let result = Result { try filesystem.listDirectories(batch.map(\.path)) }
+                DispatchQueue.main.async {
+                    switch result {
+                    case .success(let listings):
+                        for (request, listing) in zip(batch, listings) { request.complete(listing) }
+                    case .failure(let error):
+                        for request in batch { request.complete(.failure(error)) }
+                    }
+                }
+            }
+        }
     }
     @objc func refreshAll() {
         refreshRoots(); refreshLoadedDirectories()

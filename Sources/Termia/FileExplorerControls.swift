@@ -23,22 +23,26 @@ final class ExplorerOutlineView: NSOutlineView {
 }
 
 final class ExplorerFileTab: NSView {
+    let preview: Bool
+    let dirty: Bool
     var onSelect: (() -> Void)?
     var onPin: (() -> Void)?
     var onClose: (() -> Void)?
     init(document: ExplorerDocument, selected: Bool) {
+        preview = document.preview
+        dirty = document.dirty
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         WorkspaceTheme.fill(self, color: selected ? WorkspaceTheme.canvas : WorkspaceTheme.sidebar)
         let title = ExplorerTabButton(title: URL(fileURLWithPath: document.path).lastPathComponent, target: self, action: #selector(selectTab))
         title.onDouble = { [weak self] in self?.onPin?() }
         title.isBordered = false; title.contentTintColor = selected ? WorkspaceTheme.text : WorkspaceTheme.muted
-        title.font = document.preview ? NSFontManager.shared.convert(WorkspaceTheme.ui(12), toHaveTrait: .italicFontMask) : WorkspaceTheme.ui(12)
+        title.font = preview ? NSFontManager.shared.convert(WorkspaceTheme.ui(12), toHaveTrait: .italicFontMask) : WorkspaceTheme.ui(12)
         title.image = FileExplorerView.icon(ExplorerEntry(path: document.path, name: title.title, directory: false))
         title.imagePosition = .imageLeading; title.imageScaling = .scaleProportionallyDown
         title.cell?.lineBreakMode = .byTruncatingMiddle
         title.toolTip = document.path; title.setAccessibilityLabel(title.title)
-        let close = WorkspaceButton(symbol: document.dirty ? "circle.fill" : "xmark", help: "Close \(title.title)", symbolSize: document.dirty ? 7 : 10)
+        let close = WorkspaceButton(symbol: dirty ? "circle.fill" : "xmark", help: "Close \(title.title)", symbolSize: dirty ? 7 : 10)
         close.target = self; close.action = #selector(closeTab)
         for view in [title, close] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         NSLayoutConstraint.activate([

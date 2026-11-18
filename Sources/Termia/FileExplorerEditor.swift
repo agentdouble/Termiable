@@ -74,7 +74,8 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
         manager.ensureLayout(for: container)
         let used = manager.usedRect(for: container)
         let size = scroll.contentSize
-        textView.setFrameSize(NSSize(width: max(size.width, used.maxX + 24), height: max(size.height, used.maxY + 16)))
+        let frameSize = NSSize(width: max(size.width, used.maxX + 24), height: max(size.height, used.maxY + 16))
+        if textView.frame.size != frameSize { textView.setFrameSize(frameSize) }
     }
 
     func show(_ document: ExplorerDocument?) {
@@ -148,38 +149,43 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
     func textViewDidChangeSelection(_ notification: Notification) { updateStatus() }
 
     private func updateStatus() {
-        guard let document, document.text != nil else { return }
-        let value = textView.string as NSString
+        guard let document, document.text != nil, let gutter, let value = textView.textStorage?.mutableString else { return }
         let location = min(textView.selectedRange().location, value.length)
-        let prefix = value.substring(to: location)
-        let line = prefix.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+        let line = gutter.lineNumber(at: location)
         let column = location - (value.lineRange(for: NSRange(location: location, length: 0)).location) + 1
-        let ending = textView.string.contains("\r\n") ? "CRLF" : "LF"
+        let ending = gutter.usesCRLF ? "CRLF" : "LF"
         status.stringValue = "Ln \(line), Col \(column)    \(document.encoding == .utf8 ? "UTF-8" : "UTF-16")    \(ending)"
     }
 
     private func colorize() {
         guard let document, document.text != nil, let storage = textView.textStorage else { return }
-        let text = textView.string
         let range = NSRange(location: 0, length: storage.length)
         storage.beginEditing()
         storage.addAttributes([.foregroundColor: WorkspaceTheme.text, .font: WorkspaceTheme.mono(13)], range: range)
         let ext = URL(fileURLWithPath: document.path).pathExtension.lowercased()
-        if storage.length < 300_000, ["swift", "js", "ts", "jsx", "tsx", "json", "py", "rb", "go", "rs", "c", "cpp", "h", "css", "sh", "yaml", "yml", "toml"].contains(ext) {
-            let patterns: [(String, NSColor)] = [
-                (#"\b(?:import|from|let|var|const|func|function|class|struct|enum|return|if|else|guard|for|while|switch|case|break|continue|throw|throws|try|catch|async|await|public|private|static|final|def|in|True|False|None|true|false|null|nil)\b"#, .systemPurple),
-                (#"\b[0-9]+(?:\.[0-9]+)?\b"#, .systemOrange),
-                (#"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'"#, .systemGreen),
-                (#"(?m)//[^\n]*|/\*[\s\S]*?\*/"#, .systemGray),
-            ]
-            for (pattern, color) in patterns {
-                if let expression = try? NSRegularExpression(pattern: pattern) {
-                    for match in expression.matches(in: text, range: range) { storage.addAttribute(.foregroundColor, value: color, range: match.range) }
+        if storage.length < 300_000, Self.highlightedExtensions.contains(ext) {
+            let text = textView.string
+            for (expression, color) in Self.highlightRules {
+                expression.enumerateMatches(in: text, range: range) { match, _, _ in
+                    if let match { storage.addAttribute(.foregroundColor, value: color, range: match.range) }
                 }
             }
         }
         storage.endEditing()
     }
+
+    private static let highlightedExtensions: Set<String> = ["swift", "js", "ts", "jsx", "tsx", "json", "py", "rb", "go", "rs", "c", "cpp", "h", "css", "sh", "yaml", "yml", "toml"]
+    private static let highlightRules: [(NSRegularExpression, NSColor)] = {
+        let patterns: [(String, NSColor)] = [
+            (#"\b(?:import|from|let|var|const|func|function|class|struct|enum|return|if|else|guard|for|while|switch|case|break|continue|throw|throws|try|catch|async|await|public|private|static|final|def|in|True|False|None|true|false|null|nil)\b"#, .systemPurple),
+            (#"\b[0-9]+(?:\.[0-9]+)?\b"#, .systemOrange),
+            (#"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'"#, .systemGreen),
+            (#"(?m)//[^\n]*|/\*[\s\S]*?\*/"#, .systemGray),
+        ]
+        return patterns.compactMap { pattern, color in
+            (try? NSRegularExpression(pattern: pattern)).map { ($0, color) }
+        }
+    }()
 }
 
 final class ExplorerTextView: NSTextView {
@@ -218,6 +224,7 @@ final class ExplorerTextView: NSTextView {
 private final class ExplorerLineRuler: NSRulerView {
     private weak var text: NSTextView?
     private var starts = [0]
+    private(set) var usesCRLF = false
     init(scrollView: NSScrollView, text: NSTextView) {
         self.text = text
         super.init(scrollView: scrollView, orientation: .verticalRuler)
@@ -225,11 +232,31 @@ private final class ExplorerLineRuler: NSRulerView {
     }
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func updateLines() {
-        starts = [0]
+        starts.removeAll(keepingCapacity: true)
+        starts.append(0)
+        usesCRLF = false
         if let text {
-            for (index, code) in text.string.utf16.enumerated() where code == 10 { starts.append(index + 1) }
+            var previous: UInt16 = 0
+            for (index, code) in text.string.utf16.enumerated() {
+                if code == 10 {
+                    starts.append(index + 1)
+                    if previous == 13 { usesCRLF = true }
+                }
+                previous = code
+            }
         }
         needsDisplay = true
+    }
+    func lineNumber(at offset: Int) -> Int { firstStart(after: offset) }
+    private func firstStart(after offset: Int) -> Int {
+        var lower = 0
+        var upper = starts.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if starts[middle] <= offset { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return lower
     }
     override func drawHashMarksAndLabels(in rect: NSRect) {
         WorkspaceTheme.canvas.setFill(); rect.fill()
@@ -237,14 +264,19 @@ private final class ExplorerLineRuler: NSRulerView {
         let visible = scrollView.contentView.bounds
         let glyphs = manager.glyphRange(forBoundingRect: visible, in: container)
         let characters = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-        for (index, start) in starts.enumerated() where start >= max(0, characters.location - 1) && start <= NSMaxRange(characters) {
+        guard characters.location != NSNotFound else { return }
+        let first = firstStart(after: max(0, characters.location - 1) - 1)
+        let last = firstStart(after: NSMaxRange(characters))
+        let length = text.textStorage?.length ?? 0
+        let attributes: [NSAttributedString.Key: Any] = [.font: WorkspaceTheme.mono(12), .foregroundColor: WorkspaceTheme.muted]
+        for index in first..<last {
+            let start = starts[index]
             let y: CGFloat
-            if start < (text.string as NSString).length {
+            if start < length {
                 let glyph = manager.glyphIndexForCharacter(at: start)
                 y = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
             } else { y = manager.extraLineFragmentRect.minY }
             let label = "\(index + 1)" as NSString
-            let attributes: [NSAttributedString.Key: Any] = [.font: WorkspaceTheme.mono(12), .foregroundColor: WorkspaceTheme.muted]
             label.draw(at: NSPoint(x: ruleThickness - label.size(withAttributes: attributes).width - 12,
                                   y: y + text.textContainerInset.height - visible.minY), withAttributes: attributes)
         }

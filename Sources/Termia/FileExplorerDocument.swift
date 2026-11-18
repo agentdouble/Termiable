@@ -18,10 +18,16 @@ final class ExplorerDocument {
     let encoding: String.Encoding?
     let hasUTF8BOM: Bool
     private let preamble: Data
-    var text: String?
+    var text: String? { didSet { cachedDirty = nil } }
     var selection = NSRange(location: 0, length: 0)
     var scrollY: CGFloat = 0
-    var dirty: Bool { encoded != original }
+    private var cachedDirty: Bool?
+    var dirty: Bool {
+        if let cachedDirty { return cachedDirty }
+        let dirty = encoded != original
+        cachedDirty = dirty
+        return dirty
+    }
     var encoded: Data {
         guard let text, let encoding, let data = text.data(using: encoding) else { return original }
         return preamble + data
@@ -49,7 +55,7 @@ final class ExplorerDocument {
         }
     }
 
-    func markSaved(_ data: Data) { original = data }
+    func markSaved(_ data: Data) { original = data; cachedDirty = nil }
 }
 
 /// Unsaved buffers live in private per-session recovery files, never in workspace.json.

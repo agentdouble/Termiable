@@ -1,7 +1,7 @@
 /// Immutable scrollback storage. Repeated empty cells at the right edge are stored once.
 /// Screen rows stay uncompressed so editing and cursor movement keep their direct access.
 struct HistoryLine {
-    private let cells: [Cell]
+    let cells: [Cell]
     private let columns: Int
     private let padding: CellStyle
 

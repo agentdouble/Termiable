@@ -2,6 +2,30 @@ import XCTest
 @testable import TerminalCore
 
 final class HistoryTests: XCTestCase {
+    func testTextSnapshotMatchesScreenAndHistoryRowsByteForByte() {
+        let terminal = Terminal(columns: 40, rows: 4, historyLimit: 5)
+        let lines = ["  leading  ", "café  界 👩 e\u{301}\u{a0}\u{3000}", "", "X\u{200b}\u{2003}", "a\u{301}  ", "end"]
+        terminal.feed((lines.joined(separator: "\r\n") + "\r\n").utf8)
+        func assertSnapshot() {
+            let history = terminal.historyCount
+            let rows = (0..<(history + terminal.rows)).map { index in
+                let cells = index < history ? terminal.line(at: 0, scrollback: history - index) : terminal.line(at: index - history)
+                return cells.filter { $0.width != 0 }.map { $0.text.isEmpty ? " " : $0.text }.joined()
+                    .replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            }
+            for limit in [0, 1, 3, 6, 500] {
+                XCTAssertEqual(Array(terminal.text(lastLines: limit).utf8), Array(rows.suffix(limit).joined(separator: "\n").utf8))
+            }
+        }
+        assertSnapshot()
+        terminal.resize(columns: 60, rows: 3)
+        assertSnapshot()
+        terminal.feed("\u{1b}[?1049hother screen\r\n\u{1b}[2S界  \u{a0}".utf8)
+        assertSnapshot()
+        terminal.feed("\u{1b}[?1049l".utf8)
+        assertSnapshot()
+    }
+
     func testPaddingKeepsExactTextStylesAndWidths() {
         let terminal = Terminal(columns: 80, rows: 4)
         terminal.feed("\u{1b}[1;2;4;7;38;2;12;34;56;48;5;240m\u{1b}[2J界e\u{301}  ".utf8)

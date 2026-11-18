@@ -64,8 +64,8 @@ struct History {
 
     var count: Int { lines.count }
 
-    subscript(index: Int) -> [Cell] {
-        lines[(oldest + index) % lines.count].expanded()
+    subscript(index: Int) -> HistoryLine {
+        lines[(oldest + index) % lines.count]
     }
 
     mutating func append(_ line: [Cell]) {

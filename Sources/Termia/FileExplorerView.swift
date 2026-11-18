@@ -55,10 +55,10 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.onTrash = { [weak self] in self?.trashItem(nil) }
         outline.makeMenu = { [weak self] in self?.contextMenu() ?? NSMenu() }
         for view in [editor, secondary] {
-            view.onEdit = { [weak self] document in
+            view.onEdit = { [weak self, weak view] document in
                 guard let self else { return }
-                editor.synchronize(document); secondary.synchronize(document)
-                scheduleDraft(document); updateTabs(); publishState()
+                (view === editor ? secondary : editor).synchronize(document)
+                scheduleDraft(document); updateEditedTab(document); publishState()
             }
             view.onSave = { [weak self, weak view] in
                 guard let self else { return }

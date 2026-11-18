@@ -50,10 +50,21 @@ final class FileExplorerTests: XCTestCase {
         view.open(paths[2], pinned: false)
         waitUntil { view.selected?.path == paths[2] }
         XCTAssertEqual(view.documents.count, 2)
+        let unchangedTab = view.tabs.arrangedSubviews[0]
         view.editor.textView.string = "let edited = true\n"
         view.editor.textDidChange(Notification(name: NSText.didChangeNotification))
         XCTAssertTrue(try XCTUnwrap(view.selected).dirty)
         XCTAssertFalse(try XCTUnwrap(view.selected).preview)
+        XCTAssertTrue(view.tabs.arrangedSubviews[0] === unchangedTab)
+        let editedTab = try XCTUnwrap(view.tabs.arrangedSubviews[1] as? ExplorerFileTab)
+        XCTAssertTrue(editedTab.dirty)
+        XCTAssertFalse(editedTab.preview)
+        view.editor.textView.string = "let value = 2\n"
+        view.editor.textDidChange(Notification(name: NSText.didChangeNotification))
+        XCTAssertFalse(try XCTUnwrap(view.selected).dirty)
+        XCTAssertFalse(try XCTUnwrap(view.tabs.arrangedSubviews[1] as? ExplorerFileTab).dirty)
+        view.editor.textView.string = "let edited = true\n"
+        view.editor.textDidChange(Notification(name: NSText.didChangeNotification))
         view.open(paths[0], pinned: false)
         waitUntil { view.selected?.path == paths[0] }
         XCTAssertEqual(view.documents.count, 3)
@@ -89,6 +100,17 @@ final class FileExplorerTests: XCTestCase {
         }
         let binary = ExplorerDocument(path: "/binary", file: ExplorerFile(data: Data([0, 1, 2, 255])), preview: true)
         XCTAssertNil(binary.text); XCTAssertNil(binary.encoding); XCTAssertFalse(binary.dirty)
+    }
+    func testEditorCaretStatusFollowsCRLFLinesAndUnicodeColumns() {
+        _ = NSApplication.shared
+        let content = "a\r\nb\r\n👩"
+        let editor = FileExplorerEditor()
+        let document = ExplorerDocument(path: "/sample.swift", file: ExplorerFile(data: Data(content.utf8)), preview: false)
+        editor.show(document)
+        editor.textView.setSelectedRange(NSRange(location: content.utf16.count, length: 0))
+        editor.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification))
+        XCTAssertTrue(editor.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains("Ln 3, Col 3    UTF-8    CRLF"))
+        XCTAssertEqual(document.encoded, Data(content.utf8))
     }
     func testRecoveryRestoresUnsavedEditsAfterRecreatingTheView() throws {
         _ = NSApplication.shared

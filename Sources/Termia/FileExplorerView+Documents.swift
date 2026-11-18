@@ -40,18 +40,28 @@ extension FileExplorerView {
     }
     func updateTabs() {
         for view in tabs.arrangedSubviews { tabs.removeArrangedSubview(view); view.removeFromSuperview() }
-        for document in documents {
-            let tab = ExplorerFileTab(document: document, selected: selected === document)
-            tab.onSelect = { [weak self] in self?.select(document) }
-            tab.onPin = { [weak self] in document.preview = false; self?.updateTabs(); self?.publishState() }
-            tab.onClose = { [weak self] in self?.close(document) }
-            tabs.addArrangedSubview(tab)
-        }
+        for document in documents { tabs.addArrangedSubview(makeTab(document)) }
         guard window != nil else { return }
         layoutSubtreeIfNeeded()
         if let selected, let index = documents.firstIndex(where: { $0 === selected }), index < tabs.arrangedSubviews.count {
             let view = tabs.arrangedSubviews[index]; view.scrollToVisible(view.bounds)
         }
+    }
+    func updateEditedTab(_ document: ExplorerDocument) {
+        let currentTabs = tabs.arrangedSubviews
+        guard let index = documents.firstIndex(where: { $0 === document }),
+              currentTabs.indices.contains(index), let tab = currentTabs[index] as? ExplorerFileTab,
+              tab.preview != document.preview || tab.dirty != document.dirty else { return }
+        tabs.removeArrangedSubview(tab)
+        tab.removeFromSuperview()
+        tabs.insertArrangedSubview(makeTab(document), at: index)
+    }
+    private func makeTab(_ document: ExplorerDocument) -> ExplorerFileTab {
+        let tab = ExplorerFileTab(document: document, selected: selected === document)
+        tab.onSelect = { [weak self] in self?.select(document) }
+        tab.onPin = { [weak self] in document.preview = false; self?.updateTabs(); self?.publishState() }
+        tab.onClose = { [weak self] in self?.close(document) }
+        return tab
     }
     func save(_ document: ExplorerDocument?, completion: (() -> Void)? = nil) {
         guard let document else { return }
