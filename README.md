@@ -40,6 +40,25 @@ Les deux versions ont des réglages et listes de projets séparés. La stable
 retrouve les données existantes de Termia et Termish. Les bundles universels Apple
 Silicon et Intel sont signés localement avec une signature ad hoc par défaut.
 
+### Windows Dev
+
+Depuis Windows 11, avec le SDK .NET 10, Swift 6 et les outils de compilation
+Windows requis par Swift, lancer depuis la racine du dépôt.
+
+```powershell
+.\scripts\build-windows.ps1 -Smoke -Distribution Ubuntu -Run
+```
+
+Le test utilise la distribution indiquée si elle figure en version 2 dans
+`wsl -l -v`. Sans `-Distribution`, le test couvre le moteur partagé et
+ConPTY avec un shell Windows. Le build Dev place l'exécutable dans
+`dist/windows/win-x64` ou `dist/windows/win-arm64` selon le compilateur,
+et charge l'espace de travail depuis `%LOCALAPPDATA%\Mimpli\Dev`.
+
+Le choix de machine à la création d'un projet propose Windows, les
+distributions WSL détectées et les connexions SSH enregistrées. Les
+terminaux, worktrees et opérations sur les dossiers suivent ce choix.
+
 Le défilement remonte dans l’historique.
 Les applications plein écran, dont Codex, reçoivent la molette lorsqu’elles
 activent le protocole souris du terminal. Maj + molette garde l’historique local.

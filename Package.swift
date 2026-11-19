@@ -8,10 +8,12 @@ let compactRelease: [SwiftSetting] = [.unsafeFlags(["-Osize"], .when(configurati
 
 var products: [Product] = [
     .library(name: "TerminalCore", targets: ["TerminalCore"]),
+    .library(name: "MimpliTerminalNative", type: .dynamic, targets: ["MimpliTerminalNative"]),
 ]
 
 var targets: [Target] = [
     .target(name: "TerminalCore"),
+    .target(name: "MimpliTerminalNative", dependencies: ["TerminalCore"]),
     .target(name: "BrowserModel"),
     .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore"]),
 ]

@@ -1,0 +1,31 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows;
+using Mimpli.Windows.Workspace;
+
+namespace Mimpli.Windows;
+
+internal static class App
+{
+    [STAThread]
+    private static int Main(string[] arguments)
+    {
+        var directory = arguments.Length >= 2 && arguments[0] == "--data"
+            ? Path.GetFullPath(arguments[1])
+            : WorkspaceStore.DefaultDirectory;
+        var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(directory.ToUpperInvariant())));
+        using var instance = new Mutex(true, "Local\\Mimpli-" + identity, out var first);
+        if (!first) return 0;
+        try
+        {
+            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+            return app.Run(new MainWindow(new WorkspaceStore(directory)));
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(error.GetBaseException().Message, "Mimpli Dev", MessageBoxButton.OK, MessageBoxImage.Error);
+            return 1;
+        }
+    }
+}
