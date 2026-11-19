@@ -20,7 +20,6 @@ internal sealed partial class MainWindow : Window
         Padding = new Thickness(7, 5, 7, 8) };
     private readonly ContentControl body = new();
     private readonly TextBlock feedback = new() { Margin = new Thickness(8, 2, 8, 2), TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel tabs = new() { Orientation = Orientation.Horizontal };
     private readonly Grid frame = new();
     private readonly Dictionary<Guid, TerminalPane> panes = [];
     private readonly Dictionary<Guid, Window> floating = [];
@@ -113,9 +112,11 @@ internal sealed partial class MainWindow : Window
         frame.Children.Add(left);
         var main = new DockPanel { Margin = new Thickness(5, 4, 7, 7) };
         Grid.SetColumn(main, 1);
-        DockPanel.SetDock(tabs, Dock.Top);
-        main.Children.Add(tabs);
         main.Children.Add(body);
+        Grid.SetColumn(parking, 1);
+        Panel.SetZIndex(parking, -1);
+        KeyboardNavigation.SetTabNavigation(parking, KeyboardNavigationMode.None);
+        frame.Children.Add(parking);
         frame.Children.Add(main);
         sidebar.SelectedItemChanged += (_, e) =>
         {
@@ -146,7 +147,7 @@ internal sealed partial class MainWindow : Window
 
     private void Welcome()
     {
-        tabs.Children.Clear();
+        ParkBrowsers(body);
         var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         panel.Children.Add(new TextBlock { Text = "Mimpli", FontSize = 38, FontWeight = FontWeights.SemiBold,
             TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 0, 0, 14) });
@@ -171,11 +172,14 @@ internal sealed partial class MainWindow : Window
             {
                 session.SelectedTab = tab.Id;
                 tab.SelectedPane = requested;
+                DockLayout.Ensure(session);
+                DockLayout.Select(session, tab.Id);
             }
         }
         RenderSession();
         if (updateSidebar && sidebarRows.TryGetValue(session.Id, out var row)) row.IsSelected = true;
-        ActivateWhenReady(Pane(session, session.ActiveTab, session.ActiveTab.ActivePane));
+        if (session.FocusedDockTab == session.ActiveTab.Id)
+            ActivateWhenReady(Pane(session, session.ActiveTab, session.ActiveTab.ActivePane));
         QueueSave();
     }
 
@@ -210,6 +214,7 @@ internal sealed partial class MainWindow : Window
             }
         }
         foreach (var pane in panes.Values) pane.Dispose();
+        foreach (var session in state.Sessions) DisposeSessionTabs(session);
     }
 
     private void Report(string? text)

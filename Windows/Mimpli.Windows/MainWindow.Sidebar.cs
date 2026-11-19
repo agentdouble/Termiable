@@ -278,6 +278,7 @@ internal sealed partial class MainWindow
             var ids = session.Tabs.SelectMany(tab => tab.Root.Panes()).Select(pane => pane.Id).ToArray();
             if (!await CloseRemote(session, ids)) return false;
             StopPanes(ids);
+            DisposeSessionTabs(session);
             state.Sessions.Remove(session);
             if (floating.TryGetValue(session.Id, out var window)) window.Close();
             if (active == session)

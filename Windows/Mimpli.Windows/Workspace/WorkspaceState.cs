@@ -45,6 +45,7 @@ internal sealed class SessionState
     public List<BrowserTabState> BrowserTabs { get; set; } = [];
     public ExplorerState Explorer { get; set; } = new();
     public DockNode? Dock { get; set; }
+    public Guid? FocusedDockTab { get; set; }
 
     [JsonIgnore]
     internal TerminalTabState ActiveTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTab) ?? Tabs[0];

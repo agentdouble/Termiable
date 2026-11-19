@@ -10,6 +10,7 @@ if (Environment.GetEnvironmentVariable("MIMPLI_TERMINAL_LIBRARY") is { Length: >
 
 TestEngine();
 TestWorkspace();
+await TestExplorer();
 if (OperatingSystem.IsWindows())
 {
     await TestConsole(new ConsoleCommand(Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/d", "/q", "/k"]),
@@ -68,6 +69,11 @@ static void TestWorkspace()
         var first = tab.ActivePane;
         first.CodexThread = Guid.NewGuid();
         var second = new PaneState { Directory = "/home/test/another" };
+        var page = new BrowserTabState { Url = "https://example.com", OwnerPaneId = first.Id };
+        session.BrowserTabs.Add(page);
+        var root = DockLayout.Ensure(session);
+        DockLayout.Move(session, page.Id, root, DropEdge.Right, null);
+        Check(root.Split?.Second.Selected == page.Id, "Browser tab did not move beside the terminal.");
         Check(tab.Root.Divide(first.Id, true, second), "Could not split the first pane.");
         tab.Root.Split!.Fraction = .37;
         tab.SelectedPane = second.Id;
@@ -79,6 +85,10 @@ static void TestWorkspace()
         Check(restored.Location == session.Location && restored.ActiveTab.ActivePane.Id == second.Id, "WSL identity or pane selection changed.");
         Check(restored.ActiveTab.Root.Panes().First().CodexThread == first.CodexThread &&
             restored.ActiveTab.Root.Split?.Fraction == .37, "Resume identifier or split proportions changed.");
+        Check(restored.Dock?.Split?.Second.Tabs.Single() == page.Id &&
+            restored.BrowserTabs.Single().OwnerPaneId == first.Id, "Dock placement or ownership changed.");
+        DockLayout.Close(restored, page.Id);
+        Check(restored.Dock?.Split is null, "Closing an empty tab group did not preserve its sibling.");
         Check(restored.ActiveTab.Root.Remove(first.Id) && restored.ActiveTab.Root.Panes().Single().Id == second.Id, "Closing pane changed its sibling.");
 
         var command = new ConsoleCommand("C:\\a b\\program.exe", ["", "a\"b", "end\\"]);
@@ -91,6 +101,38 @@ static void TestWorkspace()
         if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
     }
     Console.WriteLine("Workspace, launch context and quoting passed");
+}
+
+static async Task TestExplorer()
+{
+    var directory = Directory.CreateTempSubdirectory("mimpli-explorer-");
+    try
+    {
+        var files = new ExplorerFiles([]);
+        var folder = new ExecutionLocation(HostKind.Windows, directory.FullName);
+        var path = folder with { Directory = folder.Combine("accent Ω.txt") };
+        var encoding = new UnicodeEncoding(bigEndian: true, byteOrderMark: true);
+        var initial = encoding.GetPreamble().Concat(encoding.GetBytes("one\r\nΩ")).ToArray();
+        await File.WriteAllBytesAsync(path.Directory, initial);
+        var read = await files.Read(path);
+        var text = TextFile.Read(read.Bytes)!;
+        Check(text.Encode(text.Text).SequenceEqual(initial) && text.Utf16 && text.BigEndian, "File encoding changed.");
+        var added = text.Encode("two\nΩ");
+        await files.Save(path, added, read.Fingerprint);
+        Check((await File.ReadAllBytesAsync(path.Directory)).SequenceEqual(added), "File save did not preserve BOM and line endings.");
+        try
+        {
+            await files.Save(path, initial, read.Fingerprint);
+            throw new InvalidOperationException("The file conflict was not detected.");
+        }
+        catch (IOException)
+        {
+            Check((await File.ReadAllBytesAsync(path.Directory)).SequenceEqual(added), "Conflict overwrote the file.");
+        }
+        Check((await files.List(folder)).Single().Name == "accent Ω.txt", "Unicode path changed.");
+    }
+    finally { directory.Delete(recursive: true); }
+    Console.WriteLine("Explorer encoding, atomic save and external changes passed");
 }
 
 static async Task TestConsole(ConsoleCommand command, string line, params string[] expected)

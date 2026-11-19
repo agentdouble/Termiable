@@ -34,29 +34,8 @@ internal sealed partial class MainWindow
     private void RenderSession()
     {
         if (active is not { } session) return;
-        tabs.Children.Clear();
-        foreach (var tab in session.Tabs)
-        {
-            var button = Ui.Button(tab.Name, () =>
-            {
-                session.SelectedTab = tab.Id;
-                SelectSession(session);
-            });
-            button.FontWeight = session.ActiveTab == tab ? FontWeights.Bold : FontWeights.Normal;
-            var menu = new ContextMenu();
-            menu.Items.Add(Ui.Item("Rename…", () =>
-            {
-                if (Ui.Ask(this, "Rename tab", "Name", tab.Name) is not { } name) return;
-                tab.Name = name;
-                RenderSession();
-                QueueSave();
-            }));
-            if (session.Tabs.Count > 1) menu.Items.Add(Ui.Item("Close tab", () => _ = CloseTab(tab)));
-            button.ContextMenu = menu;
-            tabs.Children.Add(button);
-        }
-        tabs.Children.Add(Ui.Button("+", AddTerminalTab, "New terminal tab"));
-        body.Content = BuildPane(session, session.ActiveTab, session.ActiveTab.Root);
+        ParkBrowsers(body);
+        body.Content = BuildDock(session, DockLayout.Ensure(session));
     }
 
     private FrameworkElement BuildPane(SessionState session, TerminalTabState tab, PaneNode node)
@@ -120,7 +99,7 @@ internal sealed partial class MainWindow
         panes[model.Id] = pane;
         pane.Focused = () =>
         {
-            session.SelectedTab = tab.Id;
+            DockLayout.Select(session, tab.Id);
             tab.SelectedPane = model.Id;
             QueueSave();
         };
@@ -130,6 +109,7 @@ internal sealed partial class MainWindow
                 .FirstOrDefault(value => !string.IsNullOrEmpty(value));
             session.Conversation = title;
             UpdateSessionRow(session);
+            if (explorers.TryGetValue(session.Id, out var explorer)) explorer.ReloadRoots();
             QueueSave();
         };
         pane.Link = OpenUrl;
@@ -156,22 +136,27 @@ internal sealed partial class MainWindow
     }
 
     private static void ActivateWhenReady(TerminalPane pane) =>
-        pane.View.Dispatcher.InvokeAsync(pane.Activate, DispatcherPriority.Loaded);
+        pane.View.Dispatcher.InvokeAsync(() => { if (pane.View.IsVisible) pane.Activate(); }, DispatcherPriority.Loaded);
 
     private TerminalPane? ActivePane() =>
         active is { } session ? Pane(session, session.ActiveTab, session.ActiveTab.ActivePane) : null;
 
-    private void AddTerminalTab()
+    private void AddTerminalTab() => AddTerminalTab(active, null);
+
+    private void AddTerminalTab(SessionState? session, DockNode? group)
     {
-        if (active is not { } session)
+        if (session is null)
         {
             NewTerminal();
             return;
         }
         var tab = new TerminalTabState { Name = "Terminal " + (session.Tabs.Count + 1) };
+        var target = group ?? DockLayout.Find(DockLayout.Ensure(session), session.FocusedDockTab ?? session.ActiveTab.Id);
         session.Tabs.Add(tab);
-        session.SelectedTab = tab.Id;
-        SelectSession(session);
+        DockLayout.Insert(session, target, tab.Id);
+        RedrawSession(session);
+        ActivateWhenReady(Pane(session, tab, tab.ActivePane));
+        QueueSave();
     }
 
     private void Split(bool vertical, SessionState? session = null, TerminalTabState? tab = null, PaneState? source = null)
@@ -204,16 +189,27 @@ internal sealed partial class MainWindow
         QueueSave();
     }
 
-    private async Task CloseTab(TerminalTabState? tab = null)
+    private async Task CloseTab(TerminalTabState? tab = null, SessionState? session = null)
     {
-        if (active is not { } session || session.Tabs.Count <= 1) return;
+        session ??= active;
+        if (session is null) return;
+        if (tab is null && session.FocusedDockTab is Guid focused && session.Tabs.All(item => item.Id != focused))
+        {
+            CloseDockTab(session, focused);
+            return;
+        }
+        if (session.Tabs.Count <= 1) return;
         tab ??= session.ActiveTab;
         var ids = tab.Root.Panes().Select(pane => pane.Id).ToArray();
         if (!await CloseRemote(session, ids)) return;
         if (session.Tabs.Count <= 1 || !session.Tabs.Remove(tab)) return;
         StopPanes(ids);
+        DockLayout.Close(session, tab.Id);
         if (session.SelectedTab == tab.Id) session.SelectedTab = session.Tabs[0].Id;
-        SelectSession(session);
+        RedrawSession(session);
+        if (session.FocusedDockTab == session.ActiveTab.Id)
+            ActivateWhenReady(Pane(session, session.ActiveTab, session.ActiveTab.ActivePane));
+        QueueSave();
     }
 
     private void StopPanes(IEnumerable<Guid> ids)
@@ -259,6 +255,7 @@ internal sealed partial class MainWindow
         floating[session.Id] = window;
         RedrawSession(session);
         if (active == session) Welcome();
+        window.Closing += (_, _) => ParkBrowsers(window);
         window.Closed += (_, _) =>
         {
             floating.Remove(session.Id);
@@ -273,7 +270,10 @@ internal sealed partial class MainWindow
     private void RedrawSession(SessionState session)
     {
         if (floating.TryGetValue(session.Id, out var window))
-            window.Content = BuildPane(session, session.ActiveTab, session.ActiveTab.Root);
+        {
+            ParkBrowsers(window);
+            window.Content = BuildDock(session, DockLayout.Ensure(session));
+        }
         else if (active == session)
             RenderSession();
     }

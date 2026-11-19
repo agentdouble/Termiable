@@ -10,9 +10,12 @@
     <AssemblyName>Mimpli</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
     <Content Include="../../scripts/remote-session/**/*" Exclude="../../scripts/remote-session/**/__pycache__/**/*;../../scripts/remote-session/test_agent.py"
              Link="RemoteSession/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../scripts/claude-code/**/*"
              Link="RemoteSession/ClaudeCode/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../Sources/AgentBrowserCore/Resources/page.js;../../Sources/AgentBrowserCore/Resources/cursor.js"
+                      LogicalName="Mimpli.Browser.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
