@@ -1,0 +1,476 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List spaces, projects, SSH connection IDs, sessions, tabs and live panes, including selection and channel.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_state"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create and save a space.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_space_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a new project folder under the configured projects root and attach it. Optional connection_id selects an existing SSH machine.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "distribution": {
+          "type": "string",
+          "description": "WSL distribution name. Mutually exclusive with connection_id."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_project_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Attach an existing absolute folder (or ~/ path). Reattaching the same machine/path returns the existing project.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "distribution": {
+          "type": "string",
+          "description": "WSL distribution name. Mutually exclusive with connection_id."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_project_attach"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Rename an item in Mimpli; project folders stay at their current paths.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "space",
+            "project",
+            "session"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_rename"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Move/reorder an item. Sessions preserve their machine, directory and running processes. Root has no destination_id.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "destination_id": {
+          "type": "string"
+        },
+        "destination_kind": {
+          "enum": [
+            "root",
+            "space",
+            "project"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "index": {
+          "maximum": 100000,
+          "minimum": -1,
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "space",
+            "project",
+            "session"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "destination_kind"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_move"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Open a terminal in a project, space or at the root. Optional isolated creates a Git worktree in a project. Returns session and pane IDs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "isolated": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "space_id": {
+          "type": "string"
+        },
+        "distribution": {
+          "type": "string",
+          "description": "WSL distribution name. Mutually exclusive with connection_id."
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_session_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Select a space, project, session, terminal pane, Chrome tab or File Explorer tab in the main window.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "space",
+            "project",
+            "session",
+            "pane",
+            "tab"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_select"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Expand/collapse a space or project. Collapsing a space also folds its projects, keeping their terminals running.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "expanded": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "space",
+            "project"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "expanded"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_disclosure"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Show Projects, Agents or Settings in the main window.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "view": {
+          "enum": [
+            "projects",
+            "agents",
+            "settings"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "view"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_view"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read up to 500 latest rendered terminal lines, including scrollback. Does not execute commands or start a saved terminal.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "lines": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pane_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pane_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_terminal_read"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Send exact text/control bytes to a running terminal. submit appends Return. This can execute commands or answer an agent; read afterwards to verify.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "pane_id": {
+          "type": "string"
+        },
+        "submit": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pane_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_terminal_send"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Split a pane and start another terminal in the same session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "enum": [
+            "right",
+            "down"
+          ],
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pane_id",
+        "direction"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_terminal_split"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Add a terminal tab to an open session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_terminal_tab_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Move a Terminal, Chrome or File Explorer tab beside another tab, or merge into its group. Both tabs must belong to the same open session. Keeps their processes and ownership.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "enum": [
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "center"
+          ],
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "target_tab_id",
+        "position"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_tab_move"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Remove a space (ungroup its contents), project, session, pane or tab. Stops removed terminals; remote processes are terminated too. Keeps project files and archives isolated worktrees on their machine. Cannot remove the last pane/tab; remove its session instead.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "space",
+            "project",
+            "session",
+            "pane",
+            "tab"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_remove"
+  }
+]

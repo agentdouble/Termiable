@@ -5,6 +5,8 @@ enum VTEvent {
     case characterSet(Int, UInt8)
     case command(UInt8, [Int?], privateMode: Bool)
     case title(String)
+    case workingDirectory(String)
+    case terminalDevice(String)
     case hyperlink(String?)
     case programStatusQuery(terminatedByBell: Bool)
     case programStatus(TerminalProgramStatus.Update)
@@ -160,6 +162,14 @@ struct VTParser {
         switch command {
         case "0", "2":
             emit(.title(String(value.unicodeScalars.filter { $0.properties.generalCategory != .control })))
+        case "7" where !truncatedOSC && value.hasPrefix("file://") &&
+                    !value.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }):
+            emit(.workingDirectory(value))
+        case "7502" where !truncatedOSC && value.hasPrefix("/dev/pts/"):
+            let number = value.dropFirst(9)
+            guard (1...8).contains(number.utf8.count), number.utf8.allSatisfy({ (48...57).contains($0) })
+            else { return }
+            emit(.terminalDevice(value))
         case "8":
             guard let separator = value.firstIndex(of: ";") else { return }
             let target = value[value.index(after: separator)...]

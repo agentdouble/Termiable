@@ -17,13 +17,18 @@ internal static class ProjectDirectories
             return location with { Directory = Path.GetFullPath(path) };
         }
         var start = location with { Directory = "~" };
+        if (location.Directory != "~" && !location.Directory.StartsWith("~/", StringComparison.Ordinal) &&
+            !location.Directory.StartsWith('/'))
+            throw new InvalidOperationException("Enter an absolute path or one starting with ~/.");
         const string script = """
-            import os, sys
-            path = os.path.realpath(os.path.expanduser(sys.argv[1]))
-            if not os.path.isdir(path): raise SystemExit('The folder does not exist.')
-            print(path)
+            case "$1" in
+                '~') path=$HOME ;;
+                '~/'*) path="$HOME/${1#??}" ;;
+                *) path=$1 ;;
+            esac
+            cd -P -- "$path" && pwd -P
             """;
-        var result = await CommandRunner.Run(start.Command(connections, "python3", "-c", script, location.Directory))
+        var result = await CommandRunner.Run(start.Command(connections, "/bin/sh", "-c", script, "mimpli", location.Directory))
             .ConfigureAwait(false);
         return location with { Directory = CommandRunner.Decode(result).TrimEnd('\r', '\n') };
     }

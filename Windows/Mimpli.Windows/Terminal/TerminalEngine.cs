@@ -83,6 +83,13 @@ internal sealed unsafe class TerminalEngine : IDisposable
         return text;
     }
 
+    internal (string Text, int Offset)? LinkText(int row, int column, int scrollback)
+    {
+        text = null;
+        var offset = Native.LinkText(handle, row, column, scrollback, readBytes, 0);
+        return offset >= 0 && text is { } line ? (line, offset) : null;
+    }
+
     private void ReadBytes(nint kind, byte* bytes, int length)
     {
         var span = new ReadOnlySpan<byte>(bytes, length);
@@ -146,6 +153,10 @@ internal sealed unsafe class TerminalEngine : IDisposable
 
         [DllImport(Library, EntryPoint = "mimpli_terminal_link", CallingConvention = CallingConvention.Cdecl)]
         internal static extern void Link(TerminalHandle handle, int row, int column, int scrollback,
+            BytesCallback callback, nint context);
+
+        [DllImport(Library, EntryPoint = "mimpli_terminal_link_text", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int LinkText(TerminalHandle handle, int row, int column, int scrollback,
             BytesCallback callback, nint context);
     }
 }

@@ -86,6 +86,7 @@ internal sealed class ConsoleProcess : IDisposable
         InitializeProcThreadAttributeList(0, 1, 0, ref size);
         Check(size > 0);
         var attributes = Marshal.AllocHGlobal((nint)size);
+        nint environment = 0;
         var initialized = false;
         try
         {
@@ -97,8 +98,16 @@ internal sealed class ConsoleProcess : IDisposable
                 Startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfoEx>() },
                 Attributes = attributes
             };
-            Check(CreateProcess(command.Executable, command.CommandLine(), 0, 0, false, SuspendedWithAttributes,
-                0, command.Directory, ref info, out var child));
+            if (command.Environment is { Count: > 0 } variables)
+            {
+                var entries = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (System.Collections.DictionaryEntry pair in Environment.GetEnvironmentVariables())
+                    entries[(string)pair.Key] = (string)pair.Value!;
+                foreach (var pair in variables) entries[pair.Key] = pair.Value;
+                environment = Marshal.StringToHGlobalUni(string.Join('\0', entries.Select(pair => pair.Key + "=" + pair.Value)) + "\0");
+            }
+            Check(CreateProcess(command.Executable, command.CommandLine(), 0, 0, false, SuspendedWithAttributes | UnicodeEnvironment,
+                environment, command.Directory, ref info, out var child));
             var process = new SafeWaitHandle(child.Process, true);
             using var thread = new SafeWaitHandle(child.Thread, true);
             try
@@ -118,6 +127,7 @@ internal sealed class ConsoleProcess : IDisposable
         {
             if (initialized) DeleteProcThreadAttributeList(attributes);
             Marshal.FreeHGlobal(attributes);
+            Marshal.FreeHGlobal(environment);
         }
     }
 

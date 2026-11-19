@@ -34,7 +34,11 @@ internal sealed class Worktrees(WorkspaceState state, WorkspaceStore store)
         var paths = await Registered(archive.Worktree.Repository);
         if (paths.Contains(archive.Destination.Directory, Comparer(archive.Destination.Kind)) &&
             !paths.Contains(archive.Worktree.Root.Directory, Comparer(archive.Destination.Kind)))
+        {
+            await Verify(archive, archive.Destination);
             return archive with { Moved = true };
+        }
+        await Verify(archive, archive.Worktree.Root);
         await Git(archive.Worktree.Repository, "worktree", "move", "--", archive.Worktree.Root.Directory,
             archive.Destination.Directory);
         return archive with { Moved = true };
@@ -45,7 +49,34 @@ internal sealed class Worktrees(WorkspaceState state, WorkspaceStore store)
         if (!archive.Moved || InUse(archive.Destination))
             throw new InvalidOperationException("The worktree is still in use or its move is pending.");
         if ((await Registered(archive.Worktree.Repository)).Contains(archive.Destination.Directory, Comparer(archive.Destination.Kind)))
+        {
+            await Verify(archive, archive.Destination);
             await Git(archive.Worktree.Repository, "worktree", "remove", "--force", "--", archive.Destination.Directory);
+        }
+    }
+
+    private async Task Verify(ArchivedWorktree archive, ExecutionLocation location)
+    {
+        var folder = await GitText(location, "rev-parse", "--show-toplevel");
+        var branch = await GitText(location, "branch", "--show-current");
+        if (location.Kind == HostKind.Windows) folder = folder.Replace('/', '\\');
+        if (!Comparer(location.Kind).Equals(folder, location.Directory) || branch != archive.Worktree.Branch)
+            throw new InvalidOperationException("The folder no longer matches the recorded Git worktree.");
+    }
+
+    internal async Task<long> Size(ArchivedWorktree archive)
+    {
+        var location = archive.Moved ? archive.Destination : archive.Worktree.Root;
+        if (location.Kind == HostKind.Windows)
+        {
+            return await Task.Run(() => new DirectoryInfo(location.Directory).EnumerateFiles("*", new EnumerationOptions
+                { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint })
+                .Sum(file => file.Length));
+        }
+        var output = CommandRunner.Decode(await CommandRunner.Run((location with { Directory = "~" })
+            .Command(state.Connections, "du", "-sk", location.Directory), seconds: 12));
+        var first = output.Split(['\t', ' '], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        return long.TryParse(first, out var blocks) ? checked(blocks * 1024) : 0;
     }
 
     private bool InUse(ExecutionLocation path)

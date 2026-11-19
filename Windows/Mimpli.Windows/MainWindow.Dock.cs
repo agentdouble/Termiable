@@ -193,7 +193,7 @@ internal sealed partial class MainWindow
     {
         if (browsers.TryGetValue(model.Id, out var page)) return page;
         browserProfile ??= new BrowserProfile(store.DirectoryPath);
-        page = new BrowserPane(model, browserProfile.Environment, async owner =>
+        page = new BrowserPane(model, browserProfile, async owner =>
         {
             var group = DockLayout.Find(DockLayout.Ensure(session), model.Id)!;
             var popup = new BrowserTabState { OwnerPaneId = owner };
@@ -227,7 +227,7 @@ internal sealed partial class MainWindow
     private void AddBrowser(SessionState session, DockNode? group)
     {
         if (session.Location.Kind == HostKind.Ssh) return;
-        var model = new BrowserTabState();
+        var model = new BrowserTabState { OwnerPaneId = session.ActiveTab.ActivePane.Id };
         session.BrowserTabs.Add(model);
         DockLayout.Insert(session, group, model.Id);
         RedrawSession(session);
@@ -257,7 +257,7 @@ internal sealed partial class MainWindow
             if (browsers.Remove(model.Id, out var page))
             {
                 Detach(page.View);
-                page.Dispose();
+                _ = DisposeBrowser(page);
             }
             browserLabels.Remove(model.Id);
         }
@@ -271,8 +271,19 @@ internal sealed partial class MainWindow
         if (explorers.Remove(session.Id, out var explorer)) explorer.Dispose();
         foreach (var tab in session.BrowserTabs)
         {
-            if (browsers.Remove(tab.Id, out var page)) { Detach(page.View); page.Dispose(); }
+            if (browsers.Remove(tab.Id, out var page)) { Detach(page.View); _ = DisposeBrowser(page); }
             browserLabels.Remove(tab.Id);
         }
+    }
+
+    private async Task DisposeBrowser(BrowserPane page)
+    {
+        try
+        {
+            if (!closing && browserProfile is not null && browsers.Count == 0 && page.Core is { } core)
+                await browserProfile.FlushSession(core.CookieManager).WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception) { }
+        finally { page.Dispose(); }
     }
 }

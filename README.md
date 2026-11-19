@@ -43,21 +43,25 @@ Silicon et Intel sont signés localement avec une signature ad hoc par défaut.
 ### Windows Dev
 
 Depuis Windows 11, avec le SDK .NET 10, Swift 6 et les outils de compilation
-Windows requis par Swift, lancer depuis la racine du dépôt.
+Windows requis par Swift, lancer depuis la racine du dépôt. Le navigateur
+intégré utilise le runtime Microsoft Edge WebView2.
 
 ```powershell
-.\scripts\build-windows.ps1 -Smoke -Distribution Ubuntu -Run
+.\scripts\build-windows.ps1 -DesktopSmoke -Distribution Ubuntu -Run
 ```
 
 Le test utilise la distribution indiquée si elle figure en version 2 dans
-`wsl -l -v`. Sans `-Distribution`, le test couvre le moteur partagé et
-ConPTY avec un shell Windows. Le build Dev place l'exécutable dans
+`wsl -l -v`. `-Smoke` couvre le moteur partagé et ConPTY hors interface.
+`-DesktopSmoke` ajoute un parcours dans une instance graphique jetable.
+Le build Dev place l'exécutable dans
 `dist/windows/win-x64` ou `dist/windows/win-arm64` selon le compilateur,
 et charge l'espace de travail depuis `%LOCALAPPDATA%\Mimpli\Dev`.
 
 Le choix de machine à la création d'un projet propose Windows, les
 distributions WSL détectées et les connexions SSH enregistrées. Les
 terminaux, worktrees et opérations sur les dossiers suivent ce choix.
+Le CLI `Mimpli.Control.exe` fonctionne également depuis un terminal WSL.
+Voir [les essais Windows](Windows/TESTING.md).
 
 Le défilement remonte dans l’historique.
 Les applications plein écran, dont Codex, reçoivent la molette lorsqu’elles

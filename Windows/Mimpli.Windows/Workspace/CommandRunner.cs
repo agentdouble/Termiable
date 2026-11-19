@@ -21,6 +21,8 @@ internal static class CommandRunner
             RedirectStandardError = true
         };
         if (command.Directory is not null) start.WorkingDirectory = command.Directory;
+        if (command.Environment is not null)
+            foreach (var (key, value) in command.Environment) start.Environment[key] = value;
         foreach (var argument in command.Arguments) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("The process could not be started.");
         using var output = new MemoryStream();

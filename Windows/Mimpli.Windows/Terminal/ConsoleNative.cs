@@ -8,6 +8,7 @@ internal static class ConsoleNative
 {
     private const string Kernel = "kernel32.dll";
     internal const uint SuspendedWithAttributes = 0x00080004;
+    internal const uint UnicodeEnvironment = 0x00000400;
     internal const int JobExtendedLimits = 9;
     internal const uint KillOnJobClose = 0x2000;
     internal static readonly nint PseudoconsoleAttribute = 0x00020016;

@@ -68,4 +68,24 @@ internal static class SshSessions
         return CommandRunner.Run(new(ExecutionLocation.SshExe, [.. connection.Arguments(false),
             Posix.Command(["/bin/sh", "-c", script, "mimpli", .. ids])]));
     }
+
+    internal static async Task<Dictionary<Guid, string>> Directories(ExecutionLocation location, IReadOnlyList<SshConnection> connections,
+        IEnumerable<Guid> panes)
+    {
+        const string script = """
+            import json, os, subprocess, sys
+            found = {}
+            for pane in sys.argv[1:]:
+                result = subprocess.run(['tmux','-L','termish','display-message','-p','-t','termish-'+pane,'#{pane_current_path}'],
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True)
+                if result.returncode: continue
+                value = result.stdout.rstrip('\n')
+                if value.startswith('/') and os.path.isdir(value): found[pane] = value
+            print(json.dumps(found))
+            """;
+        var home = location with { Directory = "~" };
+        var output = await CommandRunner.Run(home.Command(connections, "python3", ["-c", script, .. panes.Select(pane => pane.ToString())]),
+            seconds: 5).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<Dictionary<Guid, string>>(output, WorkspaceStore.Json) ?? [];
+    }
 }

@@ -1,10 +1,15 @@
 [CmdletBinding()]
-param([switch]$Run, [switch]$Smoke, [string]$Distribution)
+param([switch]$Run, [switch]$Smoke, [switch]$DesktopSmoke, [string]$Distribution, [ValidateSet('dev', 'prod')][string]$Channel = 'dev')
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
+    $revision = (& git rev-parse --short HEAD).Trim()
+    if ($LASTEXITCODE -ne 0) { throw 'Commit lookup failed.' }
+    if ($Channel -eq 'prod' -and ((& git branch --show-current).Trim() -ne 'prod' -or (& git status --short))) {
+        throw 'The stable build requires a clean prod checkout.'
+    }
     $target = (& swift -print-target-info | ConvertFrom-Json).target.triple
     if ($LASTEXITCODE -ne 0) { throw 'Swift target detection failed.' }
     $runtime = switch -Regex ($target) {
@@ -17,15 +22,19 @@ try {
     $bin = (& swift build --configuration release --show-bin-path | Select-Object -Last 1).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Swift build path lookup failed.' }
 
-    $output = Join-Path $root "dist/windows/$runtime"
-    & dotnet publish Windows/Mimpli.Windows/Mimpli.Windows.csproj -c Release -r $runtime --self-contained false -o $output
+    $output = if ($Channel -eq 'dev') { Join-Path $root "dist/windows/$runtime" } else { Join-Path $root "dist/windows/stable/$runtime" }
+    & dotnet publish Windows/Mimpli.Windows/Mimpli.Windows.csproj -c Release -r $runtime --self-contained false -o $output "-p:MimpliChannel=$Channel" "-p:MimpliRevision=$revision"
     if ($LASTEXITCODE -ne 0) { throw 'Mimpli build failed.' }
-    $engine = Join-Path $bin 'MimpliTerminalNative.dll'
-    Copy-Item -LiteralPath $engine -Destination $output -Force
+    & dotnet publish Windows/Mimpli.Control/Mimpli.Control.csproj -c Release -r $runtime --self-contained false -o $output "-p:MimpliChannel=$Channel"
+    if ($LASTEXITCODE -ne 0) { throw 'Mimpli control build failed.' }
+    $engine = Get-ChildItem -LiteralPath $bin -File -Filter '*MimpliTerminalNative.dll' | Select-Object -First 1
+    if (-not $engine) { throw 'The Swift terminal DLL is missing.' }
+    Copy-Item -LiteralPath $engine.FullName -Destination (Join-Path $output 'MimpliTerminalNative.dll') -Force
 
     $runtimeDirs = @((Get-Command swiftc).Source | Split-Path)
     foreach ($entry in $env:Path -split [IO.Path]::PathSeparator) {
-        if ($entry -and (Test-Path -LiteralPath (Join-Path $entry 'swiftCore.dll'))) { $runtimeDirs += $entry }
+        if ($entry -and ((Test-Path -LiteralPath (Join-Path $entry 'swiftCore.dll')) -or
+            (Test-Path -LiteralPath (Join-Path $entry 'swift_Core.dll')))) { $runtimeDirs += $entry }
     }
     foreach ($entry in $runtimeDirs | Select-Object -Unique) {
         Get-ChildItem -LiteralPath $entry -File -Filter 'swift*.dll' | ForEach-Object {
@@ -36,7 +45,8 @@ try {
             if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $output -Force }
         }
     }
-    if ($Smoke) {
+    $app = Join-Path $output 'Mimpli.exe'
+    if ($Smoke -or $DesktopSmoke) {
         $smokeOutput = Join-Path $root "dist/windows/smoke-$runtime"
         & dotnet publish Windows/Mimpli.Smoke/Mimpli.Smoke.csproj -c Release -r $runtime --self-contained false -o $smokeOutput
         if ($LASTEXITCODE -ne 0) { throw 'Smoke test build failed.' }
@@ -44,10 +54,10 @@ try {
             Copy-Item -Destination $smokeOutput -Force
         $testArguments = @()
         if ($Distribution) { $testArguments += @('--wsl', $Distribution) }
+        if ($DesktopSmoke) { $testArguments += @('--ui', $app) }
         & (Join-Path $smokeOutput 'Mimpli.Smoke.exe') @testArguments
         if ($LASTEXITCODE -ne 0) { throw 'Windows smoke test failed.' }
     }
-    $app = Join-Path $output 'Mimpli.exe'
     if ($Run) { Start-Process -FilePath $app }
     Write-Output $app
 }

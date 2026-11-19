@@ -244,25 +244,21 @@ internal sealed partial class TerminalCanvas
     private bool TryOpenLink((int Row, int Column) cell)
     {
         var address = Engine.Link(cell.Row, cell.Column, scrollback);
-        if (address is null)
+        if (address is null && Engine.LinkText(cell.Row, cell.Column, scrollback) is { } logicalLine)
         {
-            var cells = Cells(cell.Row);
-            var text = new StringBuilder();
-            var target = 0;
-            for (var column = 0; column < cells.Length; column++)
-            {
-                if (column == cell.Column) target = text.Length;
-                if (cells[column].Width == 0 && cells[column].Text is not null) continue;
-                text.Append(string.IsNullOrEmpty(cells[column].Text) ? " " : cells[column].Text);
-            }
-            foreach (Match match in Regex.Matches(text.ToString(), @"https?://[^\s<>]+"))
-                if (target >= match.Index && target < match.Index + match.Length)
+            foreach (Match match in Regex.Matches(logicalLine.Text, @"(?:https?://|file://|www\.)[^\s<>]+", RegexOptions.IgnoreCase))
+                if (logicalLine.Offset >= match.Index && logicalLine.Offset < match.Index + match.Length)
                 {
                     address = match.Value.TrimEnd('.', ',', ')', ']', '}');
+                    if (address.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) address = "https://" + address;
                     break;
                 }
         }
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")) return false;
+        if (string.IsNullOrEmpty(address) || address.Any(char.IsControl) ||
+            !Uri.TryCreate(address, UriKind.Absolute, out var url) ||
+            !(url.Scheme is "http" or "https" && url.Host.Length > 0 ||
+              url.IsFile && (url.Host.Length == 0 || url.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))))
+            return false;
         OpenLink?.Invoke(url.AbsoluteUri);
         return true;
     }

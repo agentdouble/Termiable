@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Mimpli.Windows.Terminal;
 using Mimpli.Windows.Workspace;
+using Mimpli.Windows.Control;
 
 namespace Mimpli.Windows;
 
@@ -21,18 +22,20 @@ internal sealed partial class MainWindow : Window
     private readonly ContentControl body = new();
     private readonly TextBlock feedback = new() { Margin = new Thickness(8, 2, 8, 2), TextWrapping = TextWrapping.Wrap };
     private readonly Grid frame = new();
+    private readonly WindowArtwork artwork = new();
     private readonly Dictionary<Guid, TerminalPane> panes = [];
     private readonly Dictionary<Guid, Window> floating = [];
     private readonly Dictionary<Guid, TreeViewItem> sidebarRows = [];
     private SessionState? active;
     private bool closing;
+    private bool shutdownComplete;
     private bool updatingSidebar;
 
     internal MainWindow(WorkspaceStore store)
     {
         this.store = store;
         state = store.Load();
-        Title = "Mimpli Dev";
+        Title = AppChannel.Title;
         Width = 1220;
         Height = 790;
         MinWidth = 720;
@@ -45,9 +48,15 @@ internal sealed partial class MainWindow : Window
         RenderSidebar();
         Loaded += (_, _) =>
         {
+            StartControl();
             var selected = state.Sessions.FirstOrDefault(session => session.Id == state.SelectedSession);
             if (selected is not null) SelectSession(selected);
             else Welcome();
+            if (store.IsPrimary)
+            {
+                usageClock.Start();
+                _ = RefreshUsage();
+            }
         };
         PreviewKeyDown += HandleShortcut;
         Closing += OnClosing;
@@ -56,7 +65,12 @@ internal sealed partial class MainWindow : Window
     private void SetupWindow()
     {
         var outer = new DockPanel();
-        Content = outer;
+        var layers = new Grid();
+        layers.Children.Add(artwork);
+        layers.Children.Add(outer);
+        Content = layers;
+        var icon = new Uri(Path.Combine(AppContext.BaseDirectory, "Artwork", "Mimpli.ico"));
+        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(icon);
         var menu = new Menu { Padding = new Thickness(4, 3, 4, 3) };
         DockPanel.SetDock(menu, Dock.Top);
         outer.Children.Add(menu);
@@ -103,9 +117,12 @@ internal sealed partial class MainWindow : Window
         controls.Children.Add(add);
         DockPanel.SetDock(controls, Dock.Top);
         left.Children.Add(controls);
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 4, 6, 7) };
-        footer.Children.Add(Ui.Button("Agents", Agents));
-        footer.Children.Add(Ui.Button("Settings", Settings));
+        var footer = new StackPanel { Margin = new Thickness(6, 4, 6, 7) };
+        footer.Children.Add(BuildUsage());
+        var footerNavigation = new StackPanel { Orientation = Orientation.Horizontal };
+        footerNavigation.Children.Add(Ui.Button("Agents", Agents));
+        footerNavigation.Children.Add(Ui.Button("Settings", Settings));
+        footer.Children.Add(footerNavigation);
         DockPanel.SetDock(footer, Dock.Bottom);
         left.Children.Add(footer);
         left.Children.Add(sidebar);
@@ -129,10 +146,11 @@ internal sealed partial class MainWindow : Window
     {
         var dark = state.Preferences.Dark;
         Background = Ui.Brush(dark ? 0x26364bu : 0xe0e8efu);
-        Foreground = Ui.Brush(dark ? 0xf0e6d3u : 0x202c3du);
+        Foreground = Ui.Brush(0xf0e6d3);
+        artwork.SetNight(dark);
         var treeStyle = new Style(typeof(TreeViewItem));
-        treeStyle.Setters.Add(new Setter(Control.ForegroundProperty, Foreground));
-        treeStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(3, 3, 3, 3)));
+        treeStyle.Setters.Add(new Setter(TreeViewItem.ForegroundProperty, Foreground));
+        treeStyle.Setters.Add(new Setter(TreeViewItem.PaddingProperty, new Thickness(3, 3, 3, 3)));
         sidebar.ItemContainerStyle = treeStyle;
         frame.ColumnDefinitions[0].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 252);
         foreach (var pane in panes.Values) pane.Appearance();
@@ -180,6 +198,7 @@ internal sealed partial class MainWindow : Window
         if (updateSidebar && sidebarRows.TryGetValue(session.Id, out var row)) row.IsSelected = true;
         if (session.FocusedDockTab == session.ActiveTab.Id)
             ActivateWhenReady(Pane(session, session.ActiveTab, session.ActiveTab.ActivePane));
+        if (store.IsPrimary && !state.Preferences.HideSidebar) _ = RefreshUsage();
         QueueSave();
     }
 
@@ -191,17 +210,31 @@ internal sealed partial class MainWindow : Window
 
     private void Save()
     {
-        try { store.Save(state); }
+        try
+        {
+            store.Save(state);
+            _ = PublishRemoteLayouts();
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             Report(error.Message);
         }
     }
 
-    private void OnClosing(object? sender, CancelEventArgs args)
+    private async void OnClosing(object? sender, CancelEventArgs args)
     {
+        if (shutdownComplete) return;
+        args.Cancel = true;
+        if (closing) return;
+        if (controlBusy || changing.Count > 0)
+        {
+            Report("Mimpli is finishing a workspace operation.");
+            return;
+        }
         closing = true;
         saving.Stop();
+        usageClock.Stop();
+        await RecoverLiveWslThreads();
         try { store.Save(state); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -209,12 +242,21 @@ internal sealed partial class MainWindow : Window
                     MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             {
                 closing = false;
-                args.Cancel = true;
+                if (store.IsPrimary) usageClock.Start();
                 return;
             }
         }
+        try
+        {
+            if (browserProfile is not null && browsers.Values.Select(browser => browser.Core).FirstOrDefault(core => core is not null) is { } core)
+                await browserProfile.FlushSession(core.CookieManager).WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception) { }
         foreach (var pane in panes.Values) pane.Dispose();
         foreach (var session in state.Sessions) DisposeSessionTabs(session);
+        control?.Dispose();
+        shutdownComplete = true;
+        _ = Dispatcher.InvokeAsync(Close, DispatcherPriority.Send);
     }
 
     private void Report(string? text)
@@ -227,6 +269,36 @@ internal sealed partial class MainWindow : Window
     {
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Win32Exception error) { Report(error.Message); }
+    }
+
+    private void OpenTerminalLink(SessionState session, string address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || !url.IsFile)
+        {
+            OpenUrl(address);
+            return;
+        }
+        if (session.Location.Kind == HostKind.Ssh)
+        {
+            OpenExplorer(session, null);
+            if (explorers.TryGetValue(session.Id, out var explorer))
+                explorer.OpenLink(session.Location with { Directory = Uri.UnescapeDataString(url.AbsolutePath) });
+            return;
+        }
+        var path = session.Location.Kind == HostKind.Wsl
+            ? $"\\\\wsl.localhost\\{session.Location.Distribution}" + Uri.UnescapeDataString(url.AbsolutePath).Replace('/', '\\')
+            : url.LocalPath;
+        if (!Path.IsPathFullyQualified(path) || path.Any(char.IsControl)) return;
+        try
+        {
+            var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+            {
+                UseShellExecute = false
+            };
+            start.ArgumentList.Add("/select," + path);
+            Process.Start(start);
+        }
+        catch (Win32Exception error) { Report(error.GetBaseException().Message); }
     }
 
     private void HandleShortcut(object sender, KeyEventArgs e)

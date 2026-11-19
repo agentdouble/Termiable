@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
+using Mimpli.Windows.Control;
 using Mimpli.Windows.Workspace;
 
 namespace Mimpli.Windows;
@@ -24,7 +25,7 @@ internal static class App
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.GetBaseException().Message, "Mimpli Dev", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(error.GetBaseException().Message, AppChannel.Title, MessageBoxButton.OK, MessageBoxImage.Error);
             return 1;
         }
     }

@@ -7,6 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Mimpli.Windows/Terminal/Console*.cs;../Mimpli.Windows/Terminal/TerminalEngine.cs;../Mimpli.Windows/Workspace/*.cs" />
+    <Compile Include="../Mimpli.Windows/Terminal/Console*.cs;../Mimpli.Windows/Terminal/TerminalEngine.cs;../Mimpli.Windows/Terminal/TerminalPalette.cs;../Mimpli.Windows/Workspace/*.cs" />
+    <Compile Include="../Shared/ControlWire.cs;../Mimpli.Windows/Control/ControlServer.cs" />
+    <EmbeddedResource Include="../Shared/ControlTools.json" LogicalName="Mimpli.ControlTools.json" />
   </ItemGroup>
 </Project>

@@ -32,7 +32,7 @@ internal sealed record SshConnection(Guid Id, string Name, string Host, string U
 
 internal sealed record ExecutionLocation(HostKind Kind, string Directory, string? Distribution = null, Guid? ConnectionId = null)
 {
-    private const string RemotePath = "export PATH=\"$HOME/.local/bin:/usr/local/bin:$PATH\"; ";
+    private const string RemotePath = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; ";
 
     internal static ExecutionLocation Home => new(HostKind.Windows, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
     internal static string WslExe => Path.Combine(Environment.SystemDirectory, "wsl.exe");

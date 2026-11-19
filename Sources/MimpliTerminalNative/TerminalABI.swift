@@ -97,6 +97,8 @@ public func metadata(_ handle: UnsafeMutableRawPointer, _ field: Int32,
     case 0: send(terminal.title, to: callback, context: context)
     case 1: send(terminal.programStatus?.application ?? "", to: callback, context: context)
     case 2: send(terminal.programStatus?.state.rawValue ?? "", to: callback, context: context)
+    case 3: send(terminal.workingDirectory, to: callback, context: context)
+    case 4: send(terminal.terminalDevice, to: callback, context: context)
     default: break
     }
 }
@@ -112,4 +114,13 @@ public func link(_ handle: UnsafeMutableRawPointer, _ row: Int32, _ column: Int3
                  _ callback: BytesCallback, _ context: UnsafeMutableRawPointer?) {
     guard let target = terminal(handle).hyperlinks(at: Int(row), scrollback: Int(scrollback))[Int(column)] else { return }
     send(target, to: callback, context: context)
+}
+
+@_cdecl("mimpli_terminal_link_text")
+public func linkText(_ handle: UnsafeMutableRawPointer, _ row: Int32, _ column: Int32, _ scrollback: Int32,
+                     _ callback: BytesCallback, _ context: UnsafeMutableRawPointer?) -> Int32 {
+    guard let result = terminal(handle).linkText(at: Int(row), column: Int(column), scrollback: Int(scrollback))
+    else { return -1 }
+    send(result.text, to: callback, context: context)
+    return Int32(result.offset)
 }

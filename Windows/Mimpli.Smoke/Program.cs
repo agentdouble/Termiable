@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
+using Mimpli.Windows.Control;
 using Mimpli.Windows.Terminal;
 using Mimpli.Windows.Workspace;
 
@@ -11,26 +13,48 @@ if (Environment.GetEnvironmentVariable("MIMPLI_TERMINAL_LIBRARY") is { Length: >
 TestEngine();
 TestWorkspace();
 await TestExplorer();
+await TestControl();
 if (OperatingSystem.IsWindows())
 {
     await TestConsole(new ConsoleCommand(Path.Combine(Environment.SystemDirectory, "cmd.exe"), ["/d", "/q", "/k"]),
         "echo PTY_N^ATIVE_OK\r", "PTY_NATIVE_OK");
     Console.WriteLine("ConPTY command and resize passed");
 }
-if (args is ["--wsl", var distro])
+var distro = Value("--wsl");
+if (distro is not null)
 {
     Check(OperatingSystem.IsWindows(), "WSL requires Windows.");
     var list = CommandRunner.Decode(await CommandRunner.Run(new(ExecutionLocation.WslExe, ["--list", "--verbose"])));
     Check(list.Split('\n').Any(line => line.Trim().TrimStart('*').Trim().StartsWith(distro + " ", StringComparison.Ordinal) &&
         line.TrimEnd().EndsWith(" 2", StringComparison.Ordinal)), "The selected distribution must be WSL 2.");
     var target = new ExecutionLocation(HostKind.Wsl, "~", distro);
-    var location = await ProjectDirectories.Validate(target, []);
-    await TestConsole(location.Shell([], Guid.NewGuid(), null),
-        "stty size; printf '%s_%s\\n' PTY_WSL OK\r", "PTY_WSL_OK", "31 92");
+    const string create = "mktemp -d '/tmp/mimpli smoke-XXXXXXXX'";
+    var temporary = CommandRunner.Decode(await CommandRunner.Run(target.Command([], "/bin/sh", "-c", create))).TrimEnd('\r', '\n');
+    Check(temporary.StartsWith("/tmp/mimpli smoke-", StringComparison.Ordinal), "Unexpected fixture path.");
+    try
+    {
+        var location = await ProjectDirectories.Validate(target with { Directory = temporary }, []);
+        await TestConsole(location.Shell([], Guid.NewGuid(), null),
+            "pwd; stty size; printf '%s_%s\\n' PTY_WSL OK\r", "PTY_WSL_OK", "31 92", temporary);
+        var files = new ExplorerFiles([]);
+        var path = location with { Directory = location.Combine("Unicode é.txt") };
+        await files.New(path, directory: false);
+        var empty = await files.Read(path);
+        await files.Save(path, "WSL édition\n"u8.ToArray(), empty.Fingerprint);
+        Check((await files.Read(path)).Bytes.AsSpan().SequenceEqual("WSL édition\n"u8), "WSL file contents changed.");
+    }
+    finally { await CommandRunner.Run(target.Command([], "rm", "-rf", "--", temporary)); }
     Console.WriteLine($"WSL 2 shell and Linux resize passed on {distro}");
 }
+if (Value("--ui") is { } app) await DesktopJourney.Run(app, distro);
 Console.WriteLine("Mimpli smoke checks passed");
 return;
+
+string? Value(string option)
+{
+    var index = Array.IndexOf(args, option);
+    return index < 0 ? null : index + 1 < args.Length ? args[index + 1] : throw new ArgumentException($"{option} requires a value.");
+}
 
 static void TestEngine()
 {
@@ -46,6 +70,11 @@ static void TestEngine()
     Check(engine.Link(0, 3, 0) == "https://example.com", "OSC 8 link lost.");
     Feed("\u001b]0;Mimpli\a\u001b[?2004h");
     Check(engine.Metadata(0) == "Mimpli" && engine.State().Modes.HasFlag(TerminalModes.BracketedPaste), "Modes lost.");
+    Feed("\u001b]7;file://localhost/home/me/a%20b\a");
+    Check(engine.Metadata(3) == "file://localhost/home/me/a%20b", "Working directory hint lost.");
+    Feed("\u001b]7502;/dev/pts/7\a\u001b]7502;/dev/pts/7..\a");
+    Check(engine.Metadata(4) == "/dev/pts/7", "The Linux terminal identifier was not validated.");
+    Check(engine.LinkText(0, 3, 0)?.Text.Contains("é界X") == true, "Logical link text lost its Unicode cells.");
     Check(Feed("\u001b[6n") is { Length: > 0 }, "VT reply missing.");
     Feed("\u001b[?1049hAlternate");
     Check(engine.State().Modes.HasFlag(TerminalModes.AlternateScreen), "Alternate screen unavailable.");
@@ -89,6 +118,10 @@ static void TestWorkspace()
             restored.BrowserTabs.Single().OwnerPaneId == first.Id, "Dock placement or ownership changed.");
         DockLayout.Close(restored, page.Id);
         Check(restored.Dock?.Split is null, "Closing an empty tab group did not preserve its sibling.");
+        using var catalog = JsonDocument.Parse(RemoteCatalog.Encode(session));
+        var discovered = RemoteCatalog.Decode(catalog.RootElement, new ProjectState { Location = session.Location })!;
+        Check(discovered.ActiveTab.ActivePane.Id == second.Id && discovered.ActiveTab.Root.Split?.Fraction == .37,
+            "The shared SSH session catalog lost its pane IDs or proportions.");
         Check(restored.ActiveTab.Root.Remove(first.Id) && restored.ActiveTab.Root.Panes().Single().Id == second.Id, "Closing pane changed its sibling.");
 
         var command = new ConsoleCommand("C:\\a b\\program.exe", ["", "a\"b", "end\\"]);
@@ -169,6 +202,34 @@ static async Task TestConsole(ConsoleCommand command, string line, params string
         process.Dispose();
         await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
+}
+
+static async Task TestControl()
+{
+    var directory = Directory.CreateTempSubdirectory("mimpli-control-");
+    try
+    {
+        var calls = 0;
+        using var server = new ControlServer(directory.FullName, (request, cancellation) =>
+        {
+            ToolSchemas.Validate(ToolSchemas.Control, request.Tool, request.Arguments);
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(ControlResponse.Success(new { running = true }));
+        });
+        var address = JsonSerializer.Deserialize<ControlAddress>(File.ReadAllBytes(server.Registration), ControlWire.Json)!;
+        var request = new ControlRequest(address.Token, "mimpli_state", ControlWire.Empty, null);
+        var result = await ControlWire.Call(address, request);
+        Check(result.GetProperty("running").GetBoolean(), "Control payload missing.");
+        try
+        {
+            await ControlWire.Call(address, request with { Token = Guid.NewGuid().ToString() });
+            throw new Exception("The untrusted request succeeded.");
+        }
+        catch (InvalidOperationException) { Check(calls == 1, "Untrusted request reached the app."); }
+        Check(ToolSchemas.Control.GetArrayLength() == 16, "The CLI schema changed.");
+    }
+    finally { directory.Delete(recursive: true); }
+    Console.WriteLine("Control protocol, schema and invalid-token rejection passed");
 }
 
 static void Check(bool value, string message)

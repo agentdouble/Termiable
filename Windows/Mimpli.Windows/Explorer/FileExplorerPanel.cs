@@ -15,6 +15,7 @@ internal sealed class FileExplorerPanel : IDisposable
     private readonly SessionState session;
     private readonly ExplorerFiles files;
     private readonly WorkspaceStore store;
+    private readonly IReadOnlyList<SshConnection> connections;
     private readonly TreeView tree = new();
     private readonly TabControl primary = new();
     private readonly TabControl secondary = new();
@@ -38,6 +39,7 @@ internal sealed class FileExplorerPanel : IDisposable
         this.owner = owner;
         this.session = session;
         this.store = store;
+        connections = state.Connections;
         this.changed = changed;
         files = new ExplorerFiles(state.Connections);
         refresh = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
@@ -121,6 +123,17 @@ internal sealed class FileExplorerPanel : IDisposable
         loading = true;
         try
         {
+            if (session.Location.Kind == HostKind.Ssh)
+            {
+                var panes = session.Tabs.SelectMany(tab => tab.Root.Panes()).ToArray();
+                try
+                {
+                    var paths = await SshSessions.Directories(session.Location, connections, panes.Select(pane => pane.Id));
+                    foreach (var pane in panes)
+                        if (paths.TryGetValue(pane.Id, out var path)) pane.Directory = path;
+                }
+                catch (Exception error) { Report(error.GetBaseException().Message); }
+            }
             ReloadRoots();
             foreach (var row in nodes.Keys.Where(row => row.IsExpanded).ToArray())
                 if (nodes.TryGetValue(row, out var node) && node.Directory)
@@ -295,6 +308,8 @@ internal sealed class FileExplorerPanel : IDisposable
         }
         catch (Exception error) { Report(error.Message); }
     }
+
+    internal void OpenLink(ExecutionLocation location) => _ = Open(location, false, pinned: true);
 
     private void UpdateEditors()
     {

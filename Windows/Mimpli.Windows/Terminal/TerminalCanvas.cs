@@ -16,7 +16,7 @@ internal sealed partial class TerminalCanvas : FrameworkElement
     private double cellWidth = 8;
     private double cellHeight = 18;
     private double fontSize = 14;
-    private bool dark = true;
+    private TerminalPalette palette = TerminalPalette.Create("Mimpli", true, null);
     private const double Padding = 8;
 
     internal TerminalEngine Engine { get; }
@@ -34,9 +34,9 @@ internal sealed partial class TerminalCanvas : FrameworkElement
         Refresh(true);
     }
 
-    internal void SetAppearance(bool night, double size)
+    internal void SetAppearance(TerminalPalette newPalette, double size)
     {
-        dark = night;
+        palette = newPalette;
         fontSize = Math.Clamp(size, 9, 30);
         ResizeGrid();
         Refresh(true);
@@ -97,7 +97,7 @@ internal sealed partial class TerminalCanvas : FrameworkElement
 
     protected override void OnRender(DrawingContext drawing)
     {
-        drawing.DrawRectangle(Brush(dark ? 0x151d2au : 0xf8f2e7u), null, new Rect(RenderSize));
+        drawing.DrawRectangle(Brush(palette.Colors.Background), null, new Rect(RenderSize));
         for (var row = 0; row < state.Rows; row++)
         {
             drawings[row] ??= DrawRow(row);
@@ -107,7 +107,7 @@ internal sealed partial class TerminalCanvas : FrameworkElement
         {
             var cursor = CellBounds(state.CursorRow, state.CursorColumn, 1);
             cursor.Width = IsKeyboardFocused ? 2 : 1;
-            drawing.DrawRectangle(Brush(dark ? 0xf1e5cfu : 0x26364bu), null, cursor);
+            drawing.DrawRectangle(Brush(palette.Cursor), null, cursor);
         }
     }
 
@@ -123,10 +123,10 @@ internal sealed partial class TerminalCanvas : FrameworkElement
                 if (cell.Width == 0 && cell.Text is not null) continue;
                 var selected = IsSelected(row, column) || cell.Width == 2 && IsSelected(row, column + 1);
                 if (cell.Text is null && !selected) continue;
-                var foreground = Resolve(cell.Foreground, dark ? 0xf1e5cfu : 0x253142u);
-                var background = Resolve(cell.Background, dark ? 0x151d2au : 0xf8f2e7u);
+                var foreground = palette.Resolve(cell.Foreground, palette.Colors.Text);
+                var background = palette.Resolve(cell.Background, palette.Colors.Background);
                 if (cell.Flags.HasFlag(CellFlags.Inverse)) (foreground, background) = (background, foreground);
-                if (selected) background = dark ? 0x405775u : 0xc8d6e7u;
+                if (selected) background = palette.Colors.Selection;
                 var rectangle = CellBounds(row, column, Math.Max(1, cell.Width));
                 if (selected || cell.Background != 0 || cell.Flags.HasFlag(CellFlags.Inverse))
                     drawing.DrawRectangle(Brush(background), null, rectangle);
@@ -158,21 +158,6 @@ internal sealed partial class TerminalCanvas : FrameworkElement
         if (brushes.Count >= 1024) brushes.Clear();
         brushes[rgb] = brush;
         return brush;
-    }
-
-    private static readonly uint[] Ansi = [0x282c34, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd,
-        0x56b6c2, 0xabb2bf, 0x636d83, 0xff7a85, 0xb0dc92, 0xffd48c, 0x7ac1ff, 0xe099f2, 0x70d4df, 0xffffff];
-    private static readonly uint[] Cube = [0, 95, 135, 175, 215, 255];
-
-    private static uint Resolve(uint packed, uint fallback)
-    {
-        if (packed == 0) return fallback;
-        if ((packed & 0x01000000) != 0) return packed & 0xffffff;
-        var index = packed - 1;
-        if (index < 16) return Ansi[index];
-        if (index >= 232) return (8 + (index - 232) * 10) * 0x010101;
-        index -= 16;
-        return (Cube[index / 36] << 16) | (Cube[index / 6 % 6] << 8) | Cube[index % 6];
     }
 
     private static uint Mix(uint a, uint b) => ((a & 0xfefefe) >> 1) + ((b & 0xfefefe) >> 1);

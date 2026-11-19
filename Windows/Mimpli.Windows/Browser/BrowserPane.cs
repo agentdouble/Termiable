@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -11,7 +10,7 @@ namespace Mimpli.Windows.Browser;
 internal sealed class BrowserPane : IDisposable
 {
     private readonly BrowserTabState model;
-    private readonly Func<Task<CoreWebView2Environment>> environment;
+    private readonly BrowserProfile profile;
     private readonly BrowserWindowRequested popup;
     private readonly Action changed;
     private readonly Action activated;
@@ -19,7 +18,6 @@ internal sealed class BrowserPane : IDisposable
     private readonly TextBlock feedback = new() { Margin = new Thickness(4), TextWrapping = TextWrapping.Wrap };
     private readonly WebView2CompositionControl browser = new();
     private Task<CoreWebView2>? initialization;
-    private Action? closeDialog;
     private bool disposed;
     private bool precreatedPopup;
 
@@ -28,12 +26,15 @@ internal sealed class BrowserPane : IDisposable
     internal SemaphoreSlim Operations { get; } = new(1);
     internal CoreWebView2? Core => browser.CoreWebView2;
     internal bool Loaded => Core is not null;
+    internal int NavigationRevision { get; private set; }
+    internal object? PendingDialog { get; private set; }
+    internal event Action? DialogOpened;
 
-    internal BrowserPane(BrowserTabState model, Func<Task<CoreWebView2Environment>> environment,
+    internal BrowserPane(BrowserTabState model, BrowserProfile profile,
         BrowserWindowRequested popup, Action changed, Action activated)
     {
         this.model = model;
-        this.environment = environment;
+        this.profile = profile;
         this.popup = popup;
         this.changed = changed;
         this.activated = activated;
@@ -71,6 +72,7 @@ internal sealed class BrowserPane : IDisposable
     {
         if (disposed) throw new ObjectDisposedException(nameof(BrowserPane));
         precreatedPopup |= popupWindow;
+        if (initialization?.IsFaulted == true) initialization = null;
         return initialization ??= Start();
     }
 
@@ -78,7 +80,7 @@ internal sealed class BrowserPane : IDisposable
     {
         try
         {
-            await browser.EnsureCoreWebView2Async(await environment());
+            await browser.EnsureCoreWebView2Async(await profile.Environment());
             if (disposed || Core is not { } core) throw new ObjectDisposedException(nameof(BrowserPane));
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
@@ -103,6 +105,7 @@ internal sealed class BrowserPane : IDisposable
             };
             core.NewWindowRequested += PopupRequested;
             core.ScriptDialogOpening += ScriptDialogOpening;
+            await profile.RestoreSession(core.CookieManager);
             if (!precreatedPopup && Allowed(model.Url)) core.Navigate(model.Url);
             Report(null);
             return core;
@@ -116,7 +119,11 @@ internal sealed class BrowserPane : IDisposable
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        if (Allowed(e.Uri)) return;
+        if (Allowed(e.Uri))
+        {
+            NavigationRevision++;
+            return;
+        }
         e.Cancel = true;
         Report("Enter an HTTP or HTTPS address.");
     }
@@ -137,27 +144,8 @@ internal sealed class BrowserPane : IDisposable
 
     private void ScriptDialogOpening(object? sender, CoreWebView2ScriptDialogOpeningEventArgs e)
     {
-        closeDialog?.Invoke();
+        Dialog?.Invoke(false, null);
         var deferral = e.GetDeferral();
-        void Cancel()
-        {
-            closeDialog = null;
-            deferral.Complete();
-            deferral.Dispose();
-            Report(null);
-        }
-        closeDialog = Cancel;
-        Dialog = (accepted, text) =>
-        {
-            if (closeDialog is null) return;
-            if (accepted)
-            {
-                if (text is not null) e.ResultText = text;
-                e.Accept();
-            }
-            Cancel();
-            Dialog = null;
-        };
         var bar = new StackPanel { Margin = new Thickness(9), Background = Ui.Brush(0xdce4ed) };
         bar.Children.Add(new TextBlock { Text = e.Message, TextWrapping = TextWrapping.Wrap, MaxHeight = 120 });
         var input = new TextBox { Text = e.DefaultText, Visibility = e.Kind == CoreWebView2ScriptDialogKind.Prompt
@@ -169,12 +157,21 @@ internal sealed class BrowserPane : IDisposable
         bar.Children.Add(actions);
         DockPanel.SetDock(bar, Dock.Top);
         View.Children.Insert(0, bar);
-        var original = Dialog;
         Dialog = (accepted, text) =>
         {
+            if (accepted)
+            {
+                if (text is not null) e.ResultText = text;
+                e.Accept();
+            }
+            Dialog = null;
+            PendingDialog = null;
             View.Children.Remove(bar);
-            original(accepted, text);
+            deferral.Complete();
+            deferral.Dispose();
         };
+        PendingDialog = new { kind = e.Kind.ToString(), message = e.Message };
+        DialogOpened?.Invoke();
     }
 
     internal Action<bool, string?>? Dialog { get; private set; }
@@ -212,18 +209,6 @@ internal sealed class BrowserPane : IDisposable
         if (disposed) return;
         disposed = true;
         Dialog?.Invoke(false, null);
-        if (closeDialog is not null) closeDialog();
         browser.Dispose();
-    }
-}
-
-internal sealed class BrowserProfile(string directory)
-{
-    private Task<CoreWebView2Environment>? profile;
-
-    internal async Task<CoreWebView2Environment> Environment()
-    {
-        try { return await (profile ??= CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(directory, "Browser"))); }
-        catch { profile = null; throw; }
     }
 }

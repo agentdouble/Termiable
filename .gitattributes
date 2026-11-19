@@ -1,0 +1,3 @@
+scripts/windows-shell/** text eol=lf
+scripts/remote-session/** text eol=lf
+scripts/claude-code/** text eol=lf

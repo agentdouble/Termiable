@@ -39,7 +39,16 @@ internal sealed partial class MainWindow
                 row.Items.Add(SessionRow(session));
             row.IsExpanded = !space.Collapsed;
             row.Expanded += (_, e) => { if (e.Source == row) { space.Collapsed = false; QueueSave(); } };
-            row.Collapsed += (_, e) => { if (e.Source == row) { space.Collapsed = true; QueueSave(); } };
+            row.Collapsed += (_, e) =>
+            {
+                if (e.Source != row) return;
+                space.Collapsed = true;
+                foreach (var project in state.Projects.Where(project => project.SpaceId == space.Id))
+                    project.Collapsed = true;
+                foreach (var child in row.Items.OfType<TreeViewItem>().Where(item => item.Tag is ProjectState))
+                    child.IsExpanded = false;
+                QueueSave();
+            };
             sidebar.Items.Add(row);
         }
         if (state.SelectedSession is Guid selected && sidebarRows.TryGetValue(selected, out var item))
@@ -52,6 +61,8 @@ internal sealed partial class MainWindow
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("New terminal", () => AddSession(project.Location, project)));
         menu.Items.Add(Ui.Item("New worktree", () => _ = AddWorktree(project)));
+        if (project.Location.Kind == HostKind.Ssh)
+            menu.Items.Add(Ui.Item("Refresh Remote Sessions", () => _ = DiscoverRemote(project)));
         menu.Items.Add(new Separator());
         menu.Items.Add(Ui.Item("Rename…", () => Rename("project", project.Name, name => project.Name = name)));
         menu.Items.Add(Ui.Item("Remove project…", () => _ = RemoveProject(project)));
@@ -71,7 +82,9 @@ internal sealed partial class MainWindow
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("Rename…", () => Rename("terminal", session.Name, name => session.Name = name)));
         menu.Items.Add(Ui.Item("Open in window", () => OpenDetached(session)));
-        menu.Items.Add(Ui.Item("Stop terminals", () =>
+        if (session.Location.Kind == HostKind.Ssh)
+            menu.Items.Add(Ui.Item("Reconnect", () => SelectSession(session)));
+        menu.Items.Add(Ui.Item(session.Location.Kind == HostKind.Ssh ? "Disconnect" : "Stop terminals", () =>
         {
             foreach (var pane in session.Tabs.SelectMany(tab => tab.Root.Panes()))
                 if (panes.TryGetValue(pane.Id, out var terminal)) terminal.Stop();
@@ -228,7 +241,13 @@ internal sealed partial class MainWindow
         var project = new ProjectState { Name = location.Name.Length == 0 ? location.Directory : location.Name,
             Location = location, SpaceId = space };
         state.Projects.Add(project);
-        AddSession(location, project);
+        if (location.Kind == HostKind.Ssh)
+        {
+            RenderSidebar();
+            QueueSave();
+            _ = DiscoverRemote(project);
+        }
+        else AddSession(location, project);
         return Task.CompletedTask;
     }
 
@@ -253,15 +272,16 @@ internal sealed partial class MainWindow
         finally { changing.Remove(project.Id); }
     }
 
-    private async Task RemoveProject(ProjectState project)
+    private async Task<bool> RemoveProject(ProjectState project, bool confirm = true)
     {
-        if (MessageBox.Show(this, $"Remove {project.Name} from Mimpli?", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes)
-            return;
+        if (confirm && MessageBox.Show(this, $"Remove {project.Name} from Mimpli?", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+            return false;
         foreach (var session in state.Sessions.Where(session => session.ProjectId == project.Id).ToArray())
-            if (!await RemoveSession(session, false)) return;
+            if (!await RemoveSession(session, false)) return false;
         state.Projects.Remove(project);
         RenderSidebar();
         QueueSave();
+        return true;
     }
 
     private async Task<bool> RemoveSession(SessionState session, bool confirm = true)
@@ -277,6 +297,7 @@ internal sealed partial class MainWindow
                     state.Projects.FirstOrDefault(project => project.Id == session.ProjectId)?.Name ?? session.Name);
             var ids = session.Tabs.SelectMany(tab => tab.Root.Panes()).Select(pane => pane.Id).ToArray();
             if (!await CloseRemote(session, ids)) return false;
+            if (!await RemoveRemoteCatalog(session)) return false;
             StopPanes(ids);
             DisposeSessionTabs(session);
             state.Sessions.Remove(session);

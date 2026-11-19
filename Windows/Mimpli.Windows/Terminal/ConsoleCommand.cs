@@ -2,7 +2,8 @@ using System.Text;
 
 namespace Mimpli.Windows.Terminal;
 
-internal sealed record ConsoleCommand(string Executable, IReadOnlyList<string> Arguments, string? Directory = null)
+internal sealed record ConsoleCommand(string Executable, IReadOnlyList<string> Arguments, string? Directory = null,
+    IReadOnlyDictionary<string, string>? Environment = null)
 {
     internal StringBuilder CommandLine()
     {

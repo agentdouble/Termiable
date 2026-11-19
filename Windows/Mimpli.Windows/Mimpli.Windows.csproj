@@ -8,13 +8,22 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Mimpli</AssemblyName>
+    <ApplicationIcon>Artwork/Mimpli.ico</ApplicationIcon>
+    <MimpliChannel Condition="'$(MimpliChannel)' == ''">dev</MimpliChannel>
   </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="MimpliChannel" Value="$(MimpliChannel)" />
+    <AssemblyMetadata Include="MimpliRevision" Value="$(MimpliRevision)" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
-    <Content Include="../../scripts/remote-session/**/*" Exclude="../../scripts/remote-session/**/__pycache__/**/*;../../scripts/remote-session/test_agent.py"
+    <Content Include="Artwork/*.png;Artwork/Mimpli.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../Shared/ControlWire.cs" />
+    <EmbeddedResource Include="../Shared/ControlTools.json" LogicalName="Mimpli.ControlTools.json" />
+    <Content Include="../../scripts/remote-session/**/*" Exclude="../../scripts/remote-session/**/__pycache__/**/*;../../scripts/remote-session/test_agent.py;../../scripts/remote-session/.gitignore"
              Link="RemoteSession/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../scripts/claude-code/**/*"
              Link="RemoteSession/ClaudeCode/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../scripts/windows-shell/**/*"
+             Link="Shell/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="../../Sources/AgentBrowserCore/Resources/page.js;../../Sources/AgentBrowserCore/Resources/cursor.js"
                       LogicalName="Mimpli.Browser.%(Filename)%(Extension)" />
   </ItemGroup>

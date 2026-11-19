@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Mimpli.Windows.Terminal;
 using Mimpli.Windows.Workspace;
@@ -16,12 +17,13 @@ internal sealed partial class MainWindow
     }
 
     private SessionState AddSession(ExecutionLocation location, ProjectState? project = null, Guid? space = null,
-        IsolatedWorktree? worktree = null, Guid? id = null)
+        IsolatedWorktree? worktree = null, Guid? id = null, string? requestedName = null)
     {
         var name = project is null ? "Terminal" :
             $"{project.Name} {state.Sessions.Count(session => session.ProjectId == project.Id) + 1}";
-        var model = new SessionState { Id = id ?? Guid.NewGuid(), Name = name, Location = location,
-            ProjectId = project?.Id, SpaceId = project?.SpaceId ?? space, Worktree = worktree };
+        var model = new SessionState { Id = id ?? Guid.NewGuid(), Name = requestedName ?? name, Location = location,
+            ProjectId = project?.Id, SpaceId = project?.SpaceId ?? space, Worktree = worktree,
+            RemoteProjectPath = location.Kind == HostKind.Ssh ? project?.Location.Directory ?? location.Directory : null };
         state.Sessions.Add(model);
         if (project is not null) project.Collapsed = false;
         var parent = state.Spaces.FirstOrDefault(candidate => candidate.Id == model.SpaceId);
@@ -34,8 +36,13 @@ internal sealed partial class MainWindow
     private void RenderSession()
     {
         if (active is not { } session) return;
+        var focused = Keyboard.FocusedElement as UIElement;
         ParkBrowsers(body);
         body.Content = BuildDock(session, DockLayout.Ensure(session));
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (focused?.IsVisible == true && IsActive && focused.IsDescendantOf(body)) focused.Focus();
+        }, DispatcherPriority.Loaded);
     }
 
     private FrameworkElement BuildPane(SessionState session, TerminalTabState tab, PaneNode node)
@@ -97,6 +104,7 @@ internal sealed partial class MainWindow
         if (panes.TryGetValue(model.Id, out var existing)) return existing;
         var pane = new TerminalPane(model, session, state);
         panes[model.Id] = pane;
+        pane.ConfigureLaunch = (location, command) => ConfigureTerminal(location, model, command);
         pane.Focused = () =>
         {
             DockLayout.Select(session, tab.Id);
@@ -112,7 +120,7 @@ internal sealed partial class MainWindow
             if (explorers.TryGetValue(session.Id, out var explorer)) explorer.ReloadRoots();
             QueueSave();
         };
-        pane.Link = OpenUrl;
+        pane.Link = url => OpenTerminalLink(session, url);
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("Copy", pane.Copy, "Ctrl+Shift+C"));
         menu.Items.Add(Ui.Item("Paste", pane.Paste, "Ctrl+Shift+V"));
@@ -140,6 +148,23 @@ internal sealed partial class MainWindow
 
     private TerminalPane? ActivePane() =>
         active is { } session ? Pane(session, session.ActiveTab, session.ActiveTab.ActivePane) : null;
+
+    private async Task RecoverLiveWslThreads()
+    {
+        var targets = state.Sessions.Where(session => session.Location.Kind == HostKind.Wsl)
+            .SelectMany(session => session.Tabs.SelectMany(tab => tab.Root.Panes()).Select(model =>
+                (session.Location, Model: model, Pane: panes.GetValueOrDefault(model.Id))))
+            .Where(target => target.Model.CodexThread is null && target.Pane?.Running == true)
+            .Select(target => (target.Location, target.Model, Tty: target.Pane!.Device))
+            .Where(target => target.Tty.Length > 0).GroupBy(target => target.Location.Distribution);
+        await Task.WhenAll(targets.Select(async target =>
+        {
+            var entries = target.ToArray();
+            var threads = await WslCheckpoint.InspectThreads(entries[0].Location, entries.Select(entry => entry.Tty).Distinct().ToArray());
+            foreach (var entry in entries)
+                if (entry.Model.CodexThread is null && threads.TryGetValue(entry.Tty, out var id)) entry.Model.CodexThread = id;
+        }));
+    }
 
     private void AddTerminalTab() => AddTerminalTab(active, null);
 
@@ -215,8 +240,11 @@ internal sealed partial class MainWindow
     private void StopPanes(IEnumerable<Guid> ids)
     {
         foreach (var id in ids)
+        {
+            browserTokens.Remove(id);
             if (panes.Remove(id, out var terminal))
                 terminal.Dispose();
+        }
     }
 
     private async Task<bool> CloseRemote(SessionState session, IReadOnlyList<Guid> ids)

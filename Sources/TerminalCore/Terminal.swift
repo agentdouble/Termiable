@@ -4,6 +4,8 @@ public final class Terminal {
     public private(set) var columns: Int
     public private(set) var rows: Int
     public private(set) var title = ""
+    public private(set) var workingDirectory = ""
+    public private(set) var terminalDevice = ""
     public private(set) var programStatus: TerminalProgramStatus?
     public private(set) var applicationCursor = false
     public private(set) var bracketedPaste = false
@@ -163,6 +165,8 @@ public final class Terminal {
                 case .command(let final, let params, let privateMode):
                     applyCommand(final, params, privateMode, replies: &replies)
                 case .title(let value): title = value
+                case .workingDirectory(let value): workingDirectory = value
+                case .terminalDevice(let value): terminalDevice = value
                 case .hyperlink(let target): screen.hyperlink = target
                 case .programStatusQuery(let terminatedByBell):
                     replies.append(contentsOf: "\u{1b}]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth".utf8)

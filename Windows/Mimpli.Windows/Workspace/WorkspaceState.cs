@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Mimpli.Windows.Terminal;
+using Mimpli.Windows.Control;
 
 namespace Mimpli.Windows.Workspace;
 
@@ -38,6 +40,7 @@ internal sealed class SessionState
     public string? Conversation { get; set; }
     public Guid? SpaceId { get; set; }
     public Guid? ProjectId { get; set; }
+    public string? RemoteProjectPath { get; set; }
     public ExecutionLocation Location { get; set; } = ExecutionLocation.Home;
     public IsolatedWorktree? Worktree { get; set; }
     public List<TerminalTabState> Tabs { get; set; } = [new()];
@@ -147,6 +150,9 @@ internal sealed class Preferences
 {
     public bool Dark { get; set; } = true;
     public bool HideSidebar { get; set; }
+    public bool AgentBrowser { get; set; }
+    public string TerminalTheme { get; set; } = "Mimpli";
+    public TerminalColors? CustomColors { get; set; }
     public double FontSize { get; set; } = 14;
     public int History { get; set; } = 2000;
     public string ProjectsRoot { get; set; } = Path.Combine(ExecutionLocation.Home.Directory, "Projects");
@@ -155,11 +161,11 @@ internal sealed class Preferences
 
 internal sealed class WorkspaceStore(string directory)
 {
-    internal static string DefaultDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mimpli", "Dev");
+    internal static string DefaultDirectory => AppChannel.Directory(AppChannel.Current);
 
     private string FilePath => Path.Combine(directory, "workspace.json");
     internal string DirectoryPath => directory;
+    internal bool IsPrimary => string.Equals(directory, DefaultDirectory, StringComparison.OrdinalIgnoreCase);
     internal static JsonSerializerOptions Json { get; } = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,

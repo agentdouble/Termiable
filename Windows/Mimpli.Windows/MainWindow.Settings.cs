@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
+using Mimpli.Windows.Terminal;
 using Mimpli.Windows.Workspace;
 
 namespace Mimpli.Windows;
@@ -17,6 +18,16 @@ internal sealed partial class MainWindow
         tabs.Items.Add(new TabItem { Header = "Personalization", Content = PersonalizationSettings(dialog) });
         tabs.Items.Add(new TabItem { Header = "Connections", Content = ConnectionSettings(dialog) });
         tabs.Items.Add(new TabItem { Header = "Shortcuts", Content = ShortcutSettings() });
+        var agents = new StackPanel { Margin = new Thickness(16) };
+        var browser = new CheckBox { Content = "Agent Browser", IsChecked = state.Preferences.AgentBrowser };
+        browser.Click += (_, _) =>
+        {
+            state.Preferences.AgentBrowser = browser.IsChecked == true;
+            if (!state.Preferences.AgentBrowser) browserTokens.Clear();
+            QueueSave();
+        };
+        agents.Children.Add(browser);
+        tabs.Items.Add(new TabItem { Header = "Agents", Content = agents });
         dialog.ShowDialog();
     }
 
@@ -61,8 +72,61 @@ internal sealed partial class MainWindow
             QueueSave();
             status.Text = "";
         }));
+        panel.Children.Add(Ui.Button("Terminal appearance…", () => TerminalAppearance(dialog)));
         panel.Children.Add(Ui.Button($"Archived worktrees ({state.Archives.Count})", () => Archives(dialog)));
         return panel;
+    }
+
+    private void TerminalAppearance(Window owner)
+    {
+        using var engine = new TerminalEngine(70, 7, 0);
+        engine.Feed("Mimpli  \u001b[1mBold\u001b[0m  \u001b[2mDim\u001b[0m\r\n\u001b[31mRed\u001b[0m  \u001b[32mGreen\u001b[0m  \u001b[34mBlue\u001b[0m  \u001b[38;2;190;138;218mRGB\u001b[0m\r\n$ "u8);
+        var preview = new TerminalCanvas(engine) { Height = 114, Focusable = false, IsHitTestVisible = false };
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        var dialog = Ui.Dialog(owner, "Terminal appearance", panel);
+        var selection = new ComboBox { ItemsSource = TerminalPalette.Names, SelectedItem = state.Preferences.TerminalTheme };
+        if (selection.SelectedIndex < 0) selection.SelectedIndex = 0;
+        Field(panel, "Theme", selection);
+        var custom = state.Preferences.CustomColors ?? TerminalPalette.Create("Mimpli", state.Preferences.Dark, null).Colors;
+        var customPanel = new StackPanel();
+        var background = ColorField(customPanel, "Background", custom.Background);
+        var text = ColorField(customPanel, "Text", custom.Text);
+        var highlight = ColorField(customPanel, "Selection", custom.Selection);
+        panel.Children.Add(customPanel);
+        panel.Children.Add(preview);
+        TerminalColors? ChosenColors() => ParseColor(background.Text, out var bg) &&
+            ParseColor(text.Text, out var fg) && ParseColor(highlight.Text, out var selected) ? new(bg, fg, selected) : null;
+        void Refresh()
+        {
+            var selected = (string)selection.SelectedItem;
+            customPanel.Visibility = selected == "Custom" ? Visibility.Visible : Visibility.Collapsed;
+            preview.SetAppearance(TerminalPalette.Create(selected, state.Preferences.Dark, ChosenColors()), state.Preferences.FontSize);
+        }
+        selection.SelectionChanged += (_, _) => Refresh();
+        background.TextChanged += (_, _) => Refresh();
+        text.TextChanged += (_, _) => Refresh();
+        highlight.TextChanged += (_, _) => Refresh();
+        Refresh();
+        Ui.AcceptCancel(panel, dialog, () => selection.SelectedItem as string != "Custom" || ChosenColors() is not null, "Apply");
+        if (dialog.ShowDialog() != true) return;
+        state.Preferences.TerminalTheme = (string)selection.SelectedItem;
+        state.Preferences.CustomColors = ChosenColors();
+        UpdateAppearance();
+        QueueSave();
+    }
+
+    private static TextBox ColorField(Panel panel, string label, uint color)
+    {
+        var entry = new TextBox { Text = $"#{color:X6}", MaxLength = 7 };
+        Field(panel, label, entry);
+        return entry;
+    }
+
+    private static bool ParseColor(string value, out uint color)
+    {
+        color = 0;
+        var hex = value.TrimStart('#');
+        return hex.Length == 6 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out color);
     }
 
     private FrameworkElement ConnectionSettings(Window owner)
@@ -154,6 +218,18 @@ internal sealed partial class MainWindow
         panel.Children.Add(list);
         panel.Children.Add(message);
         var dialog = Ui.Dialog(owner, "Archived worktrees", panel, 640);
+        list.SelectionChanged += async (_, _) =>
+        {
+            var current = list.SelectedItem as ArchiveItem;
+            message.Text = "";
+            if (current is null) return;
+            try
+            {
+                var bytes = await WorktreeService.Size(current.Archive);
+                if (ReferenceEquals(list.SelectedItem, current)) message.Text = $"{bytes / 1048576.0:N1} MiB";
+            }
+            catch (Exception error) { if (ReferenceEquals(list.SelectedItem, current)) message.Text = error.GetBaseException().Message; }
+        };
         void Refresh() => list.ItemsSource = state.Archives.Select(archive => new ArchiveItem(archive,
             $"{archive.ProjectName} · {archive.Destination.Directory}{(archive.Moved ? "" : " · Move pending")}")).ToArray();
         Refresh();
