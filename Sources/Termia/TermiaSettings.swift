@@ -62,8 +62,9 @@ final class TermiaSettings {
         self.defaults = defaults
         let style = defaults.data(forKey: Self.terminalStyleKey)
             .flatMap { try? JSONDecoder().decode(TerminalStyle.self, from: $0) }
-        let mode = InterfaceAppearance(rawValue: defaults.string(forKey: Self.interfaceAppearanceKey) ?? "") ?? .night
-        terminalAppearance = TerminalAppearance(style: style ?? TerminalStyle(), interfaceAppearance: mode)
+        let mode = Self.interfaceAppearance(in: defaults)
+        let scheme = mode.overrideScheme ?? InterfaceColorScheme(appearance: NSApp?.effectiveAppearance)
+        terminalAppearance = TerminalAppearance(style: style ?? TerminalStyle(), interfaceAppearance: scheme)
         if let data = defaults.data(forKey: Self.shortcutKey),
            let saved = try? JSONDecoder().decode([String: Shortcut].self, from: data) {
             shortcuts = saved
@@ -79,13 +80,16 @@ final class TermiaSettings {
     }
 
     var interfaceAppearance: InterfaceAppearance {
-        InterfaceAppearance(rawValue: defaults.string(forKey: Self.interfaceAppearanceKey) ?? "") ?? .night
+        Self.interfaceAppearance(in: defaults)
     }
 
     func setInterfaceAppearance(_ appearance: InterfaceAppearance) {
         defaults.set(appearance.rawValue, forKey: Self.interfaceAppearanceKey)
-        terminalAppearance.setInterfaceAppearance(appearance)
         onInterfaceAppearanceChanged?(appearance)
+    }
+
+    private static func interfaceAppearance(in defaults: UserDefaults) -> InterfaceAppearance {
+        defaults.string(forKey: interfaceAppearanceKey).flatMap(InterfaceAppearance.init(rawValue:)) ?? .system
     }
 
     var sidebarCollapsed: Bool {

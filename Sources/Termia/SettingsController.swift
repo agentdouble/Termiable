@@ -18,7 +18,7 @@ final class SettingsController: NSViewController {
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let rootField = NSTextField()
     private let rootStatus = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
-    private let appearanceChoice = SegmentedPill([("Day", "sun.max"), ("Night", "moon")], label: "Appearance")
+    private let appearanceChoice = SegmentedPill(InterfaceAppearance.allCases.map(\.option), label: "Appearance")
     private var shortcutButtons: [ShortcutAction: WorkspaceButton] = [:]
     private var monitor: Any?
     private var recording: ShortcutAction?
@@ -46,7 +46,9 @@ final class SettingsController: NSViewController {
         view = NSView()
         WorkspaceTheme.fill(view, color: WorkspaceTheme.canvas)
         tabs.onChange = { [weak self] index in self?.select(Pane(rawValue: index) ?? .shortcuts) }
-        appearanceChoice.onChange = { [weak self] _ in self?.changeAppearance() }
+        appearanceChoice.onChange = { [weak self] index in
+            self?.settings.setInterfaceAppearance(InterfaceAppearance.allCases[index])
+        }
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -79,7 +81,7 @@ final class SettingsController: NSViewController {
         _ = view
         rootField.stringValue = settings.projectsRoot
         rootStatus.stringValue = ""
-        appearanceChoice.selectedIndex = settings.interfaceAppearance == .day ? 0 : 1
+        updateAppearanceChoice()
         terminalStyleSettings.resetDraft()
         connectionsView.reload()
         agentBrowserSettings.refresh()
@@ -137,7 +139,7 @@ final class SettingsController: NSViewController {
 
     private func makePersonalizationPane() {
         Self.configure(personalization)
-        appearanceChoice.selectedIndex = settings.interfaceAppearance == .day ? 0 : 1
+        updateAppearanceChoice()
         add(SettingsLayout.section("Appearance", rows: [SettingsLayout.row("Interface", appearanceChoice)]),
             to: personalization)
         add(terminalStyleSettings, to: personalization)
@@ -261,9 +263,8 @@ final class SettingsController: NSViewController {
         }
     }
 
-    private func changeAppearance() {
-        settings.setInterfaceAppearance(appearanceChoice.selectedIndex == 0 ? .day : .night)
-        terminalStyleSettings.refreshAppearance()
+    private func updateAppearanceChoice() {
+        appearanceChoice.selectedIndex = InterfaceAppearance.allCases.firstIndex(of: settings.interfaceAppearance) ?? 0
     }
 }
 

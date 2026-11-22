@@ -76,12 +76,20 @@ final class TerminalStyleSettingsView: NSView {
         if newWindow == nil { deactivateColorWells() }
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { updatePreview() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updatePreview()
+    }
+
     func resetDraft() {
         draft = settings.terminalAppearance.style
         refreshControls()
     }
-
-    func refreshAppearance() { updatePreview() }
 
     @objc private func showThemes() {
         let menu = NSMenu()
@@ -97,7 +105,7 @@ final class TerminalStyleSettingsView: NSView {
 
     @objc private func chooseTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let theme = TerminalTheme(rawValue: raw) else { return }
-        let previousColors = draft.colors(for: settings.interfaceAppearance)
+        let previousColors = draft.colors(for: InterfaceColorScheme(appearance: effectiveAppearance))
         draft.theme = theme
         if draft.theme == .custom && draft.customColors == nil { draft.customColors = previousColors }
         refreshControls()
@@ -141,10 +149,11 @@ final class TerminalStyleSettingsView: NSView {
     }
 
     private func updatePreview() {
-        previewAppearance.setInterfaceAppearance(settings.interfaceAppearance)
+        let scheme = InterfaceColorScheme(appearance: effectiveAppearance)
+        previewAppearance.setInterfaceAppearance(scheme)
         previewAppearance.apply(draft)
         applyButton.isEnabled = draft != settings.terminalAppearance.style
-        let color = draft.colors(for: settings.interfaceAppearance).selection
+        let color = draft.colors(for: scheme).selection
         let rgb = "\((color >> 16) & 0xff);\((color >> 8) & 0xff);\(color & 0xff)"
         let esc = "\u{1b}["
         preview.terminal.feed((

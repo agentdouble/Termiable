@@ -10,13 +10,16 @@ final class WindowPreviewTests: XCTestCase {
             throw XCTSkip("Set TERMISH_PREVIEW_DIR to render previews.")
         }
         _ = NSApplication.shared
+        let previous = NSApp.appearance
+        defer {
+            NSApp.appearance = previous
+            WorkspaceTheme.refresh()
+        }
         for mode in [InterfaceAppearance.night, .day] {
-            InterfaceAppearance.apply(mode)
             for scene in ["session", "collapsed", "project", "agents", "settings", "empty"] {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
         }
-        InterfaceAppearance.apply(.night)
     }
 
     private func render(scene: String, mode: InterfaceAppearance, to output: URL) throws {
@@ -25,6 +28,8 @@ final class WindowPreviewTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = TermiaSettings(defaults: defaults)
         settings.setInterfaceAppearance(mode)
+        let appearanceController = InterfaceAppearanceController(settings: settings)
+        defer { withExtendedLifetime(appearanceController) {} }
 
         let space = try WorkspaceSpace(name: "Clients")
         let mimpli = WorkspaceProject(path: "/tmp/mimpli", spaceID: space.id)

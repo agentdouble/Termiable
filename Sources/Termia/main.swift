@@ -6,6 +6,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     private var windows: [ObjectIdentifier: TerminalWindow] = [:]
     private var workspaceWindow: WorkspaceWindow?
     private let settings = TermiaSettings()
+    private var interfaceAppearanceController: InterfaceAppearanceController?
     private var shortcutItems: [ShortcutAction: NSMenuItem] = [:]
     private var terminationSignal: DispatchSourceSignal?
     private var terminatingFromSignal = false
@@ -21,8 +22,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         terminationSignal.activate()
         self.terminationSignal = terminationSignal
         NSWindow.allowsAutomaticWindowTabbing = false
-        InterfaceAppearance.apply(settings.interfaceAppearance)
-        settings.onInterfaceAppearanceChanged = { InterfaceAppearance.apply($0) }
+        interfaceAppearanceController = InterfaceAppearanceController(settings: settings)
         do { try AgentBrowserCoordinator.shared.configure(enabled: settings.agentBrowserEnabled) }
         catch { try? settings.setAgentBrowserEnabled(false) }
         NSApp.mainMenu = makeMenu()

@@ -48,12 +48,12 @@ struct TerminalStyle: Codable, Equatable {
     var customColors: TerminalThemeColors?
     var colors: TerminalThemeColors { theme == .custom ? customColors ?? theme.colors : theme.colors }
 
-    func colors(for appearance: InterfaceAppearance) -> TerminalThemeColors {
+    func colors(for appearance: InterfaceColorScheme) -> TerminalThemeColors {
         theme == .termia && appearance == .day ? TerminalTheme.dayColors : colors
     }
 
     /// The Mimpli theme carries its own ANSI colors and a printed cursor; other themes keep the defaults.
-    func palette(for appearance: InterfaceAppearance) -> TerminalPalette {
+    func palette(for appearance: InterfaceColorScheme) -> TerminalPalette {
         let colors = colors(for: appearance)
         guard theme == .termia else { return TerminalPalette(colors: colors) }
         return appearance == .day
@@ -67,9 +67,9 @@ final class TerminalAppearance {
     private let views = NSHashTable<TerminalView>.weakObjects()
     private(set) var style: TerminalStyle
     private(set) var palette: TerminalPalette
-    private var interfaceAppearance: InterfaceAppearance
+    private var interfaceAppearance: InterfaceColorScheme
 
-    init(style: TerminalStyle = TerminalStyle(), interfaceAppearance: InterfaceAppearance = .night) {
+    init(style: TerminalStyle = TerminalStyle(), interfaceAppearance: InterfaceColorScheme = .night) {
         self.style = style
         self.interfaceAppearance = interfaceAppearance
         palette = style.palette(for: interfaceAppearance)
@@ -85,7 +85,7 @@ final class TerminalAppearance {
         refreshPalette()
     }
 
-    func setInterfaceAppearance(_ appearance: InterfaceAppearance) {
+    func setInterfaceAppearance(_ appearance: InterfaceColorScheme) {
         guard interfaceAppearance != appearance else { return }
         interfaceAppearance = appearance
         refreshPalette()
