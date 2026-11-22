@@ -195,6 +195,13 @@ final class WorkspaceButton: NSButton {
     override func mouseEntered(with event: NSEvent) { hover = true }
     override func mouseExited(with event: NSEvent) { hover = false }
 
+    /// A menu or sheet opened by the action swallows `mouseExited`: once it closes, follow the
+    /// pointer again instead of staying lit.
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        hover = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
         if isEnabled && (emphasized || hover || isHighlighted) {

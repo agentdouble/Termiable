@@ -13,7 +13,8 @@ final class WorkspaceHeader: NSView {
     private static let buttonGap: CGFloat = 6
 
     let sidebarToggle = WorkspaceButton(symbol: "sidebar.left", help: "Hide Sidebar")
-    let new = WorkspaceButton("New")
+    /// Same glyph-only look as the toggle: the pair reads as one group of window controls.
+    let new = WorkspaceButton(symbol: "square.and.pencil", help: "New")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -31,6 +32,7 @@ final class WorkspaceHeader: NSView {
             sidebarToggle.heightAnchor.constraint(equalToConstant: Self.buttonHeight),
             new.leadingAnchor.constraint(equalTo: sidebarToggle.trailingAnchor, constant: Self.buttonGap),
             new.centerYAnchor.constraint(equalTo: sidebarToggle.centerYAnchor),
+            new.widthAnchor.constraint(equalToConstant: Self.buttonHeight),
             new.heightAnchor.constraint(equalToConstant: Self.buttonHeight),
             new.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
