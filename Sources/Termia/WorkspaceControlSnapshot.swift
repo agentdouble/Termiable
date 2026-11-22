@@ -40,6 +40,7 @@ extension WorkspaceController {
             "projects": document.projects.map { project in
                 ["id": project.id.uuidString, "name": project.name, "path": project.path, "space_id": optional(project.spaceID),
                  "connection_id": optional(project.connectionID), "expanded": sidebar.outline.isItemExpanded(project),
+                 "archived": project.archivedAt != nil,
                  "sessions": project.sessions.map { session($0, project: project) }] as [String: Any]
             }, "sessions": document.sessions.map { session($0, project: nil) }]
     }

@@ -2,7 +2,7 @@ import Foundation
 
 enum ProjectDirectories {
     enum Failure: LocalizedError {
-        case invalidPath, invalidName, missingFolder, alreadyExists
+        case invalidPath, invalidName, missingFolder, alreadyExists, terminalDirectoryUnavailable
 
         var errorDescription: String? {
             switch self {
@@ -10,6 +10,7 @@ enum ProjectDirectories {
             case .invalidName: return "Enter a project name without slashes or control characters."
             case .missingFolder: return "The folder does not exist."
             case .alreadyExists: return "This folder already exists. Use Existing Folder to attach it."
+            case .terminalDirectoryUnavailable: return "The terminal’s current folder is unavailable."
             }
         }
     }

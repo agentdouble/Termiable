@@ -77,7 +77,7 @@ extension WorkspaceController {
     }
     @discardableResult
     func selectChromeTab(_ id: UUID) -> Bool {
-        guard let record = (document.sessions + document.projects.flatMap(\.sessions)).first(where: {
+        guard let record = document.activeSessions.first(where: {
             $0.chromeTabs?.contains(where: { $0.id == id }) == true
         }), view.window?.attachedSheet == nil else { return false }
         leaveTab(restoreSelection: false)

@@ -168,8 +168,39 @@ extension WorkspaceController {
         catch { showError("Couldn’t add project", error) }
     }
 
+    func createProject(from pane: WorkspacePane, in run: WorkspaceSession) {
+        guard canSave, !isShuttingDown, view.window?.attachedSheet == nil,
+              runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
+        let spaceID = run.project?.spaceID ?? run.record.spaceID
+        guard let connection = run.connection else {
+            createProject(from: pane.terminal, in: document.space(withID: spaceID))
+            return
+        }
+        let paneID = pane.id
+        remoteQueue.async { [weak self] in
+            let result = Result { try RemoteExecution.terminalDirectory(connection, paneID: paneID) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, canSave, !isShuttingDown, view.window?.attachedSheet == nil,
+                      document.connections.contains(connection) else { return }
+                do {
+                    try registerProject(URL(fileURLWithPath: result.get(), isDirectory: true),
+                                        in: document.space(withID: spaceID), connection: connection, moveExisting: false)
+                } catch { showError("Couldn’t create project", error) }
+            }
+        }
+    }
+
+    func createProject(from terminal: TerminalPane, in space: WorkspaceSpace? = nil) {
+        guard canSave, !isShuttingDown, view.window?.attachedSheet == nil else { return }
+        do {
+            guard let path = terminal.workingDirectory else { throw ProjectDirectories.Failure.terminalDirectoryUnavailable }
+            try registerProject(ProjectDirectories.existing(path), in: space, moveExisting: false)
+        } catch { showError("Couldn’t create project", error) }
+    }
+
     @discardableResult
-    func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil) throws -> WorkspaceProject {
+    func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
+                         moveExisting: Bool = true) throws -> WorkspaceProject {
         guard !archiveIsMoving(url.path, connectionID: connection?.id) else {
             throw RemoteFailure("Wait for this worktree's archive operation to finish.")
         }
@@ -177,7 +208,15 @@ extension WorkspaceController {
         let project: WorkspaceProject
         if let existing = document.projects.first(where: { $0.path == path && $0.connectionID == connection?.id }) {
             project = existing
-            if let space { try assign(project, to: space) }
+            let previousArchive = project.archivedAt
+            project.archivedAt = nil
+            do {
+                if moveExisting, let space, project.spaceID != space.id { try assign(project, to: space) }
+                else if previousArchive != nil { try store.save(document) }
+            } catch {
+                project.archivedAt = previousArchive
+                throw error
+            }
         } else {
             project = WorkspaceProject(path: path, spaceID: space?.id, connectionID: connection?.id)
             var updated = document
@@ -185,11 +224,44 @@ extension WorkspaceController {
             try store.save(updated)
             document = updated
         }
+        leaveTab(restoreSelection: false)
         composer = nil
         updateSidebar(selecting: project, expanding: project)
         render()
         if connection != nil { refreshRemoteSessions(project) }
         return project
+    }
+
+    func setProjectArchived(_ project: WorkspaceProject, archived: Bool) {
+        guard canSave, !isShuttingDown, view.window?.attachedSheet == nil,
+              document.projects.contains(where: { $0 === project }),
+              (project.archivedAt != nil) != archived else { return }
+        if archived, preparingWorktrees.contains(project.id) {
+            showError("Couldn’t archive project", RemoteFailure("Wait for the isolated terminal to finish opening."))
+            return
+        }
+        let previousArchive = project.archivedAt
+        let previousSession = document.selectedSessionID
+        project.archivedAt = archived ? Date() : nil
+        if archived, project.sessions.contains(where: { $0.id == previousSession }) { document.selectedSessionID = nil }
+        do { try store.save(document) }
+        catch {
+            project.archivedAt = previousArchive
+            document.selectedSessionID = previousSession
+            showError(archived ? "Couldn’t archive project" : "Couldn’t restore project", error)
+            return
+        }
+        if archived {
+            let selected = sidebar.selection as AnyObject?
+            let selectionIsArchived = selected === project || project.sessions.contains { $0 === selected }
+            let fallback = document.space(withID: project.spaceID) as AnyObject? ?? document.activeProjects.first
+            if selectionIsArchived { composer = nil }
+            updateSidebar(selecting: selectionIsArchived ? fallback : selected)
+            refreshAgentOverview()
+            render()
+        } else {
+            controlRefresh(selecting: project, expanding: project)
+        }
     }
 
     func performDrop(_ drop: WorkspaceDrop) -> Bool {

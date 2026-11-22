@@ -118,6 +118,9 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onRenameProject = { [weak self] project in self?.renameProject(project) }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
+        sidebar.onArchiveProject = { [weak self] project in self?.setProjectArchived(project, archived: true) }
+        sidebar.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
+        detail.archivedProjects.onRestore = { [weak self] project in self?.setProjectArchived(project, archived: false) }
         sidebar.onDrop = { [weak self] drop in self?.performDrop(drop) == true }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onNewIsolatedSession = { [weak self] project in self?.newIsolatedSession(in: project) }
@@ -160,9 +163,9 @@ final class WorkspaceController: NSSplitViewController {
                 if record.clearAgentMetadata() { clearedAgents = true }
             }
             if clearedAgents { try store.save(document) }
-            let records = document.sessions + document.projects.flatMap(\.sessions)
+            let records = document.activeSessions
             let initial = records.first { $0.id == document.selectedSessionID }.map { $0 as AnyObject }
-                ?? document.projects.first.map { $0 as AnyObject } ?? document.sessions.first
+                ?? document.activeProjects.first.map { $0 as AnyObject } ?? document.sessions.first
             updateSidebar(selecting: initial)
         } catch {
             canSave = false
@@ -240,6 +243,7 @@ final class WorkspaceController: NSSplitViewController {
     func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
         sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions, spaces: document.spaces)
         sidebar.update(document, selecting: item, expanding: project)
+        if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
     }
 
     func refreshAgentOverview() {
@@ -252,7 +256,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func agentNavigation(visibleOnly: Bool = false) -> AgentNavigation {
-        AgentNavigation(sessions: Array(runs.values), index: sessionIndex,
+        AgentNavigation(sessions: runs.values.filter { $0.project?.archivedAt == nil }, index: sessionIndex,
                         visibleSessionIDs: visibleOnly && activeTab != .agents ? sidebar.visibleSessionIDs : nil,
                         visiblePaneIDs: visibleOnly && activeTab == .agents ? detail.agentOverview.visiblePaneIDs : nil)
     }
@@ -263,7 +267,8 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func openAgentPane(sessionID: UUID, paneID: UUID) {
-        guard view.window?.attachedSheet == nil, let run = runs[sessionID], run.panes[paneID] != nil else { return }
+        guard view.window?.attachedSheet == nil, let run = runs[sessionID],
+              run.project?.archivedAt == nil, run.panes[paneID] != nil else { return }
         leaveTab(restoreSelection: false)
         composer = nil
         sidebar.select(run.record, expanding: run.project)
@@ -284,6 +289,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.selectTab(tab)
         detail.showTab(tab)
         if tab == .agents { refreshAgentOverview() }
+        if tab == .archivedProjects { detail.archivedProjects.update(document) }
     }
 
     func showProjects() {
@@ -417,7 +423,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     var controlView: String {
-        if let activeTab { return activeTab == .agents ? "agents" : "settings" }
+        if let activeTab { return activeTab.rawValue }
         return composer == nil ? "projects" : "composer"
     }
 }

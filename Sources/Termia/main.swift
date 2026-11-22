@@ -104,6 +104,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let controller = TerminalWindow(appearance: settings.terminalAppearance)
         let id = ObjectIdentifier(controller)
         controller.onClose = { [weak self] in self?.windows.removeValue(forKey: id) }
+        controller.onCreateProject = { [weak self] terminal in
+            guard let window = self?.workspaceWindow else { return }
+            window.showWindow(nil)
+            window.workspace.createProject(from: terminal)
+        }
         windows[id] = controller
         controller.showWindow(nil)
         controller.openShell()

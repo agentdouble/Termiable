@@ -2,6 +2,7 @@ import AppKit
 
 final class TerminalWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
+    var onCreateProject: ((TerminalPane) -> Void)?
     private let layout: TerminalSplitView
     private let appearance: TerminalAppearance
     private var panes: [UUID: TerminalPane]
@@ -52,6 +53,11 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func launch(_ pane: TerminalPane, id: UUID) {
+        if onCreateProject != nil {
+            pane.view.onCreateProject = { [weak self, weak pane] in
+                if let pane { self?.onCreateProject?(pane) }
+            }
+        }
         pane.onTitle = { [weak self] _ in
             guard let self, layout.activeID == id else { return }
             updateTitle(for: id)

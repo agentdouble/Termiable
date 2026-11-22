@@ -61,7 +61,7 @@ public enum ControlCLI {
             }
         }
         func projectSummary(_ project: [String: Any]) -> [String: Any] {
-            var result = fields(project, ["id", "name", "path", "space_id", "connection_id"])
+            var result = fields(project, ["id", "name", "path", "space_id", "connection_id", "archived"])
             result["session_count"] = (project["sessions"] as? [Any])?.count ?? 0
             return result
         }

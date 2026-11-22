@@ -38,6 +38,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     let outline: NSOutlineView = SidebarOutlineView()
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
+    private let archives = WorkspaceButton(symbol: "archivebox", help: "Archived Projects", title: "Archived Projects")
     private let usageMonitor = AgentUsageMonitor()
     private let codexUsage = AgentUsageButton(agent: .codex)
     private let claudeUsage = AgentUsageButton(agent: .claude)
@@ -53,6 +54,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onNewSpace: (() -> Void)?
     var onNewTerminal: (() -> Void)?
     var onRemoveProject: ((WorkspaceProject) -> Void)?
+    var onArchiveProject: ((WorkspaceProject) -> Void)?
+    var onShowArchivedProjects: (() -> Void)?
     var onRenameProject: ((WorkspaceProject) -> Void)?
     var onRenameSpace: ((WorkspaceSpace) -> Void)?
     var onDrop: ((WorkspaceDrop) -> Bool)?
@@ -89,6 +92,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         settings.action = #selector(showSettings)
         agents.target = self
         agents.action = #selector(showAgents)
+        archives.target = self
+        archives.action = #selector(showArchivedProjects)
+        archives.outlined = false
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("project"))
         column.resizingMask = .autoresizingMask
@@ -122,7 +128,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         }
         codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
         claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }
-        for child in [scroll, settings, agents, codexUsage, claudeUsage] as [NSView] {
+        for child in [scroll, archives, settings, agents, codexUsage, claudeUsage] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -135,7 +141,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             scroll.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor, constant: WorkspaceHeader.bandHeight + 4),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
+            scroll.bottomAnchor.constraint(equalTo: archives.topAnchor, constant: -4),
+            archives.leadingAnchor.constraint(equalTo: settings.leadingAnchor),
+            archives.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -4),
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor,
                                               constant: SidebarLayout.gutter - SidebarLayout.symbolInset),
             settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
@@ -172,13 +180,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         defer { isUpdating = false }
         let firstLoad = rootItems.isEmpty
         let expandedSpaces = firstLoad ? document.spaces : self.document.spaces.filter { outline.isItemExpanded($0) }
-        let expandedProjects = firstLoad ? document.projects : self.document.projects.filter { outline.isItemExpanded($0) }
+        let activeProjects = document.activeProjects
+        let expandedProjects = firstLoad ? activeProjects : activeProjects.filter { outline.isItemExpanded($0) }
         self.document = document
         rootItems = document.spaces.map { $0 as AnyObject }
         projectsBySpace.removeAll(keepingCapacity: true)
         sessionsBySpace.removeAll(keepingCapacity: true)
         let spaceIDs = Set(document.spaces.map(\.id))
-        for project in document.projects {
+        for project in activeProjects {
             if let spaceID = project.spaceID, spaceIDs.contains(spaceID) {
                 projectsBySpace[spaceID, default: []].append(project)
             } else {
@@ -232,6 +241,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         if let selection { selectionBeforeTab = selection as AnyObject }
         settings.emphasized = tab == .settings
         agents.emphasized = tab == .agents
+        archives.emphasized = tab == .archivedProjects
         isUpdating = true
         defer { isUpdating = false }
         outline.deselectAll(nil)
@@ -240,6 +250,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     func leaveTab(restoreSelection: Bool) {
         settings.emphasized = false
         agents.emphasized = false
+        archives.emphasized = false
         defer { selectionBeforeTab = nil }
         guard restoreSelection else { return }
         isUpdating = true
@@ -285,6 +296,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     @objc private func newTerminal() { onNewTerminal?() }
     @objc private func showSettings() { onSettings?() }
     @objc private func showAgents() { onAgents?() }
+    @objc private func showArchivedProjects() { onShowArchivedProjects?() }
 
     private func addExistingFolderItem(to menu: NSMenu, in space: WorkspaceSpace? = nil) {
         let item = menu.addItem(withTitle: "Existing Folder…", action: #selector(attachProject(_:)), keyEquivalent: "")
@@ -359,6 +371,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
                 refresh.representedObject = project
             }
             menu.addItem(.separator())
+            let archive = menu.addItem(withTitle: "Archive Project", action: #selector(archiveProject(_:)), keyEquivalent: "")
+            archive.target = self
+            archive.representedObject = project
             let remove = menu.addItem(withTitle: "Remove Project…", action: #selector(removeProject(_:)), keyEquivalent: "")
             remove.target = self
             remove.representedObject = project
@@ -369,6 +384,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     @objc private func removeProject(_ sender: NSMenuItem) {
         if let project = sender.representedObject as? WorkspaceProject { onRemoveProject?(project) }
+    }
+
+    @objc private func archiveProject(_ sender: NSMenuItem) {
+        if let project = sender.representedObject as? WorkspaceProject { onArchiveProject?(project) }
     }
 
     @objc private func refreshRemoteSessions(_ sender: NSMenuItem) {

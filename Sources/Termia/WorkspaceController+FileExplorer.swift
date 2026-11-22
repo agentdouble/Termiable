@@ -43,7 +43,8 @@ extension WorkspaceController {
     }
     @discardableResult
     func selectFileExplorer(_ id: UUID) -> Bool {
-        guard let record = explorerRecord(id), view.window?.attachedSheet == nil else { return false }
+        guard let record = explorerRecord(id), project(containing: record)?.archivedAt == nil,
+              view.window?.attachedSheet == nil else { return false }
         leaveTab(restoreSelection: false); composer = nil
         sidebar.select(record, expanding: project(containing: record))
         record.fileExplorerSelected = true; record.selectedChromeTabID = nil

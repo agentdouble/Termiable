@@ -7,12 +7,14 @@ struct SessionPresentation {
     var animates = false
 }
 
-enum WorkspaceTab {
+enum WorkspaceTab: String {
     case settings, agents
+    case archivedProjects = "archived_projects"
 }
 
 final class WorkspaceDetail: NSViewController {
     let agentOverview = AgentOverviewController()
+    let archivedProjects = ArchivedProjectsController()
     let settingsPanel: SettingsController
     private let heading = WorkspaceTheme.label("", size: 13, weight: .semibold)
     private let placeholderTitle = WorkspaceTheme.label("", size: 17, weight: .medium)
@@ -237,6 +239,8 @@ final class WorkspaceDetail: NSViewController {
             controller = settingsPanel
         case .agents:
             controller = agentOverview
+        case .archivedProjects:
+            controller = archivedProjects
         }
         if controller.parent == nil { addChild(controller) }
         panel.embed(controller.view)
@@ -250,6 +254,8 @@ final class WorkspaceDetail: NSViewController {
         case .agents:
             agentOverview.view.removeFromSuperview()
             agentOverview.update([])
+        case .archivedProjects:
+            archivedProjects.view.removeFromSuperview()
         }
     }
 

@@ -9,6 +9,7 @@ final class TerminalView: NSView {
     var onInput: ((Data) -> Void)?
     var onResize: ((Int, Int) -> Void)?
     var onFocusChanged: ((Bool) -> Void)?
+    var onCreateProject: (() -> Void)?
     var onOpenLink: (URL) -> Void = TerminalLinks.open
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -313,8 +314,14 @@ final class TerminalView: NSView {
             ancestor = current.superview
         }
         let existing = paneMenu ?? super.menu(for: event)
-        guard let url = link(at: event) else { return existing }
+        let url = link(at: event)
+        guard onCreateProject != nil || url != nil else { return existing }
         let menu = existing ?? NSMenu()
+        if onCreateProject != nil {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            menu.addItem(withTitle: "Create Project from Folder", action: #selector(createProject), keyEquivalent: "").target = self
+        }
+        guard let url else { return menu }
         if menu.numberOfItems > 0 { menu.insertItem(.separator(), at: 0) }
         let item = NSMenuItem(title: url.isFileURL ? "Reveal in Finder" : "Open Link", action: #selector(openLink(_:)), keyEquivalent: "")
         item.target = self
@@ -334,6 +341,8 @@ final class TerminalView: NSView {
     @objc private func openLink(_ item: NSMenuItem) {
         if let url = item.representedObject as? URL { onOpenLink(url) }
     }
+
+    @objc private func createProject() { onCreateProject?() }
 
     private func link(at event: NSEvent) -> URL? {
         guard interactive else { return nil }

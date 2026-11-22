@@ -1,0 +1,82 @@
+import AppKit
+
+final class ArchivedProjectsController: NSViewController {
+    var onRestore: ((WorkspaceProject) -> Void)?
+    private let content = ArchiveDocumentView()
+    private var projects: [WorkspaceProject] = []
+    private var section: NSStackView?
+
+    override func loadView() {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = content
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let clip = scroll.contentView
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            content.topAnchor.constraint(equalTo: clip.topAnchor),
+            content.widthAnchor.constraint(equalTo: clip.widthAnchor),
+        ])
+        view = scroll
+    }
+
+    func update(_ document: WorkspaceDocument) {
+        _ = view
+        section?.removeFromSuperview()
+        projects = document.projects.compactMap { project in project.archivedAt.map { (project, $0) } }
+            .sorted { $0.1 > $1.1 }.map(\.0)
+        let rows = projects.map { project in
+            let space = document.space(withID: project.spaceID)?.name
+            let machine = document.connections.first { $0.id == project.connectionID }?.name
+            return row(for: project, location: [space, machine, project.path].compactMap { $0 }.joined(separator: " · "))
+        }
+        let empty = WorkspaceTheme.label("No archived projects", size: 13, color: WorkspaceTheme.muted)
+        let section = SettingsLayout.section("Archived Projects", rows: rows.isEmpty ? [SettingsLayout.wide(empty)] : rows)
+        section.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(section)
+        self.section = section
+        let width = section.widthAnchor.constraint(equalToConstant: SettingsLayout.maximumWidth)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            width,
+            section.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            section.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 18),
+            section.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -18),
+            section.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            section.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+        ])
+    }
+
+    private func row(for project: WorkspaceProject, location: String) -> NSView {
+        let title = WorkspaceTheme.label(project.name, size: 13, weight: .medium)
+        let path = WorkspaceTheme.label(location, size: 11, color: WorkspaceTheme.muted)
+        path.toolTip = location
+        for label in [title, path] {
+            label.lineBreakMode = .byTruncatingMiddle
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        let labels = NSStackView(views: [title, path])
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 3
+        let restore = WorkspaceButton("Restore")
+        restore.setAccessibilityLabel("Restore \(project.name)")
+        restore.target = self
+        restore.action = #selector(restoreProject(_:))
+        restore.identifier = NSUserInterfaceItemIdentifier(project.id.uuidString)
+        let row = NSStackView(views: [labels, restore])
+        row.alignment = .centerY
+        row.spacing = 12
+        return SettingsLayout.wide(row)
+    }
+
+    @objc private func restoreProject(_ sender: NSButton) {
+        if let project = projects.first(where: { $0.id.uuidString == sender.identifier?.rawValue }) { onRestore?(project) }
+    }
+}
+
+private final class ArchiveDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}

@@ -4,15 +4,16 @@ extension WorkspaceController {
     func newSession() {
         guard view.window?.attachedSheet == nil else { return }
         leaveTab()
+        let projects = document.activeProjects
         if let project = sidebar.selection as? WorkspaceProject {
             newSession(in: project)
         } else if let record = sidebar.selection as? SessionRecord {
             newSession(in: project(containing: record))
         } else if let space = sidebar.selection as? WorkspaceSpace {
-            let projects = document.projects.filter { $0.spaceID == space.id }
-            if projects.count == 1, let project = projects.first { newSession(in: project) }
+            let spaceProjects = projects.filter { $0.spaceID == space.id }
+            if spaceProjects.count == 1, let project = spaceProjects.first { newSession(in: project) }
             else if projects.isEmpty { addProject(in: space) }
-        } else if document.projects.count == 1, let project = document.projects.first {
+        } else if projects.count == 1, let project = projects.first {
             newSession(in: project)
         } else {
             newTerminal()
@@ -240,6 +241,10 @@ extension WorkspaceController {
         guard !isShuttingDown, !pane.hasLaunched else { return }
         pane.hasLaunched = true
         pane.state = .running
+        pane.terminal.view.onCreateProject = { [weak self, weak run, weak pane] in
+            guard let self, let run, let pane else { return }
+            createProject(from: pane, in: run)
+        }
         pane.terminal.onProgramUpdate = { [weak self, weak run, weak pane] program, title in
             guard let self, let run, let pane else { return }
             updateProgram(program, title: title, for: pane, in: run)

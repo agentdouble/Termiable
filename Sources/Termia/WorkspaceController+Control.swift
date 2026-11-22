@@ -30,10 +30,14 @@ extension WorkspaceController {
                 guard selectFileExplorer(id) || selectChromeTab(id) else { throw ControlFailure("Unknown session tab ID. Refresh mimpli_state.") }
             } else if args["kind"] as? String == "pane" {
                 let (run, _) = try controlPane(id)
+                guard run.project?.archivedAt == nil else { throw ControlFailure("Restore this project before selecting its terminals.") }
                 openAgentPane(sessionID: run.record.id, paneID: id)
             } else {
                 let item = try controlObject(args["kind"] as! String, id: id)
                 let project = document.projects.first { $0.sessions.contains { $0 === item } }
+                guard (item as? WorkspaceProject)?.archivedAt == nil, project?.archivedAt == nil else {
+                    throw ControlFailure("Restore this project before selecting it or its sessions.")
+                }
                 let previous = document.selectedSessionID
                 document.selectedSessionID = (item as? SessionRecord)?.id
                 do { try store.save(document) } catch { document.selectedSessionID = previous; throw error }

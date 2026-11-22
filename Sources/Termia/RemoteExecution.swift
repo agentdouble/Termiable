@@ -124,6 +124,18 @@ enum RemoteExecution {
             ShellQuote.command([paneID.uuidString.lowercased(), directory])
     }
 
+    static func terminalDirectory(_ connection: SSHConnection, paneID: UUID) throws -> String {
+        let target = "=termish-" + paneID.uuidString.lowercased() + ":"
+        let data = try run(connection, command: ShellQuote.command([
+            "tmux", "-L", "termish", "display-message", "-p", "-t", target, "#{pane_current_path}",
+        ]))
+        let path = String(decoding: data.last == 10 ? data.dropLast() : data, as: UTF8.self)
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else {
+            throw ProjectDirectories.Failure.terminalDirectoryUnavailable
+        }
+        return path
+    }
+
     static func terminate(_ connection: SSHConnection, panes: [UUID]) throws {
         guard !panes.isEmpty else { return }
         let commands = panes.map { "tmux -L termish kill-session -t " + ShellQuote.quote("termish-" + $0.uuidString.lowercased()) + " 2>/dev/null || true; rm -f \"$HOME/.local/state/termish/" + $0.uuidString.lowercased() + ".osc\"" }

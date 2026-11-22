@@ -153,6 +153,8 @@ final class LocalTerminalRestoreTests: XCTestCase {
         let folder = root.appendingPathComponent("folder with ' quote and $ characters")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let record = SessionRecord(title: "Restored")
+        let space = try WorkspaceSpace(name: "Work")
+        record.spaceID = space.id
         let first = UUID(), second = UUID(), hidden = UUID(), otherSessionPane = UUID()
         let dormantThread = UUID()
         record.localTerminalState = LocalTerminalState(tabs: [
@@ -166,6 +168,7 @@ final class LocalTerminalRestoreTests: XCTestCase {
             TerminalTabSnapshot(id: otherSessionPane, number: 1, layout: .pane(otherSessionPane), activePaneID: otherSessionPane)
         ], selectedTabID: otherSessionPane, panes: [LocalTerminalPane(id: otherSessionPane, directory: root.path, codexThreadID: UUID())])
         var document = WorkspaceDocument()
+        document.spaces = [space]
         document.sessions = [record, unopened]
         document.selectedSessionID = record.id
         let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
@@ -190,6 +193,19 @@ final class LocalTerminalRestoreTests: XCTestCase {
         wait(for: [changed], timeout: 8)
         XCTAssertEqual(pane.terminal.workingDirectory.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path },
                        folder.resolvingSymlinksInPath().path)
+        run.layout.focus(first)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+                                                      timestamp: 0, windowNumber: 0, context: nil,
+                                                      eventNumber: 0, clickCount: 1, pressure: 1))
+        let menu = try XCTUnwrap(pane.terminal.view.menu(for: click))
+        let create = try XCTUnwrap(menu.item(withTitle: "Create Project from Folder"))
+        let createAction = try XCTUnwrap(create.action)
+        XCTAssertTrue(NSApp.sendAction(createAction, to: create.target, from: create))
+        XCTAssertTrue(NSApp.sendAction(createAction, to: create.target, from: create))
+        let attached = try store.load().projects
+        XCTAssertEqual(attached.map(\.path), [folder.resolvingSymlinksInPath().path])
+        XCTAssertEqual(attached.first?.spaceID, space.id)
+        XCTAssertTrue(pane.terminal.isRunning)
         controller.stopAll()
         let saved = try store.load()
         let state = try XCTUnwrap(saved.sessions.first?.localTerminalState)

@@ -57,6 +57,7 @@ final class WorkspaceProject: Codable {
     var sessions: [SessionRecord]
     var spaceID: UUID?
     var displayName: String?
+    var archivedAt: Date?
 
     var name: String { displayName ?? URL(fileURLWithPath: path).lastPathComponent }
 
@@ -82,6 +83,8 @@ final class WorkspaceSpace: Codable {
 struct WorkspaceDocument: Codable {
     var selectedSessionID: UUID?
     var projects: [WorkspaceProject] = []
+    var activeProjects: [WorkspaceProject] { projects.filter { $0.archivedAt == nil } }
+    var activeSessions: [SessionRecord] { sessions + activeProjects.flatMap(\.sessions) }
     var spaces: [WorkspaceSpace] = []
     var sessions: [SessionRecord] = []
     var connections: [SSHConnection] = []

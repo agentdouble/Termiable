@@ -54,10 +54,10 @@ enum WorkspaceMove {
     static func object(_ item: WorkspaceDragItem, in document: WorkspaceDocument) -> AnyObject? {
         switch item.kind {
         case .space: return document.space(withID: item.id)
-        case .project: return document.projects.first { $0.id == item.id }
+        case .project: return document.activeProjects.first { $0.id == item.id }
         case .session:
             return document.sessions.first { $0.id == item.id }
-                ?? document.projects.lazy.flatMap(\.sessions).first { $0.id == item.id }
+                ?? document.activeProjects.lazy.flatMap(\.sessions).first { $0.id == item.id }
         }
     }
 
@@ -66,20 +66,20 @@ enum WorkspaceMove {
         switch drop.destination {
         case .root: return true
         case .space(let id): return drop.item.kind != .space && document.space(withID: id) != nil
-        case .project(let id): return drop.item.kind == .session && document.projects.contains { $0.id == id }
+        case .project(let id): return drop.item.kind == .session && document.activeProjects.contains { $0.id == id }
         }
     }
 
     static func children(in container: WorkspaceContainer, of document: WorkspaceDocument) -> [AnyObject] {
         switch container {
-        case .project(let id): return document.projects.first { $0.id == id }?.sessions ?? []
+        case .project(let id): return document.activeProjects.first { $0.id == id }?.sessions ?? []
         case .space(let id):
-            return document.projects.filter { $0.spaceID == id }.map { $0 as AnyObject }
+            return document.activeProjects.filter { $0.spaceID == id }.map { $0 as AnyObject }
                 + document.sessions.filter { $0.spaceID == id }.map { $0 as AnyObject }
         case .root:
             let spaces = Set(document.spaces.map(\.id))
             return document.spaces.map { $0 as AnyObject }
-                + document.projects.filter { $0.spaceID == nil || !spaces.contains($0.spaceID!) }.map { $0 as AnyObject }
+                + document.activeProjects.filter { $0.spaceID == nil || !spaces.contains($0.spaceID!) }.map { $0 as AnyObject }
                 + document.sessions.filter { $0.spaceID == nil || !spaces.contains($0.spaceID!) }.map { $0 as AnyObject }
         }
     }
@@ -105,6 +105,7 @@ enum WorkspaceMove {
             project.spaceID = drop.destination.spaceID
             let validSpaces = Set(document.spaces.map(\.id))
             let index = insertionIndex(in: document.projects, ordinal: ordinal) {
+                guard $0.archivedAt == nil else { return false }
                 if let target = drop.destination.spaceID { return $0.spaceID == target }
                 return $0.spaceID == nil || !validSpaces.contains($0.spaceID!)
             }

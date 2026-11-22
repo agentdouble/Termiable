@@ -72,6 +72,7 @@ extension WorkspaceController {
 
     @MainActor func controlSession(_ args: [String: Any]) async throws -> [String: Any] {
         let project = try controlID(args, "project_id").map { try controlObject("project", id: $0) as! WorkspaceProject }
+        guard project?.archivedAt == nil else { throw ControlFailure("Restore this project before creating a session.") }
         let space = try controlSpace(args)
         guard project == nil || space == nil else { throw ControlFailure("Choose project_id or space_id, not both.") }
         let connection = document.connections.first { $0.id == project?.connectionID }
@@ -93,7 +94,10 @@ extension WorkspaceController {
         }
         do {
             try controlCheckWritable()
-            if let project { _ = try controlObject("project", id: project.id) }
+            if let project {
+                _ = try controlObject("project", id: project.id)
+                guard project.archivedAt == nil else { throw ControlFailure("Restore this project before creating a session.") }
+            }
             if let space { _ = try controlObject("space", id: space.id) }
             if let connection, !document.connections.contains(where: { $0 == connection }) { throw ControlFailure("The SSH connection changed. Refresh mimpli_state.") }
             let record = SessionRecord(id: id, title: name ?? defaultTitle(in: project, isolated: isolated), workspace: workspace)
