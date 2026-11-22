@@ -66,9 +66,20 @@ final class ArchivedProjectsController: NSViewController {
         restore.target = self
         restore.action = #selector(restoreProject(_:))
         restore.identifier = NSUserInterfaceItemIdentifier(project.id.uuidString)
-        let row = NSStackView(views: [labels, restore])
-        row.alignment = .centerY
-        row.spacing = 12
+        let row = NSView()
+        for child in [labels, restore] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(child)
+        }
+        NSLayoutConstraint.activate([
+            labels.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            labels.topAnchor.constraint(equalTo: row.topAnchor),
+            labels.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            labels.trailingAnchor.constraint(lessThanOrEqualTo: restore.leadingAnchor, constant: -12),
+            restore.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            restore.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            row.heightAnchor.constraint(greaterThanOrEqualTo: restore.heightAnchor),
+        ])
         return SettingsLayout.wide(row)
     }
 

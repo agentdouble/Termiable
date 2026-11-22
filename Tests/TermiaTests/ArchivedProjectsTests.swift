@@ -34,6 +34,11 @@ final class ArchivedProjectsTests: XCTestCase {
         first.stopAll()
 
         let reopened = WorkspaceController(settings: TermiaSettings(), store: store)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = reopened
+        defer { window.close() }
         _ = reopened.view
         reopened.loadProjects()
         defer { reopened.stopAll() }
@@ -46,6 +51,10 @@ final class ArchivedProjectsTests: XCTestCase {
         func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         let buttons = descendants(of: reopened.detail.archivedProjects.view).compactMap { $0 as? NSButton }
         let restore = try XCTUnwrap(buttons.first { $0.title == "Restore" })
+        window.layoutIfNeeded()
+        let row = try XCTUnwrap(restore.superview)
+        XCTAssertGreaterThan(row.bounds.width, 300)
+        XCTAssertEqual(restore.frame.maxX, row.bounds.maxX, accuracy: 1)
         restore.performClick(nil)
         XCTAssertEqual(reopened.controlView, "projects")
         XCTAssertTrue(reopened.sidebar.selection as? WorkspaceProject === archived)
