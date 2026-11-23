@@ -124,7 +124,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         usageMonitor.onUpdate = { [weak self] agent, state in
-            (agent == .codex ? self?.codexUsage : self?.claudeUsage)?.update(state)
+            switch agent {
+            case .codex: self?.codexUsage.update(state)
+            case .claude: self?.claudeUsage.update(state)
+            case .agy: break
+            }
         }
         codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
         claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }

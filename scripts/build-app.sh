@@ -79,7 +79,7 @@ ditto scripts/claude-code "$resources/ClaudeCode"
 ditto skills "$resources/Skills"
 mkdir -p "$resources/RemoteSession/bin" "$resources/RemoteSession/zsh"
 install -m 755 scripts/remote-session/session.sh scripts/remote-session/shell.sh scripts/remote-session/agent.py scripts/remote-session/bashrc scripts/remote-session/shrc "$resources/RemoteSession/"
-install -m 755 scripts/remote-session/bin/codex scripts/remote-session/bin/claude "$resources/RemoteSession/bin/"
+install -m 755 scripts/remote-session/bin/codex scripts/remote-session/bin/claude scripts/remote-session/bin/agy "$resources/RemoteSession/bin/"
 install -m 644 scripts/remote-session/zsh/.zshenv scripts/remote-session/zsh/.zprofile scripts/remote-session/zsh/.zshrc scripts/remote-session/zsh/.zlogin "$resources/RemoteSession/zsh/"
 ditto scripts/claude-code "$resources/RemoteSession/ClaudeCode"
 ditto scripts/shell-integration "$resources/ShellIntegration"
@@ -87,7 +87,7 @@ mkdir -p "$resources/AgentIcons"
 install -m 644 scripts/assets/agents/codex.pdf scripts/assets/agents/claude.pdf "$resources/AgentIcons/"
 install -m 644 scripts/assets/agents/LICENSE.lobe-icons "$resources/AgentIcons/"
 # Previous explicit launcher names remain aliases for existing workflows.
-for provider in codex claude; do
+for provider in codex claude agy; do
     for alias in "$provider" "termia-$provider" "termish-$provider"; do
         ln -s "mimpli-$provider" "$resources/AgentCommands/$alias"
     done

@@ -34,8 +34,18 @@ function mimpli-claude
     return $result
 end
 
+function mimpli-agy
+    command agy $argv
+    set -l result $status
+    if isatty stdin; and isatty stdout
+        printf '\033]7501;state=clear:app=antigravity\007'
+    end
+    return $result
+end
+
 functions -q codex; or functions -c mimpli-codex codex
 functions -q claude; or functions -c mimpli-claude claude
+functions -q agy; or functions -c mimpli-agy agy
 if test -n "$MIMPLI_RESUME_THREAD"
     set -l id "$MIMPLI_RESUME_THREAD"
     set -e MIMPLI_RESUME_THREAD

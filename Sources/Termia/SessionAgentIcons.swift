@@ -8,10 +8,13 @@ final class SessionAgentIcons: NSStackView {
     private static let images: [SessionAgent: NSImage] = {
         var images: [SessionAgent: NSImage] = [:]
         for agent in SessionAgent.allCases {
-            guard let url = Bundle.main.url(forResource: agent.rawValue, withExtension: "pdf", subdirectory: "AgentIcons"),
-                  let image = NSImage(contentsOf: url) else { continue }
-            image.isTemplate = agent == .codex
-            images[agent] = image
+            if agent == .agy {
+                images[agent] = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+            } else if let url = Bundle.main.url(forResource: agent.rawValue, withExtension: "pdf", subdirectory: "AgentIcons"),
+                      let image = NSImage(contentsOf: url) {
+                image.isTemplate = agent == .codex
+                images[agent] = image
+            }
         }
         return images
     }()
@@ -38,7 +41,7 @@ final class SessionAgentIcons: NSStackView {
             let icon = NSImageView()
             icon.image = Self.images[agent]
             icon.imageScaling = .scaleProportionallyDown
-            if agent == .codex { icon.contentTintColor = .labelColor }
+            if agent == .codex || agent == .agy { icon.contentTintColor = .labelColor }
             icon.toolTip = agent.title
             icon.setAccessibilityLabel("Agent: \(agent.title)")
             icon.translatesAutoresizingMaskIntoConstraints = false

@@ -226,6 +226,8 @@ final class WorkspaceSession {
     func agentTitle(for pane: WorkspacePane) -> String {
         let fallback = panes.count == 1 ? record.displayTitle : "\(record.title) · Pane \(pane.number)"
         let title = pane.conversationTitle ?? fallback
-        return project.map { "\($0.name) · \(title)" } ?? title
+        let components = [pane.program.flatMap { SessionAgent(application: $0.application) == .agy ? SessionAgent.agy.title : nil },
+                          project?.name, title]
+        return components.compactMap { $0 }.joined(separator: " · ")
     }
 }

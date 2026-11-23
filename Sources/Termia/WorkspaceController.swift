@@ -373,11 +373,8 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func agentName(_ application: String) -> String {
-        switch application {
-        case "codex": return "Codex"
-        case "claude", "claude-code": return "Claude Code"
-        default: return application
-        }
+        let agent = SessionAgent(application: application)
+        return agent == .claude ? "Claude Code" : agent?.title ?? application
     }
 
     func render(focus: Bool = false) {

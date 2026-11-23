@@ -45,11 +45,25 @@ function global:mimpli-claude {
     }
 }
 
+function global:mimpli-agy {
+    $target = Get-Command agy -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $target) { Write-Error 'AGY is not on PATH.'; return }
+    try { & $target.Source @args }
+    finally {
+        if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+            [Console]::Write([char]27 + ']7501;state=clear:app=antigravity' + [char]7)
+        }
+    }
+}
+
 if (-not (Get-Command codex -CommandType Alias,Function -ErrorAction SilentlyContinue)) {
     Set-Alias -Scope Global codex mimpli-codex
 }
 if (-not (Get-Command claude -CommandType Alias,Function -ErrorAction SilentlyContinue)) {
     Set-Alias -Scope Global claude mimpli-claude
+}
+if (-not (Get-Command agy -CommandType Alias,Function -ErrorAction SilentlyContinue)) {
+    Set-Alias -Scope Global agy mimpli-agy
 }
 if ($env:MIMPLI_RESUME_THREAD) {
     $thread = $env:MIMPLI_RESUME_THREAD

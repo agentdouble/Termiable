@@ -125,7 +125,7 @@ internal sealed class TerminalPane : IDisposable
         var engine = surface.Engine;
         var title = engine.Metadata(0);
         var agent = engine.Metadata(1);
-        if (agent == "claude-code") agent = "claude";
+        agent = agent switch { "claude-code" => "claude", "antigravity" => "AGY", _ => agent };
         var state = engine.Metadata(2);
         var working = engine.Metadata(3);
         var moved = working != previousDirectory && Uri.TryCreate(working, UriKind.Absolute, out var directory) && directory.IsFile;
@@ -137,7 +137,8 @@ internal sealed class TerminalPane : IDisposable
                 (session.Location.Kind == HostKind.Windows ? Path.IsPathFullyQualified(path) : path.StartsWith('/')))
                 model.Directory = path;
         }
-        var identity = title.StartsWith("codex | ", StringComparison.Ordinal) ? title[8..].Trim() : null;
+        var identity = (agent == "codex" || agent.Length == 0) && title.StartsWith("codex | ", StringComparison.Ordinal)
+            ? title[8..].Trim() : null;
         if (identity is not null && agent.Length == 0) agent = "codex";
         if (!moved && title == previousTitle && agent == Agent && state == AgentState) return;
         previousTitle = title;

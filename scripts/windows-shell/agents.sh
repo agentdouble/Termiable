@@ -33,9 +33,20 @@ mimpli-claude() {
     return "$result"
 }
 
+mimpli-agy() {
+    local result
+    command agy "$@"
+    result=$?
+    if [ -t 0 ] && [ -t 1 ]; then _mimpli_clear_agent antigravity; fi
+    return "$result"
+}
+
 if ! alias codex >/dev/null 2>&1 && ! typeset -f codex >/dev/null 2>&1; then
     codex() { mimpli-codex "$@"; }
 fi
 if ! alias claude >/dev/null 2>&1 && ! typeset -f claude >/dev/null 2>&1; then
     claude() { mimpli-claude "$@"; }
+fi
+if ! alias agy >/dev/null 2>&1 && ! typeset -f agy >/dev/null 2>&1; then
+    agy() { mimpli-agy "$@"; }
 fi

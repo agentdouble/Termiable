@@ -27,6 +27,18 @@ class MetadataTests(unittest.TestCase):
         self.assertTrue(output.endswith(unrelated))
         self.assertEqual(stream.state[b'title'], title)
 
+    def test_agy_capabilities_are_answered_inside_tmux_and_not_replayed(self):
+        replies = []
+        stream = module.MetadataStream(reply=replies.append)
+        query = b'\x1b]7501;?\x1b\\'
+        output = b''.join(stream.feed(bytes([byte])) for byte in query)
+        self.assertEqual(output, b'')
+        self.assertEqual(replies, [module.STATUS_CAPABILITIES])
+        self.assertEqual(stream.state, {})
+        status = b'\x1b]7501;state=idle:app=antigravity\x07'
+        self.assertEqual(stream.feed(status), b'\x1bPtmux;\x1b' + status + b'\x1b\\')
+        self.assertEqual(stream.state[b'7501'], status)
+
     def test_plain_output_does_not_accumulate(self):
         stream = module.MetadataStream()
         data = b'x' * 100000

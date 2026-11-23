@@ -1,0 +1,20 @@
+#!/bin/zsh -f
+
+wrapper_directory=${0:A:h}
+real_agy=
+for candidate in "${(@f)$(whence -pa agy)}"; do
+    if [[ "${candidate:A:h}" != "$wrapper_directory" ]]; then real_agy=$candidate; break; fi
+done
+if [[ -z "$real_agy" ]]; then
+    print -u2 'AGY is not on PATH.'
+    exit 127
+fi
+
+if [[ ( "$TERM_PROGRAM" != Mimpli && "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
+    exec "$real_agy" "$@"
+fi
+
+"$real_agy" "$@"
+result=$?
+printf '\033]7501;state=clear:app=antigravity\007'
+exit "$result"

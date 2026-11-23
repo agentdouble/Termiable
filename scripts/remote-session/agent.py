@@ -12,13 +12,15 @@ import termios
 import tty
 
 ESC = b'\x1b'
+STATUS_CAPABILITIES = ESC + b']7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x07'
 
 
 class MetadataStream:
-    def __init__(self, state_path=None):
+    def __init__(self, state_path=None, reply=None):
         self.pending = b''
         self.state = {}
         self.state_path = state_path
+        self.reply = reply
 
     def save(self):
         if not self.state_path:
@@ -49,8 +51,11 @@ class MetadataStream:
                 break
             end, length = min(endings)
             sequence, self.pending = self.pending[:end + length], self.pending[end + length:]
-            code = sequence[2:].split(b';', 1)[0]
-            if code in (b'7501', b'777', b'0', b'2'):
+            payload = sequence[2:-length]
+            code = payload.split(b';', 1)[0]
+            if payload == b'7501;?' and self.reply is not None:
+                self.reply(STATUS_CAPABILITIES)
+            elif code in (b'7501', b'777', b'0', b'2'):
                 self.state[b'title' if code in (b'0', b'2') else code] = sequence
                 self.save()
                 output.extend(ESC + b'Ptmux;' + sequence.replace(ESC, ESC + ESC) + ESC + b'\\')
@@ -74,10 +79,11 @@ def main():
         arguments = ['-c', 'tui.terminal_title=["app-name","thread"]', *arguments]
     elif app == 'claude':
         arguments = ['--plugin-dir', os.path.join(root, 'ClaudeCode'), *arguments]
-    stream = MetadataStream(os.environ.get('TERMISH_STATUS_PATH'))
     pid, descriptor = pty.fork()
     if pid == 0:
         os.execv(executable, [executable, *arguments])
+    reply = (lambda data: os.write(descriptor, data)) if app == 'agy' else None
+    stream = MetadataStream(os.environ.get('TERMISH_STATUS_PATH'), reply=reply)
     def resize(*_):
         size = fcntl.ioctl(0, termios.TIOCGWINSZ, b'\0' * 8)
         fcntl.ioctl(descriptor, termios.TIOCSWINSZ, size)
@@ -108,7 +114,7 @@ def main():
         os.close(descriptor)
         stream.state = {}
         stream.save()
-        for name in (b'codex', b'claude', b'claude-code'):
+        for name in (b'codex', b'claude', b'claude-code', b'antigravity'):
             clear = ESC + b']7501;app=' + name + b':state=clear\x07'
             os.write(1, ESC + b'Ptmux;' + clear.replace(ESC, ESC + ESC) + ESC + b'\\')
     _, status = os.waitpid(pid, 0)

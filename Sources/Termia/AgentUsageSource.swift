@@ -41,6 +41,8 @@ enum AgentUsageSource {
                 throw AgentUsageError.rateLimited(Date().addingTimeInterval(max(300, delay)))
             default: throw AgentUsageError.unavailable
             }
+        case .agy:
+            throw AgentUsageError.unavailable
         }
     }
 

@@ -81,7 +81,7 @@ final class SessionAgentTests: XCTestCase {
 
     func testAgentWaitingForInputKeepsItsTitleAndLogo() throws {
         _ = NSApplication.shared
-        for application in ["codex", "claude", "claude-code"] {
+        for (application, label) in [("codex", "Codex"), ("claude", "Claude"), ("claude-code", "Claude"), ("antigravity", "AGY")] {
             let record = SessionRecord(title: "Terminal")
             let run = WorkspaceSession(record: record, project: nil, appearance: TerminalAppearance())
             let pane = try XCTUnwrap(run.focusedPane)
@@ -89,7 +89,7 @@ final class SessionAgentTests: XCTestCase {
             for state in ["working", "idle", "blocked", "done", "error"] {
                 pane.program = try status(application, state: state)
                 run.refreshAgentMetadata()
-                XCTAssertNotNil(record.agentLabel, "\(application): \(state)")
+                XCTAssertEqual(record.agentLabel, label, "\(application): \(state)")
                 XCTAssertEqual(record.displayTitle, "Current task", "\(application): \(state)")
                 XCTAssertTrue(run.hasAgents)
             }

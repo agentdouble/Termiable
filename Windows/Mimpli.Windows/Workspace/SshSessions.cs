@@ -45,7 +45,7 @@ internal static class SshSessions
         var files = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .ToDictionary(file => Path.GetRelativePath(root, file).Replace('\\', '/'),
                 file => Convert.ToBase64String(File.ReadAllBytes(file)), StringComparer.Ordinal);
-        foreach (var agent in new[] { "codex", "claude" })
+        foreach (var agent in new[] { "codex", "claude", "agy" })
         {
             files[$"bin/mimpli-{agent}"] = files[$"bin/{agent}"];
             files[$"bin/termish-{agent}"] = files[$"bin/{agent}"];

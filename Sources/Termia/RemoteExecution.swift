@@ -172,14 +172,16 @@ enum RemoteSessionResources {
         let bundled = root.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.sh").path) } == true
         let directory = bundled ? root! : source.appendingPathComponent("scripts/remote-session")
         var files: [String: String] = [:]
-        for name in ["session.sh", "shell.sh", "agent.py", "bin/codex", "bin/claude", "bashrc", "shrc",
+        for name in ["session.sh", "shell.sh", "agent.py", "bashrc", "shrc",
                      "zsh/.zshenv", "zsh/.zprofile", "zsh/.zshrc", "zsh/.zlogin"] {
             files[name] = try Data(contentsOf: directory.appendingPathComponent(name)).base64EncodedString()
         }
-        files["bin/mimpli-codex"] = files["bin/codex"]
-        files["bin/mimpli-claude"] = files["bin/claude"]
-        files["bin/termish-codex"] = files["bin/codex"]
-        files["bin/termish-claude"] = files["bin/claude"]
+        for agent in ["codex", "claude", "agy"] {
+            let wrapper = try Data(contentsOf: directory.appendingPathComponent("bin/\(agent)")).base64EncodedString()
+            for name in [agent, "mimpli-\(agent)", "termish-\(agent)"] {
+                files["bin/\(name)"] = wrapper
+            }
+        }
         let plugin = bundled ? directory.appendingPathComponent("ClaudeCode") : source.appendingPathComponent("scripts/claude-code")
         for name in ["hooks/hooks.json", "status.sh"] {
             files["ClaudeCode/" + name] = try Data(contentsOf: plugin.appendingPathComponent(name)).base64EncodedString()

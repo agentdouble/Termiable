@@ -5,7 +5,7 @@ import XCTest
 final class TerminalPaneTests: XCTestCase {
     func testAgentClearReturnsToTheShellForBothNativeAndLegacyProtocols() throws {
         _ = NSApplication.shared
-        for (application, channel) in [("codex", "7501;"), ("claude-code", "7501;"), ("claude", "777;termia;")] {
+        for (application, channel) in [("codex", "7501;"), ("claude-code", "7501;"), ("claude", "777;termia;"), ("antigravity", "7501;")] {
             let script = try makeScript("""
             #!/bin/sh
             printf '\\033]0;Agent task\\007\\033]\(channel)app=\(application):state=working\\007'

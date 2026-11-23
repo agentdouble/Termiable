@@ -76,7 +76,7 @@ final class AgentUsageMonitor {
     }
 
     private func tick() {
-        for agent in SessionAgent.allCases {
+        for agent in SessionAgent.usageProviders {
             // Redraw expired measurements, including while offline.
             onUpdate?(agent, states[agent] ?? AgentUsageState())
             if NSApp.isActive { refresh(agent, manual: false) }
