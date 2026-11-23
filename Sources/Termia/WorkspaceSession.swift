@@ -19,6 +19,7 @@ final class WorkspacePane {
     var codexThreadID: UUID?
     var codexThreadPrefix: String?
     var savedDirectory: String?
+    var remoteSplitSourceID: UUID?
     var resumeCodexThreadID: UUID?
     var hasLaunched = false
     var showsInAgentOverview: Bool { state == .running && program != nil }
@@ -159,8 +160,13 @@ final class WorkspaceSession {
     }
 
     func addPane(beside sourceID: UUID, direction: TerminalSplitDirection) -> WorkspacePane? {
-        guard let tab = tab(containing: sourceID) else { return nil }
+        guard let source = panes[sourceID], let tab = tab(containing: sourceID) else { return nil }
         let pane = WorkspacePane(number: nextNumber, appearance: appearance)
+        if connection == nil {
+            pane.savedDirectory = source.terminal.workingDirectory ?? source.savedDirectory
+        } else {
+            pane.remoteSplitSourceID = source.id
+        }
         guard tab.layout.split(sourceID, direction: direction, adding: pane.id, number: pane.number,
                            terminal: pane.terminal.view) else { return nil }
         nextNumber += 1
@@ -206,7 +212,8 @@ final class WorkspaceSession {
     func replace(_ pane: WorkspacePane, restartedAfterExit: Bool) -> WorkspacePane {
         let replacement = WorkspacePane(id: pane.id, number: pane.number, appearance: appearance,
                                         restartedAfterExit: restartedAfterExit)
-        replacement.savedDirectory = pane.terminal.workingDirectory ?? pane.savedDirectory
+        replacement.savedDirectory = connection == nil ? (pane.terminal.workingDirectory ?? pane.savedDirectory) : pane.savedDirectory
+        replacement.remoteSplitSourceID = pane.remoteSplitSourceID
         panes[pane.id] = replacement
         tab(containing: pane.id)?.layout.replaceTerminal(replacement.terminal.view, in: pane.id)
         return replacement

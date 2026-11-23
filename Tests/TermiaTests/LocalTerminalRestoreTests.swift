@@ -5,6 +5,59 @@ import BrowserModel
 @testable import Termia
 
 final class LocalTerminalRestoreTests: XCTestCase {
+    func testSplitsLaunchInTheSourceShellDirectory() throws {
+        _ = NSApplication.shared
+        let root = try temporaryDirectory().resolvingSymlinksInPath()
+        let firstDirectory = root.appendingPathComponent("first folder")
+        let secondDirectory = root.appendingPathComponent("second 'folder")
+        for folder in [firstDirectory, secondDirectory] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        let record = SessionRecord(title: "Work")
+        record.directory = root.path
+        var document = WorkspaceDocument()
+        document.sessions = [record]
+        document.selectedSessionID = record.id
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        try store.save(document)
+        let controller = WorkspaceController(settings: TermiaSettings(), store: store)
+        defer { controller.stopAll() }
+        _ = controller.view
+        controller.loadProjects()
+        let run = try XCTUnwrap(controller.runs[record.id])
+        let first = try XCTUnwrap(run.focusedPane)
+
+        func directory(of pane: WorkspacePane) -> String? {
+            pane.terminal.workingDirectory.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+        }
+
+        func checkDirectory(_ pane: WorkspacePane, _ expected: URL, change: Bool = false) {
+            let reported = expectation(description: "directory reported by the shell")
+            let title = UUID().uuidString
+            pane.terminal.onTitle = { value in
+                if value == title { reported.fulfill() }
+            }
+            let cd = change ? "cd " + ShellQuote.quote(expected.path) + " && " : ""
+            XCTAssertTrue(pane.terminal.sendInput(cd + "printf '\\033]0;\(title)\\007'\n"))
+            wait(for: [reported], timeout: 5)
+            XCTAssertEqual(directory(of: pane), expected.resolvingSymlinksInPath().path)
+        }
+
+        checkDirectory(first, firstDirectory, change: true)
+        run.layout.splitRight(nil)
+        let second = try XCTUnwrap(run.focusedPane)
+        XCTAssertNotEqual(second.id, first.id)
+        checkDirectory(second, firstDirectory)
+        checkDirectory(second, secondDirectory, change: true)
+
+        let result = try controller.controlAddTerminal("mimpli_terminal_split", args: [
+            "pane_id": first.id.uuidString, "direction": "down",
+        ])
+        let splitID = try XCTUnwrap((result["pane_id"] as? String).flatMap(UUID.init(uuidString:)))
+        checkDirectory(try XCTUnwrap(run.panes[splitID]), firstDirectory)
+        XCTAssertEqual(directory(of: second), secondDirectory.resolvingSymlinksInPath().path)
+    }
+
     func testQuitAndReopenResumesTheForegroundCodexWithoutAnIdentifierInItsTitle() throws {
         _ = NSApplication.shared
         let root = try temporaryDirectory().resolvingSymlinksInPath()

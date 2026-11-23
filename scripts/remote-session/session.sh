@@ -13,7 +13,8 @@ if ! tmux -L termish has-session -t "$name" 2>/dev/null; then
     export TERM_PROGRAM=Mimpli COLORTERM=truecolor
     export PATH="$root/bin:$PATH"
     export TERMISH_STATUS_PATH="$state/$pane.osc"
-    tmux -L termish -f /dev/null new-session -d -s "$name" -c "$directory" \
+    tmux_directory=$(printf '%s.' "$directory" | sed 's/#/##/g')
+    tmux -L termish -f /dev/null new-session -d -s "$name" -c "${tmux_directory%.}" \
         -e "PATH=$PATH" -e "TERM_PROGRAM=Mimpli" -e "COLORTERM=truecolor" \
         -e "TERMISH_STATUS_PATH=$TERMISH_STATUS_PATH" 'exec /bin/sh "$HOME/.local/share/termish/ssh-v1/shell.sh"'
     tmux -L termish set-option -t "$name" status off

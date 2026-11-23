@@ -41,6 +41,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func split(_ source: UUID, direction: TerminalSplitDirection) {
+        let directory = panes[source]?.workingDirectory ?? NSHomeDirectory()
         let id = UUID()
         let pane = TerminalPane(appearance: appearance)
         panes[id] = pane
@@ -49,10 +50,10 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
             return
         }
         nextNumber += 1
-        launch(pane, id: id)
+        launch(pane, id: id, directory: directory)
     }
 
-    private func launch(_ pane: TerminalPane, id: UUID) {
+    private func launch(_ pane: TerminalPane, id: UUID, directory: String = NSHomeDirectory()) {
         if onCreateProject != nil {
             pane.view.onCreateProject = { [weak self, weak pane] in
                 if let pane { self?.onCreateProject?(pane) }
@@ -70,7 +71,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
         }
         do {
             let environment = try AgentBrowserCoordinator.shared.environment(session: id, label: "Shell")
-            try pane.launch(shell: TerminalPane.loginShell, directory: NSHomeDirectory(), environment: environment)
+            try pane.launch(shell: TerminalPane.loginShell, directory: directory, environment: environment)
         } catch {
             pane.showMessage("Unable to open a shell: \(error.localizedDescription)")
         }

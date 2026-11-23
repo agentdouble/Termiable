@@ -255,16 +255,24 @@ extension WorkspaceController {
         }
 
         if let connection = run.connection {
+            let startingDirectory = pane.savedDirectory ?? run.workingDirectory
+            let sourceID = pane.remoteSplitSourceID
             pane.terminal.showMessage("Connecting to \(connection.name)…")
             remoteQueue.async { [weak self, weak run, weak pane] in
-                let result = Result { try RemoteExecution.prepare(connection) }
+                let result = Result {
+                    try RemoteExecution.prepare(connection)
+                    guard let sourceID else { return startingDirectory }
+                    return try RemoteExecution.terminalDirectory(connection, paneID: sourceID)
+                }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let run, let pane, !isShuttingDown,
                           runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
                     do {
-                        try result.get()
+                        let directory = try result.get()
                         try pane.terminal.launch(shell: "/usr/bin/ssh", directory: NSHomeDirectory(), arguments:
-                            connection.arguments(interactive: true) + [RemoteExecution.terminalCommand(directory: run.workingDirectory, paneID: pane.id)])
+                            connection.arguments(interactive: true) + [RemoteExecution.terminalCommand(directory: directory, paneID: pane.id)])
+                        pane.savedDirectory = directory
+                        pane.remoteSplitSourceID = nil
                     } catch {
                         pane.state = .failed
                         pane.terminal.showMessage(error.localizedDescription + " Choose Reconnect from the session menu to retry.")
