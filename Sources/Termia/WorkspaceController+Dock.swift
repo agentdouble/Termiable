@@ -1,4 +1,5 @@
 import AppKit
+import ChromiumBrowser
 import MimpliControlCore
 
 extension WorkspaceController {
@@ -104,7 +105,10 @@ extension WorkspaceController {
     func showDock(in run: WorkspaceSession, focus: Bool) {
         let layout = dockLayout(for: run)
         let terminals = run.terminalTabs.map { SessionTabBar.Item(id: $0.id, title: $0.title, canClose: run.terminalTabs.count > 1) }
-        let browsers = (run.record.chromeTabs ?? []).map { SessionTabBar.Item(id: $0.id, title: $0.title, symbol: "globe") }
+        let browsers = (run.record.chromeTabs ?? []).map {
+            SessionTabBar.Item(id: $0.id, title: $0.title, symbol: "globe",
+                               needsAttention: ChromiumEngine.shared.needsAttention($0.id))
+        }
         detail.show(docked: true)
         detail.dock.update(session: run.record.id, layout: layout, items: terminals + browsers + explorerTabItems(run),
                            browserAvailable: run.connection == nil) { id in

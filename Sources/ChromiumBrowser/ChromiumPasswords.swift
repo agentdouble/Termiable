@@ -32,11 +32,6 @@ final class ChromiumPasswords {
     func agentStarted(_ owner: UUID) {
         for tab in engine.ownedTabs(owner) { humanIntent.removeValue(forKey: tab.id) }
     }
-    func presentApproval(_ id: UUID) {
-        guard engine.tabs[id] != nil else { return }
-        engine.onShow?(id)
-        prompts[id]?()
-    }
     static func origin(_ text: String) -> String? {
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), let host = url.host else { return nil }
         let normalizedHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
@@ -84,7 +79,7 @@ final class ChromiumPasswords {
         }
         humanIntent.removeValue(forKey: id)
         protectedOrigins.removeValue(forKey: id)
-        engine.blockedNavigations.removeValue(forKey: id)
+        engine.setNavigationApproval(nil, for: id)
         mc_restrict_origin(id.uuidString, "")
     }
     func inheritProtection(from parent: UUID, to child: UUID) {
@@ -116,6 +111,11 @@ final class ChromiumPasswords {
         guard Self.origin(try live(tab).url) == Self.origin(current.url) else { throw PasswordBrokerError("La page a changé pendant la validation.") }
         guard let revision = response["revision"] as? String else { throw PasswordBrokerError("Réponse du coffre invalide.") }
         return revision
+    }
+    func review(_ tab: ChromiumTab, tool: String, target: String, value: String) async throws -> String {
+        engine.setReviewPending(true, for: tab.id)
+        defer { engine.setReviewPending(false, for: tab.id) }
+        return try await authorize(tab, tool: tool, target: target, value: value)
     }
     func check(_ tab: ChromiumTab, revision: String) async throws {
         let current = try live(tab)

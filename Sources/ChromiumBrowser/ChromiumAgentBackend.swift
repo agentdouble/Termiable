@@ -24,6 +24,7 @@ public final class ChromiumAgentBackend {
             throw BrowserFailure("This agent terminal is closed. Start a new agent session in Mimpli.")
         }
         engine.passwords.agentStarted(ownerID)
+        engine.clearPopupGestures(for: ownerID)
         engine.automating.insert(ownerID)
         defer { engine.automating.remove(ownerID) }
         let passwords = engine.passwords
@@ -72,8 +73,7 @@ public final class ChromiumAgentBackend {
                     return try await engine.command(id, method, params)
                 }
                 checkedArguments["expected"] = target["fingerprint"]
-                passwords.presentApproval(id)
-                revision = try await passwords.authorize(tab, tool: tool, target: target["label"] as? String ?? "", value: arguments["value"] as? String ?? "")
+                revision = try await passwords.review(tab, tool: tool, target: target["label"] as? String ?? "", value: arguments["value"] as? String ?? "")
             } else { revision = try await passwords.authorize(tab, tool: tool) }
             if first["protected"] as? Bool == true, tool == "browser_navigate",
                ChromiumPasswords.origin(arguments["url"] as! String) != ChromiumPasswords.origin(tab.url) {
@@ -88,7 +88,7 @@ public final class ChromiumAgentBackend {
             if let destination = engine.blockedNavigations[id], let origin = ChromiumPasswords.origin(destination) {
                 var content = result["content"] as? [[String: Any]] ?? []
                 let notice = try BrowserTools.text(["status": "navigation_approval_required", "origin": origin,
-                    "next": "L’utilisateur doit choisir « Ouvrir ce site » dans cet onglet Mimpli pour continuer. Ne relance pas la connexion."])
+                    "next": "L’utilisateur doit ouvrir cet onglet Mimpli et choisir « Ouvrir ce site ». Ne relance pas la connexion."])
                 content += notice["content"] as? [[String: Any]] ?? []
                 result["content"] = content
             }
@@ -100,9 +100,7 @@ public final class ChromiumAgentBackend {
             return try await passwords.sanitize(result, tab: current, revision: revision)
         }
         if let destination = navigationForUser {
-            engine.blockedNavigations[id] = destination
-            engine.onShow?(id)
-            engine.onState[id]?()
+            engine.setNavigationApproval(destination, for: id)
             return try await safe(["content": []])
         }
         if let dialog = engine.dialogs[id], tool != "browser_dialog" && tool != "browser_close" {

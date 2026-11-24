@@ -160,6 +160,9 @@ def main():
         page = read(a, tab, "Mimpli browser check")
         field = next(element["ref"] for element in page["elements"] if element["name"] == "Name")
         call(a, "browser_fill", tab=tab, ref=field, value="Fixture")
+        assert next(element for element in read(a, tab)["elements"] if element["name"] == "Name")["focused"]
+        call(a, "browser_key", tab=tab, key="Tab")
+        assert next(element for element in read(a, tab)["elements"] if element["name"] == "Apply")["focused"]
         click(a, tab, "Apply")
         read(a, tab, "Hello Fixture")
         assert state()["selection"] == selection, "Agent took the user's selection"
@@ -187,10 +190,26 @@ def main():
         read(a, delayed, "Opener connected")
         assert state()["selection"] == selection, "Background popup took the user's selection"
         call(a, "browser_close", tab=delayed)
+        cli("tab_move", tab_id=tab, target_tab_id=a, position="right")
+        cli("select", kind="pane", id=a)
+        def current_session():
+            project_state = next(item for item in state()["projects"] if item["id"] == attached["id"])
+            return next(item for item in project_state["sessions"] if item["id"] == first["id"])
+
+        assert current_session()["selected_tab_id"] == a, "The terminal must be selected next to Chrome"
+        click(a, tab, "Delayed popup")
+        delayed = wait_for(lambda: next((item["id"] for item in call(a, "browser_tabs") if item["id"] != tab), None), "popup from visible unfocused Chrome")
+        read(a, delayed, "Opener connected")
+        assert current_session()["selected_tab_id"] == a, "A delayed popup took the terminal selection"
+        call(a, "browser_close", tab=delayed)
         dialog_started = time.monotonic()
         result = click(a, tab, "Confirm dialog")
         assert time.monotonic() - dialog_started < 5, "A click waited for the JavaScript dialog instead of returning it"
         assert "dialog" in result
+        assert current_session()["selected_tab_id"] == a
+        cli("terminal_send", pane_id=a, text="printf '%s%s\\n' mimpli-terminal- ready", submit=True)
+        wait_for(lambda: "mimpli-terminal-ready" in cli("terminal_read", pane_id=a, lines=120)["text"],
+                 "terminal input while an agent dialog is pending in visible Chrome")
         call(a, "browser_dialog", tab=tab, accept=True)
         read(a, tab, "Confirmed")
         click(a, tab, "Download check")

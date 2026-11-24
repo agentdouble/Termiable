@@ -26,6 +26,8 @@
   state.read = () => {
     state.nodes.clear(); state.version++;
     const elements = [];
+    let focused = document.activeElement;
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
     for (const el of roots(document)) {
       if (!visible(el) || sensitive(el) || !el.matches('a,button,input,select,textarea,summary,[role],[contenteditable=true],h1,h2,h3,iframe')) continue;
       if (elements.length >= 400) break;
@@ -33,7 +35,8 @@
       state.nodes.set(ref, el);
       elements.push({ref, tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), type: el.getAttribute('type'),
         name: label(el),
-        ...(el.href ? {href: el.href} : {}), ...(el.disabled ? {disabled: true} : {})});
+        ...(el.href ? {href: el.href} : {}), ...(el.disabled ? {disabled: true} : {}),
+        ...(el === focused ? {focused: true} : {})});
     }
     return {title: document.title, url: location.href, readyState: document.readyState, text: text(), elements};
   };

@@ -26,7 +26,7 @@ public enum BrowserPageAutomation {
             _ = try await call("Input.dispatchKeyEvent", params)
             params["type"] = "keyUp"; params.removeValue(forKey: "text")
             _ = try await call("Input.dispatchKeyEvent", params)
-            return try BrowserTools.text(["pressed": key])
+            return try BrowserTools.text(["pressed": key, "next": "Read the page to verify the effect. Use element refs or report the blocker if the keyboard sequence makes no progress."])
         case "browser_dialog":
             _ = try await call("Page.handleJavaScriptDialog", ["accept": arguments["accept"] as! Bool])
             return try BrowserTools.text(["handled": true])

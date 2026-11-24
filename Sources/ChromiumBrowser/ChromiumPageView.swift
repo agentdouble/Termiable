@@ -21,6 +21,7 @@ public final class ChromiumPageView: NSView {
     private let message = NSTextField(wrappingLabelWithString: "Preparing Chrome…")
     private let retry = NSButton(title: "Retry", target: nil, action: nil)
     private let continueNavigation = NSButton(title: "Ouvrir ce site", target: nil, action: nil)
+    private let reviewAction = NSButton(title: "Voir la demande", target: nil, action: nil)
     private var opening: Task<Void, Never>?
     private var ready = false
     private var dialog: NSAlert?
@@ -63,9 +64,12 @@ public final class ChromiumPageView: NSView {
         retry.isHidden = true
         continueNavigation.target = self; continueNavigation.action = #selector(continueToSite)
         continueNavigation.isHidden = true
+        reviewAction.target = self; reviewAction.action = #selector(openPasswords)
+        reviewAction.isHidden = true
         overlay.orientation = .vertical; overlay.spacing = 12
         overlay.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         overlay.addArrangedSubview(progress); overlay.addArrangedSubview(message); overlay.addArrangedSubview(retry); overlay.addArrangedSubview(continueNavigation)
+        overlay.addArrangedSubview(reviewAction)
         for view in [toolbar, content, overlay] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         NSLayoutConstraint.activate([
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor), toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -86,7 +90,10 @@ public final class ChromiumPageView: NSView {
                 let inside = event.type == .leftMouseDown
                     ? self.content.bounds.contains(self.content.convert(event.locationInWindow, from: nil))
                     : (self.window?.firstResponder as? NSView)?.isDescendant(of: self.content) == true
-                if inside { self.engine.passwords.gesture(self.pageID) }
+                if inside && !self.isHiddenOrHasHiddenAncestor {
+                    self.engine.notePopupGesture(self.pageID)
+                    self.engine.passwords.gesture(self.pageID)
+                }
             }
             return event
         }
@@ -96,6 +103,7 @@ public final class ChromiumPageView: NSView {
     deinit { opening?.cancel(); if let humanMonitor { NSEvent.removeMonitor(humanMonitor) } }
 
     public func focus() {
+        if presentDialogIfNeeded() { return }
         if engine.tabs[pageID]?.url == "about:blank" { window?.makeFirstResponder(address); address.selectText(nil) }
         else { mc_focus(pageID.uuidString) }
     }
@@ -140,7 +148,6 @@ public final class ChromiumPageView: NSView {
             guard let self else { return }
             do {
                 try await engine.open(pageID); ready = true
-                if window?.isKeyWindow == true && engine.tabs[pageID]?.url == "about:blank" { focus() }
             }
             catch { engine.errors[pageID] = error.localizedDescription }
             opening = nil
@@ -157,33 +164,43 @@ public final class ChromiumPageView: NSView {
         reload.image = NSImage(systemSymbolName: state.0 ? "xmark" : "arrow.clockwise", accessibilityDescription: reloadLabel)
         reload.toolTip = reloadLabel; reload.setAccessibilityLabel(reloadLabel)
         continueNavigation.isHidden = true
+        reviewAction.isHidden = true
         if let destination = engine.blockedNavigations[pageID], let origin = ChromiumPasswords.origin(destination) {
             message.stringValue = "Continuer vers \(origin) ?"
             overlay.isHidden = false; retry.isHidden = true; continueNavigation.isHidden = false
+            progress.stopAnimation(nil); progress.isHidden = true
+        } else if engine.pendingReviews.contains(pageID) {
+            message.stringValue = "Action de l’agent à valider"
+            overlay.isHidden = false; retry.isHidden = true; reviewAction.isHidden = false
             progress.stopAnimation(nil); progress.isHidden = true
         } else if let error = engine.errors[pageID] {
             message.stringValue = error; overlay.isHidden = false
             retry.isHidden = false; progress.stopAnimation(nil); progress.isHidden = true
         } else if ready { overlay.isHidden = true; progress.stopAnimation(nil) }
         if engine.dialogs[pageID] == nil, let dialog {
-            window?.endSheet(dialog.window); self.dialog = nil
+            self.dialog = nil
+            window?.endSheet(dialog.window)
         }
-        if let data = engine.dialogs[pageID], dialog == nil, let window, window.attachedSheet == nil {
-            let alert = NSAlert()
-            alert.messageText = data["message"] as? String ?? "Website message"
-            alert.informativeText = data["origin"] as? String ?? ""
-            alert.addButton(withTitle: "OK")
-            let type = data["type"] as? Int ?? 0
-            if type != 0 { alert.addButton(withTitle: "Cancel") }
-            let input = NSTextField(string: data["initial"] as? String ?? "")
-            if type == 2 { input.frame = NSRect(x: 0, y: 0, width: 300, height: 24); alert.accessoryView = input }
-            dialog = alert
-            alert.beginSheetModal(for: window) { [weak self] response in
-                guard let self else { return }
-                dialog = nil
-                engine.resolveDialog(pageID, accept: response == .alertFirstButtonReturn, text: input.stringValue)
-            }
+        if engine.hasKeyboardFocus(pageID), !engine.automating.contains(tab.ownerID) { _ = presentDialogIfNeeded() }
+    }
+    private func presentDialogIfNeeded() -> Bool {
+        guard let data = engine.dialogs[pageID], dialog == nil, let window, window.isKeyWindow,
+              window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor else { return false }
+        let alert = NSAlert()
+        alert.messageText = data["message"] as? String ?? "Website message"
+        alert.informativeText = data["origin"] as? String ?? ""
+        alert.addButton(withTitle: "OK")
+        let type = data["type"] as? Int ?? 0
+        if type != 0 { alert.addButton(withTitle: "Cancel") }
+        let input = NSTextField(string: data["initial"] as? String ?? "")
+        if type == 2 { input.frame = NSRect(x: 0, y: 0, width: 300, height: 24); alert.accessoryView = input }
+        dialog = alert
+        alert.beginSheetModal(for: window) { [weak self, weak alert] response in
+            guard let self, let alert, dialog === alert else { return }
+            dialog = nil
+            engine.resolveDialog(pageID, accept: response == .alertFirstButtonReturn, text: input.stringValue)
         }
+        return true
     }
     @objc private func openPasswords() {
         guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor else { return }

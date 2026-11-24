@@ -3,20 +3,25 @@ import AgentBrowserCore
 @testable import ChromiumBrowser
 
 final class ChromiumTabTests: XCTestCase {
-    @MainActor func testApprovalRevealsTheOwnedTabBeforePresentingItsPanel() throws {
+    @MainActor func testApprovalsMarkTheTabWithoutRevealingIt() throws {
         let engine = ChromiumEngine()
         let tab = try engine.create(owner: UUID(), session: UUID())
-        var events: [String] = []
-        engine.onShow = { id in
+        var attention: [Bool] = []
+        engine.onShow = { _ in XCTFail("An approval selected the tab") }
+        engine.passwords.prompts[tab.id] = { XCTFail("An approval opened the password panel") }
+        engine.onAttentionChanged = { id in
             XCTAssertEqual(id, tab.id)
-            events.append("shown")
-            engine.passwords.prompts[id] = { events.append("prompted") }
+            attention.append(engine.needsAttention(id))
         }
-        engine.passwords.presentApproval(tab.id)
-        XCTAssertEqual(events, ["shown", "prompted"])
+        engine.setReviewPending(true, for: tab.id)
+        engine.receive(page: tab.id.uuidString, event: "navigation_blocked", json: "{\"url\":\"https://example.com/\"}")
+        engine.setReviewPending(false, for: tab.id)
+        XCTAssertTrue(engine.needsAttention(tab.id))
+        XCTAssertEqual(engine.blockedNavigations[tab.id], "https://example.com/")
+        engine.setNavigationApproval(nil, for: tab.id)
+        XCTAssertEqual(attention, [true, false])
         engine.close(tab.id)
-        engine.passwords.presentApproval(tab.id)
-        XCTAssertEqual(events, ["shown", "prompted"])
+        XCTAssertFalse(engine.needsAttention(tab.id))
     }
 
     func testSavedTabRetainsWorkspaceAndAgentOwnership() throws {

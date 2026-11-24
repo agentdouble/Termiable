@@ -23,6 +23,8 @@ UserDefaults.standard.set(true, forKey: "pfa.native.enabled.v1")
 UserDefaults.standard.set(true, forKey: "pfa.native.required.v1")
 let owner = UUID(), other = UUID(), session = UUID()
 engine.ownerSession = { $0 == owner || $0 == other ? session : nil }
+var selectedTabs: [UUID] = []
+engine.onShow = { selectedTabs.append($0) }
 engine.attach(to: window.contentView!)
 let tab = try engine.create(owner: owner, session: session, url: fixtureURL + "/login")
 let page = engine.view(for: tab)
@@ -70,10 +72,12 @@ Task { @MainActor in
         func page(_ response: [String: Any]) throws -> [String: Any] {
             try JSONSerialization.jsonObject(with: Data(text(response).utf8)) as! [String: Any]
         }
-        func approvePending() async throws {
+        @MainActor func approvePending() async throws {
             for _ in 0..<100 {
                 let state = try await broker.call("state")
                 if let review = state["review"] as? [String: Any] {
+                    try require(engine.pendingReviews.contains(tab.id) && engine.needsAttention(tab.id), "review-marked-in-background")
+                    try require(selectedTabs.isEmpty, "review-keeps-selection")
                     _ = try await broker.call("ui", ["action": "review", "arguments": ["id": review["id"]!, "allowed": true]])
                     return
                 }
@@ -85,6 +89,7 @@ Task { @MainActor in
         let input = (read["elements"] as! [[String: Any]]).first { $0["tag"] as? String == "input" }!["ref"] as! String
         let filling = Task { try await perform("browser_fill", ["tab": tab.id.uuidString, "ref": input, "value": "Native note"]) }
         try await approvePending(); _ = try await filling.value
+        try require(!engine.needsAttention(tab.id), "review-clears-after-decision")
         checks.append("native-fill-approved")
         read = try page(await perform("browser_read", ["tab": tab.id.uuidString]))
         let button = (read["elements"] as! [[String: Any]]).first { $0["tag"] as? String == "button" }!["ref"] as! String
@@ -107,12 +112,14 @@ Task { @MainActor in
         try await Task.sleep(nanoseconds: 300_000_000)
         try require(ChromiumPasswords.origin(engine.tabs[tab.id]!.url) == ChromiumPasswords.origin(fixtureURL), "cross-origin-navigation-blocked")
         try require(engine.blockedNavigations[tab.id] == "https://example.invalid/", "blocked-destination-retained-for-human")
+        try require(engine.needsAttention(tab.id) && selectedTabs.isEmpty, "blocked-redirect-keeps-selection")
         let blocked = try await perform("browser_read", ["tab": tab.id.uuidString])
         let notices = blocked["content"] as? [[String: Any]] ?? []
         try require(notices.contains { ($0["text"] as? String)?.contains("navigation_approval_required") == true }, "blocked-navigation-explained-to-agent")
         let handoff = try await perform("browser_navigate", ["tab": tab.id.uuidString, "url": "https://example.invalid/account?code=fake-callback-token"])
         let handoffText = try text(handoff)
         try require(handoffText.contains("navigation_approval_required") && !handoffText.contains("fake-callback-token"), "agent-navigation-awaits-human-without-leaking-callback")
+        try require(engine.needsAttention(tab.id) && selectedTabs.isEmpty, "agent-navigation-keeps-selection")
         checks += try await PopupChecks.run(engine: engine, backend: backend, parent: tab, origin: fixtureURL)
         // Enable manual capture, then leave an unsaved fake form for the UI check.
         var state = try await broker.call("state")

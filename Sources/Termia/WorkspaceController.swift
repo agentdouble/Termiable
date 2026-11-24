@@ -336,6 +336,9 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     private func presentation(for record: SessionRecord) -> SessionPresentation? {
+        if record.chromeTabs?.contains(where: { ChromiumEngine.shared.needsAttention($0.id) }) == true {
+            return .init(label: "Action de l’agent à valider", symbol: "exclamationmark.circle.fill", color: WorkspaceTheme.attention)
+        }
         guard let run = runs[record.id], let program = displayedProgram(in: run) else { return nil }
         let name = agentName(program.application)
         switch program.state {

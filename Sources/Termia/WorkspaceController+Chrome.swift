@@ -29,6 +29,11 @@ extension WorkspaceController {
             _ = forgetChromeTab(id)
         }
         engine.onShow = { [weak self] id in _ = self?.selectChromeTab(id) }
+        engine.onAttentionChanged = { [weak self, weak engine] id in
+            guard let self, !isShuttingDown, let tab = engine?.tabs[id], let record = chromeRecord(tab.sessionID) else { return }
+            sidebar.refresh(record)
+            if isSelected(record) { render() }
+        }
         engine.onDownload = { url in
             NSLog("Mimpli Chrome download completed: %@", url.lastPathComponent)
         }
@@ -72,7 +77,8 @@ extension WorkspaceController {
         } catch { showError("Couldn’t open Chrome", error) }
     }
     func showChrome(owner: UUID, in run: WorkspaceSession) {
-        if let tab = run.record.chromeTabs?.first(where: { $0.ownerID == owner }) { _ = selectChromeTab(tab.id) }
+        let tabs = (run.record.chromeTabs ?? []).filter { $0.ownerID == owner }
+        if let tab = tabs.first(where: { ChromiumEngine.shared.needsAttention($0.id) }) ?? tabs.first { _ = selectChromeTab(tab.id) }
         else { newChromeTab() }
     }
     @discardableResult
@@ -100,10 +106,12 @@ extension WorkspaceController {
     private func forgetChromeTab(_ id: UUID) -> Bool {
         guard let record = (document.sessions + document.projects.flatMap(\.sessions)).first(where: { $0.chromeTabs?.contains(where: { $0.id == id }) == true }) else { return false }
         record.chromeTabs?.removeAll { $0.id == id }
-        if record.selectedChromeTabID == id { record.selectedChromeTabID = nil }
+        let wasSelected = record.selectedChromeTabID == id
+        if wasSelected { record.selectedChromeTabID = nil }
         chromeViews.removeValue(forKey: id)?.removeFromSuperview()
         saveChromeTabs()
-        if isSelected(record) { render(focus: true) }
+        sidebar.refresh(record)
+        if isSelected(record) { render(focus: wasSelected) }
         return true
     }
     func closeChromeTabs(in record: SessionRecord) {

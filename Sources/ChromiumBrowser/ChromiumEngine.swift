@@ -10,19 +10,22 @@ public final class ChromiumEngine {
     public var onChanged: ((ChromiumTab) -> Void)?
     public var onClosed: ((UUID) -> Void)?
     public var onShow: ((UUID) -> Void)?
+    public var onAttentionChanged: ((UUID) -> Void)?
     public var onDownload: ((URL) -> Void)?
     public var ownerSession: ((UUID) -> UUID?)?
     public private(set) var tabs: [UUID: ChromiumTab] = [:]
     var onState: [UUID: () -> Void] = [:]
     var loading: [UUID: (Bool, Bool, Bool)] = [:]
     var errors: [UUID: String] = [:]
-    var blockedNavigations: [UUID: String] = [:]
+    private(set) var blockedNavigations: [UUID: String] = [:]
+    private(set) var pendingReviews = Set<UUID>()
     var dialogs: [UUID: [String: Any]] = [:]
     private var surfaces: [UUID: ChromiumSurface] = [:]
     private var created = Set<UUID>()
     private var nativePopups = Set<UUID>()
     private var nativePending = Set<UUID>()
-    private var popupSelection = Set<UUID>()
+    private var popupSelection: [UUID: UUID] = [:]
+    private var popupGestures: [UUID: TimeInterval] = [:]
     var automating = Set<UUID>()
     private var timeouts: [Int: Task<Void, Never>] = [:]
     private var creation: [UUID: Task<Void, Error>] = [:]
@@ -74,6 +77,40 @@ public final class ChromiumEngine {
     }
 
     func existingSurface(_ id: UUID) -> ChromiumSurface? { surfaces[id] }
+
+    public func needsAttention(_ id: UUID) -> Bool {
+        blockedNavigations[id] != nil || pendingReviews.contains(id)
+    }
+
+    func setNavigationApproval(_ url: String?, for id: UUID) {
+        let previous = needsAttention(id)
+        blockedNavigations[id] = url
+        if previous != needsAttention(id) { onAttentionChanged?(id) }
+        onState[id]?()
+    }
+
+    func setReviewPending(_ pending: Bool, for id: UUID) {
+        let previous = needsAttention(id)
+        if pending { pendingReviews.insert(id) }
+        else { pendingReviews.remove(id) }
+        if previous != needsAttention(id) { onAttentionChanged?(id) }
+        onState[id]?()
+    }
+
+    func notePopupGesture(_ id: UUID) {
+        guard let tab = tabs[id], !automating.contains(tab.ownerID) else { return }
+        popupGestures[id] = ProcessInfo.processInfo.systemUptime
+    }
+
+    func clearPopupGestures(for owner: UUID) {
+        for id in tabs.keys where tabs[id]?.ownerID == owner { popupGestures.removeValue(forKey: id) }
+    }
+
+    func hasKeyboardFocus(_ id: UUID) -> Bool {
+        guard let surface = surfaces[id], surface.isPresented, !surface.isHiddenOrHasHiddenAncestor,
+              let window = surface.window, window.isKeyWindow, let responder = window.firstResponder as? NSView else { return false }
+        return responder === surface || responder.isDescendant(of: surface)
+    }
 
     func surface(_ id: UUID) -> ChromiumSurface {
         if let existing = surfaces[id] { return existing }
@@ -147,7 +184,8 @@ public final class ChromiumEngine {
         onState.removeValue(forKey: id)
         loading.removeValue(forKey: id); errors.removeValue(forKey: id); dialogs.removeValue(forKey: id)
         blockedNavigations.removeValue(forKey: id)
-        popupSelection.remove(id)
+        pendingReviews.remove(id)
+        popupSelection.removeValue(forKey: id); popupGestures.removeValue(forKey: id)
         if created.contains(id) { mc_close(id.uuidString) }
         else if !nativePending.contains(id) && !nativePopups.contains(id) { surfaces.removeValue(forKey: id)?.removeFromSuperview() }
         onClosed?(id)
@@ -156,7 +194,8 @@ public final class ChromiumEngine {
     func navigate(_ id: UUID, to url: String) async throws {
         try BrowserTools.validateURL(url)
         guard var tab = tabs[id] else { throw BrowserFailure("This Chrome tab is closed.") }
-        tab.url = url; tabs[id] = tab; errors.removeValue(forKey: id); blockedNavigations.removeValue(forKey: id); onChanged?(tab)
+        tab.url = url; tabs[id] = tab; errors.removeValue(forKey: id)
+        setNavigationApproval(nil, for: id); onChanged?(tab)
         try await open(id)
         guard tabs[id] != nil else { return }
         mc_navigate(id.uuidString, url)
@@ -238,13 +277,16 @@ public final class ChromiumEngine {
             nativePopups.remove(id); nativePending.remove(id)
             pendingCreationCommands.removeValue(forKey: id)?()
             if tabs[id] == nil { mc_close(page) }
-            else if popupSelection.remove(id) != nil { onShow?(id) }
+            else if let opener = popupSelection.removeValue(forKey: id), hasKeyboardFocus(opener),
+                    let tab = tabs[id], !automating.contains(tab.ownerID) { onShow?(id) }
         case "closed":
             passwords.closed(id)
-            nativePopups.remove(id); nativePending.remove(id); popupSelection.remove(id)
+            nativePopups.remove(id); nativePending.remove(id)
+            popupSelection.removeValue(forKey: id); popupGestures.removeValue(forKey: id)
             onState.removeValue(forKey: id)
             loading.removeValue(forKey: id); errors.removeValue(forKey: id); dialogs.removeValue(forKey: id)
             blockedNavigations.removeValue(forKey: id)
+            pendingReviews.remove(id)
             created.remove(id)
             surfaces.removeValue(forKey: id)?.removeFromSuperview()
             failCommands(for: id, error: BrowserFailure("Chrome page was closed."))
@@ -252,19 +294,23 @@ public final class ChromiumEngine {
         case "address", "title":
             guard var tab = tabs[id] else { return }
             let previous = tab
-            if let url = object["url"] as? String { tab.url = url; errors.removeValue(forKey: id); blockedNavigations.removeValue(forKey: id) }
+            if let url = object["url"] as? String { tab.url = url; errors.removeValue(forKey: id) }
             if let title = object["title"] as? String { tab.title = title.isEmpty || title == "about:blank" ? "Chrome" : String(title.prefix(160)) }
             tabs[id] = tab
+            if object["url"] is String, blockedNavigations[id] != nil { setNavigationApproval(nil, for: id) }
             if previous != tab { onChanged?(tab) }
         case "loading":
             if object["loading"] as? Bool == false { Task { await passwords.installCapture(id) } }
-            if object["loading"] as? Bool == true { errors.removeValue(forKey: id); blockedNavigations.removeValue(forKey: id) }
+            if object["loading"] as? Bool == true {
+                errors.removeValue(forKey: id)
+                if blockedNavigations[id] != nil { setNavigationApproval(nil, for: id) }
+            }
             loading[id] = (object["loading"] as? Bool ?? false, object["back"] as? Bool ?? false, object["forward"] as? Bool ?? false)
         case "navigation_blocked":
             guard let url = object["url"] as? String, (try? BrowserTools.validateURL(url)) != nil,
                   ChromiumPasswords.origin(url) != nil else { return }
-            blockedNavigations[id] = url
-            onShow?(id)
+            setNavigationApproval(url, for: id)
+            return
         case "error": errors[id] = object["message"] as? String
         case "dialog":
             dialogs[id] = object
@@ -289,9 +335,10 @@ public final class ChromiumEngine {
         tabs[tab.id] = tab
         passwords.inheritProtection(from: opener, to: tab.id)
         nativePopups.insert(tab.id)
-        if surfaces[opener]?.isPresented == true && surfaces[opener]?.isHiddenOrHasHiddenAncestor == false
-            && surfaces[opener]?.window?.isVisible == true && !automating.contains(parent.ownerID) {
-            popupSelection.insert(tab.id)
+        if let gesture = popupGestures.removeValue(forKey: opener),
+           ProcessInfo.processInfo.systemUptime - gesture < 1, hasKeyboardFocus(opener),
+           !automating.contains(parent.ownerID) {
+            popupSelection[tab.id] = opener
         }
         _ = surface(tab.id)
         onCreated?(tab)

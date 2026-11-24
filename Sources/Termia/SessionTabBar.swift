@@ -7,6 +7,7 @@ final class SessionTabBar: NSView {
         var title: String
         var symbol = "terminal"
         var canClose = true
+        var needsAttention = false
     }
 
     var onSelect: ((UUID) -> Void)?
@@ -160,8 +161,9 @@ private final class SessionTabControl: NSView {
         select.isBordered = false
         select.setButtonType(.momentaryPushIn)
         select.font = WorkspaceTheme.ui(12, weight: selected ? .medium : .regular)
-        select.contentTintColor = selected ? WorkspaceTheme.text : WorkspaceTheme.muted
-        select.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
+        select.contentTintColor = item.needsAttention ? WorkspaceTheme.attention : (selected ? WorkspaceTheme.text : WorkspaceTheme.muted)
+        select.image = NSImage(systemSymbolName: item.needsAttention ? "exclamationmark.circle.fill" : item.symbol, accessibilityDescription: nil)
+        if item.needsAttention { select.setAccessibilityHelp("Action de l’agent à valider") }
         select.imagePosition = .imageLeading
         select.imageScaling = .scaleProportionallyDown
         select.cell?.lineBreakMode = .byTruncatingTail
