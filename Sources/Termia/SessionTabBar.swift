@@ -15,6 +15,7 @@ final class SessionTabBar: NSView {
     var onNewTerminal: (() -> Void)?
     var onNewChrome: (() -> Void)?
     var onFileExplorer: (() -> Void)?
+    var onPullRequests: (() -> Void)?
     var onBrowser: (() -> Void)?
     var dragSessionID: UUID?
     var allowsSingleTabClose = false
@@ -129,6 +130,11 @@ final class SessionTabBar: NSView {
         let explorer = menu.addItem(withTitle: "File Explorer", action: #selector(showFileExplorer), keyEquivalent: "")
         explorer.target = self
         explorer.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        if onPullRequests != nil {
+            let pullRequests = menu.addItem(withTitle: "Pull Requests", action: #selector(showPullRequests), keyEquivalent: "")
+            pullRequests.target = self
+            pullRequests.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)
+        }
         return menu
     }
 
@@ -139,6 +145,7 @@ final class SessionTabBar: NSView {
     @objc private func newTerminal() { onNewTerminal?() }
     @objc private func newChrome() { onNewChrome?() }
     @objc private func showFileExplorer() { onFileExplorer?() }
+    @objc private func showPullRequests() { onPullRequests?() }
 }
 
 private final class SessionTabControl: NSView {

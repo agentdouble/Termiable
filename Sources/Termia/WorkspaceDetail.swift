@@ -26,6 +26,7 @@ final class WorkspaceDetail: NSViewController {
     private let terminalBody = NSView()
     private let vignette = HalftoneVignette()
     private let placeholderAction = WorkspaceButton(emphasized: true)
+    private let pullRequests = WorkspaceButton("Pull Requests")
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
     private let nameField = NSTextField()
@@ -40,6 +41,7 @@ final class WorkspaceDetail: NSViewController {
     private var onAction: (() -> Void)?
     private var onCancel: (() -> Void)?
     private var onBrowse: (() -> Void)?
+    var onPullRequests: (() -> Void)?
 
     init(settings: TermiaSettings) {
         settingsPanel = SettingsController(settings: settings)
@@ -141,9 +143,17 @@ final class WorkspaceDetail: NSViewController {
         placeholder.addArrangedSubview(actions)
 
         let body = panel.body
+        pullRequests.target = self
+        pullRequests.action = #selector(openPullRequests)
+        pullRequests.setAccessibilityLabel("Pull Requests")
+        pullRequests.isHidden = true
+        pullRequests.translatesAutoresizingMaskIntoConstraints = false
+        body.addSubview(pullRequests)
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         body.addSubview(placeholder)
         NSLayoutConstraint.activate([
+            pullRequests.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -12),
+            pullRequests.topAnchor.constraint(equalTo: body.topAnchor, constant: 12),
             placeholder.centerXAnchor.constraint(equalTo: body.centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: body.centerYAnchor),
             placeholder.leadingAnchor.constraint(greaterThanOrEqualTo: body.leadingAnchor, constant: 20),
@@ -157,12 +167,13 @@ final class WorkspaceDetail: NSViewController {
               docked: Bool = false,
               placeholder text: String = "", button: String? = nil,
               perform: (() -> Void)? = nil, secondaryButton: String? = nil,
-              secondaryPerform: (() -> Void)? = nil, focus: Bool = false) {
+              secondaryPerform: (() -> Void)? = nil, focus: Bool = false, showsPullRequests: Bool = false) {
         _ = view
         updateHeading(title)
         onAction = perform
         onCancel = nil
         onBrowse = secondaryPerform
+        pullRequests.isHidden = !showsPullRequests
         placeholderTitle.stringValue = text
         placeholderTitle.isHidden = text.isEmpty
         placeholderAction.title = button ?? ""
@@ -224,6 +235,7 @@ final class WorkspaceDetail: NSViewController {
 
     func showTab(_ tab: WorkspaceTab) {
         _ = view
+        pullRequests.isHidden = true
         browser?.removeFromSuperview()
         browser = nil
         terminals?.removeFromSuperview()
@@ -297,6 +309,7 @@ final class WorkspaceDetail: NSViewController {
     }
 
     @objc private func performAction() { onAction?() }
+    @objc private func openPullRequests() { onPullRequests?() }
     @objc private func cancelAction() { onCancel?() }
     @objc private func browseAction() { onBrowse?() }
     @objc private func changeMachine() {
