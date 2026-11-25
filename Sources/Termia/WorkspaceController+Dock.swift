@@ -38,6 +38,7 @@ extension WorkspaceController {
             self?.activateDockGroup(group)
             self?.showFileExplorer()
         }
+        detail.dock.onPullRequests = { [weak self] sessionID in self?.showPullRequests(forSession: sessionID) }
         detail.dock.onBrowser = { [weak self] group in
             guard let self else { return }
             activateDockGroup(group)
@@ -111,16 +112,19 @@ extension WorkspaceController {
         }
         detail.show(docked: true)
         detail.dock.update(session: run.record.id, layout: layout, items: terminals + browsers + explorerTabItems(run),
-                           browserAvailable: run.connection == nil) { id in
+                           browserAvailable: run.connection == nil,
+                           pullRequestsAvailable: project(containing: run.record) != nil) { id in
             if let tab = run.terminalTabs.first(where: { $0.id == id }) { return tab.layout }
             if let tab = run.record.chromeTabs?.first(where: { $0.id == id }) { return chromeView(for: tab) }
             if run.record.fileExplorer?.id == id, run.record.fileExplorer?.isOpen == true { return fileExplorerView(in: run) }
             return nil
         }
-        if focus {
-            if selectedExplorerID(run) != nil { fileExplorerView(in: run).focus() }
-            else if let id = run.record.selectedChromeTabID, let page = chromeViews[id] { page.focus() }
-            else { run.layout.focus() }
-        }
+        if focus { focusDock(in: run) }
+    }
+
+    func focusDock(in run: WorkspaceSession) {
+        if selectedExplorerID(run) != nil { fileExplorerView(in: run).focus() }
+        else if let id = run.record.selectedChromeTabID, let page = chromeViews[id] { page.focus() }
+        else { run.layout.focus() }
     }
 }

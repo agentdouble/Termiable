@@ -13,6 +13,7 @@ final class SessionDockView: NSView {
     var onNewTerminal: ((UUID) -> Void)?
     var onNewChrome: ((UUID) -> Void)?
     var onFileExplorer: ((UUID) -> Void)?
+    var onPullRequests: ((UUID) -> Void)?
     var onBrowser: ((UUID) -> Void)?
     var onDrop: ((UUID, UUID, DockEdge, Int?) -> Void)?
     var onResize: ((UUID, Double) -> Void)?
@@ -36,6 +37,8 @@ final class SessionDockView: NSView {
                   !isHiddenOrHasHiddenAncestor, let model else { return event }
             let point = convert(event.locationInWindow, from: nil)
             if bounds.contains(point), let group = group(at: point), group.id != model.activeGroup {
+                if let add = groups[group.id]?.bar.addButton,
+                   add.bounds.contains(add.convert(event.locationInWindow, from: nil)) { return event }
                 onSelect?(group.selected)
             }
             return event
@@ -45,7 +48,7 @@ final class SessionDockView: NSView {
     deinit { if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) } }
 
     func update(session: UUID, layout: SessionDockLayout, items: [SessionTabBar.Item], browserAvailable: Bool,
-                content: (UUID) -> NSView?) {
+                pullRequestsAvailable: Bool = false, content: (UUID) -> NSView?) {
         let rebuild = sessionID != session || structure != layout.root.structure
         sessionID = session
         model = layout
@@ -62,6 +65,7 @@ final class SessionDockView: NSView {
             pane.bar.onNewTerminal = { [weak self] in self?.onNewTerminal?(group.id) }
             pane.bar.onNewChrome = { [weak self] in self?.onNewChrome?(group.id) }
             pane.bar.onFileExplorer = { [weak self] in self?.onFileExplorer?(group.id) }
+            pane.bar.onPullRequests = pullRequestsAvailable ? { [weak self] in self?.onPullRequests?(session) } : nil
             pane.bar.onBrowser = { [weak self] in self?.onBrowser?(group.id) }
             pane.bar.update(group.tabs.compactMap { id in items.first { $0.id == id } }, selectedID: group.selected)
             pane.highlight(layout.root.groups.count > 1 && group.id == layout.activeGroup)

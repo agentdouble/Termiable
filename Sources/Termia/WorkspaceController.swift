@@ -36,10 +36,12 @@ final class WorkspaceController: NSSplitViewController {
     var fileExplorers: [UUID: FileExplorerView] = [:]
     var explorerCheckpoint: DispatchWorkItem?
     var dockCheckpoint: DispatchWorkItem?
+    let pullRequestExecutable: URL?
 
-    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore()) {
+    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), pullRequestExecutable: URL? = nil) {
         self.settings = settings
         self.store = store
+        self.pullRequestExecutable = pullRequestExecutable
         detail = WorkspaceDetail(settings: settings)
         super.init(nibName: nil, bundle: nil)
         // The custom split view needs its items before the controller sets it up.
@@ -75,6 +77,7 @@ final class WorkspaceController: NSSplitViewController {
         configureWorktreeArchives()
         configureChromeTabs()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
+        detail.onPullRequests = { [weak self] in self?.showPullRequests() }
         configureDock()
 
         detail.settingsPanel.connectionsView.read = { [weak self] in self?.document.connections ?? [] }
@@ -391,7 +394,8 @@ final class WorkspaceController: NSSplitViewController {
             if selectedExplorerID(run) == nil, run.record.selectedChromeTabID == nil, let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
-                        button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
+                        button: "New Session", perform: { [weak self] in self?.newSession(in: project) },
+                        showsPullRequests: true)
         } else if let space = sidebar.selection as? WorkspaceSpace {
             detail.show(placeholder: space.name, button: "New Project",
                         perform: { [weak self] in self?.addProject(in: space) },
