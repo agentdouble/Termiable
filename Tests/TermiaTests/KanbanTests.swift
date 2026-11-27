@@ -210,8 +210,7 @@ final class KanbanTests: XCTestCase {
         defer { controller.stopAll() }
 
         controller.createKanbanTicket(from: KanbanTicketDraft(
-            title: "Move me",
-            description: "",
+            request: "Move me",
             status: .todo,
             projectID: nil,
             projectName: "termia",
@@ -228,5 +227,240 @@ final class KanbanTests: XCTestCase {
 
         let reloaded = try kanbanStore.load().document
         XCTAssertEqual(reloaded.tickets.first?.status, .review)
+    }
+
+    func testSingleRequestSplittingAndRoundTrip() throws {
+        let single = KanbanTicket.splitRequest("  Add CSV export  ")
+        XCTAssertEqual(single.title, "Add CSV export")
+        XCTAssertEqual(single.description, "")
+
+        let multiline = KanbanTicket.splitRequest("Fix PTY resize\r\n\r\nVerify split view and fullscreen\nCheck dark mode")
+        XCTAssertEqual(multiline.title, "Fix PTY resize")
+        XCTAssertEqual(multiline.description, "Verify split view and fullscreen\nCheck dark mode")
+
+        let ticket = KanbanTicket(title: multiline.title, description: multiline.description)
+        XCTAssertEqual(ticket.requestText, "Fix PTY resize\nVerify split view and fullscreen\nCheck dark mode")
+
+        let requestJSON = #"[{"request":"Single field payload\nSecond line","status":"todo"}]"#
+        let decoded = try JSONDecoder().decode(KanbanBoardDocument.self, from: Data(requestJSON.utf8))
+        XCTAssertEqual(decoded.tickets.first?.title, "Single field payload")
+        XCTAssertEqual(decoded.tickets.first?.description, "Second line")
+        XCTAssertEqual(decoded.tickets.first?.requestText, "Single field payload\nSecond line")
+    }
+
+    @MainActor func testSingleFieldTicketSheetSubmissionAndAccessibility() throws {
+        _ = NSApplication.shared
+        let project = KanbanProjectOption(id: UUID(), name: "mimpli", path: "/tmp/mimpli")
+        let sheet = KanbanTicketSheet(existing: nil, projects: [project], defaultStatus: .inProgress, defaultProjectID: project.id)
+        _ = sheet.view
+
+        // Only the single request text view is shown in create mode (no separate editable title NSTextField).
+        func editableTextFields(in view: NSView) -> [NSTextField] {
+            var found: [NSTextField] = []
+            if let field = view as? NSTextField, field.isEditable { found.append(field) }
+            for child in view.subviews { found.append(contentsOf: editableTextFields(in: child)) }
+            return found
+        }
+        XCTAssertTrue(editableTextFields(in: sheet.view).isEmpty)
+        XCTAssertEqual(sheet.requestView.accessibilityLabel(), "Task")
+        XCTAssertEqual(sheet.requestView.accessibilityIdentifier(), "kanban.sheet.request")
+        XCTAssertFalse(sheet.submitButton.isEnabled)
+
+        // Status SegmentedPill exposes accessible radio buttons and supports arrow key selection.
+        XCTAssertFalse(sheet.statusPicker.isAccessibilityElement())
+        XCTAssertEqual(sheet.statusPicker.accessibilityRole(), .radioGroup)
+        XCTAssertEqual(sheet.statusPicker.buttons.count, KanbanStatus.allCases.count)
+        XCTAssertEqual(sheet.statusPicker.buttons[1].accessibilityRole(), .radioButton)
+        XCTAssertEqual(sheet.statusPicker.buttons[1].accessibilityValue() as? Int, 1)
+        XCTAssertEqual(sheet.statusPicker.buttons[0].accessibilityValue() as? Int, 0)
+
+        var submitted: KanbanTicketDraft?
+        sheet.onSubmit = { submitted = $0 }
+        sheet.requestView.string = "Improve Kanban accessibility\nSupport keyboard navigation"
+        sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.requestView))
+        XCTAssertTrue(sheet.submitButton.isEnabled)
+        sheet.submitAction()
+
+        let draft = try XCTUnwrap(submitted)
+        XCTAssertEqual(draft.request, "Improve Kanban accessibility\nSupport keyboard navigation")
+        XCTAssertEqual(draft.status, .inProgress)
+        XCTAssertEqual(draft.projectID, project.id)
+
+        // Editing an existing ticket with legacy title + description combines both into the single request field.
+        let legacy = KanbanTicket(title: "Legacy title", description: "Legacy details", status: .review, projectID: project.id, projectName: project.name, projectPath: project.path)
+        let editSheet = KanbanTicketSheet(existing: legacy, projects: [project], defaultStatus: legacy.status, defaultProjectID: project.id)
+        _ = editSheet.view
+        XCTAssertEqual(editSheet.requestView.string, "Legacy title\nLegacy details")
+    }
+
+    @MainActor func testDoubleClickInColumnCreatesNewTaskAndIgnoresCards() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
+                              styleMask: [.titled, .closable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let kanban = KanbanController()
+        window.contentViewController = kanban
+        _ = kanban.view
+        window.setContentSize(NSSize(width: 960, height: 600))
+        let existing = KanbanTicket(title: "Existing task", status: .todo)
+        kanban.update(tickets: [existing], projects: [])
+        window.layoutIfNeeded()
+
+        var openedStatuses: [KanbanStatus] = []
+        kanban.presentEditorSheetOverride = { _, status in openedStatuses.append(status) }
+
+        func doubleClick(at locationInWindow: NSPoint, on target: NSView) throws {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: locationInWindow,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 2,
+                pressure: 1
+            ))
+            target.mouseDown(with: event)
+        }
+
+        // Double-click empty area of the Review column -> opens New Task sheet with .review status.
+        let reviewBody = try XCTUnwrap(kanban.columnBodyView(for: .review))
+        let reviewPoint = reviewBody.convert(NSPoint(x: reviewBody.bounds.midX, y: reviewBody.bounds.midY), to: nil)
+        try doubleClick(at: reviewPoint, on: reviewBody)
+        XCTAssertEqual(openedStatuses, [.review])
+
+        // Double-click empty area below cards in Todo column -> opens New Task sheet with .todo status.
+        let todoBody = try XCTUnwrap(kanban.columnBodyView(for: .todo))
+        let card = try XCTUnwrap(kanban.cardViews(in: .todo).first)
+        XCTAssertGreaterThan(todoBody.bounds.height, card.bounds.height + 100)
+        let todoEmptyPoint = todoBody.convert(NSPoint(x: todoBody.bounds.midX, y: todoBody.bounds.maxY - 12), to: nil)
+        try doubleClick(at: todoEmptyPoint, on: todoBody)
+        XCTAssertEqual(openedStatuses, [.review, .todo])
+
+        // Double-click directly on an existing card must NOT open a new task sheet via column double-click.
+        let cardPoint = card.convert(NSPoint(x: card.bounds.midX, y: card.bounds.midY), to: nil)
+        try doubleClick(at: cardPoint, on: todoBody)
+        XCTAssertEqual(openedStatuses, [.review, .todo])
+
+        // Double-click on a column header (outside any button) also opens New Task for that column.
+        let doneColumn = try XCTUnwrap(kanban.columnView(for: .done))
+        let doneHeaderPoint = doneColumn.convert(NSPoint(x: doneColumn.bounds.midX, y: doneColumn.bounds.maxY - 18), to: nil)
+        try doubleClick(at: doneHeaderPoint, on: doneColumn)
+        XCTAssertEqual(openedStatuses, [.review, .todo, .done])
+    }
+
+    @MainActor func testKanbanKeyboardNavigationMoveAndAccessibilityMetadata() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let settings = TermiaSettings()
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+                              styleMask: [.titled, .closable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        _ = controller.view
+        controller.loadProjects()
+        controller.showKanban()
+        defer { controller.stopAll(); window.close() }
+
+        controller.createKanbanTicket(from: KanbanTicketDraft(
+            request: "First task", status: .todo, projectID: nil, projectName: "mimpli", projectPath: "/tmp/mimpli",
+            progress: nil, prURL: "https://github.com/agentdouble/termia/pull/42", branch: nil, jobID: nil, needsAttention: true, error: "Confirm label"
+        ))
+        controller.createKanbanTicket(from: KanbanTicketDraft(
+            request: "Second task", status: .todo, projectID: nil, projectName: "mimpli", projectPath: "/tmp/mimpli",
+            progress: nil, prURL: nil, branch: nil, jobID: nil, needsAttention: false, error: nil
+        ))
+        controller.createKanbanTicket(from: KanbanTicketDraft(
+            request: "Third task", status: .review, projectID: nil, projectName: "mimpli", projectPath: "/tmp/mimpli",
+            progress: nil, prURL: nil, branch: nil, jobID: nil, needsAttention: false, error: nil
+        ))
+        window.layoutIfNeeded()
+
+        let todoColumn = try XCTUnwrap(controller.detail.kanban.columnView(for: .todo))
+        XCTAssertEqual(todoColumn.accessibilityRole(), .group)
+        XCTAssertEqual(todoColumn.accessibilityLabel(), "Todo, 2 tasks")
+        XCTAssertTrue((todoColumn.accessibilityCustomActions() ?? []).contains { $0.name == "New Task in Todo" })
+
+        let todoCards = controller.detail.kanban.cardViews(in: .todo)
+        XCTAssertEqual(todoCards.count, 2)
+        let firstCard = todoCards[0]
+        XCTAssertTrue(firstCard.acceptsFirstResponder)
+        XCTAssertTrue(firstCard.canBecomeKeyView)
+        XCTAssertEqual(firstCard.accessibilityRole(), .button)
+        XCTAssertEqual(firstCard.accessibilityRoleDescription(), "Kanban task")
+        XCTAssertEqual(firstCard.accessibilityLabel(), "First task")
+        let summary = try XCTUnwrap(firstCard.accessibilityValue() as? String)
+        XCTAssertTrue(summary.contains("Needs attention: Confirm label"))
+        XCTAssertTrue(summary.contains("PR #42"))
+        let actionNames = (firstCard.accessibilityCustomActions() ?? []).map(\.name)
+        XCTAssertTrue(actionNames.contains("Edit Task"))
+        XCTAssertTrue(actionNames.contains("Move to In Progress"))
+        XCTAssertTrue(actionNames.contains("Move Down"))
+        XCTAssertTrue(actionNames.contains("Open PR #42"))
+        XCTAssertTrue(actionNames.contains("Delete Task"))
+
+        func keyEvent(_ keyCode: UInt16, chars: String = "", modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: chars,
+                charactersIgnoringModifiers: chars,
+                isARepeat: false,
+                keyCode: keyCode
+            ))
+        }
+
+        // Arrow navigation: down moves focus to second card, right jumps to Review column's card.
+        window.makeFirstResponder(firstCard)
+        XCTAssertTrue(window.firstResponder === firstCard)
+        firstCard.keyDown(with: try keyEvent(125)) // Down arrow
+        XCTAssertEqual((window.firstResponder as? KanbanCardView)?.ticket.title, "Second task")
+
+        let secondCard = try XCTUnwrap(window.firstResponder as? KanbanCardView)
+        secondCard.keyDown(with: try keyEvent(124)) // Right arrow -> Review
+        XCTAssertEqual((window.firstResponder as? KanbanCardView)?.ticket.title, "Third task")
+
+        // Option+Up reorders Second task above First task and preserves focus on Second task.
+        window.makeFirstResponder(secondCard)
+        secondCard.keyDown(with: try keyEvent(126, modifiers: [.option]))
+        XCTAssertEqual(controller.detail.kanban.cards(in: .todo).map(\.title), ["Second task", "First task"])
+        XCTAssertEqual((window.firstResponder as? KanbanCardView)?.ticket.title, "Second task")
+
+        // Option+Right moves focused Second task from Todo to In Progress and keeps focus on it.
+        let movedUpCard = try XCTUnwrap(window.firstResponder as? KanbanCardView)
+        movedUpCard.keyDown(with: try keyEvent(124, modifiers: [.option]))
+        XCTAssertEqual(controller.detail.kanban.cards(in: .inProgress).map(\.title), ["Second task"])
+        XCTAssertEqual((window.firstResponder as? KanbanCardView)?.ticket.title, "Second task")
+
+        // Pressing 'n' on a focused card opens New Task for that card's column.
+        var openedNewStatus: KanbanStatus?
+        let currentCard = try XCTUnwrap(window.firstResponder as? KanbanCardView)
+        controller.detail.kanban.presentEditorSheetOverride = { _, status in
+            openedNewStatus = status
+        }
+        currentCard.keyDown(with: try keyEvent(45, chars: "n"))
+        XCTAssertEqual(openedNewStatus, .inProgress)
+
+        // accessibilityPerformPress opens edit sheet for the card.
+        var openedEdit = false
+        controller.detail.kanban.presentEditorSheetOverride = { sheet, _ in
+            openedEdit = sheet.requestView.string == "Second task"
+        }
+        XCTAssertTrue(currentCard.accessibilityPerformPress())
+        XCTAssertTrue(openedEdit)
     }
 }

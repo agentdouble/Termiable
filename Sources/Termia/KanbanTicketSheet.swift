@@ -7,8 +7,7 @@ struct KanbanProjectOption: Equatable {
 }
 
 struct KanbanTicketDraft: Equatable {
-    var title: String
-    var description: String
+    var request: String
     var status: KanbanStatus
     var projectID: UUID?
     var projectName: String?
@@ -21,27 +20,30 @@ struct KanbanTicketDraft: Equatable {
     var error: String?
 }
 
-final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
+final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextViewDelegate {
     private let existing: KanbanTicket?
     private let projects: [KanbanProjectOption]
-    private let initialStatus: KanbanStatus
+    let initialStatus: KanbanStatus
     private let initialProjectID: UUID?
 
     var onSubmit: ((KanbanTicketDraft) -> Void)?
     var onDelete: ((UUID) -> Void)?
     var onOpenURL: ((URL) -> Void)?
 
-    private let titleField = NSTextField()
-    private let descriptionView = NSTextView()
-    private let projectPopup = NSPopUpButton()
-    private let statusPicker: SegmentedPill
+    let requestView = KanbanRequestTextView()
+    private let requestFrame = NSView()
+    let projectPopup = NSPopUpButton()
+    let statusPicker: SegmentedPill
     private let progressField = NSTextField()
     private let prURLField = NSTextField()
     private let openPRButton = WorkspaceButton(symbol: "arrow.up.right", help: "Open PR", symbolSize: 11)
     private let branchField = NSTextField()
     private let errorField = NSTextField()
     private let attentionCheckbox = NSButton(checkboxWithTitle: "Attention", target: nil, action: nil)
-    private let submitButton: WorkspaceButton
+    private var deleteButton: WorkspaceButton?
+    let cancelButton = WorkspaceButton("Cancel")
+    let submitButton: WorkspaceButton
+    private var fieldFrames: [ObjectIdentifier: NSView] = [:]
 
     init(existing: KanbanTicket? = nil, projects: [KanbanProjectOption], defaultStatus: KanbanStatus = .todo, defaultProjectID: UUID? = nil) {
         self.existing = existing
@@ -53,6 +55,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
         statusPicker = SegmentedPill(statusItems, selected: selectedIndex, label: "Status")
         submitButton = WorkspaceButton(existing == nil ? "Create" : "Save", emphasized: true)
         super.init(nibName: nil, bundle: nil)
+        requestView.string = existing?.requestText ?? ""
     }
 
     required init?(coder: NSCoder) { nil }
@@ -61,6 +64,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
         let root = KanbanSheetContainerView()
         root.onCommandReturn = { [weak self] in self?.submitAction() }
         root.onEscape = { [weak self] in self?.cancelAction() }
+        root.setAccessibilityRole(.sheet)
+        root.setAccessibilityLabel(existing == nil ? "New Task" : "Edit Task")
+        root.setAccessibilityIdentifier("kanban.sheet")
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
 
         let stack = NSStackView()
@@ -77,103 +83,113 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
             stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
         ])
 
-        // Title input
-        configureField(titleField, placeholder: "Title", value: existing?.title ?? "", mono: false)
-        titleField.delegate = self
-        titleField.target = self
-        titleField.action = #selector(submitAction)
-        let titleFrame = framedField(titleField, height: 32)
-        stack.addArrangedSubview(titleFrame)
-        titleFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        // Single multiline text field for the task request
+        let requestScroll = NSScrollView()
+        requestScroll.drawsBackground = false
+        requestScroll.hasVerticalScroller = true
+        requestScroll.autohidesScrollers = true
+        requestScroll.borderType = .noBorder
 
-        // Details / prompt input
-        let descScroll = NSScrollView()
-        descScroll.drawsBackground = false
-        descScroll.hasVerticalScroller = true
-        descScroll.autohidesScrollers = true
-        descScroll.borderType = .noBorder
+        requestView.placeholder = "Describe the task…"
+        requestView.isRichText = false
+        requestView.importsGraphics = false
+        requestView.isAutomaticQuoteSubstitutionEnabled = false
+        requestView.isAutomaticDashSubstitutionEnabled = false
+        requestView.font = WorkspaceTheme.ui(13)
+        requestView.textColor = WorkspaceTheme.text
+        requestView.insertionPointColor = WorkspaceTheme.spark
+        requestView.drawsBackground = false
+        requestView.textContainerInset = NSSize(width: 6, height: 8)
+        requestView.isVerticallyResizable = true
+        requestView.isHorizontallyResizable = false
+        requestView.autoresizingMask = [.width]
+        requestView.minSize = NSSize(width: 0, height: 112)
+        requestView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        requestView.textContainer?.widthTracksTextView = true
+        requestView.delegate = self
+        requestView.string = existing?.requestText ?? ""
+        requestView.setAccessibilityLabel("Task")
+        requestView.setAccessibilityPlaceholderValue(requestView.placeholder)
+        requestView.setAccessibilityIdentifier("kanban.sheet.request")
+        requestView.setAccessibilityHelp("Enter the task request. Press Command-Return to save, Tab to move to the next control.")
+        requestView.onFocusChanged = { [weak self] focused in
+            guard let self else { return }
+            self.setFrameFocused(self.requestFrame, focused: focused)
+        }
+        requestScroll.documentView = requestView
 
-        descriptionView.isRichText = false
-        descriptionView.importsGraphics = false
-        descriptionView.isAutomaticQuoteSubstitutionEnabled = false
-        descriptionView.isAutomaticDashSubstitutionEnabled = false
-        descriptionView.font = WorkspaceTheme.ui(12.5)
-        descriptionView.textColor = WorkspaceTheme.text
-        descriptionView.insertionPointColor = WorkspaceTheme.spark
-        descriptionView.drawsBackground = false
-        descriptionView.textContainerInset = NSSize(width: 6, height: 7)
-        descriptionView.isVerticallyResizable = true
-        descriptionView.isHorizontallyResizable = false
-        descriptionView.autoresizingMask = [.width]
-        descriptionView.textContainer?.widthTracksTextView = true
-        descriptionView.string = existing?.description ?? ""
-        descriptionView.setAccessibilityLabel("Details")
-        descScroll.documentView = descriptionView
-
-        let descFrame = NSView()
-        WorkspaceTheme.fill(descFrame, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(descFrame, color: WorkspaceTheme.border)
-        descFrame.layer?.borderWidth = 1
-        descFrame.layer?.cornerRadius = 6
-        descScroll.translatesAutoresizingMaskIntoConstraints = false
-        descFrame.addSubview(descScroll)
+        WorkspaceTheme.fill(requestFrame, color: WorkspaceTheme.sidebar)
+        setFrameFocused(requestFrame, focused: false)
+        requestFrame.layer?.cornerRadius = 6
+        requestScroll.translatesAutoresizingMaskIntoConstraints = false
+        requestFrame.addSubview(requestScroll)
         NSLayoutConstraint.activate([
-            descFrame.heightAnchor.constraint(equalToConstant: 92),
-            descScroll.leadingAnchor.constraint(equalTo: descFrame.leadingAnchor, constant: 2),
-            descScroll.trailingAnchor.constraint(equalTo: descFrame.trailingAnchor, constant: -2),
-            descScroll.topAnchor.constraint(equalTo: descFrame.topAnchor, constant: 2),
-            descScroll.bottomAnchor.constraint(equalTo: descFrame.bottomAnchor, constant: -2),
+            requestFrame.heightAnchor.constraint(equalToConstant: 116),
+            requestScroll.leadingAnchor.constraint(equalTo: requestFrame.leadingAnchor, constant: 2),
+            requestScroll.trailingAnchor.constraint(equalTo: requestFrame.trailingAnchor, constant: -2),
+            requestScroll.topAnchor.constraint(equalTo: requestFrame.topAnchor, constant: 2),
+            requestScroll.bottomAnchor.constraint(equalTo: requestFrame.bottomAnchor, constant: -2),
         ])
-        stack.addArrangedSubview(descFrame)
-        descFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        stack.addArrangedSubview(requestFrame)
+        requestFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         // Project selector + Status segmented control
         configureProjectPopup()
         stack.addArrangedSubview(projectPopup)
         projectPopup.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
+        statusPicker.setAccessibilityIdentifier("kanban.sheet.status")
         stack.addArrangedSubview(statusPicker)
+
+        var keyLoop: [NSView] = [requestView, projectPopup] + statusPicker.buttons
 
         // Editable agent/PR metadata in edit mode
         if let existing {
-            configureField(progressField, placeholder: "Progress", value: existing.progress ?? "", mono: false)
-            let progressFrame = framedField(progressField, height: 28)
+            configureField(progressField, placeholder: "Progress", identifier: "kanban.sheet.progress", value: existing.progress ?? "", mono: false)
+            let progressFrame = framedField(progressField, height: 30)
             stack.addArrangedSubview(progressFrame)
             progressFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            keyLoop.append(progressField)
 
-            configureField(prURLField, placeholder: "PR URL", value: existing.prURL ?? existing.effectivePRURLs.first ?? "", mono: true)
-            prURLField.delegate = self
-            let prFrame = framedField(prURLField, height: 28)
+            configureField(prURLField, placeholder: "PR URL", identifier: "kanban.sheet.prURL", value: existing.prURL ?? existing.effectivePRURLs.first ?? "", mono: true)
+            let prFrame = framedField(prURLField, height: 30)
             openPRButton.target = self
             openPRButton.action = #selector(openPR)
+            openPRButton.setAccessibilityIdentifier("kanban.sheet.openPR")
             let prRow = NSStackView(views: [prFrame, openPRButton])
             prRow.orientation = .horizontal
             prRow.alignment = .centerY
             prRow.spacing = 6
             NSLayoutConstraint.activate([
-                openPRButton.widthAnchor.constraint(equalToConstant: 28),
-                openPRButton.heightAnchor.constraint(equalToConstant: 28),
+                openPRButton.widthAnchor.constraint(equalToConstant: 30),
+                openPRButton.heightAnchor.constraint(equalToConstant: 30),
             ])
             stack.addArrangedSubview(prRow)
             prRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             refreshOpenPRButton()
+            keyLoop.append(contentsOf: [prURLField, openPRButton])
 
             if existing.branch != nil || existing.jobID != nil {
-                configureField(branchField, placeholder: "Branch", value: existing.branch ?? "", mono: true)
-                let branchFrame = framedField(branchField, height: 28)
+                configureField(branchField, placeholder: "Branch", identifier: "kanban.sheet.branch", value: existing.branch ?? "", mono: true)
+                let branchFrame = framedField(branchField, height: 30)
                 stack.addArrangedSubview(branchFrame)
                 branchFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                keyLoop.append(branchField)
             }
 
             if existing.hasAttentionState {
-                configureField(errorField, placeholder: "Error / Question", value: existing.error ?? "", mono: false)
-                let errorFrame = framedField(errorField, height: 28)
+                configureField(errorField, placeholder: "Error / Question", identifier: "kanban.sheet.error", value: existing.error ?? "", mono: false)
+                let errorFrame = framedField(errorField, height: 30)
                 stack.addArrangedSubview(errorFrame)
                 errorFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                keyLoop.append(errorField)
 
                 attentionCheckbox.state = existing.needsAttention ? .on : .off
-                attentionCheckbox.font = WorkspaceTheme.ui(12)
+                attentionCheckbox.font = WorkspaceTheme.ui(12.5)
+                attentionCheckbox.setAccessibilityLabel("Needs attention")
+                attentionCheckbox.setAccessibilityIdentifier("kanban.sheet.attention")
                 stack.addArrangedSubview(attentionCheckbox)
+                keyLoop.append(attentionCheckbox)
             }
         }
 
@@ -184,23 +200,36 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
         actions.spacing = 8
 
         if existing != nil {
-            let deleteButton = WorkspaceButton("Delete")
-            deleteButton.target = self
-            deleteButton.action = #selector(deleteAction)
-            actions.addArrangedSubview(deleteButton)
+            let delete = WorkspaceButton("Delete")
+            delete.toolTip = "Delete Task"
+            delete.setAccessibilityLabel("Delete Task")
+            delete.setAccessibilityIdentifier("kanban.sheet.delete")
+            delete.target = self
+            delete.action = #selector(deleteAction)
+            actions.addArrangedSubview(delete)
+            deleteButton = delete
+            keyLoop.append(delete)
         }
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         actions.addArrangedSubview(spacer)
 
-        let cancelButton = WorkspaceButton("Cancel")
+        cancelButton.toolTip = "Cancel (Esc)"
+        cancelButton.setAccessibilityIdentifier("kanban.sheet.cancel")
         cancelButton.target = self
         cancelButton.action = #selector(cancelAction)
+        submitButton.toolTip = existing == nil ? "Create Task (⌘↩)" : "Save Task (⌘↩)"
+        submitButton.setAccessibilityIdentifier("kanban.sheet.submit")
         submitButton.target = self
         submitButton.action = #selector(submitAction)
         actions.addArrangedSubview(cancelButton)
         actions.addArrangedSubview(submitButton)
+        keyLoop.append(contentsOf: [cancelButton, submitButton])
+
+        for index in keyLoop.indices {
+            keyLoop[index].nextKeyView = keyLoop[(index + 1) % keyLoop.count]
+        }
 
         stack.addArrangedSubview(actions)
         actions.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -211,12 +240,15 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        view.window?.makeFirstResponder(titleField)
+        view.window?.initialFirstResponder = requestView
+        view.window?.makeFirstResponder(requestView)
     }
 
     private func configureProjectPopup() {
         projectPopup.removeAllItems()
+        projectPopup.toolTip = "Project"
         projectPopup.setAccessibilityLabel("Project")
+        projectPopup.setAccessibilityIdentifier("kanban.sheet.project")
         projectPopup.addItem(withTitle: "No Project")
         projectPopup.lastItem?.representedObject = nil
         for project in projects {
@@ -234,7 +266,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
         }
     }
 
-    private func configureField(_ field: NSTextField, placeholder: String, value: String, mono: Bool) {
+    private func configureField(_ field: NSTextField, placeholder: String, identifier: String, value: String, mono: Bool) {
         let font = mono ? WorkspaceTheme.mono(12) : WorkspaceTheme.ui(13)
         field.font = font
         field.textColor = WorkspaceTheme.text
@@ -245,18 +277,21 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
         field.cell?.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.stringValue = value
+        field.delegate = self
+        field.target = self
+        field.action = #selector(submitAction)
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .font: font,
             .foregroundColor: WorkspaceTheme.muted,
         ])
         field.setAccessibilityLabel(placeholder)
+        field.setAccessibilityIdentifier(identifier)
     }
 
     private func framedField(_ field: NSTextField, height: CGFloat) -> NSView {
         let frame = NSView()
         WorkspaceTheme.fill(frame, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(frame, color: WorkspaceTheme.border)
-        frame.layer?.borderWidth = 1
+        setFrameFocused(frame, focused: false)
         frame.layer?.cornerRadius = 6
         field.translatesAutoresizingMaskIntoConstraints = false
         frame.addSubview(field)
@@ -266,16 +301,37 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
             field.trailingAnchor.constraint(equalTo: frame.trailingAnchor, constant: -9),
             field.centerYAnchor.constraint(equalTo: frame.centerYAnchor),
         ])
+        fieldFrames[ObjectIdentifier(field)] = frame
         return frame
     }
 
-    func controlTextDidChange(_ obj: Notification) {
+    private func setFrameFocused(_ frame: NSView, focused: Bool) {
+        frame.wantsLayer = true
+        frame.layer?.borderWidth = focused ? 1.5 : 1
+        WorkspaceTheme.setBorder(frame, color: focused ? WorkspaceTheme.spark : WorkspaceTheme.border)
+    }
+
+    func textDidChange(_ notification: Notification) {
+        requestView.needsDisplay = true
         updateSubmitState()
+    }
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let frame = fieldFrames[ObjectIdentifier(field)] else { return }
+        setFrameFocused(frame, focused: true)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, let frame = fieldFrames[ObjectIdentifier(field)] else { return }
+        setFrameFocused(frame, focused: false)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
         refreshOpenPRButton()
     }
 
     private func updateSubmitState() {
-        submitButton.isEnabled = !KanbanTicket.cleanedTitle(titleField.stringValue).isEmpty
+        submitButton.isEnabled = !KanbanTicket.splitRequest(requestView.string).title.isEmpty
     }
 
     private func refreshOpenPRButton() {
@@ -287,27 +343,32 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
         onOpenURL?(url)
     }
 
+    private func dismissIfPresented() {
+        if presentingViewController != nil {
+            dismiss(nil)
+        }
+    }
+
     @objc private func cancelAction() {
-        dismiss(nil)
+        dismissIfPresented()
     }
 
     @objc private func deleteAction() {
         guard let existing else { return }
         let id = existing.id
-        dismiss(nil)
+        dismissIfPresented()
         onDelete?(id)
     }
 
-    @objc private func submitAction() {
-        let title = KanbanTicket.cleanedTitle(titleField.stringValue)
-        guard !title.isEmpty else { return }
+    @objc func submitAction() {
+        let request = requestView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !KanbanTicket.splitRequest(request).title.isEmpty else { return }
         let status = KanbanStatus.allCases[min(statusPicker.selectedIndex, KanbanStatus.allCases.count - 1)]
         let selectedProjectID = projectPopup.selectedItem?.representedObject as? UUID
         let selectedProject = projects.first { $0.id == selectedProjectID }
 
         let draft = KanbanTicketDraft(
-            title: title,
-            description: descriptionView.string.trimmingCharacters(in: .whitespacesAndNewlines),
+            request: request,
             status: status,
             projectID: selectedProject?.id,
             projectName: selectedProject?.name ?? (selectedProjectID == nil ? nil : existing?.projectName),
@@ -319,8 +380,60 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate {
             needsAttention: existing?.hasAttentionState == true ? (attentionCheckbox.state == .on) : (existing?.needsAttention ?? false),
             error: existing?.hasAttentionState == true ? KanbanTicket.cleanedOptional(errorField.stringValue) : existing?.error
         )
-        dismiss(nil)
+        dismissIfPresented()
         onSubmit?(draft)
+    }
+}
+
+final class KanbanRequestTextView: NSTextView {
+    var placeholder: String = "" { didSet { needsDisplay = true } }
+    var onFocusChanged: ((Bool) -> Void)?
+
+    override var string: String {
+        didSet { needsDisplay = true }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocusChanged?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { onFocusChanged?(false) }
+        return resigned
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        needsDisplay = true
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+            super.insertTab(sender)
+            return
+        }
+        window?.selectNextKeyView(self)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        window?.selectPreviousKeyView(self)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !placeholder.isEmpty else { return }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font ?? WorkspaceTheme.ui(13),
+            .foregroundColor: WorkspaceTheme.muted,
+        ]
+        let origin = NSPoint(
+            x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 5),
+            y: textContainerOrigin.y
+        )
+        (placeholder as NSString).draw(at: origin, withAttributes: attributes)
     }
 }
 

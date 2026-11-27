@@ -5,7 +5,7 @@ final class SegmentedPill: NSView {
     private(set) var buttons: [WorkspaceButton] = []
     var onChange: ((Int) -> Void)?
     var selectedIndex: Int {
-        didSet { for (index, button) in buttons.enumerated() { button.emphasized = index == selectedIndex } }
+        didSet { syncSelectionState() }
     }
 
     init(_ items: [(title: String, symbol: String?)], selected: Int = 0, label: String) {
@@ -21,10 +21,11 @@ final class SegmentedPill: NSView {
             let button = item.symbol.map { WorkspaceButton(symbol: $0, help: item.title, title: item.title) }
                 ?? WorkspaceButton(item.title)
             button.outlined = false
-            button.emphasized = index == selected
             button.tag = index
             button.target = self
             button.action = #selector(choose(_:))
+            button.setAccessibilityRole(.radioButton)
+            button.setAccessibilityLabel(item.title)
             buttons.append(button)
             stack.addArrangedSubview(button)
         }
@@ -36,12 +37,44 @@ final class SegmentedPill: NSView {
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 3),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
         ])
-        setAccessibilityElement(true)
+        setAccessibilityElement(false)
         setAccessibilityRole(.radioGroup)
         setAccessibilityLabel(label)
+        syncSelectionState()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private func syncSelectionState() {
+        for (index, button) in buttons.enumerated() {
+            let isSelected = index == selectedIndex
+            button.emphasized = isSelected
+            button.setAccessibilityValue(isSelected ? 1 : 0)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard !buttons.isEmpty else { super.keyDown(with: event); return }
+        switch event.keyCode {
+        case 123, 126: // Left / Up arrow
+            let next = (selectedIndex - 1 + buttons.count) % buttons.count
+            selectAndFocus(next)
+        case 124, 125: // Right / Down arrow
+            let next = (selectedIndex + 1) % buttons.count
+            selectAndFocus(next)
+        default:
+            super.keyDown(with: event)
+        }
+    }
+
+    private func selectAndFocus(_ index: Int) {
+        guard buttons.indices.contains(index) else { return }
+        if index != selectedIndex {
+            selectedIndex = index
+            onChange?(index)
+        }
+        window?.makeFirstResponder(buttons[index])
+    }
 
     @objc private func choose(_ sender: NSButton) {
         guard sender.tag != selectedIndex else { return }

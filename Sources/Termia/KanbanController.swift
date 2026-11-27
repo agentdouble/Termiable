@@ -6,6 +6,7 @@ final class KanbanController: NSViewController {
     var onMoveTicket: ((UUID, KanbanStatus, Int?) -> Void)?
     var onDeleteTicket: ((UUID) -> Void)?
     var onOpenURL: ((URL) -> Void)?
+    var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
     private(set) var tickets: [KanbanTicket] = []
     private(set) var projects: [KanbanProjectOption] = []
@@ -14,17 +15,32 @@ final class KanbanController: NSViewController {
 
     private let topBar = NSView()
     private let projectFilter = NSPopUpButton()
-    private let newButton = WorkspaceButton(symbol: "plus", help: "New Ticket", title: "New", emphasized: true)
+    private let newButton = WorkspaceButton(symbol: "plus", help: "New Task", title: "New", emphasized: true)
     private let boardScroll = NSScrollView()
-    private let boardContent = KanbanFlippedView()
+    private let boardContent = KanbanDoubleClickView()
     private let columnsStack = NSStackView()
     private var columnViews: [KanbanStatus: KanbanColumnView] = [:]
 
+    private var pendingFocusTicketID: UUID?
+    private var pendingFallbackFocus: (status: KanbanStatus, index: Int)?
+    private var endSheetObserver: NSObjectProtocol?
+
+    deinit {
+        if let endSheetObserver {
+            NotificationCenter.default.removeObserver(endSheetObserver)
+        }
+    }
+
     override func loadView() {
-        let root = NSView()
+        let root = KanbanBoardRootView()
+        root.onNewTaskShortcut = { [weak self] in self?.presentEditor(existing: nil, status: .todo) }
+        root.onArrowEnter = { [weak self] in self?.focusFirstCard() }
+        root.setAccessibilityRole(.group)
+        root.setAccessibilityLabel("Kanban Board")
+        root.setAccessibilityIdentifier("kanban.board")
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
 
-        // Top bar: Project filter on the left, New ticket button on the right
+        // Top bar: Project filter on the left, New task button on the right
         WorkspaceTheme.fill(topBar, color: WorkspaceTheme.canvas)
         topBar.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(topBar)
@@ -34,12 +50,15 @@ final class KanbanController: NSViewController {
         divider.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(divider)
 
+        projectFilter.toolTip = "Filter by project"
         projectFilter.setAccessibilityLabel("Filter by project")
+        projectFilter.setAccessibilityIdentifier("kanban.projectFilter")
         projectFilter.target = self
         projectFilter.action = #selector(changeProjectFilter)
         projectFilter.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(projectFilter)
 
+        newButton.setAccessibilityIdentifier("kanban.newButton")
         newButton.target = self
         newButton.action = #selector(openNewTicketSheet)
         newButton.translatesAutoresizingMaskIntoConstraints = false
@@ -56,6 +75,7 @@ final class KanbanController: NSViewController {
             let column = KanbanColumnView(status: status, showAdd: status == .todo)
             column.onAdd = { [weak self] in self?.presentEditor(existing: nil, status: status) }
             column.onDropTicket = { [weak self] ticketID, targetStatus, index in
+                self?.pendingFocusTicketID = ticketID
                 self?.onMoveTicket?(ticketID, targetStatus, index)
             }
             columnViews[status] = column
@@ -64,6 +84,13 @@ final class KanbanController: NSViewController {
         }
 
         boardContent.translatesAutoresizingMaskIntoConstraints = false
+        boardContent.shouldIgnoreDoubleClick = { [weak self] point in
+            guard let self else { return false }
+            return self.columnViews.values.contains { $0.bounds.contains($0.convert(point, from: self.boardContent)) }
+        }
+        boardContent.onDoubleClick = { [weak self] in
+            self?.presentEditor(existing: nil, status: .todo)
+        }
         boardContent.addSubview(columnsStack)
 
         boardScroll.documentView = boardContent
@@ -119,6 +146,14 @@ final class KanbanController: NSViewController {
         }
 
         view = root
+        endSheetObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didEndSheetNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self, let sheetWindow = notification.object as? NSWindow, sheetWindow === self.view.window else { return }
+            self.restorePendingFocusIfNeeded()
+        }
         rebuildFilterMenu()
         renderColumns()
     }
@@ -162,6 +197,59 @@ final class KanbanController: NSViewController {
         filteredTickets.filter { $0.status == status }
     }
 
+    func cardViews(in status: KanbanStatus) -> [KanbanCardView] {
+        columnViews[status]?.cardViews ?? []
+    }
+
+    func columnView(for status: KanbanStatus) -> NSView? {
+        columnViews[status]
+    }
+
+    func columnBodyView(for status: KanbanStatus) -> NSView? {
+        columnViews[status]?.bodyDocumentView
+    }
+
+    func focusBoard() {
+        guard isViewLoaded, let window = view.window, window.attachedSheet == nil else { return }
+        if let responder = window.firstResponder as? NSView, responder.isDescendant(of: view) {
+            return
+        }
+        window.makeFirstResponder(view)
+    }
+
+    private func focusFirstCard() {
+        guard let window = view.window else { return }
+        if let first = KanbanStatus.allCases.lazy.flatMap({ self.cardViews(in: $0) }).first {
+            window.makeFirstResponder(first)
+            first.scrollToVisible(first.bounds)
+        }
+    }
+
+    func handleTicketCreated(_ ticket: KanbanTicket) {
+        pendingFocusTicketID = ticket.id
+        pendingFallbackFocus = nil
+        if isViewLoaded { restorePendingFocusIfNeeded() }
+        announce("Task created in \(ticket.status.title)")
+    }
+
+    func handleTicketUpdated(id: UUID) {
+        pendingFocusTicketID = id
+        pendingFallbackFocus = nil
+        if isViewLoaded { restorePendingFocusIfNeeded() }
+        announce("Task saved")
+    }
+
+    func handleTicketMoved(id: UUID, to status: KanbanStatus) {
+        pendingFocusTicketID = id
+        pendingFallbackFocus = nil
+        if isViewLoaded { restorePendingFocusIfNeeded() }
+        announce("Moved to \(status.title)")
+    }
+
+    func handleTicketDeleted() {
+        announce("Task deleted")
+    }
+
     private func rebuildFilterMenu() {
         projectFilter.removeAllItems()
         projectFilter.addItem(withTitle: "All Projects")
@@ -182,31 +270,196 @@ final class KanbanController: NSViewController {
     }
 
     private func renderColumns() {
+        let previouslyFocusedID = (view.window?.firstResponder as? KanbanCardView)?.ticket.id
         let showProject = selectedProjectID == nil
+
         for status in KanbanStatus.allCases {
             let statusTickets = cards(in: status)
             columnViews[status]?.update(
                 tickets: statusTickets,
                 showProject: showProject,
                 onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status) },
-                onMove: { [weak self] id, destination in self?.onMoveTicket?(id, destination, nil) },
-                onDelete: { [weak self] id in self?.onDeleteTicket?(id) },
-                onOpenURL: { [weak self] url in self?.onOpenURL?(url) }
+                onMove: { [weak self] id, destination in
+                    self?.pendingFocusTicketID = id
+                    self?.onMoveTicket?(id, destination, nil)
+                },
+                onReorder: { [weak self] id, index in
+                    self?.pendingFocusTicketID = id
+                    self?.onMoveTicket?(id, status, index)
+                },
+                onDelete: { [weak self] id in self?.requestDelete(ticketID: id) },
+                onOpenURL: { [weak self] url in self?.onOpenURL?(url) },
+                onNavigate: { [weak self] id, direction in self?.navigate(from: id, direction: direction) },
+                onKeyboardMove: { [weak self] id, direction in self?.keyboardMove(ticketID: id, direction: direction) },
+                onNewTask: { [weak self] colStatus in self?.presentEditor(existing: nil, status: colStatus) }
             )
         }
+
+        rebuildKeyViewLoop()
+
+        if pendingFocusTicketID == nil && pendingFallbackFocus == nil {
+            pendingFocusTicketID = previouslyFocusedID
+        }
+        restorePendingFocusIfNeeded()
+    }
+
+    private func rebuildKeyViewLoop() {
+        var views: [NSView] = [projectFilter, newButton]
+        for status in KanbanStatus.allCases {
+            guard let column = columnViews[status] else { continue }
+            if let addButton = column.addButton {
+                views.append(addButton)
+            }
+            for card in column.cardViews {
+                views.append(card)
+                views.append(contentsOf: card.prButtons)
+            }
+        }
+        guard views.count > 1 else { return }
+        for index in views.indices {
+            views[index].nextKeyView = views[(index + 1) % views.count]
+        }
+    }
+
+    private func restorePendingFocusIfNeeded() {
+        guard let window = view.window, window.attachedSheet == nil else { return }
+        if let targetID = pendingFocusTicketID {
+            pendingFocusTicketID = nil
+            pendingFallbackFocus = nil
+            if let card = cardView(withID: targetID) {
+                window.makeFirstResponder(card)
+                card.scrollToVisible(card.bounds)
+                return
+            }
+        }
+        if let fallback = pendingFallbackFocus {
+            pendingFallbackFocus = nil
+            let remaining = cardViews(in: fallback.status)
+            if !remaining.isEmpty {
+                let target = remaining[min(fallback.index, remaining.count - 1)]
+                window.makeFirstResponder(target)
+                target.scrollToVisible(target.bounds)
+                return
+            }
+            if let anyCard = KanbanStatus.allCases.lazy.flatMap({ self.cardViews(in: $0) }).first {
+                window.makeFirstResponder(anyCard)
+                anyCard.scrollToVisible(anyCard.bounds)
+                return
+            }
+            window.makeFirstResponder(newButton)
+        }
+    }
+
+    private func cardView(withID id: UUID) -> KanbanCardView? {
+        for status in KanbanStatus.allCases {
+            if let match = columnViews[status]?.cardViews.first(where: { $0.ticket.id == id }) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    private func cardPosition(for id: UUID) -> (status: KanbanStatus, index: Int)? {
+        for status in KanbanStatus.allCases {
+            let views = cardViews(in: status)
+            if let index = views.firstIndex(where: { $0.ticket.id == id }) {
+                return (status, index)
+            }
+        }
+        return nil
+    }
+
+    private func navigate(from id: UUID, direction: KanbanNavigationDirection) {
+        guard let pos = cardPosition(for: id), let window = view.window else { return }
+        let statuses = KanbanStatus.allCases
+        switch direction {
+        case .up:
+            let views = cardViews(in: pos.status)
+            guard pos.index > 0 else { return }
+            let target = views[pos.index - 1]
+            window.makeFirstResponder(target)
+            target.scrollToVisible(target.bounds)
+        case .down:
+            let views = cardViews(in: pos.status)
+            guard pos.index + 1 < views.count else { return }
+            let target = views[pos.index + 1]
+            window.makeFirstResponder(target)
+            target.scrollToVisible(target.bounds)
+        case .left, .right:
+            guard let colIndex = statuses.firstIndex(of: pos.status) else { return }
+            let step = direction == .left ? -1 : 1
+            var candidate = colIndex + step
+            while statuses.indices.contains(candidate) {
+                let views = cardViews(in: statuses[candidate])
+                if !views.isEmpty {
+                    let target = views[min(pos.index, views.count - 1)]
+                    window.makeFirstResponder(target)
+                    target.scrollToVisible(target.bounds)
+                    return
+                }
+                candidate += step
+            }
+        }
+    }
+
+    private func keyboardMove(ticketID: UUID, direction: KanbanNavigationDirection) {
+        guard let pos = cardPosition(for: ticketID) else { return }
+        let statuses = KanbanStatus.allCases
+        switch direction {
+        case .up:
+            guard pos.index > 0 else { return }
+            pendingFocusTicketID = ticketID
+            onMoveTicket?(ticketID, pos.status, pos.index - 1)
+        case .down:
+            let count = cardViews(in: pos.status).count
+            guard pos.index + 1 < count else { return }
+            pendingFocusTicketID = ticketID
+            onMoveTicket?(ticketID, pos.status, pos.index + 1)
+        case .left, .right:
+            guard let colIndex = statuses.firstIndex(of: pos.status) else { return }
+            let targetCol = colIndex + (direction == .left ? -1 : 1)
+            guard statuses.indices.contains(targetCol) else { return }
+            pendingFocusTicketID = ticketID
+            onMoveTicket?(ticketID, statuses[targetCol], nil)
+        }
+    }
+
+    private func requestDelete(ticketID: UUID) {
+        if let pos = cardPosition(for: ticketID) {
+            pendingFallbackFocus = (pos.status, pos.index)
+        }
+        onDeleteTicket?(ticketID)
+    }
+
+    private func announce(_ message: String) {
+        guard let app = NSApp else { return }
+        NSAccessibility.post(
+            element: app,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+            ]
+        )
     }
 
     @objc private func changeProjectFilter() {
         selectedProjectID = projectFilter.selectedItem?.representedObject as? UUID
         renderColumns()
+        let count = filteredTickets.count
+        let noun = count == 1 ? "task" : "tasks"
+        if let selectedProjectID, let name = projects.first(where: { $0.id == selectedProjectID })?.name {
+            announce("Showing \(count) \(noun) for \(name)")
+        } else {
+            announce("Showing all \(count) \(noun)")
+        }
     }
 
     @objc private func openNewTicketSheet() {
         presentEditor(existing: nil, status: .todo)
     }
 
-    func presentEditor(existing: KanbanTicket?, status: KanbanStatus) {
-        guard view.window?.attachedSheet == nil else { return }
+    func makeEditorSheet(existing: KanbanTicket?, status: KanbanStatus) -> KanbanTicketSheet {
         let preferredProject = existing?.projectID ?? selectedProjectID ?? defaultCreateProjectID
         let sheet = KanbanTicketSheet(
             existing: existing,
@@ -223,17 +476,63 @@ final class KanbanController: NSViewController {
             }
         }
         sheet.onDelete = { [weak self] id in
-            self?.onDeleteTicket?(id)
+            self?.requestDelete(ticketID: id)
         }
         sheet.onOpenURL = { [weak self] url in
             self?.onOpenURL?(url)
         }
-        presentAsSheet(sheet)
+        return sheet
+    }
+
+    func presentEditor(existing: KanbanTicket?, status: KanbanStatus) {
+        guard view.window?.attachedSheet == nil else { return }
+        let sheet = makeEditorSheet(existing: existing, status: status)
+        if let override = presentEditorSheetOverride {
+            override(sheet, status)
+            return
+        }
+        if view.window != nil {
+            presentAsSheet(sheet)
+        }
     }
 }
 
-private final class KanbanFlippedView: NSView {
+private final class KanbanBoardRootView: NSView {
+    var onNewTaskShortcut: (() -> Void)?
+    var onArrowEnter: (() -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers.isEmpty, event.charactersIgnoringModifiers?.lowercased() == "n" {
+            onNewTaskShortcut?()
+            return
+        }
+        if modifiers.isEmpty, [123, 124, 125, 126].contains(event.keyCode) {
+            onArrowEnter?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+private final class KanbanDoubleClickView: NSView {
     override var isFlipped: Bool { true }
+    var onDoubleClick: (() -> Void)?
+    var shouldIgnoreDoubleClick: ((NSPoint) -> Bool)?
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            let point = convert(event.locationInWindow, from: nil)
+            if shouldIgnoreDoubleClick?(point) == true {
+                return
+            }
+            onDoubleClick?()
+            return
+        }
+        super.mouseDown(with: event)
+    }
 }
 
 private final class KanbanColumnView: NSView {
@@ -241,20 +540,29 @@ private final class KanbanColumnView: NSView {
     var onAdd: (() -> Void)?
     var onDropTicket: ((UUID, KanbanStatus, Int?) -> Void)?
 
+    private(set) var addButton: WorkspaceButton?
+    private(set) var cardViews: [KanbanCardView] = []
     private let countLabel = WorkspaceTheme.label("0", size: 11, color: WorkspaceTheme.muted, weight: .medium)
     private let scroll = NSScrollView()
-    private let documentView = KanbanFlippedView()
+    private let documentView = KanbanDoubleClickView()
     private let cardsStack = NSStackView()
     private var isDropHighlighted = false { didSet { updateBorder() } }
+
+    var bodyDocumentView: NSView { documentView }
 
     init(status: KanbanStatus, showAdd: Bool) {
         self.status = status
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
-        layer?.borderWidth = 1
         layer?.cornerRadius = 10
         updateBorder()
+
+        setAccessibilityElement(false)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("\(status.title), 0 tasks")
+        setAccessibilityIdentifier("kanban.column.\(status.rawValue)")
+        setAccessibilityHelp("Double-click empty area to create a new task in \(status.title).")
 
         let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -265,6 +573,7 @@ private final class KanbanColumnView: NSView {
         header.addSubview(title)
 
         countLabel.font = WorkspaceTheme.mono(11, weight: .medium)
+        countLabel.setAccessibilityLabel("0 tasks")
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(countLabel)
 
@@ -272,7 +581,7 @@ private final class KanbanColumnView: NSView {
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
             header.topAnchor.constraint(equalTo: topAnchor),
-            header.heightAnchor.constraint(equalToConstant: 34),
+            header.heightAnchor.constraint(equalToConstant: 36),
             title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
             title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             countLabel.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 6),
@@ -280,17 +589,19 @@ private final class KanbanColumnView: NSView {
         ]
 
         if showAdd {
-            let addButton = WorkspaceButton(symbol: "plus", help: "New Ticket", symbolSize: 11)
-            addButton.target = self
-            addButton.action = #selector(addClicked)
-            addButton.translatesAutoresizingMaskIntoConstraints = false
-            header.addSubview(addButton)
+            let button = WorkspaceButton(symbol: "plus", help: "New Task in \(status.title)", symbolSize: 11.5)
+            button.setAccessibilityIdentifier("kanban.column.\(status.rawValue).add")
+            button.target = self
+            button.action = #selector(addClicked)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(button)
+            addButton = button
             headerConstraints += [
-                addButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
-                addButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-                addButton.widthAnchor.constraint(equalToConstant: 24),
-                addButton.heightAnchor.constraint(equalToConstant: 24),
-                countLabel.trailingAnchor.constraint(lessThanOrEqualTo: addButton.leadingAnchor, constant: -6),
+                button.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
+                button.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+                button.widthAnchor.constraint(equalToConstant: 26),
+                button.heightAnchor.constraint(equalToConstant: 26),
+                countLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -6),
             ]
         } else {
             headerConstraints.append(countLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -10))
@@ -313,6 +624,11 @@ private final class KanbanColumnView: NSView {
         cardsStack.translatesAutoresizingMaskIntoConstraints = false
 
         documentView.translatesAutoresizingMaskIntoConstraints = false
+        documentView.shouldIgnoreDoubleClick = { [weak self] point in
+            guard let self else { return false }
+            return self.cardViews.contains { $0.bounds.contains($0.convert(point, from: self.documentView)) }
+        }
+        documentView.onDoubleClick = { [weak self] in self?.onAdd?() }
         documentView.addSubview(cardsStack)
 
         scroll.documentView = documentView
@@ -323,6 +639,9 @@ private final class KanbanColumnView: NSView {
         addSubview(scroll)
 
         let clip = scroll.contentView
+        let fitHeight = documentView.heightAnchor.constraint(equalTo: scroll.heightAnchor)
+        fitHeight.priority = NSLayoutConstraint.Priority(200)
+
         NSLayoutConstraint.activate(headerConstraints + [
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -332,11 +651,13 @@ private final class KanbanColumnView: NSView {
             documentView.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             documentView.topAnchor.constraint(equalTo: clip.topAnchor),
             documentView.widthAnchor.constraint(equalTo: clip.widthAnchor),
+            documentView.heightAnchor.constraint(greaterThanOrEqualTo: scroll.heightAnchor),
+            fitHeight,
 
             cardsStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor, constant: 8),
             cardsStack.trailingAnchor.constraint(equalTo: documentView.trailingAnchor, constant: -8),
             cardsStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 8),
-            cardsStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor, constant: -10),
+            cardsStack.bottomAnchor.constraint(lessThanOrEqualTo: documentView.bottomAnchor, constant: -10),
         ])
 
         registerForDraggedTypes([KanbanCardView.dragPasteboardType])
@@ -349,27 +670,78 @@ private final class KanbanColumnView: NSView {
         showProject: Bool,
         onEdit: @escaping (KanbanTicket) -> Void,
         onMove: @escaping (UUID, KanbanStatus) -> Void,
+        onReorder: @escaping (UUID, Int) -> Void,
         onDelete: @escaping (UUID) -> Void,
-        onOpenURL: @escaping (URL) -> Void
+        onOpenURL: @escaping (URL) -> Void,
+        onNavigate: @escaping (UUID, KanbanNavigationDirection) -> Void,
+        onKeyboardMove: @escaping (UUID, KanbanNavigationDirection) -> Void,
+        onNewTask: @escaping (KanbanStatus) -> Void
     ) {
+        let countText = "\(tickets.count) \(tickets.count == 1 ? "task" : "tasks")"
         countLabel.stringValue = "\(tickets.count)"
+        countLabel.setAccessibilityLabel(countText)
+        setAccessibilityLabel("\(status.title), \(countText)")
+
         for child in cardsStack.arrangedSubviews {
             cardsStack.removeArrangedSubview(child)
             child.removeFromSuperview()
         }
-        for ticket in tickets {
-            let card = KanbanCardView(ticket: ticket, showProject: showProject)
+        cardViews.removeAll(keepingCapacity: true)
+
+        for (index, ticket) in tickets.enumerated() {
+            let card = KanbanCardView(
+                ticket: ticket,
+                showProject: showProject,
+                positionInColumn: index,
+                columnCount: tickets.count
+            )
             card.onEdit = onEdit
             card.onMove = onMove
+            card.onReorder = onReorder
             card.onDelete = onDelete
             card.onOpenURL = onOpenURL
+            card.onNavigate = onNavigate
+            card.onKeyboardMove = onKeyboardMove
+            card.onNewTask = onNewTask
             cardsStack.addArrangedSubview(card)
             card.widthAnchor.constraint(equalTo: cardsStack.widthAnchor).isActive = true
+            cardViews.append(card)
         }
     }
 
     private func updateBorder() {
+        layer?.borderWidth = isDropHighlighted ? 2 : 1
         WorkspaceTheme.setBorder(self, color: isDropHighlighted ? WorkspaceTheme.spark : WorkspaceTheme.border)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            let point = convert(event.locationInWindow, from: nil)
+            let onAddButton = addButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
+            let onCard = cardViews.contains { $0.bounds.contains($0.convert(point, from: self)) }
+            if !onAddButton && !onCard {
+                onAdd?()
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.appearance = NSApp.effectiveAppearance
+        let add = menu.addItem(withTitle: "New Task…", action: #selector(addClicked), keyEquivalent: "")
+        add.target = self
+        return menu
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        [
+            NSAccessibilityCustomAction(name: "New Task in \(status.title)") { [weak self] in
+                self?.onAdd?()
+                return true
+            },
+        ]
     }
 
     @objc private func addClicked() { onAdd?() }
@@ -397,8 +769,13 @@ private final class KanbanColumnView: NSView {
         guard let id = ticketID(from: sender) else { return false }
         let point = cardsStack.convert(sender.draggingLocation, from: nil)
         let flipped = cardsStack.isFlipped
-        let index = cardsStack.arrangedSubviews.firstIndex { flipped ? point.y < $0.frame.midY : point.y > $0.frame.midY }
-        onDropTicket?(id, status, index)
+        var targetIndex = cardsStack.arrangedSubviews.firstIndex { flipped ? point.y < $0.frame.midY : point.y > $0.frame.midY }
+        if let rawIndex = targetIndex,
+           let sourceIndex = cardViews.firstIndex(where: { $0.ticket.id == id }),
+           sourceIndex < rawIndex {
+            targetIndex = rawIndex - 1
+        }
+        onDropTicket?(id, status, targetIndex)
         return true
     }
 

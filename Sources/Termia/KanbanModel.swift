@@ -61,7 +61,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     var updatedAt: Date
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, description, status
+        case id, title, description, request, text, status
         case projectID = "project_id"
         case projectName = "project_name"
         case projectPath = "project_path"
@@ -123,9 +123,20 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
             id = UUID()
         }
         let rawTitle = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-        title = Self.cleanedTitle(rawTitle)
-        description = (try c.decodeIfPresent(String.self, forKey: .description) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawDescription = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        let cleanedTitleValue = Self.cleanedTitle(rawTitle)
+        let cleanedDescriptionValue = rawDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanedTitleValue.isEmpty && cleanedDescriptionValue.isEmpty {
+            let fallback = try c.decodeIfPresent(String.self, forKey: .request)
+                ?? (try c.decodeIfPresent(String.self, forKey: .text))
+                ?? ""
+            let split = Self.splitRequest(fallback)
+            title = split.title
+            description = split.description
+        } else {
+            title = cleanedTitleValue
+            description = cleanedDescriptionValue
+        }
         status = try c.decodeIfPresent(KanbanStatus.self, forKey: .status) ?? .todo
         if let uuid = try? c.decodeIfPresent(UUID.self, forKey: .projectID) {
             projectID = uuid
@@ -169,6 +180,31 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(error, forKey: .error)
         try c.encode(KanbanDateCodec.string(from: createdAt), forKey: .createdAt)
         try c.encode(KanbanDateCodec.string(from: updatedAt), forKey: .updatedAt)
+    }
+
+    var requestText: String {
+        let cleanedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { return cleanedDescription }
+        if cleanedDescription.isEmpty { return title }
+        return "\(title)\n\(cleanedDescription)"
+    }
+
+    static func splitRequest(_ raw: String) -> (title: String, description: String) {
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return ("", "") }
+        guard let newline = normalized.firstIndex(of: "\n") else {
+            return (cleanedTitle(normalized), "")
+        }
+        let head = cleanedTitle(String(normalized[..<newline]))
+        let tail = normalized[normalized.index(after: newline)...]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if head.isEmpty {
+            return splitRequest(tail)
+        }
+        return (head, tail)
     }
 
     var effectivePRURLs: [String] {

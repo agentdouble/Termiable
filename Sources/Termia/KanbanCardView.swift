@@ -1,26 +1,38 @@
 import AppKit
 
+enum KanbanNavigationDirection {
+    case up, down, left, right
+}
+
 final class KanbanCardView: NSView, NSDraggingSource {
     static let dragPasteboardType = NSPasteboard.PasteboardType("com.agentdouble.termia.kanban-ticket")
 
     let ticket: KanbanTicket
+    let positionInColumn: Int
+    let columnCount: Int
     var onEdit: ((KanbanTicket) -> Void)?
     var onMove: ((UUID, KanbanStatus) -> Void)?
+    var onReorder: ((UUID, Int) -> Void)?
     var onDelete: ((UUID) -> Void)?
     var onOpenURL: ((URL) -> Void)?
+    var onNavigate: ((UUID, KanbanNavigationDirection) -> Void)?
+    var onKeyboardMove: ((UUID, KanbanNavigationDirection) -> Void)?
+    var onNewTask: ((KanbanStatus) -> Void)?
 
     private var hovered = false { didSet { updateBorder() } }
+    private var isFocused = false { didSet { updateBorder() } }
     private var trackingArea: NSTrackingArea?
     private var mouseDownPoint: NSPoint?
     private var didDrag = false
-    private var prButtons: [NSButton] = []
+    private(set) var prButtons: [NSButton] = []
 
-    init(ticket: KanbanTicket, showProject: Bool) {
+    init(ticket: KanbanTicket, showProject: Bool, positionInColumn: Int = 0, columnCount: Int = 1) {
         self.ticket = ticket
+        self.positionInColumn = positionInColumn
+        self.columnCount = columnCount
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
-        layer?.borderWidth = 1
         layer?.cornerRadius = 8
         updateBorder()
 
@@ -37,36 +49,40 @@ final class KanbanCardView: NSView, NSDraggingSource {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
         ])
 
-        // Row 1: Title (+ optional attention indicator)
-        let titleLabel = WorkspaceTheme.label(ticket.title, size: 12.5, color: WorkspaceTheme.text, weight: .semibold)
-        titleLabel.maximumNumberOfLines = 2
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.usesSingleLineMode = false
-        titleLabel.cell?.wraps = true
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Row 1: Request text (+ optional attention indicator)
+        let requestText = ticket.requestText
+        let requestLabel = WorkspaceTheme.label(requestText, size: 13, color: WorkspaceTheme.text, weight: .medium)
+        requestLabel.maximumNumberOfLines = 3
+        requestLabel.lineBreakMode = .byTruncatingTail
+        requestLabel.usesSingleLineMode = false
+        requestLabel.cell?.wraps = true
+        requestLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         if ticket.hasAttentionState {
             let header = NSStackView()
             header.orientation = .horizontal
             header.alignment = .top
             header.spacing = 6
-            titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            requestLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
             let mark = NSImageView()
-            mark.image = WorkspaceTheme.symbol("exclamationmark.circle", size: 12.5, weight: .semibold, color: WorkspaceTheme.attention)
+            let symbol = WorkspaceTheme.symbol("exclamationmark.circle", size: 13, weight: .semibold, color: WorkspaceTheme.attention)
+            symbol?.accessibilityDescription = "Needs attention"
+            mark.image = symbol
+            mark.setAccessibilityLabel("Needs attention")
             mark.setContentHuggingPriority(.required, for: .horizontal)
             mark.setContentCompressionResistancePriority(.required, for: .horizontal)
-            header.addArrangedSubview(titleLabel)
+            header.addArrangedSubview(requestLabel)
             header.addArrangedSubview(mark)
             stack.addArrangedSubview(header)
             header.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else {
-            stack.addArrangedSubview(titleLabel)
-            titleLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            stack.addArrangedSubview(requestLabel)
+            requestLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
         // Row 2: Live progress or error (only when present)
         if let error = ticket.error, !error.isEmpty {
-            let errorLabel = WorkspaceTheme.label(error, size: 11, color: WorkspaceTheme.attention, weight: .medium)
+            let errorLabel = WorkspaceTheme.label(error, size: 11.5, color: WorkspaceTheme.attention, weight: .medium)
             errorLabel.maximumNumberOfLines = 2
             errorLabel.lineBreakMode = .byTruncatingTail
             errorLabel.usesSingleLineMode = false
@@ -76,7 +92,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
             errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else if let progress = ticket.progress, !progress.isEmpty {
             let color = ticket.status == .inProgress ? WorkspaceTheme.accent : WorkspaceTheme.muted
-            let progressLabel = WorkspaceTheme.label(progress, size: 11, color: color, weight: .regular)
+            let progressLabel = WorkspaceTheme.label(progress, size: 11.5, color: color, weight: .regular)
             progressLabel.maximumNumberOfLines = 2
             progressLabel.lineBreakMode = .byTruncatingTail
             progressLabel.usesSingleLineMode = false
@@ -101,13 +117,13 @@ final class KanbanCardView: NSView, NSDraggingSource {
             meta.spacing = 6
 
             if let projectText {
-                let projectLabel = WorkspaceTheme.label(projectText, size: 10.5, color: WorkspaceTheme.muted, weight: .medium)
+                let projectLabel = WorkspaceTheme.label(projectText, size: 11, color: WorkspaceTheme.muted, weight: .medium)
                 projectLabel.lineBreakMode = .byTruncatingTail
                 projectLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 meta.addArrangedSubview(projectLabel)
             } else if let branchText {
-                let branchLabel = WorkspaceTheme.label(branchText, size: 10, color: WorkspaceTheme.muted, weight: .regular)
-                branchLabel.font = WorkspaceTheme.mono(10, weight: .regular)
+                let branchLabel = WorkspaceTheme.label(branchText, size: 11, color: WorkspaceTheme.muted, weight: .regular)
+                branchLabel.font = WorkspaceTheme.mono(11, weight: .regular)
                 branchLabel.lineBreakMode = .byTruncatingMiddle
                 branchLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 meta.addArrangedSubview(branchLabel)
@@ -131,23 +147,80 @@ final class KanbanCardView: NSView, NSDraggingSource {
 
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(ticket.title)
-        toolTip = [ticket.title, ticket.progress, ticket.error, ticket.displayProjectName]
+        setAccessibilityRoleDescription("Kanban task")
+        setAccessibilityLabel(requestText)
+        setAccessibilityValue(Self.accessibilitySummary(for: ticket, showProject: showProject))
+        setAccessibilityHelp("Press Space or Return to edit. Use Arrow keys to navigate, Option with Arrow keys to move.")
+        setAccessibilityIdentifier("kanban.card.\(ticket.id.uuidString)")
+
+        toolTip = [requestText, ticket.progress, ticket.error, ticket.displayProjectName, ticket.branch]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: "\n")
     }
 
     required init?(coder: NSCoder) { nil }
 
+    static func accessibilitySummary(for ticket: KanbanTicket, showProject: Bool) -> String {
+        var parts: [String] = [ticket.status.title]
+        if let error = ticket.error, !error.isEmpty {
+            parts.append("Needs attention: \(error)")
+        } else if ticket.needsAttention {
+            parts.append("Needs attention")
+        } else if let progress = ticket.progress, !progress.isEmpty {
+            parts.append("Progress: \(progress)")
+        }
+        if showProject, let project = ticket.displayProjectName, !project.isEmpty {
+            parts.append("Project: \(project)")
+        }
+        if let branch = ticket.branch, !branch.isEmpty {
+            parts.append("Branch: \(branch)")
+        }
+        let prLabels = ticket.effectivePRURLs.compactMap { raw -> String? in
+            guard KanbanTicket.validWebURL(raw) != nil else { return nil }
+            return KanbanTicket.shortPRLabel(for: raw)
+        }
+        if !prLabels.isEmpty {
+            parts.append(prLabels.joined(separator: ", "))
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8).fill()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        isFocused = true
+        scrollToVisible(bounds)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isFocused = false
+        return true
+    }
+
     private func updateBorder() {
         let color: NSColor
-        if ticket.hasAttentionState {
+        let width: CGFloat
+        if isFocused {
+            color = WorkspaceTheme.spark
+            width = 2
+        } else if ticket.hasAttentionState {
             color = WorkspaceTheme.attention
+            width = 1.5
         } else if hovered {
             color = WorkspaceTheme.accent
+            width = 1
         } else {
             color = WorkspaceTheme.border
+            width = 1
         }
+        layer?.borderWidth = width
         WorkspaceTheme.setBorder(self, color: color)
     }
 
@@ -172,6 +245,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
             super.mouseDown(with: event)
             return
         }
+        window?.makeFirstResponder(self)
         mouseDownPoint = point
         didDrag = false
     }
@@ -205,18 +279,137 @@ final class KanbanCardView: NSView, NSDraggingSource {
         }
     }
 
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 {
+            onEdit?(ticket)
+            return
+        }
+        if modifiers == .control, event.keyCode == 36 || event.keyCode == 76 {
+            _ = accessibilityPerformShowMenu()
+            return
+        }
+        if let direction = Self.arrowDirection(for: event.keyCode) {
+            if modifiers.isEmpty {
+                onNavigate?(ticket.id, direction)
+                return
+            }
+            if modifiers == .option {
+                onKeyboardMove?(ticket.id, direction)
+                return
+            }
+        }
+        if modifiers == .command, event.keyCode == 51 || event.keyCode == 117 {
+            onDelete?(ticket.id)
+            return
+        }
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "o",
+           let firstURL = ticket.effectivePRURLs.compactMap(KanbanTicket.validWebURL).first {
+            onOpenURL?(firstURL)
+            return
+        }
+        if modifiers.isEmpty, event.charactersIgnoringModifiers?.lowercased() == "n" {
+            onNewTask?(ticket.status)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    private static func arrowDirection(for keyCode: UInt16) -> KanbanNavigationDirection? {
+        switch keyCode {
+        case 126: return .up
+        case 125: return .down
+        case 123: return .left
+        case 124: return .right
+        default: return nil
+        }
+    }
+
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .withinApplication ? .move : []
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        onEdit?(ticket)
+        return true
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        let menu = makeContextMenu()
+        menu.popUp(positioning: nil, at: NSPoint(x: bounds.midX, y: bounds.midY), in: self)
+        return true
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        var actions: [NSAccessibilityCustomAction] = [
+            NSAccessibilityCustomAction(name: "Edit Task") { [weak self] in
+                guard let self else { return false }
+                self.onEdit?(self.ticket)
+                return true
+            },
+        ]
+        for status in KanbanStatus.allCases where status != ticket.status {
+            actions.append(NSAccessibilityCustomAction(name: "Move to \(status.title)") { [weak self] in
+                guard let self else { return false }
+                self.onMove?(self.ticket.id, status)
+                return true
+            })
+        }
+        if positionInColumn > 0 {
+            let target = positionInColumn - 1
+            actions.append(NSAccessibilityCustomAction(name: "Move Up") { [weak self] in
+                guard let self else { return false }
+                self.onReorder?(self.ticket.id, target)
+                return true
+            })
+        }
+        if positionInColumn + 1 < columnCount {
+            let target = positionInColumn + 1
+            actions.append(NSAccessibilityCustomAction(name: "Move Down") { [weak self] in
+                guard let self else { return false }
+                self.onReorder?(self.ticket.id, target)
+                return true
+            })
+        }
+        for url in ticket.effectivePRURLs.compactMap(KanbanTicket.validWebURL) {
+            let label = KanbanTicket.shortPRLabel(for: url.absoluteString)
+            actions.append(NSAccessibilityCustomAction(name: "Open \(label)") { [weak self] in
+                self?.onOpenURL?(url)
+                return true
+            })
+        }
+        actions.append(NSAccessibilityCustomAction(name: "Delete Task") { [weak self] in
+            guard let self else { return false }
+            self.onDelete?(self.ticket.id)
+            return true
+        })
+        return actions
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
+        makeContextMenu()
+    }
+
+    private func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.appearance = NSApp.effectiveAppearance
 
         for status in KanbanStatus.allCases where status != ticket.status {
-            let item = menu.addItem(withTitle: status.title, action: #selector(moveToStatus(_:)), keyEquivalent: "")
+            let item = menu.addItem(withTitle: "Move to \(status.title)", action: #selector(moveToStatus(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = status.rawValue
+        }
+
+        if positionInColumn > 0 || positionInColumn + 1 < columnCount {
+            menu.addItem(.separator())
+            if positionInColumn > 0 {
+                let up = menu.addItem(withTitle: "Move Up", action: #selector(reorderUp), keyEquivalent: "")
+                up.target = self
+            }
+            if positionInColumn + 1 < columnCount {
+                let down = menu.addItem(withTitle: "Move Down", action: #selector(reorderDown), keyEquivalent: "")
+                down.target = self
+            }
         }
 
         let validURLs = ticket.effectivePRURLs.compactMap(KanbanTicket.validWebURL)
@@ -242,6 +435,16 @@ final class KanbanCardView: NSView, NSDraggingSource {
         onMove?(ticket.id, status)
     }
 
+    @objc private func reorderUp() {
+        guard positionInColumn > 0 else { return }
+        onReorder?(ticket.id, positionInColumn - 1)
+    }
+
+    @objc private func reorderDown() {
+        guard positionInColumn + 1 < columnCount else { return }
+        onReorder?(ticket.id, positionInColumn + 1)
+    }
+
     @objc private func openPR(_ sender: NSMenuItem) {
         if let url = sender.representedObject as? URL { onOpenURL?(url) }
     }
@@ -262,9 +465,11 @@ private final class KanbanPRLinkButton: NSButton {
         title = label
         isBordered = false
         setButtonType(.momentaryPushIn)
-        font = WorkspaceTheme.mono(10.5, weight: .medium)
+        font = WorkspaceTheme.mono(11, weight: .medium)
         toolTip = url.absoluteString
-        setAccessibilityLabel("\(label) \(url.absoluteString)")
+        setAccessibilityRole(.link)
+        setAccessibilityLabel("Open \(label)")
+        setAccessibilityHelp(url.absoluteString)
         target = self
         action = #selector(openLink)
         setContentHuggingPriority(.required, for: .horizontal)
@@ -274,8 +479,14 @@ private final class KanbanPRLinkButton: NSButton {
     required init?(coder: NSCoder) { nil }
 
     override var intrinsicContentSize: NSSize {
-        let size = (title as NSString).size(withAttributes: [.font: font ?? WorkspaceTheme.mono(10.5, weight: .medium)])
-        return NSSize(width: ceil(size.width) + 22, height: 20)
+        let size = (title as NSString).size(withAttributes: [.font: font ?? WorkspaceTheme.mono(11, weight: .medium)])
+        return NSSize(width: ceil(size.width) + 22, height: 22)
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5).fill()
     }
 
     override func updateTrackingAreas() {
@@ -294,18 +505,20 @@ private final class KanbanPRLinkButton: NSButton {
         let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
         (hovered ? WorkspaceTheme.selected.blended(withFraction: 0.2, of: WorkspaceTheme.accent) ?? WorkspaceTheme.selected : WorkspaceTheme.selected).setFill()
         path.fill()
-        WorkspaceTheme.border.setStroke()
+        let focused = window?.firstResponder === self
+        (focused ? WorkspaceTheme.spark : WorkspaceTheme.border).setStroke()
+        path.lineWidth = focused ? 1.5 : 1
         path.stroke()
 
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font ?? WorkspaceTheme.mono(10.5, weight: .medium),
+            .font: font ?? WorkspaceTheme.mono(11, weight: .medium),
             .foregroundColor: WorkspaceTheme.accent,
         ]
         let text = title as NSString
         let textSize = text.size(withAttributes: attributes)
         text.draw(at: NSPoint(x: 6, y: (bounds.height - textSize.height) / 2), withAttributes: attributes)
 
-        if let icon = WorkspaceTheme.symbol("arrow.up.right", size: 9, weight: .semibold, color: WorkspaceTheme.accent) {
+        if let icon = WorkspaceTheme.symbol("arrow.up.right", size: 9.5, weight: .semibold, color: WorkspaceTheme.accent) {
             icon.draw(in: NSRect(
                 x: bounds.width - icon.size.width - 5,
                 y: ((bounds.height - icon.size.height) / 2).rounded(),

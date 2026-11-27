@@ -41,6 +41,7 @@ extension WorkspaceController {
         reloadKanbanFromDisk(allowRetry: false)
         showTab(.kanban)
         refreshKanbanUI()
+        detail.kanban.focusBoard()
     }
 
     func refreshKanbanUI() {
@@ -94,12 +95,12 @@ extension WorkspaceController {
     }
 
     func createKanbanTicket(from draft: KanbanTicketDraft) {
-        let title = KanbanTicket.cleanedTitle(draft.title)
-        guard !title.isEmpty else { return }
+        let content = KanbanTicket.splitRequest(draft.request)
+        guard !content.title.isEmpty else { return }
         let now = Date()
         let ticket = KanbanTicket(
-            title: title,
-            description: draft.description,
+            title: content.title,
+            description: content.description,
             status: draft.status,
             projectID: draft.projectID,
             projectName: draft.projectName,
@@ -117,20 +118,21 @@ extension WorkspaceController {
             try applyKanbanMutation { doc in
                 doc.tickets.append(ticket)
             }
+            detail.kanban.handleTicketCreated(ticket)
         } catch {
             showError("Couldn’t save Kanban ticket", error)
         }
     }
 
     func updateKanbanTicket(id: UUID, draft: KanbanTicketDraft) {
-        let title = KanbanTicket.cleanedTitle(draft.title)
-        guard !title.isEmpty else { return }
+        let content = KanbanTicket.splitRequest(draft.request)
+        guard !content.title.isEmpty else { return }
         do {
             try applyKanbanMutation { doc in
                 guard let index = doc.tickets.firstIndex(where: { $0.id == id }) else { return }
                 var ticket = doc.tickets[index]
-                ticket.title = title
-                ticket.description = draft.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                ticket.title = content.title
+                ticket.description = content.description
                 ticket.status = draft.status
                 ticket.projectID = draft.projectID
                 ticket.projectName = KanbanTicket.cleanedOptional(draft.projectName)
@@ -151,6 +153,7 @@ extension WorkspaceController {
                 ticket.updatedAt = Date()
                 doc.tickets[index] = ticket
             }
+            detail.kanban.handleTicketUpdated(id: id)
         } catch {
             showError("Couldn’t update Kanban ticket", error)
         }
@@ -180,6 +183,7 @@ extension WorkspaceController {
                     doc.tickets.append(ticket)
                 }
             }
+            detail.kanban.handleTicketMoved(id: id, to: status)
         } catch {
             showError("Couldn’t move Kanban ticket", error)
         }
@@ -190,6 +194,7 @@ extension WorkspaceController {
             try applyKanbanMutation { doc in
                 doc.tickets.removeAll { $0.id == id }
             }
+            detail.kanban.handleTicketDeleted()
         } catch {
             showError("Couldn’t delete Kanban ticket", error)
         }
