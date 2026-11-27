@@ -32,6 +32,98 @@ final class AgentUsageTests: XCTestCase {
         XCTAssertEqual(snapshot.remainingPercent(at: now), 62)
     }
 
+    func testAgyParsesGroupsBucketsAndTreatsUnixEpochResetAsUnset() throws {
+        let snapshot = try AgentUsageSnapshot.agy(Data("""
+        {
+          "conversation_id": "",
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
+                    {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}
+                  ]
+                },
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.5627238750457764,"reset_time":"2027-01-20T21:19:39Z"},
+                    {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.6539813876152039,"reset_time":"2027-01-15T12:01:19Z"}
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """.utf8), now: now)
+        XCTAssertEqual(snapshot.windows.map(\.title), [
+            "Gemini · 5 hours",
+            "Gemini · 7 days",
+            "Claude/GPT · 5 hours",
+            "Claude/GPT · 7 days",
+        ])
+        XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [65, 56, 100, 100])
+        XCTAssertNotNil(snapshot.windows[0].resetsAt)
+        XCTAssertNotNil(snapshot.windows[1].resetsAt)
+        XCTAssertNil(snapshot.windows[2].resetsAt)
+        XCTAssertNil(snapshot.windows[3].resetsAt)
+        XCTAssertEqual(snapshot.currentWindows(at: now).count, 4)
+        XCTAssertEqual(snapshot.remainingPercent(at: now), 56)
+    }
+
+    func testAgySkipsDisabledOrMissingBucketsHandlesPrecisionAndClassifiesErrors() throws {
+        let snapshot = try AgentUsageSnapshot.agy(Data("""
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini 4 Argon",
+                  "buckets": [
+                    {"id":"disabled","window":"5h","remaining_fraction":0.1,"disabled":true},
+                    {"id":"missing","window":"weekly"},
+                    {"id":"exact","window":"5h","remaining_fraction":0.58},
+                    {"id":"almost","window":"weekly","remaining_fraction":0.9999}
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """.utf8), now: now)
+        XCTAssertEqual(snapshot.windows.map(\.title), ["Gemini 4 Argon · 5 hours", "Gemini 4 Argon · 7 days"])
+        XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [58, 99])
+        XCTAssertEqual(snapshot.remainingPercent(at: now), 58)
+
+        XCTAssertThrowsError(try AgentUsageSnapshot.agy(Data("""
+        {"status":"ERROR","error":"authentication failed or timed out"}
+        """.utf8), now: now)) {
+            guard case AgentUsageError.signIn(.agy) = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+        XCTAssertThrowsError(try AgentUsageSnapshot.agy(Data("""
+        {"status":"ERROR","error":"RESOURCE_EXHAUSTED: rate limit exceeded"}
+        """.utf8), now: now)) {
+            guard case AgentUsageError.rateLimited = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+        XCTAssertThrowsError(try AgentUsageSnapshot.agy(Data("""
+        {"status":"SUCCESS","command":{"name":"credits","data":{"remaining_credits":0}}}
+        """.utf8), now: now)) {
+            guard case AgentUsageError.unavailable = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+
+        let v1 = try XCTUnwrap(AgentUsageSnapshot.parseVersion("1.5.18\n"))
+        XCTAssertTrue(v1 == (1, 5, 18))
+        let v2 = try XCTUnwrap(AgentUsageSnapshot.parseVersion("v1.1.11-rc1"))
+        XCTAssertTrue(v2 == (1, 1, 11))
+        XCTAssertNil(AgentUsageSnapshot.parseVersion("unknown"))
+    }
+
     func testAnAbsentSessionLimitDoesNotInventOneAtOneHundredPercent() throws {
         let snapshot = try AgentUsageSnapshot.claude(Data("""
         {"five_hour":null,"seven_day":{"utilization":40,"resets_at":null}}
@@ -58,13 +150,13 @@ final class AgentUsageTests: XCTestCase {
         XCTAssertEqual(AgentUsageWindow(title: "", usedPercent: 23.6, resetsAt: nil).remainingPercent, 76)
     }
 
-    func testFooterFitsTheMinimumSidebarAndExposesBothProviderValues() throws {
+    func testFooterFitsTheMinimumSidebarAndExposesAllProviderValues() throws {
         _ = NSApplication.shared
         let sidebar = ProjectSidebar()
         sidebar.view.frame = NSRect(x: 0, y: 0, width: 220, height: 640)
         sidebar.view.layoutSubtreeIfNeeded()
         let buttons = sidebar.view.subviews.compactMap { $0 as? AgentUsageButton }
-        XCTAssertEqual(buttons.map(\.agent), [.codex, .claude])
+        XCTAssertEqual(buttons.map(\.agent), [.codex, .claude, .agy])
         for button in buttons {
             button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
                 AgentUsageWindow(title: "7 days", usedPercent: 38, resetsAt: nil),
@@ -72,6 +164,8 @@ final class AgentUsageTests: XCTestCase {
             XCTAssertEqual(button.accessibilityValue() as? String, "62% remaining")
             XCTAssertTrue(sidebar.view.bounds.contains(button.frame))
         }
-        XCTAssertLessThanOrEqual(try XCTUnwrap(buttons.first).frame.maxX, try XCTUnwrap(buttons.last).frame.minX)
+        for pair in zip(buttons, buttons.dropFirst()) {
+            XCTAssertLessThanOrEqual(pair.0.frame.maxX, pair.1.frame.minX)
+        }
     }
 }

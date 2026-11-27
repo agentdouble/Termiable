@@ -8,12 +8,12 @@ final class SessionAgentIcons: NSStackView {
     private static let images: [SessionAgent: NSImage] = {
         var images: [SessionAgent: NSImage] = [:]
         for agent in SessionAgent.allCases {
-            if agent == .agy {
-                images[agent] = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
-            } else if let url = Bundle.main.url(forResource: agent.rawValue, withExtension: "pdf", subdirectory: "AgentIcons"),
-                      let image = NSImage(contentsOf: url) {
-                image.isTemplate = agent == .codex
+            if let url = Bundle.main.url(forResource: agent.rawValue, withExtension: "pdf", subdirectory: "AgentIcons"),
+               let image = NSImage(contentsOf: url) {
+                image.isTemplate = agent == .codex || agent == .agy
                 images[agent] = image
+            } else if agent == .agy {
+                images[agent] = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
             }
         }
         return images

@@ -59,4 +59,58 @@ final class UsageCommandTests: XCTestCase {
             guard case AgentUsageError.timedOut = $0 else { return XCTFail("Unexpected error: \($0)") }
         }
     }
+    func testAgyLoaderVerifiesVersionDisablesAutoUpdateAndSkipsBundledWrapper() throws {
+        let root = try root()
+        let wrappers = root.appendingPathComponent("Mimpli.app/Contents/Resources/AgentCommands")
+        let wrapper = wrappers.appendingPathComponent("mimpli-agy")
+        try command(wrapper, "exit 127")
+        try FileManager.default.createSymbolicLink(at: wrappers.appendingPathComponent("agy"), withDestinationURL: wrapper)
+        let real = root.appendingPathComponent(".local/bin/agy")
+        try command(real, """
+        if [ "$AGY_CLI_DISABLE_AUTO_UPDATE" != "true" ]; then exit 42; fi
+        if [ "$1" = "--version" ]; then printf '1.5.18\\n'; exit 0; fi
+        if [ "$1" = "-p" ] && [ "$2" = "/usage" ] && [ "$3" = "--output-format" ] && [ "$4" = "json" ]; then
+            printf '%s\\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.74,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}'
+            exit 0
+        fi
+        exit 99
+        """)
+        let selected = try XCTUnwrap(UsageCommand.executable(named: "agy",
+            environment: ["PATH": wrappers.path + ":/usr/bin:/bin"], home: root, bundledCommands: wrappers))
+        XCTAssertEqual(selected.path, real.path)
+        let snapshot = try AgentUsageSource.loadAgy(selected, timeout: 10)
+        XCTAssertEqual(snapshot.remainingPercent(), 74)
+    }
+    func testAgyLoaderRejectsOldCliWithoutRunningPrintMode() throws {
+        let root = try root()
+        let sentinel = root.appendingPathComponent("print-ran")
+        let outdated = root.appendingPathComponent("agy-old")
+        try command(outdated, """
+        if [ "$1" = "--version" ]; then printf '1.1.10\\n'; exit 0; fi
+        touch "\(sentinel.path)"
+        exit 0
+        """)
+        XCTAssertThrowsError(try AgentUsageSource.loadAgy(outdated, timeout: 10)) {
+            guard case AgentUsageError.outdatedCLI(.agy) = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sentinel.path))
+    }
+    func testAgyLoaderAbortsPromptlyOnSignInPromptAndBlocksBrowserLaunch() throws {
+        let root = try root()
+        let openStatus = root.appendingPathComponent("open-status")
+        let unauth = root.appendingPathComponent("agy-unauth")
+        try command(unauth, """
+        if [ "$1" = "--version" ]; then printf '1.5.18\\n'; exit 0; fi
+        open https://accounts.google.com/o/oauth2/auth
+        printf '%s' "$?" > "\(openStatus.path)"
+        printf 'Authentication required. Please visit the URL to log in:\\n' >&2
+        exec /bin/sleep 5
+        """)
+        let started = Date()
+        XCTAssertThrowsError(try AgentUsageSource.loadAgy(unauth, timeout: 10)) {
+            guard case AgentUsageError.signIn(.agy) = $0 else { return XCTFail("Unexpected error: \($0)") }
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+        XCTAssertEqual(try String(contentsOf: openStatus, encoding: .utf8), "1")
+    }
 }

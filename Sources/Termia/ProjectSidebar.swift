@@ -43,6 +43,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private let usageMonitor = AgentUsageMonitor()
     private let codexUsage = AgentUsageButton(agent: .codex)
     private let claudeUsage = AgentUsageButton(agent: .claude)
+    private let agyUsage = AgentUsageButton(agent: .agy)
     private var selectionBeforeTab: AnyObject?
     private(set) var document = WorkspaceDocument()
     private var rootItems: [AnyObject] = []
@@ -134,12 +135,13 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             switch agent {
             case .codex: self?.codexUsage.update(state)
             case .claude: self?.claudeUsage.update(state)
-            case .agy: break
+            case .agy: self?.agyUsage.update(state)
             }
         }
         codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
         claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }
-        for child in [scroll, archives, settings, agents, kanban, codexUsage, claudeUsage] as [NSView] {
+        agyUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.agy) }
+        for child in [scroll, archives, settings, agents, kanban, codexUsage, claudeUsage, agyUsage] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -166,7 +168,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             codexUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
             claudeUsage.leadingAnchor.constraint(equalTo: codexUsage.trailingAnchor, constant: 4),
             claudeUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            claudeUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
+            agyUsage.leadingAnchor.constraint(equalTo: claudeUsage.trailingAnchor, constant: 4),
+            agyUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
+            agyUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
         ])
         for button in [settings, agents, kanban] {
             NSLayoutConstraint.activate([

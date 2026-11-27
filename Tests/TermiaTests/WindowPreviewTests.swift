@@ -59,8 +59,14 @@ final class WindowPreviewTests: XCTestCase {
         let sidebar = ProjectSidebar()
         _ = sidebar.view
         for button in sidebar.view.subviews.compactMap({ $0 as? AgentUsageButton }) {
+            let used: Double
+            switch button.agent {
+            case .codex: used = 11
+            case .claude: used = 38
+            case .agy: used = 44
+            }
             button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
-                AgentUsageWindow(title: "7 days", usedPercent: button.agent == .codex ? 11 : 38,
+                AgentUsageWindow(title: "7 days", usedPercent: used,
                                  resetsAt: Date().addingTimeInterval(3600)),
             ], capturedAt: Date())))
         }

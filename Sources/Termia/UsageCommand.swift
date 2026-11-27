@@ -4,34 +4,63 @@ import Foundation
 /// Small, bounded, background-only commands. No shells or credentials in arguments.
 enum UsageCommand {
     static func run(_ executable: URL, arguments: [String], input: Data? = nil,
-                    responseID: Int? = nil, timeout: TimeInterval = 15) throws -> Data {
-        let expiration = CommandExpiration()
+                    responseID: Int? = nil, timeout: TimeInterval = 15,
+                    environment: [String: String]? = nil,
+                    currentDirectory: URL? = nil,
+                    stopOnStderrMatch: (@Sendable (String) -> Error?)? = nil) throws -> Data {
+        let guardState = CommandGuard()
         let process = Process()
         let output = Pipe()
-        let stdin = Pipe()
+        let stdin = input == nil ? nil : Pipe()
+        let stderrPipe = stopOnStderrMatch == nil ? nil : Pipe()
         process.executableURL = executable
         process.arguments = arguments
-        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        process.currentDirectoryURL = currentDirectory ?? FileManager.default.homeDirectoryForCurrentUser
+        if let environment { process.environment = environment }
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = stdin
+        process.standardError = stderrPipe ?? FileHandle.nullDevice
+        process.standardInput = stdin ?? FileHandle.nullDevice
         try process.run()
-        let deadline = DispatchWorkItem {
+        let terminateProcess: @Sendable () -> Void = {
             guard process.isRunning else { return }
-            expiration.markExpired()
             process.terminate()
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             }
         }
+        let deadline = DispatchWorkItem {
+            guard process.isRunning else { return }
+            guardState.markExpired()
+            terminateProcess()
+        }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: deadline)
+        let stderrGroup = DispatchGroup()
+        if let stderrPipe, let stopOnStderrMatch {
+            stderrGroup.enter()
+            DispatchQueue.global(qos: .utility).async {
+                defer { stderrGroup.leave() }
+                var text = ""
+                let reader = stderrPipe.fileHandleForReading
+                while true {
+                    let chunk = reader.availableData
+                    if chunk.isEmpty { break }
+                    if text.utf8.count < 16_384 {
+                        text.append(String(decoding: chunk, as: UTF8.self))
+                        if let error = stopOnStderrMatch(text), guardState.recordEarlyError(error) {
+                            terminateProcess()
+                        }
+                    }
+                }
+            }
+        }
         defer {
             deadline.cancel()
-            try? stdin.fileHandleForWriting.close()
+            try? stdin?.fileHandleForWriting.close()
             if process.isRunning { process.terminate() }
             try? output.fileHandleForReading.close()
+            try? stderrPipe?.fileHandleForReading.close()
         }
-        if let input { try stdin.fileHandleForWriting.write(contentsOf: input) }
+        if let input, let stdin { try stdin.fileHandleForWriting.write(contentsOf: input) }
         var bytes = Data()
         var pending = Data()
         while true {
@@ -50,7 +79,9 @@ enum UsageCommand {
             }
         }
         process.waitUntilExit()
-        if expiration.hasExpired { throw AgentUsageError.timedOut }
+        if stderrPipe != nil { _ = stderrGroup.wait(timeout: .now() + 0.5) }
+        if let error = guardState.earlyError { throw error }
+        if guardState.hasExpired { throw AgentUsageError.timedOut }
         guard process.terminationStatus == 0 else { throw AgentUsageError.commandFailed(process.terminationStatus) }
         guard responseID == nil else { throw AgentUsageError.unavailable }
         return bytes
@@ -77,9 +108,34 @@ enum UsageCommand {
     }
 }
 
-private final class CommandExpiration: @unchecked Sendable {
+private final class CommandGuard: @unchecked Sendable {
     private let lock = NSLock()
     private var expired = false
-    func markExpired() { lock.lock(); expired = true; lock.unlock() }
-    var hasExpired: Bool { lock.lock(); defer { lock.unlock() }; return expired }
+    private var capturedError: Error?
+
+    func markExpired() {
+        lock.lock()
+        expired = true
+        lock.unlock()
+    }
+
+    var hasExpired: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return expired
+    }
+
+    func recordEarlyError(_ error: Error) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard capturedError == nil else { return false }
+        capturedError = error
+        return true
+    }
+
+    var earlyError: Error? {
+        lock.lock()
+        defer { lock.unlock() }
+        return capturedError
+    }
 }

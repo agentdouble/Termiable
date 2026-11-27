@@ -84,7 +84,7 @@ install -m 644 scripts/remote-session/zsh/.zshenv scripts/remote-session/zsh/.zp
 ditto scripts/claude-code "$resources/RemoteSession/ClaudeCode"
 ditto scripts/shell-integration "$resources/ShellIntegration"
 mkdir -p "$resources/AgentIcons"
-install -m 644 scripts/assets/agents/codex.pdf scripts/assets/agents/claude.pdf "$resources/AgentIcons/"
+install -m 644 scripts/assets/agents/codex.pdf scripts/assets/agents/claude.pdf scripts/assets/agents/agy.pdf "$resources/AgentIcons/"
 install -m 644 scripts/assets/agents/LICENSE.lobe-icons "$resources/AgentIcons/"
 # Previous explicit launcher names remain aliases for existing workflows.
 for provider in codex claude agy; do

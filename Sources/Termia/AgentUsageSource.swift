@@ -1,10 +1,12 @@
 import Foundation
 
 enum AgentUsageSource {
+    private static let minimumAgyVersion = (1, 1, 11)
+
     static func load(_ agent: SessionAgent) async throws -> AgentUsageSnapshot {
         switch agent {
         case .codex:
-            guard let executable = UsageCommand.executable(named: "codex") else { throw AgentUsageError.notInstalled }
+            guard let executable = UsageCommand.executable(named: "codex") else { throw AgentUsageError.notInstalled(.codex) }
             // No thread is created and no inference is requested.
             let messages: [[String: Any]] = [
                 ["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "mimpli_usage", "version": "1.0"]]],
@@ -42,8 +44,52 @@ enum AgentUsageSource {
             default: throw AgentUsageError.unavailable
             }
         case .agy:
-            throw AgentUsageError.unavailable
+            guard let executable = UsageCommand.executable(named: "agy") else { throw AgentUsageError.notInstalled(.agy) }
+            return try loadAgy(executable)
         }
+    }
+
+    static func loadAgy(_ executable: URL, timeout: TimeInterval = 25,
+                        environment baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+                        now: Date = Date()) throws -> AgentUsageSnapshot {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimpli-agy-usage-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // Prevent unauthenticated print invocations from launching the user's browser.
+        for stub in ["open", "xdg-open"] {
+            let path = directory.appendingPathComponent(stub).path
+            guard FileManager.default.createFile(atPath: path, contents: Data("#!/bin/sh\nexit 1\n".utf8),
+                                                 attributes: [.posixPermissions: 0o700]) else {
+                throw AgentUsageError.unavailable
+            }
+        }
+        var environment = baseEnvironment
+        environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        environment["PATH"] = directory.path + ":" + (environment["PATH"] ?? "/usr/bin:/bin")
+        environment["BROWSER"] = directory.appendingPathComponent("open").path
+
+        // Earlier agy versions could treat slash commands in -p mode as model prompts.
+        let versionOutput = try UsageCommand.run(executable, arguments: ["--version"], timeout: min(timeout, 5),
+                                                 environment: environment, currentDirectory: directory)
+        let versionString = String(decoding: versionOutput, as: UTF8.self)
+        guard let version = AgentUsageSnapshot.parseVersion(versionString), version >= minimumAgyVersion else {
+            throw AgentUsageError.outdatedCLI(.agy)
+        }
+
+        let printSeconds = max(5, Int(timeout) - 3)
+        let data = try UsageCommand.run(executable,
+                                        arguments: ["-p", "/usage", "--output-format", "json", "--print-timeout", "\(printSeconds)s"],
+                                        timeout: timeout,
+                                        environment: environment,
+                                        currentDirectory: directory) { stderr in
+            if AgentUsageSnapshot.isAgySignInMessage(stderr) { return AgentUsageError.signIn(.agy) }
+            if AgentUsageSnapshot.isAgyRateLimitMessage(stderr) { return AgentUsageError.rateLimited(now.addingTimeInterval(300)) }
+            return nil
+        }
+        return try AgentUsageSnapshot.agy(data, now: now)
     }
 
     private static func claudeToken() throws -> String {

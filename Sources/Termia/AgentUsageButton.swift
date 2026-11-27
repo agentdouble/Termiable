@@ -85,7 +85,7 @@ final class AgentUsageButton: NSButton {
         }
         let iconRect = NSRect(x: ring.midX - 8, y: ring.midY - 8, width: 16, height: 16)
         if let mark {
-            if agent == .codex {
+            if agent == .codex || agent == .agy {
                 let tinted = NSImage(size: iconRect.size, flipped: false) { rect in
                     mark.draw(in: rect)
                     WorkspaceTheme.text.setFill()
@@ -95,7 +95,15 @@ final class AgentUsageButton: NSButton {
                 tinted.draw(in: iconRect)
             } else { mark.draw(in: iconRect) }
         } else {
-            (agent == .codex ? "✧" : "✳").draw(in: iconRect, withAttributes: [.font: WorkspaceTheme.ui(12), .foregroundColor: color])
+            let glyph: NSString
+            switch agent {
+            case .codex: glyph = "✧"
+            case .claude: glyph = "✳"
+            case .agy: glyph = "✦"
+            }
+            let attributes: [NSAttributedString.Key: Any] = [.font: WorkspaceTheme.ui(12), .foregroundColor: color]
+            let size = glyph.size(withAttributes: attributes)
+            glyph.draw(at: NSPoint(x: ring.midX - size.width / 2, y: ring.midY - size.height / 2), withAttributes: attributes)
         }
     }
 

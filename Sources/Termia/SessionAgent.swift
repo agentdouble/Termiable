@@ -2,7 +2,7 @@
 enum SessionAgent: String, CaseIterable {
     case codex, claude, agy
 
-    static let usageProviders: [Self] = [.codex, .claude]
+    static let usageProviders: [Self] = [.codex, .claude, .agy]
 
     init?(application: String) {
         switch application {
