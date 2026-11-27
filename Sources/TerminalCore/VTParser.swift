@@ -1,24 +1,34 @@
+struct CSIParameters {
+    var values: [Int?]
+    var subparameters: [Int: [Int?]]
+
+    var hasSubparameters: Bool { !subparameters.isEmpty }
+}
+
 enum VTEvent {
     case text(Unicode.Scalar)
     case control(UInt8)
     case escape(UInt8)
     case characterSet(Int, UInt8)
-    case command(UInt8, [Int?], privateMode: Bool)
+    case command(UInt8, CSIParameters, prefix: UInt8, intermediate: UInt8)
     case title(String)
     case workingDirectory(String)
     case terminalDevice(String)
     case hyperlink(String?)
+    case colorQuery(Int, terminatedByBell: Bool)
+    case clipboardWrite(String)
+    case xtgettcap([String])
     case programStatusQuery(terminatedByBell: Bool)
     case programStatus(TerminalProgramStatus.Update)
 }
 
 struct VTParser {
-    private enum State { case ground, escape, designation, csi, ignoredCSI, osc, string, stringEscape }
+    private enum State { case ground, escape, designation, csi, ignoredCSI, osc, dcs, string, stringEscape }
     private var state = State.ground
-    private var inOSC = false
+    private var stringKind = State.string
     private var designation: UInt8 = 0
     private var payload: [UInt8] = []
-    private var truncatedOSC = false
+    private var truncatedString = false
     private var utf8: [UInt8] = []
     private var utf8Length = 0
 
@@ -57,12 +67,13 @@ struct VTParser {
         switch state {
         case .escape:
             payload.removeAll(keepingCapacity: true)
-            truncatedOSC = false
+            truncatedString = false
             switch byte {
             case 0x1b: break
             case 0x5b: state = .csi
-            case 0x5d: state = .osc; inOSC = true
-            case 0x50, 0x58, 0x5e, 0x5f: state = .string; inOSC = false
+            case 0x5d: state = .osc; stringKind = .osc
+            case 0x50: state = .dcs; stringKind = .dcs
+            case 0x58, 0x5e, 0x5f: state = .string; stringKind = .string
             case 0x20...0x2f: designation = byte; state = .designation
             default: state = .ground; emit(.escape(byte))
             }
@@ -80,10 +91,8 @@ struct VTParser {
             case 0x00...0x1f: emit(.control(byte))
             case 0x40...0x7e:
                 state = .ground
-                let privateMode = payload.first == 0x3f
-                let bytes = privateMode ? payload.dropFirst() : payload[...]
-                guard let params = Self.parameters(in: bytes) else { return }
-                emit(.command(byte, params, privateMode: privateMode))
+                guard let parsed = Self.parseCSI(payload) else { return }
+                emit(.command(byte, parsed.parameters, prefix: parsed.prefix, intermediate: parsed.intermediate))
             default:
                 if payload.count < 128 { payload.append(byte) }
                 else { state = .ignoredCSI }
@@ -91,14 +100,32 @@ struct VTParser {
         case .ignoredCSI:
             if byte == 0x1b { state = .escape }
             else if (0x40...0x7e).contains(byte) { state = .ground }
-        case .osc, .string:
+        case .osc:
             if byte == 0x1b { state = .stringEscape }
-            else if state == .osc && byte == 0x07 { endString(terminatedByBell: true, emit: emit) }
-            else if state == .osc {
-                if payload.count < 1024 || (payload.count < 8192 && payload[0] == 0x38 && payload[1] == 0x3b) {
-                    payload.append(byte)
-                } else { truncatedOSC = true }
+            else if byte == 0x07 { endString(terminatedByBell: true, emit: emit) }
+            else {
+                let limit = oscLimit
+                if payload.count < limit { payload.append(byte) }
+                else { truncatedString = true }
             }
+        case .dcs:
+            if byte == 0x1b { state = .stringEscape }
+            else if payload.count < 4096 {
+                // Only buffer DCS payloads that start with XTGETTCAP (`+q`).
+                if payload.isEmpty {
+                    if byte == 0x2b { payload.append(byte) }
+                    else { state = .string; stringKind = .string }
+                } else if payload.count == 1 {
+                    if byte == 0x71 { payload.append(byte) }
+                    else { payload.removeAll(keepingCapacity: true); state = .string; stringKind = .string }
+                } else {
+                    payload.append(byte)
+                }
+            } else {
+                truncatedString = true
+            }
+        case .string:
+            if byte == 0x1b { state = .stringEscape }
         case .stringEscape:
             if byte == 0x5c { endString(terminatedByBell: false, emit: emit) }
             else {
@@ -107,6 +134,12 @@ struct VTParser {
             }
         case .ground: break
         }
+    }
+
+    private var oscLimit: Int {
+        if payload.count >= 2 && payload[0] == 0x38 && payload[1] == 0x3b { return 8_192 }
+        if payload.count >= 3 && payload[0] == 0x35 && payload[1] == 0x32 && payload[2] == 0x3b { return 131_072 }
+        return 1_024
     }
 
     private mutating func beginUTF8(_ byte: UInt8, length: Int) {
@@ -127,11 +160,46 @@ struct VTParser {
         }
     }
 
-    private static func parameters(in bytes: ArraySlice<UInt8>) -> [Int?]? {
-        guard !bytes.isEmpty else { return [] }
-        var result: [Int?] = []
+    private static func parseCSI(_ bytes: [UInt8]) -> (prefix: UInt8, parameters: CSIParameters, intermediate: UInt8)? {
+        guard !bytes.isEmpty else {
+            return (0, CSIParameters(values: [], subparameters: [:]), 0)
+        }
+        var index = 0
+        var prefix: UInt8 = 0
+        if (0x3c...0x3f).contains(bytes[0]) {
+            prefix = bytes[0]
+            index = 1
+        }
+        // Split optional trailing intermediate byte(s) (`0x20...0x2f`).
+        var end = bytes.count
+        var intermediate: UInt8 = 0
+        var intermediateCount = 0
+        while end > index && (0x20...0x2f).contains(bytes[end - 1]) {
+            intermediate = bytes[end - 1]
+            intermediateCount += 1
+            end -= 1
+        }
+        guard intermediateCount <= 1 else { return nil }
+        let paramSlice = bytes[index..<end]
+        guard let params = parameters(in: paramSlice) else { return nil }
+        return (prefix, params, intermediate)
+    }
+
+    private static func parameters(in bytes: ArraySlice<UInt8>) -> CSIParameters? {
+        guard !bytes.isEmpty else { return CSIParameters(values: [], subparameters: [:]) }
+        var values: [Int?] = []
+        var subparameters: [Int: [Int?]] = [:]
+        var currentSubs: [Int?]? = nil
         var value: Int? = 0
         var hasDigits = false
+
+        func flushNumber() -> Int? {
+            let number = hasDigits ? value : nil
+            value = 0
+            hasDigits = false
+            return number
+        }
+
         for byte in bytes {
             switch byte {
             case 0x30...0x39:
@@ -142,30 +210,56 @@ struct VTParser {
                     value = nil
                 }
                 hasDigits = true
+            case 0x3a:
+                let number = flushNumber()
+                if currentSubs == nil {
+                    values.append(number)
+                    currentSubs = []
+                } else {
+                    currentSubs!.append(number)
+                }
             case 0x3b:
-                result.append(hasDigits ? value : nil)
-                value = 0
-                hasDigits = false
+                let number = flushNumber()
+                if var subs = currentSubs {
+                    subs.append(number)
+                    subparameters[values.count - 1] = subs
+                    currentSubs = nil
+                } else {
+                    values.append(number)
+                }
             default:
                 return nil
             }
         }
-        result.append(hasDigits ? value : nil)
-        return result
+        let number = flushNumber()
+        if var subs = currentSubs {
+            subs.append(number)
+            subparameters[values.count - 1] = subs
+        } else {
+            values.append(number)
+        }
+        return CSIParameters(values: values, subparameters: subparameters)
     }
 
     private mutating func endString(terminatedByBell: Bool, emit: (VTEvent) -> Void) {
         state = .ground
-        guard inOSC, let separator = payload.firstIndex(of: 0x3b) else { return }
+        if stringKind == .dcs {
+            guard !truncatedString, payload.count > 2, payload[0] == 0x2b, payload[1] == 0x71 else { return }
+            let query = String(decoding: payload[2...], as: UTF8.self)
+            let names = query.split(separator: ";").map(String.init)
+            if !names.isEmpty { emit(.xtgettcap(names)) }
+            return
+        }
+        guard stringKind == .osc, let separator = payload.firstIndex(of: 0x3b) else { return }
         let command = String(decoding: payload[..<separator], as: UTF8.self)
         let value = String(decoding: payload[(separator + 1)...], as: UTF8.self)
         switch command {
         case "0", "2":
             emit(.title(String(value.unicodeScalars.filter { $0.properties.generalCategory != .control })))
-        case "7" where !truncatedOSC && value.hasPrefix("file://") &&
+        case "7" where !truncatedString && value.hasPrefix("file://") &&
                     !value.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }):
             emit(.workingDirectory(value))
-        case "7502" where !truncatedOSC && value.hasPrefix("/dev/pts/"):
+        case "7502" where !truncatedString && value.hasPrefix("/dev/pts/"):
             let number = value.dropFirst(9)
             guard (1...8).contains(number.utf8.count), number.utf8.allSatisfy({ (48...57).contains($0) })
             else { return }
@@ -173,7 +267,20 @@ struct VTParser {
         case "8":
             guard let separator = value.firstIndex(of: ";") else { return }
             let target = value[value.index(after: separator)...]
-            emit(.hyperlink(truncatedOSC || target.isEmpty ? nil : String(target)))
+            emit(.hyperlink(truncatedString || target.isEmpty ? nil : String(target)))
+        case "10", "11", "12":
+            if value == "?", let code = Int(command) {
+                emit(.colorQuery(code, terminatedByBell: terminatedByBell))
+            }
+        case "52" where !truncatedString:
+            guard let separator = value.firstIndex(of: ";") else { return }
+            let target = value[..<separator]
+            let data = String(value[value.index(after: separator)...])
+            // Reject read queries (`?`) for security; accept clipboard writes targeting `c` or default.
+            guard data != "?", target.isEmpty || target.contains("c") else { return }
+            if let decoded = Base64Codec.decodeUTF8(data) {
+                emit(.clipboardWrite(decoded))
+            }
         case "7501":
             if value == "?" {
                 emit(.programStatusQuery(terminatedByBell: terminatedByBell))

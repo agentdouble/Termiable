@@ -1,4 +1,4 @@
-public enum TerminalColor: Equatable {
+public enum TerminalColor: Equatable, Sendable {
     case indexed(UInt8)
     case rgb(UInt8, UInt8, UInt8)
 
@@ -26,14 +26,28 @@ public enum TerminalColor: Equatable {
     }
 }
 
-public struct CellStyle: Equatable {
-    // Colors and flags fit beside the cell width in one word.
+public enum UnderlineStyle: UInt8, Equatable, Sendable {
+    case none = 0
+    case single = 1
+    case double = 2
+    case curly = 3
+    case dotted = 4
+    case dashed = 5
+}
+
+public struct CellStyle: Equatable, Sendable {
+    // Colors and flags fit beside the 2-bit cell width in one 64-bit word (Cell stays 24 bytes).
     fileprivate var packed: UInt64 = 0
     private static let backgroundShift = 25
     private static let boldFlag: UInt64 = 1 << 50
     private static let inverseFlag: UInt64 = 1 << 51
-    private static let underlineFlag: UInt64 = 1 << 52
-    private static let dimFlag: UInt64 = 1 << 53
+    private static let dimFlag: UInt64 = 1 << 52
+    private static let italicFlag: UInt64 = 1 << 53
+    private static let strikethroughFlag: UInt64 = 1 << 54
+    private static let hiddenFlag: UInt64 = 1 << 55
+    private static let overlineFlag: UInt64 = 1 << 56
+    private static let underlineShift = 57
+    private static let underlineMask: UInt64 = 0b111 << underlineShift
 
     public internal(set) var foreground: TerminalColor? {
         get { TerminalColor(packed: packed & TerminalColor.mask) }
@@ -58,14 +72,39 @@ public struct CellStyle: Equatable {
         set { set(Self.dimFlag, enabled: newValue) }
     }
 
+    public internal(set) var italic: Bool {
+        get { packed & Self.italicFlag != 0 }
+        set { set(Self.italicFlag, enabled: newValue) }
+    }
+
     public internal(set) var inverse: Bool {
         get { packed & Self.inverseFlag != 0 }
         set { set(Self.inverseFlag, enabled: newValue) }
     }
 
+    public internal(set) var strikethrough: Bool {
+        get { packed & Self.strikethroughFlag != 0 }
+        set { set(Self.strikethroughFlag, enabled: newValue) }
+    }
+
+    public internal(set) var hidden: Bool {
+        get { packed & Self.hiddenFlag != 0 }
+        set { set(Self.hiddenFlag, enabled: newValue) }
+    }
+
+    public internal(set) var overline: Bool {
+        get { packed & Self.overlineFlag != 0 }
+        set { set(Self.overlineFlag, enabled: newValue) }
+    }
+
+    public internal(set) var underlineStyle: UnderlineStyle {
+        get { UnderlineStyle(rawValue: UInt8((packed >> Self.underlineShift) & 0b111)) ?? .none }
+        set { packed = (packed & ~Self.underlineMask) | (UInt64(newValue.rawValue) << Self.underlineShift) }
+    }
+
     public internal(set) var underline: Bool {
-        get { packed & Self.underlineFlag != 0 }
-        set { set(Self.underlineFlag, enabled: newValue) }
+        get { underlineStyle != .none }
+        set { underlineStyle = newValue ? .single : .none }
     }
 
     private mutating func set(_ flag: UInt64, enabled: Bool) {
@@ -74,7 +113,7 @@ public struct CellStyle: Equatable {
     }
 }
 
-public struct Cell: Equatable {
+public struct Cell: Equatable, Sendable {
     public internal(set) var text: String
     private var attributes: UInt64
     private static let widthShift = 62
@@ -86,6 +125,10 @@ public struct Cell: Equatable {
     }
 
     public var width: Int { Int(attributes >> Self.widthShift) }
+
+    mutating func setWidth(_ width: UInt8) {
+        attributes = (attributes & Self.styleMask) | (UInt64(width) << Self.widthShift)
+    }
 
     /// Empty padding has no Unicode comparison or color decoding to perform.
     func isEmpty(matching other: Cell) -> Bool {

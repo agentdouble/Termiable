@@ -91,7 +91,12 @@ int termia_pty_open_process(const char *shell, const char *directory,
     if (!has_locale) env[next++] = "LANG=en_US.UTF-8";
     for (size_t index = 0; index < extra_count; index++) env[next++] = (char *)extra_env[index];
 
-    struct winsize size = { .ws_row = rows, .ws_col = columns };
+    struct winsize size = {
+        .ws_row = rows,
+        .ws_col = columns,
+        .ws_xpixel = (unsigned short)(columns * 8),
+        .ws_ypixel = (unsigned short)(rows * 18)
+    };
     int fd = -1;
     pid_t pid = forkpty(&fd, NULL, NULL, &size);
     if (pid == 0) {
@@ -118,6 +123,18 @@ int termia_pty_open_process(const char *shell, const char *directory,
 }
 
 int termia_pty_resize(int master, unsigned short columns, unsigned short rows) {
-    struct winsize size = { .ws_row = rows, .ws_col = columns };
+    return termia_pty_resize_pixels(master, columns, rows,
+                                    (unsigned short)(columns * 8),
+                                    (unsigned short)(rows * 18));
+}
+
+int termia_pty_resize_pixels(int master, unsigned short columns, unsigned short rows,
+                             unsigned short xpixel, unsigned short ypixel) {
+    struct winsize size = {
+        .ws_row = rows,
+        .ws_col = columns,
+        .ws_xpixel = xpixel,
+        .ws_ypixel = ypixel
+    };
     return ioctl(master, TIOCSWINSZ, &size) == -1 ? errno : 0;
 }

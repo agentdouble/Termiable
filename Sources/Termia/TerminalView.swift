@@ -2,21 +2,25 @@ import AppKit
 import CoreText
 import TerminalCore
 
-final class TerminalView: NSView {
+final class TerminalView: NSView, NSTextInputClient {
     let terminal: Terminal
     private let appearanceStyle: TerminalAppearance
     private let interactive: Bool
     var onInput: ((Data) -> Void)?
+    var onTerminalEvent: ((Data) -> Void)?
     var onResize: ((Int, Int) -> Void)?
     var onFocusChanged: ((Bool) -> Void)?
+    var onPaletteChanged: ((TerminalPalette) -> Void)?
     var onCreateProject: (() -> Void)?
     var onOpenInFinder: (() -> Void)?
     var onOpenLink: (URL) -> Void = TerminalLinks.open
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     private static let boldFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
-    private static let normalGlyphs = glyphCache(limit: 512)
-    private static let boldGlyphs = glyphCache(limit: 256)
+    private static let italicFace = makeItalicFont(from: font)
+    private static let boldItalicFace = makeItalicFont(from: boldFont)
+    private static let glyphCaches = [glyphCache(limit: 512), glyphCache(limit: 256),
+                                      glyphCache(limit: 192), glyphCache(limit: 128)]
     private let inset: CGFloat = 10
     private let cellWidth: CGFloat = 8
     private let cellHeight: CGFloat = 18
@@ -25,11 +29,21 @@ final class TerminalView: NSView {
     private var anchor: Int?
     private var selection: ClosedRange<Int>?
     private var pressedLink: URL?
+    private var mouseCapturedDown = false
+    private var lastReportedMouseCell: (Int, Int)?
+    private var hoverTrackingArea: NSTrackingArea?
+    private var reportedFocus = false
+    private var markedText = ""
+    private var markedSelectedRange = NSRange(location: 0, length: 0)
+    private var textInputHandled = false
 
     init(terminal: Terminal, appearance: TerminalAppearance = TerminalAppearance(), interactive: Bool = true) {
         self.terminal = terminal
         appearanceStyle = appearance
         self.interactive = interactive
+        terminal.themeColors = appearance.palette.themeRGB
+        terminal.cellPixelWidth = Int(cellWidth)
+        terminal.cellPixelHeight = Int(cellHeight)
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(interactive ? .textArea : .image)
@@ -39,11 +53,51 @@ final class TerminalView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override var acceptsFirstResponder: Bool { interactive }
     override var isOpaque: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         interactive ? super.hitTest(point) : nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let oldWindow = window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: oldWindow)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: oldWindow)
+        }
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { updateFocusState(forceUnfocused: true) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowKeyStateChanged),
+                                                   name: NSWindow.didBecomeKeyNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(windowKeyStateChanged),
+                                                   name: NSWindow.didResignKeyNotification, object: window)
+        }
+        updateFocusState()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area = hoverTrackingArea { removeTrackingArea(area) }
+        guard interactive else { return }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    func paletteDidChange(_ palette: TerminalPalette) {
+        terminal.themeColors = palette.themeRGB
+        onPaletteChanged?(palette)
+        needsDisplay = true
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -54,13 +108,35 @@ final class TerminalView: NSView {
     override func becomeFirstResponder() -> Bool {
         invalidateCursor()
         onFocusChanged?(true)
+        updateFocusState(becomingFirstResponder: true)
         return true
     }
 
     override func resignFirstResponder() -> Bool {
         invalidateCursor()
         onFocusChanged?(false)
+        updateFocusState(forceUnfocused: true)
         return true
+    }
+
+    @objc private func windowKeyStateChanged(_ notification: Notification) {
+        invalidateCursor()
+        updateFocusState()
+    }
+
+    private func updateFocusState(becomingFirstResponder: Bool = false, forceUnfocused: Bool = false) {
+        let isFocused: Bool
+        if forceUnfocused {
+            isFocused = false
+        } else {
+            let isFirst = becomingFirstResponder || window?.firstResponder === self
+            isFocused = window?.isKeyWindow == true && isFirst
+        }
+        guard isFocused != reportedFocus else { return }
+        reportedFocus = isFocused
+        if terminal.focusReporting {
+            emitTerminalReport(Data((isFocused ? "\u{1b}[I" : "\u{1b}[O").utf8))
+        }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -116,11 +192,16 @@ final class TerminalView: NSView {
         let baseline = y + (cellHeight - Self.font.ascender - Self.font.descender) / 2
         let hasCursor = scrollback == 0 && terminal.cursorVisible && row == terminal.cursorRow
         let cursorColumn = hasCursor ? terminal.cursorColumn : nil
-        let focusedColumn = focused ? cursorColumn : nil
+        let cursorShape = terminal.cursorStyle.shape
         let cells = line.prefix(terminal.columns)
-        drawBackgrounds(cells, row: row, y: y, focusedColumn: focusedColumn, palette: palette, in: context)
-        if let cursorColumn, focusedColumn == nil, cells.indices.contains(cursorColumn) {
-            let rect = CGRect(x: x(for: cursorColumn), y: y, width: cellWidth, height: cellHeight)
+        let cursorSpan = cursorColumn.flatMap { cells.indices.contains($0) ? max(1, cells[$0].width) : 1 } ?? 1
+        let blockCursorRange: Range<Int>? = (focused && cursorShape == .block && cursorColumn != nil)
+            ? cursorColumn!..<(min(cells.count, cursorColumn! + cursorSpan)) : nil
+
+        drawBackgrounds(cells, row: row, y: y, blockCursorRange: blockCursorRange, palette: palette, in: context)
+
+        if let cursorColumn, !focused, cursorShape == .block, cells.indices.contains(cursorColumn) {
+            let rect = CGRect(x: x(for: cursorColumn), y: y, width: cellWidth * CGFloat(cursorSpan), height: cellHeight)
             context.setStrokeColor(palette.cursor ?? palette.foreground)
             context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
         }
@@ -128,18 +209,24 @@ final class TerminalView: NSView {
         var lastColor: TerminalColor?
         var lastInverted = false
         var lastDim = false
-        context.setFillColor(palette.foreground)
+        var currentCGColor = palette.foreground
+        context.setFillColor(currentCGColor)
         for (column, cell) in cells.enumerated() {
             let columns = cell.width
             guard columns > 0 else { continue }
             let text = cell.text
             let style = cell.style
-            let hasGlyph = !text.isEmpty && text != " "
-            let underline = style.underline || (!links.isEmpty && links[column] != nil)
-            guard hasGlyph || underline else { continue }
-            let x = x(for: column)
+            let hasGlyph = !style.hidden && !text.isEmpty && text != " "
+            let underlineStyle: UnderlineStyle = style.underlineStyle != .none
+                ? style.underlineStyle
+                : ((!links.isEmpty && links[column] != nil) ? .single : .none)
+            let hasDecoration = underlineStyle != .none || style.strikethrough || style.overline
+            guard hasGlyph || hasDecoration else { continue }
+            let cellX = x(for: column)
             let width = cellWidth * CGFloat(columns)
-            let inverted = column == focusedColumn || style.inverse
+            let cellRect = CGRect(x: cellX, y: y, width: width, height: cellHeight)
+            let inBlockCursor = blockCursorRange?.contains(column) == true
+            let inverted = inBlockCursor || style.inverse
             let color = inverted ? style.background : style.foreground
             if style.dim != lastDim {
                 // SGR 2 affects text and decorations, never the cell background.
@@ -148,21 +235,81 @@ final class TerminalView: NSView {
             }
             if color != lastColor || inverted != lastInverted {
                 let fallback = inverted ? palette.background : palette.foreground
-                context.setFillColor(color.map(palette.color) ?? fallback)
+                currentCGColor = color.map(palette.color) ?? fallback
+                context.setFillColor(currentCGColor)
                 lastColor = color
                 lastInverted = inverted
             }
             if hasGlyph {
-                context.saveGState()
-                context.clip(to: CGRect(x: x, y: y, width: width, height: cellHeight))
-                context.textPosition = CGPoint(x: x, y: baseline)
-                CTLineDraw(Self.glyph(for: text, bold: style.bold), context)
-                context.restoreGState()
+                if !TerminalGraphics.drawSymbol(text, color: currentCGColor, in: cellRect, context: context) {
+                    drawGlyph(text, bold: style.bold, italic: style.italic, in: cellRect,
+                              baseline: baseline, context: context)
+                }
             }
-            if underline {
-                context.fill(CGRect(x: x, y: y + 2, width: width, height: 1))
+            if underlineStyle != .none {
+                TerminalGraphics.drawUnderline(underlineStyle, color: currentCGColor, in: cellRect, context: context)
+            }
+            if style.strikethrough {
+                context.fill(CGRect(x: cellX, y: y + floor(cellHeight * 0.48), width: width, height: 1))
+            }
+            if style.overline {
+                context.fill(CGRect(x: cellX, y: y + cellHeight - 1, width: width, height: 1))
             }
         }
+
+        // Draw non-block cursors (bar / underline) above glyphs.
+        if let cursorColumn, cursorShape != .block, cells.indices.contains(cursorColumn) {
+            context.setAlpha(1)
+            context.setFillColor(palette.cursor ?? palette.foreground)
+            let cx = x(for: cursorColumn)
+            if cursorShape == .bar {
+                context.fill(CGRect(x: cx, y: y, width: focused ? 2 : 1, height: cellHeight))
+            } else {
+                context.fill(CGRect(x: cx, y: y, width: cellWidth * CGFloat(cursorSpan), height: focused ? 2 : 1))
+            }
+        }
+
+        // Draw active IME / dead-key composition text inline at the cursor.
+        if !markedText.isEmpty, scrollback == 0, row == terminal.cursorRow {
+            drawMarkedText(at: terminal.cursorColumn, y: y, baseline: baseline, palette: palette, in: context)
+        }
+    }
+
+    private func drawGlyph(_ text: String, bold: Bool, italic: Bool, in rect: CGRect,
+                           baseline: CGFloat, context: CGContext) {
+        let line = Self.glyph(for: text, bold: bold, italic: italic)
+        context.saveGState()
+        context.clip(to: rect)
+        let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        if advance > rect.width + 0.5, advance > 0 {
+            let scale = rect.width / advance
+            context.translateBy(x: rect.minX, y: baseline)
+            context.scaleBy(x: scale, y: scale)
+            context.textPosition = .zero
+        } else {
+            context.textPosition = CGPoint(x: rect.minX, y: baseline)
+        }
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+
+    private func drawMarkedText(at column: Int, y: CGFloat, baseline: CGFloat,
+                                palette: TerminalPalette, in context: CGContext) {
+        let line = Self.glyph(for: markedText, bold: false, italic: false)
+        let advance = max(cellWidth, ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))))
+        let cx = x(for: column)
+        let maxW = max(cellWidth, bounds.maxX - inset - cx)
+        let width = min(advance, maxW)
+        context.saveGState()
+        context.setAlpha(1)
+        context.setFillColor(palette.selection)
+        context.fill(CGRect(x: cx, y: y, width: width, height: cellHeight))
+        context.setFillColor(palette.foreground)
+        context.clip(to: CGRect(x: cx, y: y, width: width, height: cellHeight))
+        context.textPosition = CGPoint(x: cx, y: baseline)
+        CTLineDraw(line, context)
+        context.fill(CGRect(x: cx, y: y + 1, width: width, height: 1))
+        context.restoreGState()
     }
 
     private enum Background: Equatable {
@@ -179,7 +326,7 @@ final class TerminalView: NSView {
     }
 
     private func drawBackgrounds(_ cells: ArraySlice<Cell>, row: Int, y: CGFloat,
-                                 focusedColumn: Int?, palette: TerminalPalette, in context: CGContext) {
+                                 blockCursorRange: Range<Int>?, palette: TerminalPalette, in context: CGContext) {
         let rowStart = row * terminal.columns
         var start = 0
         var current: Background?
@@ -188,9 +335,10 @@ final class TerminalView: NSView {
             var next: Background?
             if column < cells.count {
                 let style = cells[column].style
-                if column == focusedColumn, palette.cursor != nil {
+                let inCursor = blockCursorRange?.contains(column) == true
+                if inCursor, palette.cursor != nil {
                     next = .cursor
-                } else if column == focusedColumn || style.inverse {
+                } else if inCursor || style.inverse {
                     next = style.foreground.map(Background.color) ?? .foreground
                 } else if selection?.contains(rowStart + column) == true {
                     next = .selection
@@ -213,21 +361,36 @@ final class TerminalView: NSView {
         inset + CGFloat(column) * cellWidth
     }
 
+    private static func makeItalicFont(from base: NSFont) -> (font: NSFont, syntheticObliqueness: CGFloat?) {
+        let converted = NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
+        if NSFontManager.shared.traits(of: converted).contains(.italicFontMask) {
+            return (converted, nil)
+        }
+        return (base, 0.18)
+    }
+
     private static func glyphCache(limit: Int) -> NSCache<NSString, CTLine> {
         let cache = NSCache<NSString, CTLine>()
         cache.countLimit = limit
         return cache
     }
 
-    private static func glyph(for text: String, bold: Bool) -> CTLine {
-        let cache = bold ? boldGlyphs : normalGlyphs
+    private static func glyph(for text: String, bold: Bool, italic: Bool) -> CTLine {
+        let cacheIndex = (bold ? 1 : 0) | (italic ? 2 : 0)
+        let cache = glyphCaches[cacheIndex]
         let key = text as NSString
         if let glyph = cache.object(forKey: key) { return glyph }
-        let attributed = NSAttributedString(string: text, attributes: [
-            .font: bold ? boldFont : font,
+        var attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
-        ])
-        let glyph = CTLineCreateWithAttributedString(attributed)
+        ]
+        if italic {
+            let face = bold ? boldItalicFace : italicFace
+            attributes[.font] = face.font
+            if let slant = face.syntheticObliqueness { attributes[.obliqueness] = slant }
+        } else {
+            attributes[.font] = bold ? boldFont : font
+        }
+        let glyph = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
         cache.setObject(glyph, forKey: key)
         return glyph
     }
@@ -241,13 +404,104 @@ final class TerminalView: NSView {
         setNeedsDisplay(rowRect(terminal.cursorRow))
     }
 
+    // MARK: - Keyboard & NSTextInputClient
+
     override func keyDown(with event: NSEvent) {
-        guard let text = TerminalKeyboard.text(for: event, applicationCursor: terminal.applicationCursor),
-              !text.isEmpty else {
+        if !hasMarkedText(),
+           let sequence = TerminalKeyboard.specialSequence(for: event, terminal: terminal),
+           !sequence.isEmpty {
+            send(sequence)
+            return
+        }
+        if event.modifierFlags.contains(.command) {
             super.keyDown(with: event)
             return
         }
-        send(text)
+        textInputHandled = false
+        interpretKeyEvents([event])
+        if !textInputHandled && !hasMarkedText() {
+            if let characters = event.characters, !characters.isEmpty {
+                send(characters)
+            } else {
+                super.keyDown(with: event)
+            }
+        }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if terminal.kittyKeyboardFlags.contains(.reportEventTypes),
+           !hasMarkedText(),
+           let sequence = TerminalKeyboard.specialSequence(for: event, terminal: terminal, isKeyUp: true),
+           !sequence.isEmpty {
+            emitTerminalReport(Data(sequence.utf8))
+            return
+        }
+        super.keyUp(with: event)
+    }
+
+    override func doCommand(by selector: Selector) {
+        if selector == #selector(NSResponder.cancelOperation(_:)), hasMarkedText() {
+            unmarkText()
+        }
+    }
+
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        if !markedText.isEmpty {
+            markedText = ""
+            markedSelectedRange = NSRange(location: 0, length: 0)
+            invalidateCursor()
+        }
+        textInputHandled = true
+        if !text.isEmpty { send(text) }
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        markedText = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        markedSelectedRange = selectedRange
+        textInputHandled = true
+        invalidateCursor()
+    }
+
+    func unmarkText() {
+        textInputHandled = true
+        guard !markedText.isEmpty else { return }
+        markedText = ""
+        markedSelectedRange = NSRange(location: 0, length: 0)
+        invalidateCursor()
+    }
+
+    func selectedRange() -> NSRange {
+        NSRange(location: NSNotFound, length: 0)
+    }
+
+    func markedRange() -> NSRange {
+        markedText.isEmpty
+            ? NSRange(location: NSNotFound, length: 0)
+            : NSRange(location: 0, length: markedText.utf16.count)
+    }
+
+    func hasMarkedText() -> Bool {
+        !markedText.isEmpty
+    }
+
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        nil
+    }
+
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        []
+    }
+
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        let rect = CGRect(x: x(for: terminal.cursorColumn), y: rowRect(terminal.cursorRow).minY,
+                          width: cellWidth, height: cellHeight)
+        let windowRect = convert(rect, to: nil)
+        return window?.convertToScreen(windowRect) ?? windowRect
+    }
+
+    func characterIndex(for point: NSPoint) -> Int {
+        NSNotFound
     }
 
     private func send(_ text: String) {
@@ -260,6 +514,24 @@ final class TerminalView: NSView {
         onInput?(Data(text.utf8))
     }
 
+    private func emitTerminalReport(_ data: Data) {
+        (onTerminalEvent ?? onInput)?(data)
+    }
+
+    // MARK: - Pointer & Wheel
+
+    private func cellCoordinates(for event: NSEvent) -> (column: Int, row: Int) {
+        let point = convert(event.locationInWindow, from: nil)
+        let column = min(terminal.columns, max(1, Int(floor((point.x - inset) / cellWidth)) + 1))
+        let row = min(terminal.rows, max(1, Int(floor((bounds.maxY - inset - point.y) / cellHeight)) + 1))
+        return (column, row)
+    }
+
+    private func capturesMouse(for event: NSEvent) -> Bool {
+        interactive && scrollback == 0 && terminal.mouseTrackingMode != .disabled
+            && !event.modifierFlags.contains(.shift) && !event.modifierFlags.contains(.command)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         guard interactive else { return }
         // AppKit maps Shift + vertical wheel to the horizontal axis.
@@ -268,13 +540,11 @@ final class TerminalView: NSView {
         let steps = scrollInput.steps(delta: delta, precise: event.hasPreciseScrollingDeltas,
                                       beginsGesture: event.phase.contains(.began), rowHeight: cellHeight)
         guard steps != 0 else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        let column = min(terminal.columns, max(1, Int(floor((point.x - inset) / cellWidth)) + 1))
-        let row = min(terminal.rows, max(1, Int(floor((bounds.maxY - inset - point.y) / cellHeight)) + 1))
+        let (column, row) = cellCoordinates(for: event)
         if let report = TerminalScrollInput.report(steps: steps, column: column, row: row,
                                                   flags: event.modifierFlags, terminal: terminal) {
             // Wheel reports must not reset local scrollback as typing does.
-            onInput?(report)
+            emitTerminalReport(report)
             return
         }
         let offset = min(terminal.historyCount, max(0, scrollback + steps))
@@ -290,20 +560,158 @@ final class TerminalView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if capturesMouse(for: event) {
+            let (column, row) = cellCoordinates(for: event)
+            mouseCapturedDown = true
+            lastReportedMouseCell = (column, row)
+            if let report = TerminalMouseInput.report(.press(button: 0), column: column, row: row,
+                                                      flags: event.modifierFlags, terminal: terminal) {
+                emitTerminalReport(report)
+            }
+            return
+        }
+        mouseCapturedDown = false
+        pressedLink = event.modifierFlags.intersection([.command, .control, .shift, .option]) == .command
+            ? link(at: event) : nil
+        if event.clickCount == 2 {
+            pressedLink = nil
+            anchor = nil
+            selection = wordSelection(at: event)
+            needsDisplay = true
+            return
+        }
+        if event.clickCount >= 3 {
+            pressedLink = nil
+            anchor = nil
+            let index = cellIndex(for: event)
+            let rowStart = (index / terminal.columns) * terminal.columns
+            selection = rowStart...(rowStart + terminal.columns - 1)
+            needsDisplay = true
+            return
+        }
         anchor = cellIndex(for: event)
         if selection != nil { needsDisplay = true }
         selection = nil
-        pressedLink = event.modifierFlags.intersection([.command, .control, .shift, .option]) == .command
-            ? link(at: event) : nil
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if mouseCapturedDown {
+            let (column, row) = cellCoordinates(for: event)
+            if lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row {
+                lastReportedMouseCell = (column, row)
+                if let report = TerminalMouseInput.report(.drag(button: 0), column: column, row: row,
+                                                          flags: event.modifierFlags, terminal: terminal) {
+                    emitTerminalReport(report)
+                }
+            }
+            return
+        }
+        pressedLink = nil
+        guard let anchor else { return }
+        let index = cellIndex(for: event)
+        selection = min(anchor, index)...max(anchor, index)
+        needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
+        if mouseCapturedDown {
+            mouseCapturedDown = false
+            lastReportedMouseCell = nil
+            let (column, row) = cellCoordinates(for: event)
+            if let report = TerminalMouseInput.report(.release(button: 0), column: column, row: row,
+                                                      flags: event.modifierFlags, terminal: terminal) {
+                emitTerminalReport(report)
+            }
+            return
+        }
         defer { pressedLink = nil }
         guard let pressedLink, event.modifierFlags.contains(.command), pressedLink == link(at: event) else { return }
         onOpenLink(pressedLink)
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        if capturesMouse(for: event) {
+            let (column, row) = cellCoordinates(for: event)
+            lastReportedMouseCell = (column, row)
+            if let report = TerminalMouseInput.report(.press(button: 2), column: column, row: row,
+                                                      flags: event.modifierFlags, terminal: terminal) {
+                emitTerminalReport(report)
+            }
+            return
+        }
+        super.rightMouseDown(with: event)
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        guard capturesMouse(for: event) else { super.rightMouseDragged(with: event); return }
+        let (column, row) = cellCoordinates(for: event)
+        if lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row {
+            lastReportedMouseCell = (column, row)
+            if let report = TerminalMouseInput.report(.drag(button: 2), column: column, row: row,
+                                                      flags: event.modifierFlags, terminal: terminal) {
+                emitTerminalReport(report)
+            }
+        }
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        guard capturesMouse(for: event) else { super.rightMouseUp(with: event); return }
+        lastReportedMouseCell = nil
+        let (column, row) = cellCoordinates(for: event)
+        if let report = TerminalMouseInput.report(.release(button: 2), column: column, row: row,
+                                                  flags: event.modifierFlags, terminal: terminal) {
+            emitTerminalReport(report)
+        }
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        guard capturesMouse(for: event), event.buttonNumber == 2 else { super.otherMouseDown(with: event); return }
+        let (column, row) = cellCoordinates(for: event)
+        lastReportedMouseCell = (column, row)
+        if let report = TerminalMouseInput.report(.press(button: 1), column: column, row: row,
+                                                  flags: event.modifierFlags, terminal: terminal) {
+            emitTerminalReport(report)
+        }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        guard capturesMouse(for: event), event.buttonNumber == 2 else { super.otherMouseDragged(with: event); return }
+        let (column, row) = cellCoordinates(for: event)
+        if lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row {
+            lastReportedMouseCell = (column, row)
+            if let report = TerminalMouseInput.report(.drag(button: 1), column: column, row: row,
+                                                      flags: event.modifierFlags, terminal: terminal) {
+                emitTerminalReport(report)
+            }
+        }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard capturesMouse(for: event), event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        lastReportedMouseCell = nil
+        let (column, row) = cellCoordinates(for: event)
+        if let report = TerminalMouseInput.report(.release(button: 1), column: column, row: row,
+                                                  flags: event.modifierFlags, terminal: terminal) {
+            emitTerminalReport(report)
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard interactive, scrollback == 0, terminal.mouseTrackingMode == .anyMotion,
+              !event.modifierFlags.contains(.shift) else { return }
+        let (column, row) = cellCoordinates(for: event)
+        guard lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row else { return }
+        lastReportedMouseCell = (column, row)
+        if let report = TerminalMouseInput.report(.move, column: column, row: row,
+                                                  flags: event.modifierFlags, terminal: terminal) {
+            emitTerminalReport(report)
+        }
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
+        if capturesMouse(for: event) { return nil }
         var ancestor = superview
         var paneMenu: NSMenu?
         while let current = ancestor {
@@ -338,14 +746,6 @@ final class TerminalView: NSView {
         return menu
     }
 
-    override func mouseDragged(with event: NSEvent) {
-        pressedLink = nil
-        guard let anchor else { return }
-        let index = cellIndex(for: event)
-        selection = min(anchor, index)...max(anchor, index)
-        needsDisplay = true
-    }
-
     @objc private func openLink(_ item: NSMenuItem) {
         if let url = item.representedObject as? URL { onOpenLink(url) }
     }
@@ -353,6 +753,27 @@ final class TerminalView: NSView {
     @objc private func openInFinder() { onOpenInFinder?() }
 
     @objc private func createProject() { onCreateProject?() }
+
+    private func wordSelection(at event: NSEvent) -> ClosedRange<Int>? {
+        let index = cellIndex(for: event)
+        let row = index / terminal.columns
+        let column = index % terminal.columns
+        let line = terminal.line(at: row, scrollback: scrollback)
+        guard line.indices.contains(column) else { return index...index }
+        let isWord: (Cell) -> Bool = { cell in
+            guard cell.width > 0, !cell.text.isEmpty else { return false }
+            return cell.text.unicodeScalars.allSatisfy { scalar in
+                CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == "-" || scalar == "." || scalar == "/"
+            }
+        }
+        guard isWord(line[column]) else { return index...index }
+        var start = column
+        var end = column
+        while start > 0 && (line[start - 1].width == 0 || isWord(line[start - 1])) { start -= 1 }
+        while end + 1 < line.count && (line[end + 1].width == 0 || isWord(line[end + 1])) { end += 1 }
+        let rowStart = row * terminal.columns
+        return (rowStart + start)...(rowStart + end)
+    }
 
     private func link(at event: NSEvent) -> URL? {
         guard interactive else { return nil }
@@ -381,18 +802,23 @@ final class TerminalView: NSView {
         let columns = terminal.columns
         let first = selection.lowerBound / columns
         let last = selection.upperBound / columns
-        let text = (first...last).map { row in
+        var result = ""
+        for row in first...last {
             let line = terminal.line(at: row, scrollback: scrollback)
             let start = row == first ? selection.lowerBound % columns : 0
             let end = row == last ? selection.upperBound % columns : columns - 1
-            guard start < line.count else { return "" }
-            return line[start...min(end, line.count - 1)].map { cell in
-                if cell.width == 0 { return "" }
-                return cell.text.isEmpty ? " " : cell.text
-            }.joined().replacingOccurrences(of: " +$", with: "", options: .regularExpression)
-        }.joined(separator: "\n")
+            let continuesNextRow = row < last && end == columns - 1 && terminal.isWrapped(at: row, scrollback: scrollback)
+            if start < line.count {
+                let raw = line[start...min(end, line.count - 1)].map { cell in
+                    if cell.width == 0 { return "" }
+                    return cell.text.isEmpty ? " " : cell.text
+                }.joined()
+                result.append(continuesNextRow ? raw : raw.replacingOccurrences(of: " +$", with: "", options: .regularExpression))
+            }
+            if row < last && !continuesNextRow { result.append("\n") }
+        }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        NSPasteboard.general.setString(result, forType: .string)
     }
 
     @objc func paste(_ sender: Any?) {
@@ -403,7 +829,8 @@ final class TerminalView: NSView {
         })
         guard !clean.isEmpty else { return }
         if terminal.bracketedPaste {
-            send("\u{1b}[200~" + clean + "\u{1b}[201~")
+            let normalized = clean.replacingOccurrences(of: "\r\n", with: "\n")
+            send("\u{1b}[200~" + normalized + "\u{1b}[201~")
         } else {
             send(clean.replacingOccurrences(of: "\r\n", with: "\r")
                 .replacingOccurrences(of: "\n", with: "\r"))

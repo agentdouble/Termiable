@@ -7,6 +7,7 @@ struct TerminalPalette {
     let selection: CGColor
     /// Solid cursor color; `nil` inverts the cell under the cursor.
     let cursor: CGColor?
+    let themeRGB: TerminalThemeRGB
     private let base: [CGColor]
 
     init(colors: TerminalThemeColors, ansi: [UInt32]? = nil, cursor: UInt32? = nil) {
@@ -14,6 +15,11 @@ struct TerminalPalette {
         foreground = Self.rgb(colors.text)
         selection = Self.rgb(colors.selection)
         self.cursor = cursor.map(Self.rgb)
+        themeRGB = TerminalThemeRGB(
+            foreground: TerminalRGB(hex: colors.text),
+            background: TerminalRGB(hex: colors.background),
+            cursor: TerminalRGB(hex: cursor ?? colors.text)
+        )
         base = ansi.map { $0.map(Self.rgb) } ?? (colors.hasLightBackground ? Self.lightANSI : Self.darkANSI)
     }
 

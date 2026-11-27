@@ -93,6 +93,6 @@ final class TerminalAppearance {
 
     private func refreshPalette() {
         palette = style.palette(for: interfaceAppearance)
-        for view in views.allObjects { view.needsDisplay = true }
+        for view in views.allObjects { view.paletteDidChange(palette) }
     }
 }

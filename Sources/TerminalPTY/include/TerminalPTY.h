@@ -10,6 +10,8 @@ int termia_pty_open(const char *shell, const char *directory,
                     unsigned short columns, unsigned short rows,
                     int *master, pid_t *child);
 int termia_pty_resize(int master, unsigned short columns, unsigned short rows);
+int termia_pty_resize_pixels(int master, unsigned short columns, unsigned short rows,
+                             unsigned short xpixel, unsigned short ypixel);
 int termia_pty_open_process(const char *executable, const char *directory,
                     unsigned short columns, unsigned short rows,
                     const char * const *arguments, const char * const *extra_env,

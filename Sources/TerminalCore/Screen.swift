@@ -12,6 +12,8 @@ final class Screen {
     var top = 0
     var bottom: Int
     var hyperlink: String?
+    var kittyKeyboardStack: [Int] = []
+    var lastGraphic: (text: String, width: Int)?
 
     init(rows: Int, columns: Int) {
         lines = ScreenLines(Array(repeating: ScreenLine(Self.blank(columns: columns)), count: rows))
@@ -55,9 +57,13 @@ final class Screen {
         return removed
     }
 
+    func clampCursor(rows: Int, columns: Int) {
+        clamp(&cursor, rows: rows, columns: columns)
+    }
+
     private func clamp(_ position: inout Cursor, rows: Int, columns: Int) {
-        position.row = min(position.row, rows - 1)
-        position.column = min(position.column, columns - 1)
+        position.row = min(max(0, position.row), rows - 1)
+        position.column = min(max(0, position.column), columns - 1)
         position.wrapPending = false
     }
 }

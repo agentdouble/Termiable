@@ -21,6 +21,8 @@ if ! tmux -L termish has-session -t "$name" 2>/dev/null; then
     tmux -L termish set-option -t "$name" allow-passthrough on
     tmux -L termish set-option -t "$name" set-titles off
     tmux -L termish set-option -t "$name" history-limit 10000
+    tmux -L termish set-option -t "$name" extended-keys on 2>/dev/null || true
+    tmux -L termish set-option -t "$name" focus-events on 2>/dev/null || true
 fi
 printf '\033]0;Mimpli remote ready\007'
 # Replay after the readiness title so an active agent keeps its conversation title.

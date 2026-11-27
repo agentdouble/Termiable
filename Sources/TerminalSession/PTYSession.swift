@@ -80,9 +80,15 @@ public final class PTYSession {
         child.hangUp()
     }
 
-    public func resize(columns: Int, rows: Int) {
+    public func resize(columns: Int, rows: Int, pixelWidth: Int = 0, pixelHeight: Int = 0) {
         guard descriptor >= 0 else { return }
-        _ = termia_pty_resize(descriptor, UInt16(clamping: max(1, columns)), UInt16(clamping: max(1, rows)))
+        _ = termia_pty_resize_pixels(
+            descriptor,
+            UInt16(clamping: max(1, columns)),
+            UInt16(clamping: max(1, rows)),
+            UInt16(clamping: max(0, pixelWidth)),
+            UInt16(clamping: max(0, pixelHeight))
+        )
     }
 
     /// Enqueues input in order. Returns false if the session is closed or the queue is full.

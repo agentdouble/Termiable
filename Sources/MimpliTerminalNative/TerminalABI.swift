@@ -54,6 +54,8 @@ public func state(_ handle: UnsafeMutableRawPointer, _ values: UnsafeMutablePoin
     if terminal.sgrMouseReporting { modes |= 8 }
     if terminal.alternateScroll { modes |= 16 }
     if terminal.isAlternateScreen { modes |= 32 }
+    if terminal.focusReporting { modes |= 64 }
+    if terminal.synchronizedOutput { modes |= 128 }
     values[6] = modes
     let damage = terminal.consumeDamage()
     values[7] = damage.map { Int32($0.lowerBound) } ?? -1
@@ -78,6 +80,10 @@ public func row(_ handle: UnsafeMutableRawPointer, _ row: Int32, _ scrollback: I
         if style.dim { flags |= 2 }
         if style.inverse { flags |= 4 }
         if style.underline { flags |= 8 }
+        if style.italic { flags |= 16 }
+        if style.strikethrough { flags |= 32 }
+        if style.hidden { flags |= 64 }
+        if style.overline { flags |= 128 }
         let foreground = color(style.foreground)
         let background = color(style.background)
         if cell.width == 1 && cell.text.isEmpty && flags == 0 && foreground == 0 && background == 0 { continue }
