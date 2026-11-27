@@ -20,6 +20,8 @@ final class SessionRecord: Codable {
     var selectedChromeTabID: UUID?
     var fileExplorer: FileExplorerState?
     var fileExplorerSelected: Bool?
+    var gitDiff: GitDiffState?
+    var gitDiffSelected: Bool?
     var dockLayout: SessionDockLayout?
 
     var displayTitle: String { conversationTitle ?? title }

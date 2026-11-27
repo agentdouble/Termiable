@@ -3,6 +3,7 @@ import AppKit
 final class TerminalWindow: NSWindowController, NSWindowDelegate {
     var onClose: (() -> Void)?
     var onCreateProject: ((TerminalPane) -> Void)?
+    var openFolderInFinder: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     private let layout: TerminalSplitView
     private let appearance: TerminalAppearance
     private var panes: [UUID: TerminalPane]
@@ -57,6 +58,13 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
         if onCreateProject != nil {
             pane.view.onCreateProject = { [weak self, weak pane] in
                 if let pane { self?.onCreateProject?(pane) }
+            }
+        }
+        pane.view.onOpenInFinder = { [weak self, weak pane] in
+            guard let self, let pane else { return }
+            let path = pane.workingDirectory ?? directory
+            if let url = try? ProjectDirectories.existing(path) {
+                _ = openFolderInFinder(url)
             }
         }
         pane.onTitle = { [weak self] _ in

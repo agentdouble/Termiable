@@ -16,6 +16,8 @@ public enum ControlTools {
         return result
     }
     private static let boolean: [String: Any] = ["type": "boolean"]
+    private static let stringArray: [String: Any] = ["type": "array", "items": ["type": "string"]]
+    private static let kanbanStatuses = ["todo", "in_progress", "review", "done"]
     private static func integer(_ min: Int, _ max: Int) -> [String: Any] { ["type": "integer", "minimum": min, "maximum": max] }
     private static func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], _ required: [String] = [], read: Bool = false, destructive: Bool = false) -> [String: Any] {
         ["name": name, "description": description,
@@ -35,11 +37,25 @@ public enum ControlTools {
              ["kind": string(["space", "project", "session"]), "id": string(), "destination_kind": string(["root", "space", "project"]), "destination_id": string(), "index": integer(-1, 100000)], ["kind", "id", "destination_kind"]),
         tool("mimpli_session_create", "Open a terminal in a project, space or at the root. Optional isolated creates a Git worktree in a project. Returns session and pane IDs.",
              ["project_id": string(), "space_id": string(), "name": string(), "isolated": boolean]),
-        tool("mimpli_select", "Select a space, project, session, terminal pane, Chrome tab or File Explorer tab in the main window.",
+        tool("mimpli_select", "Select a space, project, session, terminal pane, Chrome tab, File Explorer tab or Git Diff tab in the main window.",
              ["kind": string(["space", "project", "session", "pane", "tab"]), "id": string()], ["kind", "id"]),
         tool("mimpli_disclosure", "Expand/collapse a space or project. Collapsing a space also folds its projects, keeping their terminals running.",
              ["kind": string(["space", "project"]), "id": string(), "expanded": boolean], ["kind", "id", "expanded"]),
-        tool("mimpli_view", "Show Projects, Agents or Settings in the main window.", ["view": string(["projects", "agents", "settings"])], ["view"]),
+        tool("mimpli_view", "Show Projects, Agents, Kanban or Settings in the main window.", ["view": string(["projects", "agents", "kanban", "settings"])], ["view"]),
+        tool("mimpli_kanban_list", "List Kanban tickets and return the shared kanban_file path. Optional filters by project_id, project_path or status.",
+             ["project_id": string(), "project_path": string(), "status": string(kanbanStatuses)], read: true),
+        tool("mimpli_kanban_create", "Create a Kanban ticket saved to the shared JSON board. Pass project_id or project_path to link a project.",
+             ["title": string(), "description": string(), "status": string(kanbanStatuses),
+              "project_id": string(), "project_path": string(), "progress": string(),
+              "pr_url": string(), "pr_urls": stringArray, "branch": string(), "job_id": string(),
+              "needs_attention": boolean, "error": string()], ["title"]),
+        tool("mimpli_kanban_update", "Update a Kanban ticket's status, progress, PR URL(s), branch, job_id, attention or error. Pass empty string to clear optional text fields.",
+             ["id": string(), "title": string(), "description": string(), "status": string(kanbanStatuses),
+              "project_id": string(), "project_path": string(), "progress": string(),
+              "pr_url": string(), "pr_urls": stringArray, "branch": string(), "job_id": string(),
+              "needs_attention": boolean, "error": string()], ["id"]),
+        tool("mimpli_kanban_delete", "Delete a Kanban ticket by UUID.",
+             ["id": string()], ["id"], destructive: true),
         tool("mimpli_terminal_read", "Read up to 500 latest rendered terminal lines, including scrollback. Does not execute commands or start a saved terminal.",
              ["pane_id": string(), "lines": integer(1, 500)], ["pane_id"], read: true),
         tool("mimpli_terminal_send", "Send exact text/control bytes to a running terminal. submit appends Return. This can execute commands or answer an agent; read afterwards to verify.",
@@ -47,7 +63,7 @@ public enum ControlTools {
         tool("mimpli_terminal_split", "Split a pane and start another terminal in the same session.",
              ["pane_id": string(), "direction": string(["right", "down"])], ["pane_id", "direction"]),
         tool("mimpli_terminal_tab_create", "Add a terminal tab to an open session.", ["session_id": string()], ["session_id"]),
-        tool("mimpli_tab_move", "Move a Terminal, Chrome or File Explorer tab beside another tab, or merge into its group. Both tabs must belong to the same open session. Keeps their processes and ownership.",
+        tool("mimpli_tab_move", "Move a Terminal, Chrome, File Explorer or Git Diff tab beside another tab, or merge into its group. Both tabs must belong to the same open session. Keeps their processes and ownership.",
              ["tab_id": string(), "target_tab_id": string(), "position": string(["left", "right", "top", "bottom", "center"])], ["tab_id", "target_tab_id", "position"]),
         tool("mimpli_remove", "Remove a space (ungroup its contents), project, session, pane or tab. Stops removed terminals; remote processes are terminated too. Keeps project files and archives isolated worktrees on their machine. Cannot remove the last pane/tab; remove its session instead.",
              ["kind": string(["space", "project", "session", "pane", "tab"]), "id": string()], ["kind", "id"], destructive: true),
@@ -65,10 +81,16 @@ public enum ControlTools {
             case "string":
                 guard let text = value as? String else { throw ControlFailure("\(key) must be a string.") }
                 if let values = property["enum"] as? [String], !values.contains(text) { throw ControlFailure("Invalid \(key).") }
-                if key == "id" || key.hasSuffix("_id") {
+                if key == "id" || (key.hasSuffix("_id") && key != "job_id") {
                     guard UUID(uuidString: text) != nil else { throw ControlFailure("\(key) must be a UUID from mimpli_state.") }
                 }
                 guard text.utf8.count <= 65536 else { throw ControlFailure("\(key) is too long.") }
+            case "array":
+                guard let array = value as? [String] else { throw ControlFailure("\(key) must be an array of strings.") }
+                guard array.count <= 50 else { throw ControlFailure("\(key) has too many entries.") }
+                for entry in array {
+                    guard entry.utf8.count <= 4096 else { throw ControlFailure("\(key) contains a value that is too long.") }
+                }
             case "boolean":
                 guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { throw ControlFailure("\(key) must be a boolean.") }
             case "integer":

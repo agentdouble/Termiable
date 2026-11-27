@@ -75,6 +75,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow?.workspace.showAgents()
     }
 
+    @objc private func showKanban(_ sender: Any?) {
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.showKanban()
+    }
+
     @objc private func showWorkspace(_ sender: Any?) {
         workspaceWindow?.showWindow(nil)
         workspaceWindow?.workspace.showProjects()
@@ -166,6 +171,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         addShortcut(.minimizeWindow, to: window, selector: #selector(NSWindow.performMiniaturize(_:)))
         addShortcut(.showProjects, to: window, selector: #selector(showWorkspace(_:)), target: self)
         window.addItem(withTitle: "Agents", action: #selector(showAgents(_:)), keyEquivalent: "").target = self
+        window.addItem(withTitle: "Kanban", action: #selector(showKanban(_:)), keyEquivalent: "").target = self
         window.addItem(.separator())
         for action in ShortcutAction.agentActions {
             addShortcut(action, to: window, selector: #selector(showAgent(_:)), target: self).tag = action.agentNumber!

@@ -10,6 +10,7 @@ final class TerminalView: NSView {
     var onResize: ((Int, Int) -> Void)?
     var onFocusChanged: ((Bool) -> Void)?
     var onCreateProject: (() -> Void)?
+    var onOpenInFinder: (() -> Void)?
     var onOpenLink: (URL) -> Void = TerminalLinks.open
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -315,11 +316,18 @@ final class TerminalView: NSView {
         }
         let existing = paneMenu ?? super.menu(for: event)
         let url = link(at: event)
-        guard onCreateProject != nil || url != nil else { return existing }
+        guard onOpenInFinder != nil || onCreateProject != nil || url != nil else { return existing }
         let menu = existing ?? NSMenu()
-        if onCreateProject != nil {
+        if onOpenInFinder != nil || onCreateProject != nil {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
-            menu.addItem(withTitle: "Create Project from Folder", action: #selector(createProject), keyEquivalent: "").target = self
+            if onOpenInFinder != nil {
+                let open = menu.addItem(withTitle: "Open in Finder", action: #selector(openInFinder), keyEquivalent: "")
+                open.target = self
+                open.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+            }
+            if onCreateProject != nil {
+                menu.addItem(withTitle: "Create Project from Folder", action: #selector(createProject), keyEquivalent: "").target = self
+            }
         }
         guard let url else { return menu }
         if menu.numberOfItems > 0 { menu.insertItem(.separator(), at: 0) }
@@ -341,6 +349,8 @@ final class TerminalView: NSView {
     @objc private func openLink(_ item: NSMenuItem) {
         if let url = item.representedObject as? URL { onOpenLink(url) }
     }
+
+    @objc private func openInFinder() { onOpenInFinder?() }
 
     @objc private func createProject() { onCreateProject?() }
 

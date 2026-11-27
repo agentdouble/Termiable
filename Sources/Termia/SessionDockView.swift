@@ -10,9 +10,11 @@ struct DockDrag: Codable {
 final class SessionDockView: NSView {
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
+    var onOpenInFinder: ((UUID) -> Void)?
     var onNewTerminal: ((UUID) -> Void)?
     var onNewChrome: ((UUID) -> Void)?
     var onFileExplorer: ((UUID) -> Void)?
+    var onGitDiff: ((UUID) -> Void)?
     var onBrowser: ((UUID) -> Void)?
     var onDrop: ((UUID, UUID, DockEdge, Int?) -> Void)?
     var onResize: ((UUID, Double) -> Void)?
@@ -59,9 +61,11 @@ final class SessionDockView: NSView {
             pane.bar.browserAvailable = browserAvailable
             pane.bar.onSelect = { [weak self] in self?.onSelect?($0) }
             pane.bar.onClose = { [weak self] in self?.onClose?($0) }
+            pane.bar.onOpenInFinder = { [weak self] in self?.onOpenInFinder?($0) }
             pane.bar.onNewTerminal = { [weak self] in self?.onNewTerminal?(group.id) }
             pane.bar.onNewChrome = { [weak self] in self?.onNewChrome?(group.id) }
             pane.bar.onFileExplorer = { [weak self] in self?.onFileExplorer?(group.id) }
+            pane.bar.onGitDiff = { [weak self] in self?.onGitDiff?(group.id) }
             pane.bar.onBrowser = { [weak self] in self?.onBrowser?(group.id) }
             pane.bar.update(group.tabs.compactMap { id in items.first { $0.id == id } }, selectedID: group.selected)
             pane.highlight(layout.root.groups.count > 1 && group.id == layout.activeGroup)

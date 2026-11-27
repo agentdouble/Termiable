@@ -178,6 +178,7 @@ final class WorkspaceSession {
     func addTerminalTab() -> WorkspacePane {
         record.selectedChromeTabID = nil
         record.fileExplorerSelected = nil
+        record.gitDiffSelected = nil
         let pane = WorkspacePane(number: nextNumber, appearance: appearance)
         let tab = SessionTerminalTab(pane: pane, number: nextTabNumber)
         nextNumber += 1
@@ -193,6 +194,7 @@ final class WorkspaceSession {
         guard terminalTabs.contains(where: { $0.id == id }) else { return false }
         record.selectedChromeTabID = nil
         record.fileExplorerSelected = nil
+        record.gitDiffSelected = nil
         selectedTabID = id
         return true
     }

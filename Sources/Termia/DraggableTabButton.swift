@@ -2,6 +2,11 @@ import AppKit
 
 final class DraggableTabButton: NSButton, NSDraggingSource {
     var dragPayload: DockDrag?
+    var makeMenu: (() -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        makeMenu?() ?? super.menu(for: event)
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard let dragPayload, let window else { super.mouseDown(with: event); return }

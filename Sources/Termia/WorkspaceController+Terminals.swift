@@ -132,6 +132,7 @@ extension WorkspaceController {
 
     func discardSession(_ record: SessionRecord) {
         fileExplorers.removeValue(forKey: record.id)?.checkpoint()
+        gitDiffs.removeValue(forKey: record.id)?.stopMonitoring()
         closeChromeTabs(in: record)
         detail.agentOverview.forgetHiddenPane(record.id)
         guard let run = runs.removeValue(forKey: record.id) else { return }
@@ -166,7 +167,7 @@ extension WorkspaceController {
         refresh(record, focus: true)
         if connection != nil {
             for pane in run.panes.values { launch(pane, in: run) }
-        } else if selectedExplorerID(run) == nil, record.selectedChromeTabID == nil, let pane = run.focusedPane {
+        } else if selectedExplorerID(run) == nil, selectedGitDiffID(run) == nil, record.selectedChromeTabID == nil, let pane = run.focusedPane {
             launch(pane, in: run)
         }
     }
@@ -202,6 +203,7 @@ extension WorkspaceController {
     }
 
     func selectTerminalTab(_ id: UUID) {
+        if selectGitDiff(id) { return }
         if selectFileExplorer(id) { return }
         if selectChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
@@ -210,6 +212,7 @@ extension WorkspaceController {
     }
 
     func closeTerminalTab(_ id: UUID, remoteStopped: Bool = false) {
+        if closeGitDiff(id) { return }
         if closeFileExplorer(id) { return }
         if closeChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
@@ -245,6 +248,10 @@ extension WorkspaceController {
             guard let self, let run, let pane else { return }
             createProject(from: pane, in: run)
         }
+        pane.terminal.view.onOpenInFinder = run.connection == nil ? { [weak self, weak run, weak pane] in
+            guard let self, let run, let pane else { return }
+            openInFinder(pane: pane, in: run)
+        } : nil
         pane.terminal.onProgramUpdate = { [weak self, weak run, weak pane] program, title in
             guard let self, let run, let pane else { return }
             updateProgram(program, title: title, for: pane, in: run)

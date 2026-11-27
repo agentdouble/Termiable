@@ -48,8 +48,9 @@ final class ControlCLITests: XCTestCase {
 
     func testDiscoveryLoadsOnlyOneSchemaAndCallsAcceptShortActionNames() throws {
         let names = try ControlCLI.evaluate(["tools"]) { _, _ in XCTFail("Discovery does not contact the app"); return [:] }
-        XCTAssertEqual((names["tools"] as? [String])?.count, 16)
+        XCTAssertEqual((names["tools"] as? [String])?.count, 20)
         XCTAssertTrue((names["tools"] as? [String])?.contains("tab_move") == true)
+        XCTAssertTrue((names["tools"] as? [String])?.contains("kanban_update") == true)
         let one = try ControlCLI.evaluate(["tools", "space_create"]) { _, _ in XCTFail(); return [:] }
         XCTAssertEqual(one["name"] as? String, "mimpli_space_create")
         XCTAssertNil(one["tools"])
@@ -59,5 +60,21 @@ final class ControlCLITests: XCTestCase {
         }
         XCTAssertEqual(result["id"] as? String, space)
         XCTAssertThrowsError(try ControlCLI.evaluate(["call", "mimpli_terminal_send", #"{"pane_id":"Terminal","text":"test"}"#]) { _, _ in XCTFail(); return [:] })
+    }
+
+    func testKanbanStateProjectionPassesOptionalProjectUUID() throws {
+        let all = try ControlCLI.evaluate(["state", "kanban"]) { tool, args in
+            XCTAssertEqual(tool, "mimpli_kanban_list")
+            XCTAssertTrue(args.isEmpty)
+            return ["kanban_file": "/tmp/kanban.json", "tickets": []]
+        }
+        XCTAssertEqual(all["kanban_file"] as? String, "/tmp/kanban.json")
+        let filtered = try ControlCLI.evaluate(["state", "kanban", project]) { tool, args in
+            XCTAssertEqual(tool, "mimpli_kanban_list")
+            XCTAssertEqual(args["project_id"] as? String, self.project)
+            return ["kanban_file": "/tmp/kanban.json", "tickets": []]
+        }
+        XCTAssertNotNil(filtered["tickets"])
+        XCTAssertThrowsError(try ControlCLI.evaluate(["state", "kanban", "not-a-uuid"]) { _, _ in XCTFail(); return [:] })
     }
 }

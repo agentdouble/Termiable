@@ -9,6 +9,7 @@ public enum ControlCLI {
       state projects [SPACE_UUID]         Project IDs and folders
       state sessions [PROJECT_UUID]       Session IDs and status
       state panes SESSION_UUID            One session's open panes
+      state kanban [PROJECT_UUID]         Kanban tickets and file path
       state --full                        Complete saved/live state
       tools [ACTION|--full]               Names, or one action's schema
       call ACTION ['{"argument":"value"}'] Execute an action
@@ -34,10 +35,14 @@ public enum ControlCLI {
         case "state":
             guard arguments.count <= 3 else { throw ControlFailure(usage) }
             let mode = arguments.count >= 2 ? arguments[1] : "summary"
-            guard ["summary", "spaces", "projects", "sessions", "panes", "--full"].contains(mode),
+            guard ["summary", "spaces", "projects", "sessions", "panes", "kanban", "--full"].contains(mode),
                   mode != "panes" || arguments.count == 3,
-                  arguments.count != 3 || ["projects", "sessions", "panes"].contains(mode) else { throw ControlFailure(usage) }
+                  arguments.count != 3 || ["projects", "sessions", "panes", "kanban"].contains(mode) else { throw ControlFailure(usage) }
             if arguments.count == 3, UUID(uuidString: arguments[2]) == nil { throw ControlFailure("Use an exact UUID returned by mimpli state.") }
+            if mode == "kanban" {
+                let args: [String: Any] = arguments.count == 3 ? ["project_id": arguments[2]] : [:]
+                return try call("mimpli_kanban_list", args)
+            }
             return try projectState(call("mimpli_state", [:]), mode: mode, id: arguments.count == 3 ? arguments[2] : nil)
         default: throw ControlFailure(usage)
         }
@@ -87,7 +92,7 @@ public enum ControlCLI {
             }
             return result
         default:
-            var result = fields(state, ["app", "channel", "revision", "view", "selection", "projects_root", "connections"])
+            var result = fields(state, ["app", "channel", "revision", "view", "selection", "projects_root", "connections", "kanban_file", "kanban_count"])
             result["spaces"] = spaces.map { fields($0, ["id", "name"]) }
             result["projects"] = projects.map(projectSummary)
             result["session_count"] = sessions.count

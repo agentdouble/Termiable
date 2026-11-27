@@ -5,6 +5,15 @@ extension WorkspaceController {
     @MainActor func performControl(_ tool: String, arguments args: [String: Any]) async throws -> [String: Any] {
         try ControlTools.validate(tool, arguments: args)
         if tool == "mimpli_state" { return controlSnapshot() }
+        if tool == "mimpli_kanban_list" { return try controlKanbanList(args) }
+        if tool == "mimpli_kanban_create" || tool == "mimpli_kanban_update" || tool == "mimpli_kanban_delete" {
+            guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
+            switch tool {
+            case "mimpli_kanban_create": return try controlKanbanCreate(args)
+            case "mimpli_kanban_update": return try controlKanbanUpdate(args)
+            default: return try controlKanbanDelete(args)
+            }
+        }
         if tool == "mimpli_terminal_read" {
             let (_, pane) = try controlPane(controlID(args, "pane_id")!)
             return ["pane_id": pane.id.uuidString, "running": pane.terminal.isRunning,
@@ -27,7 +36,7 @@ extension WorkspaceController {
         case "mimpli_select":
             let id = controlID(args, "id")!
             if args["kind"] as? String == "tab" {
-                guard selectFileExplorer(id) || selectChromeTab(id) else { throw ControlFailure("Unknown session tab ID. Refresh mimpli_state.") }
+                guard selectGitDiff(id) || selectFileExplorer(id) || selectChromeTab(id) else { throw ControlFailure("Unknown session tab ID. Refresh mimpli_state.") }
             } else if args["kind"] as? String == "pane" {
                 let (run, _) = try controlPane(id)
                 guard run.project?.archivedAt == nil else { throw ControlFailure("Restore this project before selecting its terminals.") }
@@ -52,6 +61,7 @@ extension WorkspaceController {
         case "mimpli_view":
             switch args["view"] as! String {
             case "agents": showAgents()
+            case "kanban": showKanban()
             case "settings": showSettings()
             default: controlRefresh(selecting: sidebar.selection as AnyObject?)
             }

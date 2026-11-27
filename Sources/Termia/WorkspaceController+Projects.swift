@@ -198,6 +198,66 @@ extension WorkspaceController {
         } catch { showError("Couldn’t create project", error) }
     }
 
+    func isLocalSession(_ record: SessionRecord) -> Bool {
+        let connectionID = record.connectionID ?? (record.directory == nil ? project(containing: record)?.connectionID : nil)
+        return connectionID == nil
+    }
+
+    func liveDirectory(for pane: WorkspacePane, in run: WorkspaceSession) -> String? {
+        guard run.connection == nil else { return nil }
+        return pane.terminal.workingDirectory ?? pane.savedDirectory ?? run.workingDirectory
+    }
+
+    func liveDirectory(for record: SessionRecord) -> String? {
+        guard isLocalSession(record) else { return nil }
+        if let run = runs[record.id] {
+            return run.focusedPane.flatMap { liveDirectory(for: $0, in: run) } ?? run.workingDirectory
+        }
+        if let local = record.localTerminalState, local.isValid {
+            let activePaneID = local.tabs.first { $0.id == local.selectedTabID }?.activePaneID ?? local.tabs.first?.activePaneID
+            if let activePaneID, let directory = local.panes.first(where: { $0.id == activePaneID })?.directory {
+                return directory
+            }
+        }
+        return record.workingDirectory(in: project(containing: record))
+    }
+
+    func openInFinder(path: String) {
+        guard !isShuttingDown, view.window?.attachedSheet == nil else { return }
+        do {
+            let folder = try ProjectDirectories.existing(path)
+            _ = openFolderInFinder(folder)
+        } catch {
+            showError("Couldn’t open folder in Finder", error)
+        }
+    }
+
+    func openInFinder(pane: WorkspacePane, in run: WorkspaceSession) {
+        guard let path = liveDirectory(for: pane, in: run) else { return }
+        openInFinder(path: path)
+    }
+
+    func openInFinder(tabID: UUID, in run: WorkspaceSession) {
+        guard run.connection == nil else { return }
+        if let tab = run.terminalTabs.first(where: { $0.id == tabID }),
+           let pane = run.panes[tab.layout.activeID],
+           let path = liveDirectory(for: pane, in: run) {
+            openInFinder(path: path)
+            return
+        }
+        openInFinder(session: run.record)
+    }
+
+    func openInFinder(session record: SessionRecord) {
+        guard let path = liveDirectory(for: record) else { return }
+        openInFinder(path: path)
+    }
+
+    func openInFinder(project: WorkspaceProject) {
+        guard project.connectionID == nil else { return }
+        openInFinder(path: project.path)
+    }
+
     @discardableResult
     func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
                          moveExisting: Bool = true) throws -> WorkspaceProject {

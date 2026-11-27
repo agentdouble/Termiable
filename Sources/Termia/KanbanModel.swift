@@ -1,0 +1,325 @@
+import Foundation
+
+enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
+    case todo = "todo"
+    case inProgress = "in_progress"
+    case review = "review"
+    case done = "done"
+
+    var title: String {
+        switch self {
+        case .todo: return "Todo"
+        case .inProgress: return "In Progress"
+        case .review: return "Review"
+        case .done: return "Done"
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+        switch raw {
+        case "todo", "backlog", "queued", "open":
+            self = .todo
+        case "in_progress", "inprogress", "running", "working", "doing", "active":
+            self = .inProgress
+        case "review", "in_review", "pr_opened", "pr", "awaiting_review", "verified":
+            self = .review
+        case "done", "completed", "merged", "closed":
+            self = .done
+        default:
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown kanban status: \(raw)")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    var title: String
+    var description: String
+    var status: KanbanStatus
+    var projectID: UUID?
+    var projectName: String?
+    var projectPath: String?
+    var progress: String?
+    var prURL: String?
+    var prURLs: [String]
+    var branch: String?
+    var jobID: String?
+    var needsAttention: Bool
+    var error: String?
+    let createdAt: Date
+    var updatedAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, description, status
+        case projectID = "project_id"
+        case projectName = "project_name"
+        case projectPath = "project_path"
+        case progress
+        case prURL = "pr_url"
+        case prURLs = "pr_urls"
+        case branch
+        case jobID = "job_id"
+        case needsAttention = "needs_attention"
+        case error
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    init(
+        id: UUID = UUID(),
+        title: String,
+        description: String = "",
+        status: KanbanStatus = .todo,
+        projectID: UUID? = nil,
+        projectName: String? = nil,
+        projectPath: String? = nil,
+        progress: String? = nil,
+        prURL: String? = nil,
+        prURLs: [String] = [],
+        branch: String? = nil,
+        jobID: String? = nil,
+        needsAttention: Bool = false,
+        error: String? = nil,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = Self.cleanedTitle(title)
+        self.description = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.status = status
+        self.projectID = projectID
+        self.projectName = Self.cleanedOptional(projectName)
+        self.projectPath = Self.cleanedOptional(projectPath)
+        self.progress = Self.cleanedOptional(progress)
+        self.prURL = Self.cleanedOptional(prURL)
+        self.prURLs = Self.normalizedURLs(prURLs, primary: self.prURL)
+        if self.prURL == nil { self.prURL = self.prURLs.first }
+        self.branch = Self.cleanedOptional(branch)
+        self.jobID = Self.cleanedOptional(jobID)
+        self.needsAttention = needsAttention
+        self.error = Self.cleanedOptional(error)
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let uuid = try? c.decode(UUID.self, forKey: .id) {
+            id = uuid
+        } else if let rawID = try c.decodeIfPresent(String.self, forKey: .id), let uuid = UUID(uuidString: rawID) {
+            id = uuid
+        } else {
+            id = UUID()
+        }
+        let rawTitle = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        title = Self.cleanedTitle(rawTitle)
+        description = (try c.decodeIfPresent(String.self, forKey: .description) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        status = try c.decodeIfPresent(KanbanStatus.self, forKey: .status) ?? .todo
+        if let uuid = try? c.decodeIfPresent(UUID.self, forKey: .projectID) {
+            projectID = uuid
+        } else if let raw = try c.decodeIfPresent(String.self, forKey: .projectID) {
+            projectID = UUID(uuidString: raw)
+        } else {
+            projectID = nil
+        }
+        projectName = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .projectName))
+        projectPath = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .projectPath))
+        progress = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .progress))
+        let decodedPrimary = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .prURL))
+        let decodedList = try c.decodeIfPresent([String].self, forKey: .prURLs) ?? []
+        prURLs = Self.normalizedURLs(decodedList, primary: decodedPrimary)
+        prURL = decodedPrimary ?? prURLs.first
+        branch = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .branch))
+        jobID = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .jobID))
+        needsAttention = try c.decodeIfPresent(Bool.self, forKey: .needsAttention) ?? false
+        error = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .error))
+        let now = Date()
+        createdAt = KanbanDateCodec.decode(from: c, forKey: .createdAt) ?? now
+        updatedAt = KanbanDateCodec.decode(from: c, forKey: .updatedAt) ?? createdAt
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(description, forKey: .description)
+        try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(projectID, forKey: .projectID)
+        try c.encodeIfPresent(projectName, forKey: .projectName)
+        try c.encodeIfPresent(projectPath, forKey: .projectPath)
+        try c.encodeIfPresent(progress, forKey: .progress)
+        try c.encodeIfPresent(prURL, forKey: .prURL)
+        let urls = effectivePRURLs
+        if !urls.isEmpty { try c.encode(urls, forKey: .prURLs) }
+        try c.encodeIfPresent(branch, forKey: .branch)
+        try c.encodeIfPresent(jobID, forKey: .jobID)
+        if needsAttention { try c.encode(needsAttention, forKey: .needsAttention) }
+        try c.encodeIfPresent(error, forKey: .error)
+        try c.encode(KanbanDateCodec.string(from: createdAt), forKey: .createdAt)
+        try c.encode(KanbanDateCodec.string(from: updatedAt), forKey: .updatedAt)
+    }
+
+    var effectivePRURLs: [String] {
+        Self.normalizedURLs(prURLs, primary: prURL)
+    }
+
+    var displayProjectName: String? {
+        if let projectName, !projectName.isEmpty { return projectName }
+        if let projectPath, !projectPath.isEmpty {
+            return URL(fileURLWithPath: projectPath).lastPathComponent
+        }
+        return nil
+    }
+
+    var hasAttentionState: Bool {
+        needsAttention || (error != nil && !error!.isEmpty)
+    }
+
+    func controlDictionary() -> [String: Any] {
+        func opt(_ value: String?) -> Any { value ?? NSNull() }
+        return [
+            "id": id.uuidString,
+            "title": title,
+            "description": description,
+            "status": status.rawValue,
+            "project_id": opt(projectID?.uuidString),
+            "project_name": opt(displayProjectName),
+            "project_path": opt(projectPath),
+            "progress": opt(progress),
+            "pr_url": opt(prURL ?? effectivePRURLs.first),
+            "pr_urls": effectivePRURLs,
+            "branch": opt(branch),
+            "job_id": opt(jobID),
+            "needs_attention": needsAttention,
+            "error": opt(error),
+            "created_at": KanbanDateCodec.string(from: createdAt),
+            "updated_at": KanbanDateCodec.string(from: updatedAt),
+        ]
+    }
+
+    static func cleanedTitle(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    static func cleanedOptional(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func normalizedURLs(_ list: [String], primary: String?) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        for candidate in ([primary].compactMap { $0 } + list) {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            result.append(trimmed)
+        }
+        return result
+    }
+
+    static func validWebURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
+
+    static func shortPRLabel(for raw: String) -> String {
+        guard let url = validWebURL(raw) else { return "PR" }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if let index = parts.firstIndex(where: { $0 == "pull" || $0 == "pulls" }),
+           parts.indices.contains(index + 1),
+           parts[index + 1].allSatisfy(\.isNumber) {
+            return "PR #\(parts[index + 1])"
+        }
+        if let index = parts.firstIndex(of: "merge_requests"),
+           parts.indices.contains(index + 1),
+           parts[index + 1].allSatisfy(\.isNumber) {
+            return "MR !\(parts[index + 1])"
+        }
+        return "PR"
+    }
+
+    static func standardizedPath(_ path: String) -> String {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+    }
+}
+
+struct KanbanBoardDocument: Codable, Equatable, Sendable {
+    var version: Int
+    var tickets: [KanbanTicket]
+
+    private enum CodingKeys: String, CodingKey {
+        case version, tickets
+    }
+
+    init(version: Int = 1, tickets: [KanbanTicket] = []) {
+        self.version = version
+        self.tickets = tickets
+    }
+
+    init(from decoder: Decoder) throws {
+        if let array = try? decoder.singleValueContainer().decode([KanbanTicket].self) {
+            version = 1
+            tickets = array
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        tickets = try container.decodeIfPresent([KanbanTicket].self, forKey: .tickets) ?? []
+    }
+}
+
+enum KanbanDateCodec {
+    private static let lock = NSLock()
+    private static let fractionalFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let standardFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    static func string(from date: Date) -> String {
+        lock.lock(); defer { lock.unlock() }
+        return standardFormatter.string(from: date)
+    }
+
+    static func date(from string: String) -> Date? {
+        lock.lock(); defer { lock.unlock() }
+        return fractionalFormatter.date(from: string) ?? standardFormatter.date(from: string)
+    }
+
+    static func decode<K: CodingKey>(from container: KeyedDecodingContainer<K>, forKey key: K) -> Date? {
+        if let raw = try? container.decodeIfPresent(String.self, forKey: key), let parsed = date(from: raw) {
+            return parsed
+        }
+        if let timestamp = try? container.decodeIfPresent(Double.self, forKey: key) {
+            return Date(timeIntervalSince1970: timestamp)
+        }
+        return nil
+    }
+}

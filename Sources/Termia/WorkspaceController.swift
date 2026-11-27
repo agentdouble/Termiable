@@ -35,11 +35,21 @@ final class WorkspaceController: NSSplitViewController {
     var chromeCheckpoint: DispatchWorkItem?
     var fileExplorers: [UUID: FileExplorerView] = [:]
     var explorerCheckpoint: DispatchWorkItem?
+    var gitDiffs: [UUID: GitDiffView] = [:]
+    var gitDiffCheckpoint: DispatchWorkItem?
     var dockCheckpoint: DispatchWorkItem?
+    let kanbanStore: KanbanStore
+    let kanbanWatcher = KanbanWatcher()
+    var kanbanDocument = KanbanBoardDocument()
+    var kanbanLastRawData: Data?
+    var kanbanRetryWork: DispatchWorkItem?
+    var openFolderInFinder: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var openExternalURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
-    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore()) {
+    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), kanbanStore: KanbanStore? = nil) {
         self.settings = settings
         self.store = store
+        self.kanbanStore = kanbanStore ?? KanbanStore(url: KanbanStore.defaultURL(for: store))
         detail = WorkspaceDetail(settings: settings)
         super.init(nibName: nil, bundle: nil)
         // The custom split view needs its items before the controller sets it up.
@@ -74,7 +84,9 @@ final class WorkspaceController: NSSplitViewController {
         configureHeader()
         configureWorktreeArchives()
         configureChromeTabs()
+        configureKanban()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
+        detail.terminalTabs.onGitDiff = { [weak self] in self?.showGitDiff() }
         configureDock()
 
         detail.settingsPanel.connectionsView.read = { [weak self] in self?.document.connections ?? [] }
@@ -137,6 +149,7 @@ final class WorkspaceController: NSSplitViewController {
         }
         sidebar.onSettings = { [weak self] in self?.showSettings() }
         sidebar.onAgents = { [weak self] in self?.showAgents() }
+        sidebar.onKanban = { [weak self] in self?.showKanban() }
         detail.agentOverview.onOpenPane = { [weak self] sessionID, paneID in
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
@@ -144,12 +157,19 @@ final class WorkspaceController: NSSplitViewController {
         detail.terminalTabs.onNewChrome = { [weak self] in self?.newChromeTab() }
         detail.terminalTabs.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
         detail.terminalTabs.onClose = { [weak self] id in self?.closeTerminalTab(id) }
+        detail.terminalTabs.onOpenInFinder = { [weak self] id in
+            guard let self, let run = selectedRun else { return }
+            openInFinder(tabID: id, in: run)
+        }
         detail.terminalTabs.onBrowser = { [weak self] in
             guard let self, let run = selectedRun, run.connection == nil, let pane = run.focusedPane else { return }
             showChrome(owner: pane.id, in: run)
         }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
+        sidebar.canOpenSessionInFinder = { [weak self] record in self?.isLocalSession(record) == true }
+        sidebar.onOpenSessionInFinder = { [weak self] record in self?.openInFinder(session: record) }
+        sidebar.onOpenProjectInFinder = { [weak self] project in self?.openInFinder(project: project) }
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
     }
 
@@ -171,14 +191,18 @@ final class WorkspaceController: NSSplitViewController {
             canSave = false
             showError("Couldn’t open projects", error)
         }
+        loadKanban()
         render()
     }
 
     func stopAll() {
         guard !isShuttingDown else { return }
         isShuttingDown = true
+        stopKanban()
         explorerCheckpoint?.cancel(); explorerCheckpoint = nil
         for explorer in fileExplorers.values { explorer.checkpoint() }
+        gitDiffCheckpoint?.cancel(); gitDiffCheckpoint = nil
+        for gitDiff in gitDiffs.values { gitDiff.stopMonitoring() }
         chromeCheckpoint?.cancel(); chromeCheckpoint = nil
         dockCheckpoint?.cancel(); dockCheckpoint = nil
         document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id ?? document.selectedSessionID
@@ -244,13 +268,18 @@ final class WorkspaceController: NSSplitViewController {
         sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions, spaces: document.spaces)
         sidebar.update(document, selecting: item, expanding: project)
         if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
+        refreshKanbanUI()
     }
 
     func refreshAgentOverview() {
         guard activeTab == .agents else { return }
         let entries = agentNavigation().targets.map { target in
             AgentOverviewEntry(id: target.pane.id, sessionID: target.session.record.id,
-                               title: target.session.agentTitle(for: target.pane), terminal: target.pane.terminal.view)
+                               title: target.session.agentTitle(for: target.pane), terminal: target.pane.terminal.view,
+                               onOpenInFinder: target.session.connection == nil ? { [weak self, weak session = target.session, weak pane = target.pane] in
+                                   guard let self, let session, let pane else { return }
+                                   openInFinder(pane: pane, in: session)
+                               } : nil)
         }
         detail.agentOverview.update(entries)
     }
@@ -281,7 +310,7 @@ final class WorkspaceController: NSSplitViewController {
         showTab(.settings)
     }
 
-    private func showTab(_ tab: WorkspaceTab) {
+    func showTab(_ tab: WorkspaceTab) {
         guard activeTab != tab, view.window?.attachedSheet == nil else { return }
         if let activeTab { detail.hideTab(activeTab) }
         activeTab = tab
@@ -388,7 +417,7 @@ final class WorkspaceController: NSSplitViewController {
                 return
             }
             showDock(in: run, focus: focus)
-            if selectedExplorerID(run) == nil, run.record.selectedChromeTabID == nil, let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
+            if selectedExplorerID(run) == nil, selectedGitDiffID(run) == nil, run.record.selectedChromeTabID == nil, let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })

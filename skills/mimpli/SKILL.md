@@ -27,8 +27,15 @@ scripts/mimpli --dev state panes SESSION_UUID
 ```
 
 Discover action names with `tools`. Use `state spaces`, `state projects [SPACE_UUID]`,
-`state sessions [PROJECT_UUID]`, or `state panes SESSION_UUID` for focused output.
-Request `state --full` or `tools --full` only when the compact forms are insufficient.
+`state sessions [PROJECT_UUID]`, `state panes SESSION_UUID`, or `state kanban [PROJECT_UUID]`
+for focused output. Request `state --full` or `tools --full` only when the compact forms
+are insufficient.
+
+Kanban tickets live in the JSON file reported by `kanban_file` (`state` and `state kanban`).
+Use `kanban_list`, `kanban_create`, `kanban_update`, and `kanban_delete` (or write the JSON
+file atomically; Mimpli watches it live) to manage tickets, update `status` (`todo`,
+`in_progress`, `review`, `done`), `progress`, `pr_url`/`pr_urls`, `branch`, `job_id`,
+`needs_attention`, and `error`. Use `view` with `view:"kanban"` to show the board.
 
 Names are display labels, not identifiers. Use project_attach for an existing
 folder. A session with `isolated:true` starts a Git worktree at the committed base;

@@ -72,6 +72,7 @@ extension WorkspaceController {
             let tab = try ChromiumEngine.shared.create(owner: pane.id, session: run.record.id)
             run.record.selectedChromeTabID = tab.id
             run.record.fileExplorerSelected = nil
+            run.record.gitDiffSelected = nil
             saveChromeTabs()
             render(focus: true)
         } catch { showError("Couldn’t open Chrome", error) }
@@ -92,6 +93,7 @@ extension WorkspaceController {
         sidebar.select(record, expanding: project)
         record.selectedChromeTabID = id
         record.fileExplorerSelected = nil
+        record.gitDiffSelected = nil
         document.selectedSessionID = record.id
         saveChromeTabs()
         render(focus: true)

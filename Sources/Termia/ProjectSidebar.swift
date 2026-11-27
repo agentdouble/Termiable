@@ -38,6 +38,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     let outline: NSOutlineView = SidebarOutlineView()
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
+    private let kanban = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Kanban")
     private let archives = WorkspaceButton(symbol: "archivebox", help: "Archived Projects", title: "Archived Projects")
     private let usageMonitor = AgentUsageMonitor()
     private let codexUsage = AgentUsageButton(agent: .codex)
@@ -61,6 +62,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onDrop: ((WorkspaceDrop) -> Bool)?
     var onSettings: (() -> Void)?
     var onAgents: (() -> Void)?
+    var onKanban: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
     var onNewIsolatedSession: ((WorkspaceProject) -> Void)?
     var onRefreshRemoteSessions: ((WorkspaceProject) -> Void)?
@@ -70,6 +72,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var presentation: ((SessionRecord) -> SessionPresentation?)?
     var sessionActionLabel: ((SessionRecord) -> String?)?
     var onSessionAction: ((SessionRecord) -> Void)?
+    var canOpenSessionInFinder: ((SessionRecord) -> Bool)?
+    var onOpenSessionInFinder: ((SessionRecord) -> Void)?
+    var onOpenProjectInFinder: ((WorkspaceProject) -> Void)?
 
     var selection: Any? {
         let row = outline.selectedRow
@@ -92,6 +97,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         settings.action = #selector(showSettings)
         agents.target = self
         agents.action = #selector(showAgents)
+        kanban.target = self
+        kanban.action = #selector(showKanban)
         archives.target = self
         archives.action = #selector(showArchivedProjects)
         archives.outlined = false
@@ -132,7 +139,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         }
         codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
         claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }
-        for child in [scroll, archives, settings, agents, codexUsage, claudeUsage] as [NSView] {
+        for child in [scroll, archives, settings, agents, kanban, codexUsage, claudeUsage] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -153,13 +160,15 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
             agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: SidebarLayout.buttonGap),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            codexUsage.leadingAnchor.constraint(equalTo: agents.trailingAnchor, constant: 10),
+            kanban.leadingAnchor.constraint(equalTo: agents.trailingAnchor, constant: SidebarLayout.buttonGap),
+            kanban.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
+            codexUsage.leadingAnchor.constraint(equalTo: kanban.trailingAnchor, constant: 10),
             codexUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
             claudeUsage.leadingAnchor.constraint(equalTo: codexUsage.trailingAnchor, constant: 4),
             claudeUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
             claudeUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
         ])
-        for button in [settings, agents] {
+        for button in [settings, agents, kanban] {
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
                 button.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
@@ -245,6 +254,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         if let selection { selectionBeforeTab = selection as AnyObject }
         settings.emphasized = tab == .settings
         agents.emphasized = tab == .agents
+        kanban.emphasized = tab == .kanban
         archives.emphasized = tab == .archivedProjects
         isUpdating = true
         defer { isUpdating = false }
@@ -254,6 +264,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     func leaveTab(restoreSelection: Bool) {
         settings.emphasized = false
         agents.emphasized = false
+        kanban.emphasized = false
         archives.emphasized = false
         defer { selectionBeforeTab = nil }
         guard restoreSelection else { return }
@@ -300,6 +311,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     @objc private func newTerminal() { onNewTerminal?() }
     @objc private func showSettings() { onSettings?() }
     @objc private func showAgents() { onAgents?() }
+    @objc private func showKanban() { onKanban?() }
     @objc private func showArchivedProjects() { onShowArchivedProjects?() }
 
     private func addExistingFolderItem(to menu: NSMenu, in space: WorkspaceSpace? = nil) {
@@ -361,15 +373,28 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             addNewProjectItem(to: menu, in: space)
             addExistingFolderItem(to: menu, in: space)
         case let record as SessionRecord:
-            guard let label = sessionActionLabel?(record) else { return }
-            let item = menu.addItem(withTitle: label, action: #selector(performSessionAction(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = record
+            if let label = sessionActionLabel?(record) {
+                let item = menu.addItem(withTitle: label, action: #selector(performSessionAction(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = record
+            }
+            if canOpenSessionInFinder?(record) == true {
+                if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+                let open = menu.addItem(withTitle: "Open in Finder", action: #selector(openSessionInFinder(_:)), keyEquivalent: "")
+                open.target = self
+                open.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+                open.representedObject = record
+            }
         case let project as WorkspaceProject:
             let rename = menu.addItem(withTitle: "Rename…", action: #selector(renameProject(_:)), keyEquivalent: "")
             rename.target = self
             rename.representedObject = project
-            if project.connectionID != nil {
+            if project.connectionID == nil {
+                let open = menu.addItem(withTitle: "Open in Finder", action: #selector(openProjectInFinder(_:)), keyEquivalent: "")
+                open.target = self
+                open.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+                open.representedObject = project
+            } else {
                 let refresh = menu.addItem(withTitle: "Refresh Remote Sessions", action: #selector(refreshRemoteSessions(_:)), keyEquivalent: "")
                 refresh.target = self
                 refresh.representedObject = project
@@ -408,6 +433,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     @objc private func performSessionAction(_ sender: NSMenuItem) {
         if let record = sender.representedObject as? SessionRecord { onSessionAction?(record) }
+    }
+
+    @objc private func openSessionInFinder(_ sender: NSMenuItem) {
+        if let record = sender.representedObject as? SessionRecord { onOpenSessionInFinder?(record) }
+    }
+
+    @objc private func openProjectInFinder(_ sender: NSMenuItem) {
+        if let project = sender.representedObject as? WorkspaceProject { onOpenProjectInFinder?(project) }
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {

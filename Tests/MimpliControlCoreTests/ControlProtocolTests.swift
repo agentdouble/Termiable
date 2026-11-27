@@ -13,6 +13,25 @@ final class ControlProtocolTests: XCTestCase {
             XCTAssertThrowsError(try ControlTools.validate("mimpli_terminal_read", arguments: ["pane_id": id, "lines": value]))
         }
         XCTAssertThrowsError(try ControlTools.validate("unknown", arguments: [:]))
+        try ControlTools.validate("mimpli_view", arguments: ["view": "kanban"])
+        try ControlTools.validate("mimpli_kanban_create", arguments: [
+            "title": "Build Kanban",
+            "status": "todo",
+            "project_id": id,
+            "job_id": "d8695b62268f4a26a7fbc04a8dcc56a6",
+            "pr_urls": ["https://github.com/agentdouble/termia/pull/42"],
+            "needs_attention": false,
+        ])
+        try ControlTools.validate("mimpli_kanban_update", arguments: [
+            "id": id,
+            "status": "review",
+            "progress": "PR #42",
+            "pr_url": "https://github.com/agentdouble/termia/pull/42",
+            "job_id": "abc123",
+        ])
+        XCTAssertThrowsError(try ControlTools.validate("mimpli_kanban_update", arguments: ["id": "not-uuid", "status": "done"]))
+        XCTAssertThrowsError(try ControlTools.validate("mimpli_kanban_update", arguments: ["id": id, "status": "invalid"]))
+        XCTAssertThrowsError(try ControlTools.validate("mimpli_kanban_create", arguments: ["title": "Bad PRs", "pr_urls": [42]]))
     }
 
     func testMCPDiscoveryAndFailuresWorkWithoutTheApp() throws {
@@ -20,7 +39,7 @@ final class ControlProtocolTests: XCTestCase {
         XCTAssertEqual((handshake?["result"] as? [String: Any])?["protocolVersion"] as? String, "2025-06-18")
         XCTAssertNil(ControlMCP.handle(["method": "notifications/initialized"], configuration: "/missing"))
         let list = ControlMCP.handle(["id": 2, "method": "tools/list"], configuration: "/missing")
-        XCTAssertEqual(((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count, 16)
+        XCTAssertEqual(((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count, 20)
         let failed = ControlMCP.handle(["id": 3, "method": "tools/call", "params": ["name": "mimpli_state"]], configuration: "/missing")
         XCTAssertEqual((failed?["result"] as? [String: Any])?["isError"] as? Bool, true)
         XCTAssertNil(failed?["error"], "Tool failures belong in the tool result")

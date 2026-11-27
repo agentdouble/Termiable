@@ -5,6 +5,7 @@ struct AgentOverviewEntry {
     let sessionID: UUID
     var title: String
     let terminal: TerminalView
+    var onOpenInFinder: (() -> Void)? = nil
 }
 
 final class AgentOverviewController: NSViewController {
@@ -124,6 +125,7 @@ final class AgentOverviewController: NSViewController {
         let nextCards = next.map { entry in
             if let card = previousCards[entry.id], card.terminal === entry.terminal {
                 card.updateTitle(entry.title)
+                card.onOpenInFinder = entry.onOpenInFinder
                 return card
             }
             return AgentTerminalCard(entry: entry,
@@ -172,6 +174,7 @@ private final class AgentTerminalCard: NSView {
     let terminal: TerminalView
     private let open: () -> Void
     private let hide: () -> Void
+    var onOpenInFinder: (() -> Void)?
 
     init(entry: AgentOverviewEntry, open: @escaping () -> Void, hide: @escaping () -> Void) {
         id = entry.id
@@ -179,6 +182,7 @@ private final class AgentTerminalCard: NSView {
         terminal = entry.terminal
         self.open = open
         self.hide = hide
+        onOpenInFinder = entry.onOpenInFinder
         super.init(frame: .zero)
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
@@ -228,6 +232,22 @@ private final class AgentTerminalCard: NSView {
         terminal.setAccessibilityLabel(name)
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        let openItem = menu.addItem(withTitle: "Open Session", action: #selector(openTerminal), keyEquivalent: "")
+        openItem.target = self
+        if onOpenInFinder != nil {
+            let finder = menu.addItem(withTitle: "Open in Finder", action: #selector(openInFinder), keyEquivalent: "")
+            finder.target = self
+            finder.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        }
+        menu.addItem(.separator())
+        let hideItem = menu.addItem(withTitle: "Hide", action: #selector(hideTerminal), keyEquivalent: "")
+        hideItem.target = self
+        return menu
+    }
+
     @objc private func openTerminal() { open() }
+    @objc private func openInFinder() { onOpenInFinder?() }
     @objc private func hideTerminal() { hide() }
 }

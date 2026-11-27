@@ -16,7 +16,7 @@ final class WindowPreviewTests: XCTestCase {
             WorkspaceTheme.refresh()
         }
         for mode in [InterfaceAppearance.night, .day] {
-            for scene in ["session", "collapsed", "project", "agents", "settings", "empty"] {
+            for scene in ["session", "collapsed", "project", "agents", "kanban", "settings", "empty"] {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
         }
@@ -114,6 +114,23 @@ final class WindowPreviewTests: XCTestCase {
             sidebar.selectTab(.agents)
             detail.showTab(.agents)
             detail.agentOverview.update([])
+        case "kanban":
+            sidebar.update(document)
+            sidebar.selectTab(.kanban)
+            detail.showTab(.kanban)
+            detail.kanban.update(
+                tickets: [
+                    KanbanTicket(title: "Add export CSV", status: .todo, projectID: brefgo.id, projectName: "brefgo", projectPath: brefgo.path),
+                    KanbanTicket(title: "Fix PTY resize", status: .inProgress, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, progress: "Worker · TerminalView.swift", branch: "sf-task/1/pty"),
+                    KanbanTicket(title: "Clarify shortcut", status: .inProgress, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, needsAttention: true, error: "Confirm key binding"),
+                    KanbanTicket(title: "Kanban mode", status: .review, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, progress: "Checks passed", prURL: "https://github.com/agentdouble/termia/pull/42"),
+                    KanbanTicket(title: "Inherit split dir", status: .done, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, prURL: "https://github.com/agentdouble/termia/pull/39"),
+                ],
+                projects: [
+                    KanbanProjectOption(id: mimpli.id, name: "mimpli", path: mimpli.path),
+                    KanbanProjectOption(id: brefgo.id, name: "brefgo", path: brefgo.path),
+                ]
+            )
         case "settings":
             sidebar.update(document)
             sidebar.selectTab(.settings)

@@ -12,9 +12,11 @@ final class SessionTabBar: NSView {
 
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
+    var onOpenInFinder: ((UUID) -> Void)?
     var onNewTerminal: (() -> Void)?
     var onNewChrome: (() -> Void)?
     var onFileExplorer: (() -> Void)?
+    var onGitDiff: (() -> Void)?
     var onBrowser: (() -> Void)?
     var dragSessionID: UUID?
     var allowsSingleTabClose = false
@@ -87,6 +89,7 @@ final class SessionTabBar: NSView {
             if let dragSessionID { tab.dragPayload = DockDrag(session: dragSessionID, tab: item.id) }
             tab.onSelect = { [weak self] in self?.onSelect?(item.id) }
             tab.onClose = { [weak self] in self?.onClose?(item.id) }
+            tab.onOpenInFinder = browserAvailable ? { [weak self] in self?.onOpenInFinder?(item.id) } : nil
             tabs.addArrangedSubview(tab)
         }
         revealSelection = true
@@ -129,6 +132,9 @@ final class SessionTabBar: NSView {
         let explorer = menu.addItem(withTitle: "File Explorer", action: #selector(showFileExplorer), keyEquivalent: "")
         explorer.target = self
         explorer.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        let gitDiff = menu.addItem(withTitle: "Git Diff", action: #selector(showGitDiff), keyEquivalent: "")
+        gitDiff.target = self
+        gitDiff.image = NSImage(systemSymbolName: "plus.forwardslash.minus", accessibilityDescription: nil)
         return menu
     }
 
@@ -139,11 +145,14 @@ final class SessionTabBar: NSView {
     @objc private func newTerminal() { onNewTerminal?() }
     @objc private func newChrome() { onNewChrome?() }
     @objc private func showFileExplorer() { onFileExplorer?() }
+    @objc private func showGitDiff() { onGitDiff?() }
 }
 
 private final class SessionTabControl: NSView {
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
+    var onOpenInFinder: (() -> Void)?
+    private let canClose: Bool
     private let select: DraggableTabButton
     var dragPayload: DockDrag? {
         get { select.dragPayload }
@@ -152,8 +161,10 @@ private final class SessionTabControl: NSView {
     private let close = WorkspaceButton(symbol: "xmark", help: "Close Tab", symbolSize: 10)
 
     init(item: SessionTabBar.Item, selected: Bool, canClose: Bool) {
+        self.canClose = canClose
         select = DraggableTabButton(title: item.title, target: nil, action: nil)
         super.init(frame: .zero)
+        select.makeMenu = { [weak self] in self?.contextMenu() }
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         layer?.cornerRadius = 6
@@ -203,6 +214,27 @@ private final class SessionTabControl: NSView {
         close.toolTip = "Close \(title)"
         close.setAccessibilityLabel("Close \(title)")
     }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        contextMenu() ?? super.menu(for: event)
+    }
+
+    private func contextMenu() -> NSMenu? {
+        guard onOpenInFinder != nil || canClose else { return nil }
+        let menu = NSMenu()
+        if onOpenInFinder != nil {
+            let open = menu.addItem(withTitle: "Open in Finder", action: #selector(openInFinder), keyEquivalent: "")
+            open.target = self
+            open.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        }
+        if canClose {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            let closeItem = menu.addItem(withTitle: "Close Tab", action: #selector(closeTab), keyEquivalent: "")
+            closeItem.target = self
+        }
+        return menu
+    }
+
     @objc private func selectTab() { onSelect?() }
     @objc private func closeTab() { onClose?() }
+    @objc private func openInFinder() { onOpenInFinder?() }
 }

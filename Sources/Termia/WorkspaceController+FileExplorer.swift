@@ -38,7 +38,7 @@ extension WorkspaceController {
         guard let run = selectedRun, view.window?.attachedSheet == nil else { return }
         if run.record.fileExplorer == nil { run.record.fileExplorer = FileExplorerState() }
         run.record.fileExplorer?.isOpen = true
-        run.record.fileExplorerSelected = true; run.record.selectedChromeTabID = nil
+        run.record.fileExplorerSelected = true; run.record.gitDiffSelected = nil; run.record.selectedChromeTabID = nil
         saveExplorerState(); render(focus: true)
     }
     @discardableResult
@@ -47,7 +47,7 @@ extension WorkspaceController {
               view.window?.attachedSheet == nil else { return false }
         leaveTab(restoreSelection: false); composer = nil
         sidebar.select(record, expanding: project(containing: record))
-        record.fileExplorerSelected = true; record.selectedChromeTabID = nil
+        record.fileExplorerSelected = true; record.gitDiffSelected = nil; record.selectedChromeTabID = nil
         document.selectedSessionID = record.id
         saveExplorerState(); render(focus: true); return true
     }
