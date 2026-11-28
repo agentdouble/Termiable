@@ -485,20 +485,23 @@ final class KanbanTests: XCTestCase {
 
         let reviewSheet = KanbanTicketSheet(existing: reviewTicket, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
         _ = reviewSheet.view
-        XCTAssertNotNil(reviewSheet.feedbackField.superview)
-        XCTAssertEqual(reviewSheet.feedbackField.accessibilityIdentifier(), "kanban.sheet.feedback")
+        XCTAssertNotNil(reviewSheet.feedbackView.superview)
+        XCTAssertEqual(reviewSheet.feedbackView.accessibilityIdentifier(), "kanban.sheet.feedback")
+        XCTAssertEqual(reviewSheet.feedbackView.placeholder, "Request changes…")
+        XCTAssertNil(reviewSheet.agentMessageView.superview)
         XCTAssertFalse(reviewSheet.sendFeedbackButton.isEnabled)
 
         var submitted: KanbanTicketDraft?
         reviewSheet.onSubmit = { submitted = $0 }
-        reviewSheet.feedbackField.stringValue = "Align button to the right"
-        reviewSheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: reviewSheet.feedbackField))
+        reviewSheet.feedbackView.string = "Align button to the right"
+        reviewSheet.textDidChange(Notification(name: NSText.didChangeNotification, object: reviewSheet.feedbackView))
         XCTAssertTrue(reviewSheet.sendFeedbackButton.isEnabled)
         reviewSheet.sendFeedbackAction()
 
         let draft = try XCTUnwrap(submitted)
         XCTAssertEqual(draft.request, "Add export button\nCSV export in toolbar")
         XCTAssertEqual(draft.status, .inProgress)
+        XCTAssertEqual(draft.progress, "Revision requested…")
         XCTAssertEqual(draft.reviewFeedback, "Align button to the right")
         XCTAssertFalse(draft.needsAttention)
         XCTAssertNil(draft.error)
@@ -512,7 +515,8 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(savedOnly?.status, .review)
         XCTAssertNil(savedOnly?.reviewFeedback)
 
-        // 2. Attention card (question waiting for reply) shows Reply field and clears attention on send
+        // 2. Attention card (question/issue waiting for reply) shows full readable agent message + multiline Reply + card Reply pill
+        let longQuestion = "Ce dépôt ne contient que trois agents : coordinateur, workers et vérificateur.\nFaut-il créer un chasseur de bug ou seulement désactiver le vérificateur ?"
         let clarifyTicket = KanbanTicket(
             title: "Choose theme",
             status: .inProgress,
@@ -521,27 +525,58 @@ final class KanbanTests: XCTestCase {
             projectPath: project.path,
             jobID: "job2",
             needsAttention: true,
-            error: "Dark or light?"
+            error: longQuestion
         )
         XCTAssertTrue(clarifyTicket.canSendFeedback)
+
+        // Card exposes an explicit Reply button & accessibility action for attention tickets
+        let clarifyCard = KanbanCardView(ticket: clarifyTicket, showProject: true)
+        XCTAssertNotNil(clarifyCard.replyButton)
+        XCTAssertEqual(clarifyCard.replyButton?.accessibilityLabel(), "Reply to agent")
+        var repliedFromCard = false
+        clarifyCard.onReply = { ticket in repliedFromCard = (ticket.id == clarifyTicket.id) }
+        clarifyCard.replyButton?.performClick(nil)
+        XCTAssertTrue(repliedFromCard)
+        XCTAssertTrue((clarifyCard.accessibilityCustomActions() ?? []).contains { $0.name == "Reply to Agent" })
+
         let replySheet = KanbanTicketSheet(existing: clarifyTicket, projects: [project], defaultStatus: .inProgress, defaultProjectID: project.id)
         _ = replySheet.view
-        XCTAssertNotNil(replySheet.feedbackField.superview)
+        XCTAssertNotNil(replySheet.agentMessageView.superview)
+        XCTAssertEqual(replySheet.agentMessageView.string, longQuestion)
+        XCTAssertFalse(replySheet.agentMessageView.isEditable)
+        XCTAssertTrue(replySheet.agentMessageView.isSelectable)
+        XCTAssertNotNil(replySheet.feedbackView.superview)
+        XCTAssertEqual(replySheet.feedbackView.placeholder, "Reply to agent…")
+
+        // Saving attention ticket without replying preserves the agent message
+        var unchangedDraft: KanbanTicketDraft?
+        replySheet.onSubmit = { unchangedDraft = $0 }
+        replySheet.submitAction()
+        XCTAssertEqual(unchangedDraft?.error, longQuestion)
+        XCTAssertEqual(unchangedDraft?.needsAttention, true)
+        XCTAssertNil(unchangedDraft?.reviewFeedback)
+
+        // Pressing Return in feedbackView sends multiline reply and clears attention
         var replyDraft: KanbanTicketDraft?
         replySheet.onSubmit = { replyDraft = $0 }
-        replySheet.feedbackField.stringValue = "Dark"
-        replySheet.submitAction()
-        XCTAssertEqual(replyDraft?.reviewFeedback, "Dark")
+        replySheet.feedbackView.string = "Désactiver uniquement le vérificateur\nPar projet via sfactory init"
+        replySheet.textDidChange(Notification(name: NSText.didChangeNotification, object: replySheet.feedbackView))
+        replySheet.feedbackView.insertNewline(nil)
+        XCTAssertEqual(replyDraft?.reviewFeedback, "Désactiver uniquement le vérificateur\nPar projet via sfactory init")
+        XCTAssertEqual(replyDraft?.progress, "Reply sent…")
         XCTAssertEqual(replyDraft?.status, .inProgress)
         XCTAssertFalse(replyDraft?.needsAttention ?? true)
         XCTAssertNil(replyDraft?.error)
 
-        // 3. Regular Todo or non-SF Review ticket hides feedback field
+        // 3. Regular Todo or non-SF Review ticket hides feedback field and card Reply button
         let plainReview = KanbanTicket(title: "Manual review", status: .review)
         XCTAssertFalse(plainReview.canSendFeedback)
+        let plainCard = KanbanCardView(ticket: plainReview, showProject: true)
+        XCTAssertNil(plainCard.replyButton)
         let plainSheet = KanbanTicketSheet(existing: plainReview, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
         _ = plainSheet.view
-        XCTAssertNil(plainSheet.feedbackField.superview)
+        XCTAssertNil(plainSheet.feedbackView.superview)
+        XCTAssertNil(plainSheet.agentMessageView.superview)
 
         // 4. JSON round-trip & Control API support review_feedback
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()

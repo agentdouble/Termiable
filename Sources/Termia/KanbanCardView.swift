@@ -11,6 +11,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     let positionInColumn: Int
     let columnCount: Int
     var onEdit: ((KanbanTicket) -> Void)?
+    var onReply: ((KanbanTicket) -> Void)?
     var onMove: ((UUID, KanbanStatus) -> Void)?
     var onReorder: ((UUID, Int) -> Void)?
     var onDelete: ((UUID) -> Void)?
@@ -25,6 +26,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     private var mouseDownPoint: NSPoint?
     private var didDrag = false
     private(set) var prButtons: [NSButton] = []
+    private(set) var replyButton: NSButton?
 
     init(ticket: KanbanTicket, showProject: Bool, positionInColumn: Int = 0, columnCount: Int = 1) {
         self.ticket = ticket
@@ -102,15 +104,16 @@ final class KanbanCardView: NSView, NSDraggingSource {
             progressLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
-        // Row 3: Compact metadata (project name and/or clickable PR link chips / branch)
+        // Row 3: Compact metadata (project name and/or clickable PR link chips / Reply pill / branch)
         let urls = ticket.effectivePRURLs.compactMap { raw -> (String, URL)? in
             guard let url = KanbanTicket.validWebURL(raw) else { return nil }
             return (raw, url)
         }
         let projectText = showProject ? ticket.displayProjectName : nil
         let branchText = urls.isEmpty ? ticket.branch : nil
+        let showReplyButton = ticket.canSendFeedback && ticket.hasAttentionState
 
-        if projectText != nil || !urls.isEmpty || branchText != nil {
+        if projectText != nil || !urls.isEmpty || branchText != nil || showReplyButton {
             let meta = NSStackView()
             meta.orientation = .horizontal
             meta.alignment = .centerY
@@ -138,6 +141,17 @@ final class KanbanCardView: NSView, NSDraggingSource {
                 let button = KanbanPRLinkButton(label: KanbanTicket.shortPRLabel(for: raw), url: url)
                 button.onOpen = { [weak self] target in self?.onOpenURL?(target) }
                 prButtons.append(button)
+                meta.addArrangedSubview(button)
+            }
+
+            if showReplyButton {
+                let button = KanbanReplyButton()
+                button.setAccessibilityIdentifier("kanban.card.reply.\(ticket.id.uuidString)")
+                button.onReply = { [weak self] in
+                    guard let self else { return }
+                    (self.onReply ?? self.onEdit)?(self.ticket)
+                }
+                replyButton = button
                 meta.addArrangedSubview(button)
             }
 
@@ -241,7 +255,8 @@ final class KanbanCardView: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if prButtons.contains(where: { !$0.isHidden && $0.frame.contains($0.superview?.convert(point, from: self) ?? .zero) }) {
+        let actionButtons: [NSButton] = prButtons + (replyButton.map { [$0] } ?? [])
+        if actionButtons.contains(where: { !$0.isHidden && $0.frame.contains($0.superview?.convert(point, from: self) ?? .zero) }) {
             super.mouseDown(with: event)
             return
         }
@@ -341,13 +356,22 @@ final class KanbanCardView: NSView, NSDraggingSource {
     }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        var actions: [NSAccessibilityCustomAction] = [
+        var actions: [NSAccessibilityCustomAction] = []
+        if ticket.canSendFeedback {
+            let title = ticket.hasAttentionState ? "Reply to Agent" : "Request Changes"
+            actions.append(NSAccessibilityCustomAction(name: title) { [weak self] in
+                guard let self else { return false }
+                (self.onReply ?? self.onEdit)?(self.ticket)
+                return true
+            })
+        }
+        actions.append(
             NSAccessibilityCustomAction(name: "Edit Task") { [weak self] in
                 guard let self else { return false }
                 self.onEdit?(self.ticket)
                 return true
-            },
-        ]
+            }
+        )
         for status in KanbanStatus.allCases where status != ticket.status {
             actions.append(NSAccessibilityCustomAction(name: "Move to \(status.title)") { [weak self] in
                 guard let self else { return false }
@@ -393,6 +417,13 @@ final class KanbanCardView: NSView, NSDraggingSource {
     private func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.appearance = NSApp.effectiveAppearance
+
+        if ticket.canSendFeedback {
+            let replyTitle = ticket.hasAttentionState ? "Reply to Agent…" : "Request Changes…"
+            let replyItem = menu.addItem(withTitle: replyTitle, action: #selector(replyToTicket), keyEquivalent: "")
+            replyItem.target = self
+            menu.addItem(.separator())
+        }
 
         for status in KanbanStatus.allCases where status != ticket.status {
             let item = menu.addItem(withTitle: "Move to \(status.title)", action: #selector(moveToStatus(_:)), keyEquivalent: "")
@@ -449,8 +480,86 @@ final class KanbanCardView: NSView, NSDraggingSource {
         if let url = sender.representedObject as? URL { onOpenURL?(url) }
     }
 
+    @objc private func replyToTicket() { (onReply ?? onEdit)?(ticket) }
     @objc private func editTicket() { onEdit?(ticket) }
     @objc private func deleteTicket() { onDelete?(ticket.id) }
+}
+
+private final class KanbanReplyButton: NSButton {
+    var onReply: (() -> Void)?
+    private var hovered = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    init() {
+        super.init(frame: .zero)
+        title = "Reply"
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        font = WorkspaceTheme.ui(11, weight: .semibold)
+        toolTip = "Reply to agent"
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Reply to agent")
+        target = self
+        action = #selector(triggerReply)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize {
+        let size = (title as NSString).size(withAttributes: [.font: font ?? WorkspaceTheme.ui(11, weight: .semibold)])
+        return NSSize(width: ceil(size.width) + 25, height: 22)
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        WorkspaceTheme.attention.withAlphaComponent(hovered ? 0.24 : 0.14).setFill()
+        path.fill()
+        let focused = window?.firstResponder === self
+        (focused ? WorkspaceTheme.spark : WorkspaceTheme.attention.withAlphaComponent(0.55)).setStroke()
+        path.lineWidth = focused ? 1.5 : 1
+        path.stroke()
+
+        if let icon = WorkspaceTheme.symbol("arrowshape.turn.up.left.fill", size: 9.5, weight: .semibold, color: WorkspaceTheme.attention) {
+            icon.draw(in: NSRect(
+                x: 6,
+                y: ((bounds.height - icon.size.height) / 2).rounded(),
+                width: icon.size.width,
+                height: icon.size.height
+            ))
+        }
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font ?? WorkspaceTheme.ui(11, weight: .semibold),
+            .foregroundColor: WorkspaceTheme.attention,
+        ]
+        let text = title as NSString
+        let textSize = text.size(withAttributes: attributes)
+        text.draw(at: NSPoint(x: bounds.width - textSize.width - 7, y: (bounds.height - textSize.height) / 2), withAttributes: attributes)
+    }
+
+    @objc private func triggerReply() {
+        onReply?()
+    }
 }
 
 private final class KanbanPRLinkButton: NSButton {

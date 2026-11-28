@@ -279,6 +279,7 @@ final class KanbanController: NSViewController {
                 tickets: statusTickets,
                 showProject: showProject,
                 onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status) },
+                onReply: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status) },
                 onMove: { [weak self] id, destination in
                     self?.pendingFocusTicketID = id
                     self?.onMoveTicket?(id, destination, nil)
@@ -313,6 +314,9 @@ final class KanbanController: NSViewController {
             for card in column.cardViews {
                 views.append(card)
                 views.append(contentsOf: card.prButtons)
+                if let replyButton = card.replyButton {
+                    views.append(replyButton)
+                }
             }
         }
         guard views.count > 1 else { return }
@@ -669,6 +673,7 @@ private final class KanbanColumnView: NSView {
         tickets: [KanbanTicket],
         showProject: Bool,
         onEdit: @escaping (KanbanTicket) -> Void,
+        onReply: @escaping (KanbanTicket) -> Void,
         onMove: @escaping (UUID, KanbanStatus) -> Void,
         onReorder: @escaping (UUID, Int) -> Void,
         onDelete: @escaping (UUID) -> Void,
@@ -696,6 +701,7 @@ private final class KanbanColumnView: NSView {
                 columnCount: tickets.count
             )
             card.onEdit = onEdit
+            card.onReply = onReply
             card.onMove = onMove
             card.onReorder = onReorder
             card.onDelete = onDelete

@@ -33,10 +33,12 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     let requestView = KanbanRequestTextView()
     private let requestFrame = NSView()
+    let agentMessageView = NSTextView()
+    let feedbackView = KanbanRequestTextView()
+    private let feedbackFrame = NSView()
+    let sendFeedbackButton = WorkspaceButton("Send", emphasized: true)
     let projectPopup = NSPopUpButton()
     let statusPicker: SegmentedPill
-    let feedbackField = NSTextField()
-    let sendFeedbackButton = WorkspaceButton("Send", emphasized: true)
     private let progressField = NSTextField()
     private let prURLField = NSTextField()
     private let openPRButton = WorkspaceButton(symbol: "arrow.up.right", help: "Open PR", symbolSize: 11)
@@ -86,40 +88,86 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
         ])
 
-        // Single multiline text field for the task request
-        let requestScroll = NSScrollView()
-        requestScroll.drawsBackground = false
-        requestScroll.hasVerticalScroller = true
-        requestScroll.autohidesScrollers = true
-        requestScroll.borderType = .noBorder
+        var keyLoop: [NSView] = []
 
-        requestView.placeholder = "Describe the task…"
-        requestView.isRichText = false
-        requestView.importsGraphics = false
-        requestView.isAutomaticQuoteSubstitutionEnabled = false
-        requestView.isAutomaticDashSubstitutionEnabled = false
-        requestView.font = WorkspaceTheme.ui(13)
-        requestView.textColor = WorkspaceTheme.text
-        requestView.insertionPointColor = WorkspaceTheme.spark
-        requestView.drawsBackground = false
-        requestView.textContainerInset = NSSize(width: 6, height: 8)
-        requestView.isVerticallyResizable = true
-        requestView.isHorizontallyResizable = false
-        requestView.autoresizingMask = [.width]
-        requestView.minSize = NSSize(width: 0, height: 112)
-        requestView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        requestView.textContainer?.widthTracksTextView = true
-        requestView.delegate = self
-        requestView.string = existing?.requestText ?? ""
-        requestView.setAccessibilityLabel("Task")
-        requestView.setAccessibilityPlaceholderValue(requestView.placeholder)
-        requestView.setAccessibilityIdentifier("kanban.sheet.request")
-        requestView.setAccessibilityHelp("Enter the task request. Press Command-Return to save, Tab to move to the next control.")
+        // Top reply section when the agent is waiting for an answer or PR feedback
+        if let existing, existing.canSendFeedback {
+            if let message = existing.error, !message.isEmpty {
+                let messageBox = makeAgentMessageBox(message)
+                stack.addArrangedSubview(messageBox)
+                messageBox.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+
+            let isRevisionRequest = existing.status == .review && !existing.hasAttentionState
+            let placeholder = isRevisionRequest ? "Request changes…" : "Reply to agent…"
+            let feedbackScroll = makeMultilineScrollView(
+                for: feedbackView,
+                placeholder: placeholder,
+                value: existing.reviewFeedback ?? "",
+                identifier: "kanban.sheet.feedback",
+                label: placeholder,
+                help: "Type a reply to the agent. Press Return to send, Shift-Return for a new line.",
+                minHeight: 64
+            )
+            feedbackView.onReturnSubmit = { [weak self] in self?.sendFeedbackAction() }
+            feedbackView.onFocusChanged = { [weak self] focused in
+                guard let self else { return }
+                self.setFrameFocused(self.feedbackFrame, focused: focused)
+            }
+
+            WorkspaceTheme.fill(feedbackFrame, color: WorkspaceTheme.sidebar)
+            setFrameFocused(feedbackFrame, focused: false)
+            feedbackFrame.layer?.cornerRadius = 6
+            feedbackScroll.translatesAutoresizingMaskIntoConstraints = false
+            feedbackFrame.addSubview(feedbackScroll)
+            NSLayoutConstraint.activate([
+                feedbackFrame.heightAnchor.constraint(equalToConstant: 68),
+                feedbackScroll.leadingAnchor.constraint(equalTo: feedbackFrame.leadingAnchor, constant: 2),
+                feedbackScroll.trailingAnchor.constraint(equalTo: feedbackFrame.trailingAnchor, constant: -2),
+                feedbackScroll.topAnchor.constraint(equalTo: feedbackFrame.topAnchor, constant: 2),
+                feedbackScroll.bottomAnchor.constraint(equalTo: feedbackFrame.bottomAnchor, constant: -2),
+            ])
+
+            sendFeedbackButton.target = self
+            sendFeedbackButton.action = #selector(sendFeedbackAction)
+            sendFeedbackButton.toolTip = isRevisionRequest ? "Send revision request (↩)" : "Send reply (↩)"
+            sendFeedbackButton.setAccessibilityIdentifier("kanban.sheet.sendFeedback")
+            sendFeedbackButton.setContentHuggingPriority(.required, for: .horizontal)
+            sendFeedbackButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let feedbackRow = NSStackView(views: [feedbackFrame, sendFeedbackButton])
+            feedbackRow.orientation = .horizontal
+            feedbackRow.alignment = .bottom
+            feedbackRow.spacing = 8
+            sendFeedbackButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            stack.addArrangedSubview(feedbackRow)
+            feedbackRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            updateFeedbackButton()
+            keyLoop.append(contentsOf: [feedbackView, sendFeedbackButton])
+
+            let divider = NSView()
+            WorkspaceTheme.fill(divider, color: WorkspaceTheme.border)
+            divider.translatesAutoresizingMaskIntoConstraints = false
+            divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            stack.addArrangedSubview(divider)
+            divider.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        // Single multiline text field for the task request
+        let requestHeight: CGFloat = existing?.canSendFeedback == true ? 84 : 116
+        let requestScroll = makeMultilineScrollView(
+            for: requestView,
+            placeholder: "Describe the task…",
+            value: existing?.requestText ?? "",
+            identifier: "kanban.sheet.request",
+            label: "Task",
+            help: "Enter the task request. Press Command-Return to save, Tab to move to the next control.",
+            minHeight: requestHeight - 4
+        )
         requestView.onFocusChanged = { [weak self] focused in
             guard let self else { return }
             self.setFrameFocused(self.requestFrame, focused: focused)
         }
-        requestScroll.documentView = requestView
 
         WorkspaceTheme.fill(requestFrame, color: WorkspaceTheme.sidebar)
         setFrameFocused(requestFrame, focused: false)
@@ -127,7 +175,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         requestScroll.translatesAutoresizingMaskIntoConstraints = false
         requestFrame.addSubview(requestScroll)
         NSLayoutConstraint.activate([
-            requestFrame.heightAnchor.constraint(equalToConstant: 116),
+            requestFrame.heightAnchor.constraint(equalToConstant: requestHeight),
             requestScroll.leadingAnchor.constraint(equalTo: requestFrame.leadingAnchor, constant: 2),
             requestScroll.trailingAnchor.constraint(equalTo: requestFrame.trailingAnchor, constant: -2),
             requestScroll.topAnchor.constraint(equalTo: requestFrame.topAnchor, constant: 2),
@@ -144,7 +192,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         statusPicker.setAccessibilityIdentifier("kanban.sheet.status")
         stack.addArrangedSubview(statusPicker)
 
-        var keyLoop: [NSView] = [requestView, projectPopup] + statusPicker.buttons
+        keyLoop.append(contentsOf: [requestView, projectPopup] + statusPicker.buttons)
 
         // Editable agent/PR metadata in edit mode
         if let existing {
@@ -167,11 +215,13 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             keyLoop.append(contentsOf: [prURLField, openPRButton])
 
             if existing.hasAttentionState {
-                configureField(errorField, placeholder: "Error / Question", identifier: "kanban.sheet.error", value: existing.error ?? "", mono: false)
-                let errorFrame = framedField(errorField, height: 30)
-                stack.addArrangedSubview(errorFrame)
-                errorFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-                keyLoop.append(errorField)
+                if !existing.canSendFeedback {
+                    configureField(errorField, placeholder: "Error / Question", identifier: "kanban.sheet.error", value: existing.error ?? "", mono: false)
+                    let errorFrame = framedField(errorField, height: 30)
+                    stack.addArrangedSubview(errorFrame)
+                    errorFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                    keyLoop.append(errorField)
+                }
 
                 attentionCheckbox.state = existing.needsAttention ? .on : .off
                 attentionCheckbox.font = WorkspaceTheme.ui(12.5)
@@ -179,26 +229,6 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
                 attentionCheckbox.setAccessibilityIdentifier("kanban.sheet.attention")
                 stack.addArrangedSubview(attentionCheckbox)
                 keyLoop.append(attentionCheckbox)
-            }
-
-            if existing.canSendFeedback {
-                let placeholder = existing.status == .review ? "Request changes…" : "Reply to agent…"
-                configureField(feedbackField, placeholder: placeholder, identifier: "kanban.sheet.feedback", value: existing.reviewFeedback ?? "", mono: false)
-                feedbackField.action = #selector(sendFeedbackAction)
-                let feedbackFrame = framedField(feedbackField, height: 32)
-                sendFeedbackButton.target = self
-                sendFeedbackButton.action = #selector(sendFeedbackAction)
-                sendFeedbackButton.toolTip = existing.status == .review ? "Send revision request (↩)" : "Send reply (↩)"
-                sendFeedbackButton.setAccessibilityIdentifier("kanban.sheet.sendFeedback")
-                let feedbackRow = NSStackView(views: [feedbackFrame, sendFeedbackButton])
-                feedbackRow.orientation = .horizontal
-                feedbackRow.alignment = .centerY
-                feedbackRow.spacing = 6
-                sendFeedbackButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
-                stack.addArrangedSubview(feedbackRow)
-                feedbackRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-                updateFeedbackButton()
-                keyLoop.append(contentsOf: [feedbackField, sendFeedbackButton])
             }
 
             configureField(progressField, placeholder: "Progress", identifier: "kanban.sheet.progress", value: existing.progress ?? "", mono: false)
@@ -263,9 +293,117 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        let initial: NSView = existing?.canSendFeedback == true ? feedbackField : requestView
+        let initial: NSView = existing?.canSendFeedback == true ? feedbackView : requestView
         view.window?.initialFirstResponder = initial
         view.window?.makeFirstResponder(initial)
+    }
+
+    private func makeMultilineScrollView(
+        for textView: KanbanRequestTextView,
+        placeholder: String,
+        value: String,
+        identifier: String,
+        label: String,
+        help: String,
+        minHeight: CGFloat
+    ) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+
+        textView.placeholder = placeholder
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.font = WorkspaceTheme.ui(13)
+        textView.textColor = WorkspaceTheme.text
+        textView.insertionPointColor = WorkspaceTheme.spark
+        textView.drawsBackground = false
+        textView.textContainerInset = NSSize(width: 6, height: 7)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: minHeight)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.delegate = self
+        textView.string = value
+        textView.setAccessibilityLabel(label)
+        textView.setAccessibilityPlaceholderValue(placeholder)
+        textView.setAccessibilityIdentifier(identifier)
+        textView.setAccessibilityHelp(help)
+        scroll.documentView = textView
+        return scroll
+    }
+
+    private func makeAgentMessageBox(_ message: String) -> NSView {
+        let box = NSView()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        WorkspaceTheme.fill(box, color: WorkspaceTheme.sidebar)
+        box.layer?.cornerRadius = 8
+        box.layer?.borderWidth = 1.5
+        WorkspaceTheme.setBorder(box, color: WorkspaceTheme.attention)
+
+        let icon = NSImageView()
+        let symbol = WorkspaceTheme.symbol("exclamationmark.circle.fill", size: 14, weight: .semibold, color: WorkspaceTheme.attention)
+        symbol?.accessibilityDescription = "Needs attention"
+        icon.image = symbol
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        box.addSubview(icon)
+
+        let font = WorkspaceTheme.ui(12.5)
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        agentMessageView.isEditable = false
+        agentMessageView.isSelectable = true
+        agentMessageView.isRichText = false
+        agentMessageView.drawsBackground = false
+        agentMessageView.font = font
+        agentMessageView.textColor = WorkspaceTheme.text
+        agentMessageView.textContainerInset = NSSize(width: 0, height: 1)
+        agentMessageView.textContainer?.lineFragmentPadding = 0
+        agentMessageView.isVerticallyResizable = true
+        agentMessageView.isHorizontallyResizable = false
+        agentMessageView.autoresizingMask = [.width]
+        agentMessageView.minSize = NSSize(width: 0, height: 20)
+        agentMessageView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        agentMessageView.textContainer?.widthTracksTextView = true
+        agentMessageView.string = message
+        agentMessageView.setAccessibilityLabel("Agent message")
+        agentMessageView.setAccessibilityIdentifier("kanban.sheet.agentMessage")
+        scroll.documentView = agentMessageView
+        box.addSubview(scroll)
+
+        let measuredHeight = (message as NSString).boundingRect(
+            with: NSSize(width: 376, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        ).height
+        let scrollHeight = min(max(ceil(measuredHeight) + 6, 22), 140)
+
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
+            icon.topAnchor.constraint(equalTo: box.topAnchor, constant: 10),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+
+            scroll.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            scroll.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
+            scroll.topAnchor.constraint(equalTo: box.topAnchor, constant: 9),
+            scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -9),
+            scroll.heightAnchor.constraint(equalToConstant: scrollHeight),
+        ])
+        return box
     }
 
     private func configureProjectPopup() {
@@ -337,7 +475,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     func textDidChange(_ notification: Notification) {
         requestView.needsDisplay = true
+        feedbackView.needsDisplay = true
         updateSubmitState()
+        updateFeedbackButton()
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) {
@@ -352,7 +492,6 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     func controlTextDidChange(_ obj: Notification) {
         refreshOpenPRButton()
-        updateFeedbackButton()
     }
 
     private func updateSubmitState() {
@@ -364,7 +503,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     }
 
     private func updateFeedbackButton() {
-        sendFeedbackButton.isEnabled = KanbanTicket.cleanedOptional(feedbackField.stringValue) != nil
+        sendFeedbackButton.isEnabled = KanbanTicket.cleanedOptional(feedbackView.string) != nil
     }
 
     @objc private func openPR() {
@@ -374,11 +513,12 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     @objc func sendFeedbackAction() {
         guard let existing, existing.canSendFeedback else { return }
-        guard let feedback = KanbanTicket.cleanedOptional(feedbackField.stringValue) else { return }
+        guard let feedback = KanbanTicket.cleanedOptional(feedbackView.string) else { return }
         let request = requestView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !KanbanTicket.splitRequest(request).title.isEmpty else { return }
         let selectedProjectID = projectPopup.selectedItem?.representedObject as? UUID
         let selectedProject = projects.first { $0.id == selectedProjectID }
+        let isRevisionRequest = existing.status == .review && !existing.hasAttentionState
 
         let draft = KanbanTicketDraft(
             request: request,
@@ -386,7 +526,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             projectID: selectedProject?.id,
             projectName: selectedProject?.name ?? (selectedProjectID == nil ? nil : existing.projectName),
             projectPath: selectedProject?.path ?? (selectedProjectID == nil ? nil : existing.projectPath),
-            progress: existing.status == .review ? "Revision requested…" : "Reply sent…",
+            progress: isRevisionRequest ? "Revision requested…" : "Reply sent…",
             prURL: KanbanTicket.cleanedOptional(prURLField.stringValue),
             branch: branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing.branch,
             jobID: existing.jobID,
@@ -416,7 +556,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     }
 
     @objc func submitAction() {
-        if existing?.canSendFeedback == true, KanbanTicket.cleanedOptional(feedbackField.stringValue) != nil {
+        if existing?.canSendFeedback == true, KanbanTicket.cleanedOptional(feedbackView.string) != nil {
             sendFeedbackAction()
             return
         }
@@ -425,6 +565,17 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let status = KanbanStatus.allCases[min(statusPicker.selectedIndex, KanbanStatus.allCases.count - 1)]
         let selectedProjectID = projectPopup.selectedItem?.representedObject as? UUID
         let selectedProject = projects.first { $0.id == selectedProjectID }
+
+        let resolvedError: String?
+        if existing?.hasAttentionState == true {
+            if existing?.canSendFeedback == true {
+                resolvedError = attentionCheckbox.state == .on ? existing?.error : nil
+            } else {
+                resolvedError = KanbanTicket.cleanedOptional(errorField.stringValue)
+            }
+        } else {
+            resolvedError = existing?.error
+        }
 
         let draft = KanbanTicketDraft(
             request: request,
@@ -437,7 +588,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             branch: existing == nil ? nil : (branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing?.branch),
             jobID: existing?.jobID,
             needsAttention: existing?.hasAttentionState == true ? (attentionCheckbox.state == .on) : (existing?.needsAttention ?? false),
-            error: existing?.hasAttentionState == true ? KanbanTicket.cleanedOptional(errorField.stringValue) : existing?.error,
+            error: resolvedError,
             reviewFeedback: existing?.canSendFeedback == true ? nil : existing?.reviewFeedback
         )
         dismissIfPresented()
@@ -448,6 +599,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 final class KanbanRequestTextView: NSTextView {
     var placeholder: String = "" { didSet { needsDisplay = true } }
     var onFocusChanged: ((Bool) -> Void)?
+    var onReturnSubmit: (() -> Void)?
 
     override var string: String {
         didSet { needsDisplay = true }
@@ -468,6 +620,15 @@ final class KanbanRequestTextView: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         needsDisplay = true
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        let modifiers = NSApp?.currentEvent?.modifierFlags.intersection([.shift, .option, .control, .command]) ?? []
+        if let onReturnSubmit, modifiers.isEmpty {
+            onReturnSubmit()
+            return
+        }
+        super.insertNewline(sender)
     }
 
     override func insertTab(_ sender: Any?) {

@@ -128,7 +128,7 @@ final class WindowPreviewTests: XCTestCase {
                 tickets: [
                     KanbanTicket(title: "Add export CSV", status: .todo, projectID: brefgo.id, projectName: "brefgo", projectPath: brefgo.path),
                     KanbanTicket(title: "Fix PTY resize", status: .inProgress, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, progress: "Worker · TerminalView.swift", branch: "sf-task/1/pty"),
-                    KanbanTicket(title: "Clarify shortcut", status: .inProgress, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, needsAttention: true, error: "Confirm key binding"),
+                    KanbanTicket(title: "Clarify shortcut", status: .inProgress, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, jobID: "sf-demo", needsAttention: true, error: "Confirm key binding"),
                     KanbanTicket(title: "Kanban mode", status: .review, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, progress: "Checks passed", prURL: "https://github.com/agentdouble/termia/pull/42"),
                     KanbanTicket(title: "Inherit split dir", status: .done, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, prURL: "https://github.com/agentdouble/termia/pull/39"),
                 ],
