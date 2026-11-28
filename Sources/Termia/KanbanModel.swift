@@ -57,6 +57,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     var jobID: String?
     var needsAttention: Bool
     var error: String?
+    var reviewFeedback: String?
     let createdAt: Date
     var updatedAt: Date
 
@@ -72,6 +73,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         case jobID = "job_id"
         case needsAttention = "needs_attention"
         case error
+        case reviewFeedback = "review_feedback"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -91,6 +93,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         jobID: String? = nil,
         needsAttention: Bool = false,
         error: String? = nil,
+        reviewFeedback: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -109,6 +112,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         self.jobID = Self.cleanedOptional(jobID)
         self.needsAttention = needsAttention
         self.error = Self.cleanedOptional(error)
+        self.reviewFeedback = Self.cleanedOptional(reviewFeedback)
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -156,6 +160,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         jobID = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .jobID))
         needsAttention = try c.decodeIfPresent(Bool.self, forKey: .needsAttention) ?? false
         error = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .error))
+        reviewFeedback = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .reviewFeedback))
         let now = Date()
         createdAt = KanbanDateCodec.decode(from: c, forKey: .createdAt) ?? now
         updatedAt = KanbanDateCodec.decode(from: c, forKey: .updatedAt) ?? createdAt
@@ -178,6 +183,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(jobID, forKey: .jobID)
         if needsAttention { try c.encode(needsAttention, forKey: .needsAttention) }
         try c.encodeIfPresent(error, forKey: .error)
+        try c.encodeIfPresent(reviewFeedback, forKey: .reviewFeedback)
         try c.encode(KanbanDateCodec.string(from: createdAt), forKey: .createdAt)
         try c.encode(KanbanDateCodec.string(from: updatedAt), forKey: .updatedAt)
     }
@@ -223,6 +229,10 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         needsAttention || (error != nil && !error!.isEmpty)
     }
 
+    var canSendFeedback: Bool {
+        jobID != nil && (status == .review || hasAttentionState)
+    }
+
     func controlDictionary() -> [String: Any] {
         func opt(_ value: String?) -> Any { value ?? NSNull() }
         return [
@@ -240,6 +250,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
             "job_id": opt(jobID),
             "needs_attention": needsAttention,
             "error": opt(error),
+            "review_feedback": opt(reviewFeedback),
             "created_at": KanbanDateCodec.string(from: createdAt),
             "updated_at": KanbanDateCodec.string(from: updatedAt),
         ]

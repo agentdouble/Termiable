@@ -111,6 +111,7 @@ extension WorkspaceController {
             jobID: draft.jobID,
             needsAttention: draft.needsAttention,
             error: draft.error,
+            reviewFeedback: draft.reviewFeedback,
             createdAt: now,
             updatedAt: now
         )
@@ -150,6 +151,7 @@ extension WorkspaceController {
                 ticket.jobID = KanbanTicket.cleanedOptional(draft.jobID)
                 ticket.needsAttention = draft.needsAttention
                 ticket.error = KanbanTicket.cleanedOptional(draft.error)
+                ticket.reviewFeedback = KanbanTicket.cleanedOptional(draft.reviewFeedback)
                 ticket.updatedAt = Date()
                 doc.tickets[index] = ticket
             }
@@ -252,6 +254,7 @@ extension WorkspaceController {
             jobID: args["job_id"] as? String,
             needsAttention: args["needs_attention"] as? Bool ?? false,
             error: args["error"] as? String,
+            reviewFeedback: args["review_feedback"] as? String,
             createdAt: now,
             updatedAt: now
         )
@@ -320,6 +323,9 @@ extension WorkspaceController {
             }
             if let errorText = args["error"] as? String {
                 ticket.error = KanbanTicket.cleanedOptional(errorText)
+            }
+            if let reviewFeedback = args["review_feedback"] as? String {
+                ticket.reviewFeedback = KanbanTicket.cleanedOptional(reviewFeedback)
             }
             ticket.updatedAt = Date()
             doc.tickets[index] = ticket

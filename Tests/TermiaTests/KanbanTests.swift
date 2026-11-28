@@ -463,4 +463,120 @@ final class KanbanTests: XCTestCase {
         XCTAssertTrue(currentCard.accessibilityPerformPress())
         XCTAssertTrue(openedEdit)
     }
+
+    @MainActor func testReviewAndAttentionFeedbackSheetAndControlAPI() async throws {
+        _ = NSApplication.shared
+        let project = KanbanProjectOption(id: UUID(), name: "demo", path: "/tmp/demo")
+
+        // 1. Review card linked to a SoftwareFactory job shows Request changes field and sends revision cleanly
+        let reviewTicket = KanbanTicket(
+            title: "Add export button",
+            description: "CSV export in toolbar",
+            status: .review,
+            projectID: project.id,
+            projectName: project.name,
+            projectPath: project.path,
+            progress: "Vérifié · 1 PR",
+            prURL: "https://github.com/org/demo/pull/12",
+            branch: "sf-task/job1/export",
+            jobID: "job1"
+        )
+        XCTAssertTrue(reviewTicket.canSendFeedback)
+
+        let reviewSheet = KanbanTicketSheet(existing: reviewTicket, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
+        _ = reviewSheet.view
+        XCTAssertNotNil(reviewSheet.feedbackField.superview)
+        XCTAssertEqual(reviewSheet.feedbackField.accessibilityIdentifier(), "kanban.sheet.feedback")
+        XCTAssertFalse(reviewSheet.sendFeedbackButton.isEnabled)
+
+        var submitted: KanbanTicketDraft?
+        reviewSheet.onSubmit = { submitted = $0 }
+        reviewSheet.feedbackField.stringValue = "Align button to the right"
+        reviewSheet.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: reviewSheet.feedbackField))
+        XCTAssertTrue(reviewSheet.sendFeedbackButton.isEnabled)
+        reviewSheet.sendFeedbackAction()
+
+        let draft = try XCTUnwrap(submitted)
+        XCTAssertEqual(draft.request, "Add export button\nCSV export in toolbar")
+        XCTAssertEqual(draft.status, .inProgress)
+        XCTAssertEqual(draft.reviewFeedback, "Align button to the right")
+        XCTAssertFalse(draft.needsAttention)
+        XCTAssertNil(draft.error)
+
+        // Saving without typing feedback keeps .review and does not set reviewFeedback
+        let emptySheet = KanbanTicketSheet(existing: reviewTicket, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
+        _ = emptySheet.view
+        var savedOnly: KanbanTicketDraft?
+        emptySheet.onSubmit = { savedOnly = $0 }
+        emptySheet.submitAction()
+        XCTAssertEqual(savedOnly?.status, .review)
+        XCTAssertNil(savedOnly?.reviewFeedback)
+
+        // 2. Attention card (question waiting for reply) shows Reply field and clears attention on send
+        let clarifyTicket = KanbanTicket(
+            title: "Choose theme",
+            status: .inProgress,
+            projectID: project.id,
+            projectName: project.name,
+            projectPath: project.path,
+            jobID: "job2",
+            needsAttention: true,
+            error: "Dark or light?"
+        )
+        XCTAssertTrue(clarifyTicket.canSendFeedback)
+        let replySheet = KanbanTicketSheet(existing: clarifyTicket, projects: [project], defaultStatus: .inProgress, defaultProjectID: project.id)
+        _ = replySheet.view
+        XCTAssertNotNil(replySheet.feedbackField.superview)
+        var replyDraft: KanbanTicketDraft?
+        replySheet.onSubmit = { replyDraft = $0 }
+        replySheet.feedbackField.stringValue = "Dark"
+        replySheet.submitAction()
+        XCTAssertEqual(replyDraft?.reviewFeedback, "Dark")
+        XCTAssertEqual(replyDraft?.status, .inProgress)
+        XCTAssertFalse(replyDraft?.needsAttention ?? true)
+        XCTAssertNil(replyDraft?.error)
+
+        // 3. Regular Todo or non-SF Review ticket hides feedback field
+        let plainReview = KanbanTicket(title: "Manual review", status: .review)
+        XCTAssertFalse(plainReview.canSendFeedback)
+        let plainSheet = KanbanTicketSheet(existing: plainReview, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
+        _ = plainSheet.view
+        XCTAssertNil(plainSheet.feedbackField.superview)
+
+        // 4. JSON round-trip & Control API support review_feedback
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let settings = TermiaSettings()
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        let created = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "PR ticket",
+            "status": "review",
+            "job_id": "job99",
+        ])
+        let id = try XCTUnwrap(created["id"] as? String)
+        let updated = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": id,
+            "review_feedback": "Fix padding",
+        ])
+        let updatedTicket = try XCTUnwrap(updated["ticket"] as? [String: Any])
+        XCTAssertEqual(updatedTicket["review_feedback"] as? String, "Fix padding")
+
+        let reloaded = try kanbanStore.load().document
+        XCTAssertEqual(reloaded.tickets.first?.reviewFeedback, "Fix padding")
+
+        let cleared = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": id,
+            "review_feedback": "",
+        ])
+        let clearedTicket = try XCTUnwrap(cleared["ticket"] as? [String: Any])
+        XCTAssertTrue(clearedTicket["review_feedback"] is NSNull)
+    }
 }
