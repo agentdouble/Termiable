@@ -34,6 +34,36 @@ final class ControlProtocolTests: XCTestCase {
         XCTAssertThrowsError(try ControlTools.validate("mimpli_kanban_create", arguments: ["title": "Bad PRs", "pr_urls": [42]]))
     }
 
+    func testKanbanRequestSchemaValidation() throws {
+        XCTAssertEqual(ControlTools.definitions.count, 20)
+
+        let createTool = try XCTUnwrap(ControlTools.definitions.first { ($0["name"] as? String) == "mimpli_kanban_create" })
+        let createSchema = try XCTUnwrap(createTool["inputSchema"] as? [String: Any])
+        let createProperties = try XCTUnwrap(createSchema["properties"] as? [String: [String: Any]])
+        let createRequired = try XCTUnwrap(createSchema["required"] as? [String])
+        XCTAssertEqual(createProperties["request"]?["type"] as? String, "string")
+        XCTAssertEqual(createProperties["title"]?["type"] as? String, "string")
+        XCTAssertEqual(createProperties["description"]?["type"] as? String, "string")
+        XCTAssertTrue(createRequired.isEmpty)
+
+        let updateTool = try XCTUnwrap(ControlTools.definitions.first { ($0["name"] as? String) == "mimpli_kanban_update" })
+        let updateSchema = try XCTUnwrap(updateTool["inputSchema"] as? [String: Any])
+        let updateProperties = try XCTUnwrap(updateSchema["properties"] as? [String: [String: Any]])
+        let updateRequired = try XCTUnwrap(updateSchema["required"] as? [String])
+        XCTAssertEqual(updateProperties["request"]?["type"] as? String, "string")
+        XCTAssertEqual(updateRequired, ["id"])
+
+        let id = UUID().uuidString
+        try ControlTools.validate("mimpli_kanban_create", arguments: ["request": "Single task text\nSecond line"])
+        try ControlTools.validate("mimpli_kanban_create", arguments: [:])
+        try ControlTools.validate("mimpli_kanban_update", arguments: ["id": id, "request": "Updated task text"])
+
+        for badRequest: Any in [42, true, ["line"], NSNull()] {
+            XCTAssertThrowsError(try ControlTools.validate("mimpli_kanban_create", arguments: ["request": badRequest]))
+            XCTAssertThrowsError(try ControlTools.validate("mimpli_kanban_update", arguments: ["id": id, "request": badRequest]))
+        }
+    }
+
     func testMCPDiscoveryAndFailuresWorkWithoutTheApp() throws {
         let handshake = ControlMCP.handle(["id": 1, "method": "initialize", "params": ["protocolVersion": "2025-06-18"]], configuration: "/missing")
         XCTAssertEqual((handshake?["result"] as? [String: Any])?["protocolVersion"] as? String, "2025-06-18")

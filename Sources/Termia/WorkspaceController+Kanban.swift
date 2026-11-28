@@ -233,8 +233,36 @@ extension WorkspaceController {
     }
 
     func controlKanbanCreate(_ args: [String: Any]) throws -> [String: Any] {
-        let title = KanbanTicket.cleanedTitle(args["title"] as! String)
-        guard !title.isEmpty else { throw ControlFailure("Ticket title cannot be empty.") }
+        let hasRequest = args["request"] != nil
+        let hasLegacyText = args["title"] != nil || args["description"] != nil
+        if hasRequest && hasLegacyText {
+            throw ControlFailure("Pass either request or legacy title/description, not both.")
+        }
+
+        let title: String
+        let description: String
+        if hasRequest {
+            guard let rawRequest = args["request"] as? String else {
+                throw ControlFailure("request must be a string.")
+            }
+            let content = KanbanTicket.splitRequest(rawRequest)
+            guard !content.title.isEmpty else {
+                throw ControlFailure("Ticket request cannot be empty.")
+            }
+            title = content.title
+            description = content.description
+        } else {
+            guard let rawTitle = args["title"] as? String else {
+                throw ControlFailure("Ticket request cannot be empty.")
+            }
+            let cleanedTitle = KanbanTicket.cleanedTitle(rawTitle)
+            guard !cleanedTitle.isEmpty else {
+                throw ControlFailure("Ticket request cannot be empty.")
+            }
+            title = cleanedTitle
+            description = args["description"] as? String ?? ""
+        }
+
         let status = (args["status"] as? String).flatMap(KanbanStatus.init(rawValue:)) ?? .todo
         let project = try resolveKanbanProject(args)
         let prURL = KanbanTicket.cleanedOptional(args["pr_url"] as? String)
@@ -242,7 +270,7 @@ extension WorkspaceController {
         let now = Date()
         let ticket = KanbanTicket(
             title: title,
-            description: args["description"] as? String ?? "",
+            description: description,
             status: status,
             projectID: project.id,
             projectName: project.name,
@@ -269,7 +297,14 @@ extension WorkspaceController {
     }
 
     func controlKanbanUpdate(_ args: [String: Any]) throws -> [String: Any] {
-        let id = controlID(args, "id")!
+        guard let id = controlID(args, "id") else {
+            throw ControlFailure("id must be a UUID from mimpli_state.")
+        }
+        let hasRequest = args["request"] != nil
+        let hasLegacyText = args["title"] != nil || args["description"] != nil
+        if hasRequest && hasLegacyText {
+            throw ControlFailure("Pass either request or legacy title/description, not both.")
+        }
         let projectUpdate: (id: UUID?, name: String?, path: String?)? =
             (args["project_id"] != nil || args["project_path"] != nil) ? try resolveKanbanProject(args) : nil
         var updatedTicket: KanbanTicket?
@@ -279,13 +314,25 @@ extension WorkspaceController {
                 throw ControlFailure("Unknown kanban ticket ID. Refresh mimpli_kanban_list.")
             }
             var ticket = doc.tickets[index]
-            if let rawTitle = args["title"] as? String {
-                let title = KanbanTicket.cleanedTitle(rawTitle)
-                guard !title.isEmpty else { throw ControlFailure("Ticket title cannot be empty.") }
-                ticket.title = title
-            }
-            if let description = args["description"] as? String {
-                ticket.description = description.trimmingCharacters(in: .whitespacesAndNewlines)
+            if hasRequest {
+                guard let rawRequest = args["request"] as? String else {
+                    throw ControlFailure("request must be a string.")
+                }
+                let content = KanbanTicket.splitRequest(rawRequest)
+                guard !content.title.isEmpty else {
+                    throw ControlFailure("Ticket request cannot be empty.")
+                }
+                ticket.title = content.title
+                ticket.description = content.description
+            } else {
+                if let rawTitle = args["title"] as? String {
+                    let title = KanbanTicket.cleanedTitle(rawTitle)
+                    guard !title.isEmpty else { throw ControlFailure("Ticket title cannot be empty.") }
+                    ticket.title = title
+                }
+                if let description = args["description"] as? String {
+                    ticket.description = description.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             }
             if let rawStatus = args["status"] as? String, let status = KanbanStatus(rawValue: rawStatus) {
                 ticket.status = status

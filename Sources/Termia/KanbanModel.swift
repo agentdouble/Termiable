@@ -237,6 +237,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         func opt(_ value: String?) -> Any { value ?? NSNull() }
         return [
             "id": id.uuidString,
+            "request": requestText,
             "title": title,
             "description": description,
             "status": status.rawValue,

@@ -614,4 +614,297 @@ final class KanbanTests: XCTestCase {
         let clearedTicket = try XCTUnwrap(cleared["ticket"] as? [String: Any])
         XCTAssertTrue(clearedTicket["review_feedback"] is NSNull)
     }
+
+    @MainActor func testTodoColumnNewTaskSheetSingleInputAndRoundTrip() throws {
+        _ = NSApplication.shared
+
+        func editableTextInputs(in view: NSView) -> [NSView] {
+            var found: [NSView] = []
+            if let field = view as? NSTextField, field.isEditable {
+                found.append(field)
+            } else if let textView = view as? NSTextView, textView.isEditable {
+                found.append(textView)
+            }
+            for child in view.subviews {
+                found.append(contentsOf: editableTextInputs(in: child))
+            }
+            return found
+        }
+
+        func findButton(in view: NSView, identifier: String) -> NSButton? {
+            if let button = view as? NSButton, button.accessibilityIdentifier() == identifier {
+                return button
+            }
+            for child in view.subviews {
+                if let match = findButton(in: child, identifier: identifier) {
+                    return match
+                }
+            }
+            return nil
+        }
+
+        func assertSingleTaskInput(on sheet: KanbanTicketSheet) {
+            let sheetView = sheet.view
+            XCTAssertEqual(sheetView.accessibilityRole(), .sheet)
+            XCTAssertEqual(sheetView.accessibilityLabel(), "New Task")
+
+            let inputs = editableTextInputs(in: sheetView)
+            XCTAssertEqual(inputs.count, 1)
+            XCTAssertTrue(inputs.first === sheet.requestView)
+            XCTAssertEqual(inputs.first?.accessibilityLabel(), "Task")
+
+            XCTAssertEqual(sheet.requestView.string, "")
+            XCTAssertFalse(sheet.submitButton.isEnabled)
+
+            sheet.requestView.string = "   \n\t \n  "
+            sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.requestView))
+            XCTAssertFalse(sheet.submitButton.isEnabled)
+        }
+
+        // 1. Host a KanbanController in an NSWindow with representative Todo and Review tickets.
+        let boardWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        boardWindow.isReleasedWhenClosed = false
+        defer { boardWindow.close() }
+
+        let kanban = KanbanController()
+        boardWindow.contentViewController = kanban
+        _ = kanban.view
+        boardWindow.setContentSize(NSSize(width: 1040, height: 640))
+
+        let sampleProject = KanbanProjectOption(id: UUID(), name: "mimpli", path: "/tmp/mimpli")
+        kanban.update(
+            tickets: [
+                KanbanTicket(
+                    title: "Audit Todo sheet",
+                    description: "Verify single input",
+                    status: .todo,
+                    projectID: sampleProject.id,
+                    projectName: sampleProject.name,
+                    projectPath: sampleProject.path
+                ),
+                KanbanTicket(
+                    title: "Review PR #18",
+                    status: .review,
+                    projectID: sampleProject.id,
+                    projectName: sampleProject.name,
+                    projectPath: sampleProject.path,
+                    progress: "PR #18",
+                    prURL: "https://github.com/agentdouble/termia/pull/18"
+                ),
+            ],
+            projects: [sampleProject]
+        )
+        boardWindow.layoutIfNeeded()
+
+        var openedSheets: [(sheet: KanbanTicketSheet, status: KanbanStatus)] = []
+        kanban.presentEditorSheetOverride = { sheet, status in
+            openedSheets.append((sheet, status))
+        }
+
+        let todoColumn = try XCTUnwrap(kanban.columnView(for: .todo))
+        let newTaskAction = try XCTUnwrap(
+            (todoColumn.accessibilityCustomActions() ?? []).first { $0.name == "New Task in Todo" }
+        )
+        let actionHandler = try XCTUnwrap(newTaskAction.handler)
+        XCTAssertTrue(actionHandler())
+        XCTAssertEqual(openedSheets.count, 1)
+        XCTAssertEqual(openedSheets[0].status, .todo)
+        assertSingleTaskInput(on: openedSheets[0].sheet)
+
+        let todoAddButton = try XCTUnwrap(findButton(in: todoColumn, identifier: "kanban.column.todo.add"))
+        XCTAssertTrue(todoAddButton.isEnabled)
+        XCTAssertFalse(todoAddButton.isHidden)
+        todoAddButton.performClick(nil)
+        XCTAssertEqual(openedSheets.count, 2)
+        XCTAssertEqual(openedSheets[1].status, .todo)
+        assertSingleTaskInput(on: openedSheets[1].sheet)
+
+        // 2. Submit a two-line request through a WorkspaceController with temp stores and verify card, edit sheet, and kanban.json.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "Mimpli.KanbanTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+
+        let workspaceWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        workspaceWindow.isReleasedWhenClosed = false
+        workspaceWindow.contentViewController = controller
+        _ = controller.view
+        controller.loadProjects()
+        controller.showKanban()
+        workspaceWindow.layoutIfNeeded()
+        defer { controller.stopAll(); workspaceWindow.close() }
+
+        var createSheet: KanbanTicketSheet?
+        controller.detail.kanban.presentEditorSheetOverride = { sheet, status in
+            XCTAssertEqual(status, .todo)
+            createSheet = sheet
+        }
+        let workspaceTodoColumn = try XCTUnwrap(controller.detail.kanban.columnView(for: .todo))
+        let workspaceNewTaskAction = try XCTUnwrap(
+            (workspaceTodoColumn.accessibilityCustomActions() ?? []).first { $0.name == "New Task in Todo" }
+        )
+        let workspaceActionHandler = try XCTUnwrap(workspaceNewTaskAction.handler)
+        XCTAssertTrue(workspaceActionHandler())
+
+        let activeCreateSheet = try XCTUnwrap(createSheet)
+        assertSingleTaskInput(on: activeCreateSheet)
+        // Submitting whitespace-only text must not create any ticket.
+        activeCreateSheet.submitAction()
+        XCTAssertTrue(controller.kanbanDocument.tickets.isEmpty)
+
+        let expectedRequest = "Ship single Todo input\nPreserve multiline task details"
+        activeCreateSheet.requestView.string = "  Ship single Todo input  \n  Preserve multiline task details  \n"
+        activeCreateSheet.textDidChange(Notification(name: NSText.didChangeNotification, object: activeCreateSheet.requestView))
+        XCTAssertTrue(activeCreateSheet.submitButton.isEnabled)
+        activeCreateSheet.submitAction()
+
+        let todoCards = controller.detail.kanban.cardViews(in: .todo)
+        XCTAssertEqual(todoCards.count, 1)
+        let createdCard = todoCards[0]
+        XCTAssertEqual(createdCard.accessibilityLabel(), expectedRequest)
+
+        var reopenedSheet: KanbanTicketSheet?
+        controller.detail.kanban.presentEditorSheetOverride = { sheet, status in
+            XCTAssertEqual(status, .todo)
+            reopenedSheet = sheet
+        }
+        XCTAssertTrue(createdCard.accessibilityPerformPress())
+        let activeEditSheet = try XCTUnwrap(reopenedSheet)
+        _ = activeEditSheet.view
+        XCTAssertEqual(activeEditSheet.requestView.string, expectedRequest)
+
+        let reloaded = try kanbanStore.load().document
+        XCTAssertEqual(reloaded.tickets.count, 1)
+        XCTAssertEqual(reloaded.tickets[0].status, .todo)
+        XCTAssertEqual(reloaded.tickets[0].title, "Ship single Todo input")
+        XCTAssertEqual(reloaded.tickets[0].description, "Preserve multiline task details")
+        XCTAssertEqual(reloaded.tickets[0].requestText, expectedRequest)
+    }
+
+    @MainActor func testControlAPISingleRequestCreateUpdateValidationAndLegacyCompatibility() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "Mimpli.KanbanTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        func expectControlFailure(_ tool: String, arguments: [String: Any], file: StaticString = #filePath, line: UInt = #line) async {
+            do {
+                _ = try await controller.performControl(tool, arguments: arguments)
+                XCTFail("Expected ControlFailure for \(tool) with \(arguments)", file: file, line: line)
+            } catch is ControlFailure {
+                // expected
+            } catch {
+                XCTFail("Expected ControlFailure, got \(error)", file: file, line: line)
+            }
+        }
+
+        // Invalid create payloads fail cleanly without adding any ticket in memory or on disk.
+        await expectControlFailure("mimpli_kanban_create", arguments: [:])
+        await expectControlFailure("mimpli_kanban_create", arguments: ["request": ""])
+        await expectControlFailure("mimpli_kanban_create", arguments: ["request": "  \n\t  "])
+        await expectControlFailure("mimpli_kanban_create", arguments: ["title": "  \n  "])
+        await expectControlFailure("mimpli_kanban_create", arguments: ["description": "Details without title"])
+        await expectControlFailure("mimpli_kanban_create", arguments: ["request": "Task text", "title": "Legacy title"])
+        await expectControlFailure("mimpli_kanban_create", arguments: ["request": "Task text", "description": "Legacy details"])
+        XCTAssertTrue(controller.kanbanDocument.tickets.isEmpty)
+        XCTAssertTrue(try kanbanStore.load().document.tickets.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kanbanStore.url.path))
+
+        // Create with only `request` adds a Todo ticket with trimmed full text.
+        let expectedCreatedText = "Single request headline\nSecond line details"
+        let created = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "request": "  Single request headline  \n  Second line details  \n",
+        ])
+        let ticketID = try XCTUnwrap(created["id"] as? String)
+        let createdTicket = try XCTUnwrap(created["ticket"] as? [String: Any])
+        XCTAssertEqual(createdTicket["status"] as? String, "todo")
+        XCTAssertEqual(createdTicket["request"] as? String, expectedCreatedText)
+        XCTAssertEqual(createdTicket["title"] as? String, "Single request headline")
+        XCTAssertEqual(createdTicket["description"] as? String, "Second line details")
+
+        XCTAssertEqual(controller.kanbanDocument.tickets.count, 1)
+        XCTAssertEqual(controller.kanbanDocument.tickets[0].requestText, expectedCreatedText)
+        let savedAfterCreate = try kanbanStore.load().document
+        XCTAssertEqual(savedAfterCreate.tickets.count, 1)
+        XCTAssertEqual(savedAfterCreate.tickets[0].status, .todo)
+        XCTAssertEqual(savedAfterCreate.tickets[0].requestText, expectedCreatedText)
+
+        // Update with `request` replaces both title and description.
+        let updatedMultiline = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": ticketID,
+            "request": "  Updated headline  \n  Updated body line  ",
+        ])
+        let updatedMultilineTicket = try XCTUnwrap(updatedMultiline["ticket"] as? [String: Any])
+        XCTAssertEqual(updatedMultilineTicket["request"] as? String, "Updated headline\nUpdated body line")
+        XCTAssertEqual(try kanbanStore.load().document.tickets.first?.requestText, "Updated headline\nUpdated body line")
+
+        let updatedSingleLine = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": ticketID,
+            "request": "  Headline only replacement  ",
+        ])
+        let updatedSingleLineTicket = try XCTUnwrap(updatedSingleLine["ticket"] as? [String: Any])
+        XCTAssertEqual(updatedSingleLineTicket["request"] as? String, "Headline only replacement")
+        XCTAssertEqual(updatedSingleLineTicket["title"] as? String, "Headline only replacement")
+        XCTAssertEqual(updatedSingleLineTicket["description"] as? String, "")
+        XCTAssertEqual(try kanbanStore.load().document.tickets.first?.requestText, "Headline only replacement")
+
+        // Blank or ambiguous update `request` is rejected and leaves saved text unchanged.
+        await expectControlFailure("mimpli_kanban_update", arguments: ["id": ticketID, "request": ""])
+        await expectControlFailure("mimpli_kanban_update", arguments: ["id": ticketID, "request": "   \n\t  "])
+        await expectControlFailure("mimpli_kanban_update", arguments: ["id": ticketID, "request": "New text", "title": "Conflict"])
+        await expectControlFailure("mimpli_kanban_update", arguments: ["id": ticketID, "request": "New text", "description": "Conflict"])
+        XCTAssertEqual(controller.kanbanDocument.tickets.first?.requestText, "Headline only replacement")
+        XCTAssertEqual(try kanbanStore.load().document.tickets.first?.requestText, "Headline only replacement")
+
+        // Legacy title + description create and kanban_list both expose `request`.
+        let legacyCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Legacy headline",
+            "description": "Legacy details",
+        ])
+        let legacyID = try XCTUnwrap(legacyCreated["id"] as? String)
+        let legacyTicket = try XCTUnwrap(legacyCreated["ticket"] as? [String: Any])
+        XCTAssertEqual(legacyTicket["request"] as? String, "Legacy headline\nLegacy details")
+        XCTAssertEqual(legacyTicket["title"] as? String, "Legacy headline")
+        XCTAssertEqual(legacyTicket["description"] as? String, "Legacy details")
+
+        let listed = try await controller.performControl("mimpli_kanban_list", arguments: [:])
+        let listedTickets = try XCTUnwrap(listed["tickets"] as? [[String: Any]])
+        XCTAssertEqual(listedTickets.count, 2)
+        let listedUpdated = try XCTUnwrap(listedTickets.first { ($0["id"] as? String) == ticketID })
+        let listedLegacy = try XCTUnwrap(listedTickets.first { ($0["id"] as? String) == legacyID })
+        XCTAssertEqual(listedUpdated["request"] as? String, "Headline only replacement")
+        XCTAssertEqual(listedLegacy["request"] as? String, "Legacy headline\nLegacy details")
+    }
 }

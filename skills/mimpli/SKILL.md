@@ -33,8 +33,9 @@ are insufficient.
 
 Kanban tickets live in the JSON file reported by `kanban_file` (`state` and `state kanban`).
 Use `kanban_list`, `kanban_create`, `kanban_update`, and `kanban_delete` (or write the JSON
-file atomically; Mimpli watches it live) to manage tickets, update `status` (`todo`,
-`in_progress`, `review`, `done`), `progress`, `pr_url`/`pr_urls`, `branch`, `job_id`,
+file atomically; Mimpli watches it live) to manage tickets. Pass a single `request` text to
+`kanban_create` and `kanban_update` (the first line becomes the card headline); update `status`
+(`todo`, `in_progress`, `review`, `done`), `progress`, `pr_url`/`pr_urls`, `branch`, `job_id`,
 `needs_attention`, and `error`. Use `view` with `view:"kanban"` to show the board.
 
 Names are display labels, not identifiers. Use project_attach for an existing
