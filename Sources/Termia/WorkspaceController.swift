@@ -13,6 +13,8 @@ final class WorkspaceController: NSSplitViewController {
     private var sidebarCollapse: NSKeyValueObservation?
     let store: WorkspaceStore
     let codexTitles = CodexConversationStore()
+    let agyTitles = AgyConversationStore()
+    let claudeIdentity = ClaudeProcessIdentity()
     let codexTitleQueue = DispatchQueue(label: "Termia.CodexTitles", qos: .utility)
     let worktreeQueue = DispatchQueue(label: "Mimpli.Worktrees", qos: .userInitiated)
     var preparingWorktrees: Set<UUID> = []
@@ -217,7 +219,10 @@ final class WorkspaceController: NSSplitViewController {
         }
         if canSave { try? store.save(document) }
         for run in runs.values {
-            for pane in run.panes.values where pane.state.isActive { pane.terminal.stop() }
+            for pane in run.panes.values {
+                pane.cancelIdentityProbe()
+                if pane.state.isActive { pane.terminal.stop() }
+            }
         }
     }
 

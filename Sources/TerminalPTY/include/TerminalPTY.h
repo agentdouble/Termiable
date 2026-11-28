@@ -4,6 +4,8 @@
 #include <sys/types.h>
 
 int termia_process_directory(pid_t pid, char *path, size_t capacity);
+int termia_pty_foreground_pgrp(int master);
+int termia_pty_foreground_pids(int master, pid_t *pids, size_t capacity);
 int termia_pty_foreground_file_paths(int master, char *paths, size_t capacity);
 
 int termia_pty_open(const char *shell, const char *directory,

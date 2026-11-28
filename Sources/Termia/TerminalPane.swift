@@ -18,6 +18,8 @@ final class TerminalPane {
     }()
     var workingDirectory: String? { session?.workingDirectory }
     var foregroundFilePaths: [String] { session?.foregroundFilePaths ?? [] }
+    var foregroundProcessIDs: [pid_t] { session?.foregroundProcessIDs ?? [] }
+    var isForegroundShell: Bool { session?.isForegroundShell ?? false }
     var isRunning: Bool { session != nil }
 
     var onTitle: ((String) -> Void)?

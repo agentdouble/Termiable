@@ -18,11 +18,28 @@ final class WorkspacePane {
     var conversationTitle: String?
     var codexThreadID: UUID?
     var codexThreadPrefix: String?
+    var claudeSessionID: UUID?
+    var agyConversationID: UUID?
+    var agyTitleIsFinal = false
+    var identityProbeWork: DispatchWorkItem?
     var savedDirectory: String?
     var remoteSplitSourceID: UUID?
-    var resumeCodexThreadID: UUID?
+    var resumeConversation: SavedAgentConversation?
+    var resumeCodexThreadID: UUID? {
+        get { resumeConversation?.agent == .codex ? resumeConversation?.id : nil }
+        set { resumeConversation = newValue.map { SavedAgentConversation(agent: .codex, id: $0) } }
+    }
     var hasLaunched = false
     var showsInAgentOverview: Bool { state == .running && program != nil }
+
+    deinit {
+        identityProbeWork?.cancel()
+    }
+
+    func cancelIdentityProbe() {
+        identityProbeWork?.cancel()
+        identityProbeWork = nil
+    }
 
     init(id: UUID = UUID(), number: Int, appearance: TerminalAppearance, restartedAfterExit: Bool = false) {
         self.id = id
@@ -71,7 +88,7 @@ final class WorkspaceSession {
                         let pane = panes[state.id]!
                         pane.state = .saved
                         pane.savedDirectory = state.directory
-                        pane.resumeCodexThreadID = state.codexThreadID
+                        pane.resumeConversation = state.agentConversation
                     }
                 }
                 terminalTabs = saved.map { state in
@@ -99,6 +116,10 @@ final class WorkspaceSession {
             pane.conversationTitle = nil
             pane.codexThreadID = nil
             pane.codexThreadPrefix = nil
+            pane.claudeSessionID = nil
+            pane.agyConversationID = nil
+            pane.agyTitleIsFinal = false
+            pane.cancelIdentityProbe()
         }
         let active = panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
         let detected = Set(active.compactMap {
@@ -144,14 +165,43 @@ final class WorkspaceSession {
         guard connection == nil else { return false }
         let tabs = terminalTabs.map { TerminalTabSnapshot(id: $0.id, number: $0.number,
             layout: $0.layout.snapshot, activePaneID: $0.layout.activeID, dividerFractions: $0.layout.dividerFractions) }
+        let claudeIdentity = ClaudeProcessIdentity()
         let savedPanes = panes.values.sorted { $0.number < $1.number }.map { pane in
-            let liveThread = inspectForeground && pane.state == .running && pane.program?.application == "codex"
-                ? CodexProcessIdentity.thread(in: pane.terminal.foregroundFilePaths) : nil
+            let conversation: SavedAgentConversation?
+            if pane.state == .saved {
+                conversation = pane.resumeConversation
+            } else if pane.state == .running {
+                switch pane.program.flatMap({ SessionAgent(application: $0.application) }) {
+                case .codex:
+                    let live = inspectForeground ? CodexProcessIdentity.thread(in: pane.terminal.foregroundFilePaths) : nil
+                    let fallback = pane.resumeConversation?.agent == .codex ? pane.resumeConversation?.id : nil
+                    conversation = (live ?? pane.codexThreadID ?? fallback).map { SavedAgentConversation(agent: .codex, id: $0) }
+                case .claude:
+                    let live = inspectForeground ? claudeIdentity.sessionID(forForegroundPIDs: pane.terminal.foregroundProcessIDs) : nil
+                    let fallback = pane.resumeConversation?.agent == .claude ? pane.resumeConversation?.id : nil
+                    conversation = (live ?? pane.claudeSessionID ?? fallback).map { SavedAgentConversation(agent: .claude, id: $0) }
+                case .agy:
+                    let live = inspectForeground ? AgyProcessIdentity.conversation(in: pane.terminal.foregroundFilePaths) : nil
+                    let fallback = pane.resumeConversation?.agent == .agy ? pane.resumeConversation?.id : nil
+                    conversation = (live ?? pane.agyConversationID ?? fallback).map { SavedAgentConversation(agent: .agy, id: $0) }
+                case nil:
+                    if let pending = pane.resumeConversation {
+                        if pane.hasLaunched && pane.terminal.isRunning && pane.terminal.isForegroundShell {
+                            pane.resumeConversation = nil
+                            conversation = nil
+                        } else {
+                            conversation = pending
+                        }
+                    } else {
+                        conversation = nil
+                    }
+                }
+            } else {
+                conversation = nil
+            }
             return LocalTerminalPane(id: pane.id,
                 directory: pane.terminal.workingDirectory ?? pane.savedDirectory ?? workingDirectory,
-                codexThreadID: pane.state == .saved ? pane.resumeCodexThreadID
-                    : (pane.program?.application == "codex" ? liveThread ?? pane.codexThreadID ?? pane.resumeCodexThreadID
-                        : pane.resumeCodexThreadID))
+                agentConversation: conversation)
         }
         let state = LocalTerminalState(tabs: tabs, selectedTabID: selectedTabID, panes: savedPanes)
         guard state.isValid, record.localTerminalState != state else { return false }

@@ -27,12 +27,27 @@ public final class PTYSession {
     /// Paths held open by this terminal's foreground job. No file contents are read.
     public var foregroundFilePaths: [String] {
         guard descriptor >= 0 else { return [] }
-        var paths = [CChar](repeating: 0, count: 65_536)
+        var paths = [CChar](repeating: 0, count: 262_144)
         let count = termia_pty_foreground_file_paths(descriptor, &paths, paths.count)
         guard count > 0 else { return [] }
         return paths.prefix(Int(count)).split(separator: 0).map {
             String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }
+    }
+
+    /// Process identifiers in this terminal's foreground process group.
+    public var foregroundProcessIDs: [pid_t] {
+        guard descriptor >= 0 else { return [] }
+        var pids = [pid_t](repeating: 0, count: 256)
+        let count = termia_pty_foreground_pids(descriptor, &pids, pids.count)
+        guard count > 0 else { return [] }
+        return Array(pids.prefix(Int(count)))
+    }
+
+    /// True when the terminal's controlling shell itself owns the foreground process group.
+    public var isForegroundShell: Bool {
+        guard descriptor >= 0, pid > 0 else { return false }
+        return pid_t(termia_pty_foreground_pgrp(descriptor)) == pid
     }
 
     public init(shell: String, directory: String, columns: Int, rows: Int,

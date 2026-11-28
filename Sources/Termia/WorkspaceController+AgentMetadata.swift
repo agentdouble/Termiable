@@ -10,25 +10,41 @@ extension WorkspaceController {
         let statusChanged = pane.program != program
         let previousThreadID = pane.codexThreadID
         let previousPrefix = pane.codexThreadPrefix
-        let previousApplication = pane.program?.application
+        let previousAgyID = pane.agyConversationID
+        let previousAgent = pane.program.flatMap { SessionAgent(application: $0.application) }
+        let currentAgent = program.flatMap { SessionAgent(application: $0.application) }
         pane.program = program
-        if program?.application != "codex" { pane.codexThreadID = nil }
-        let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
-        // Some Codex titles omit the UUID. The foreground job's open rollout
-        // identifies this pane's conversation without choosing another session.
-        if run.connection == nil, program?.application == "codex",
-           let id = CodexProcessIdentity.thread(in: pane.terminal.foregroundFilePaths), pane.codexThreadID != id {
-            if !titleChanged { pane.conversationTitle = nil }
-            pane.codexThreadID = id
+        if currentAgent != .codex {
+            pane.codexThreadID = nil
             pane.codexThreadPrefix = nil
         }
+        if currentAgent != .claude {
+            pane.claudeSessionID = nil
+        }
+        if currentAgent != .agy {
+            pane.agyConversationID = nil
+            pane.agyTitleIsFinal = false
+        }
+        let titleChanged = title.map { updateConversationTitle($0, for: pane, in: run) } ?? false
+        if run.connection == nil {
+            sampleForegroundIdentity(for: pane, agent: currentAgent, titleChanged: titleChanged)
+        }
         let metadataChanged = run.refreshAgentMetadata()
-        if program?.application == "codex", pane.codexThreadID != nil {
-            pane.resumeCodexThreadID = nil
-        } else if previousApplication == "codex", program?.application != "codex" {
-            pane.resumeCodexThreadID = nil
+        if let pending = pane.resumeConversation {
+            let confirmed: Bool
+            switch pending.agent {
+            case .codex: confirmed = currentAgent == .codex && pane.codexThreadID != nil
+            case .claude: confirmed = currentAgent == .claude && pane.claudeSessionID != nil
+            case .agy: confirmed = currentAgent == .agy && pane.agyConversationID != nil
+            }
+            let leftAgent = (previousAgent == pending.agent && currentAgent != pending.agent)
+                || (currentAgent != nil && currentAgent != pending.agent)
+            if confirmed || leftAgent {
+                pane.resumeConversation = nil
+            }
         }
         let mayHaveNewTitle = statusChanged && (program?.state == .working || program?.state == .done)
+        let mayHaveNewAgyTitle = statusChanged && (program?.state == .working || program?.state == .done || program?.state == .idle)
         if let prefix = pane.codexThreadPrefix, pane.codexThreadID == nil,
            prefix != previousPrefix || mayHaveNewTitle {
             loadCodexIdentity(prefix, for: pane, in: run)
@@ -36,6 +52,14 @@ extension WorkspaceController {
         if let id = pane.codexThreadID, id != previousThreadID || (pane.conversationTitle == nil && mayHaveNewTitle) {
             loadCodexTitle(id, for: pane, in: run)
         }
+        if run.connection == nil, currentAgent == .agy {
+            let agyID = pane.agyConversationID ?? (pane.resumeConversation?.agent == .agy ? pane.resumeConversation?.id : nil)
+            if let agyID,
+               agyID != previousAgyID || (!pane.agyTitleIsFinal && (pane.conversationTitle == nil || mayHaveNewAgyTitle)) {
+                loadAgyTitle(agyID, for: pane, in: run)
+            }
+        }
+        scheduleIdentityProbeIfNeeded(for: pane, in: run, agent: currentAgent, state: program?.state)
         if statusChanged || titleChanged || metadataChanged { sidebar.refresh(run.record) }
         // Capture this event once. The changed pane's foreground identity was sampled above;
         // resampling every pane here would repeat process inspection and disk writes.
@@ -45,6 +69,83 @@ extension WorkspaceController {
         } else if titleChanged || metadataChanged, activeTab == .agents {
             detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id)
         }
+    }
+
+    @discardableResult
+    private func sampleForegroundIdentity(for pane: WorkspacePane, agent: SessionAgent?, titleChanged: Bool) -> Bool {
+        switch agent {
+        case .codex:
+            // Some Codex titles omit the UUID. The foreground job's open rollout
+            // identifies this pane's conversation without choosing another session.
+            if let id = CodexProcessIdentity.thread(in: pane.terminal.foregroundFilePaths), pane.codexThreadID != id {
+                if !titleChanged { pane.conversationTitle = nil }
+                pane.codexThreadID = id
+                pane.codexThreadPrefix = nil
+                return true
+            }
+        case .claude:
+            if let id = claudeIdentity.sessionID(forForegroundPIDs: pane.terminal.foregroundProcessIDs),
+               pane.claudeSessionID != id {
+                pane.claudeSessionID = id
+                return true
+            }
+        case .agy:
+            if let id = AgyProcessIdentity.conversation(in: pane.terminal.foregroundFilePaths),
+               pane.agyConversationID != id {
+                if !titleChanged { pane.conversationTitle = nil }
+                pane.agyConversationID = id
+                pane.agyTitleIsFinal = false
+                return true
+            }
+        case nil:
+            break
+        }
+        return false
+    }
+
+    private func scheduleIdentityProbeIfNeeded(for pane: WorkspacePane, in run: WorkspaceSession,
+                                               agent: SessionAgent?, state: TerminalProgramStatus.State?) {
+        guard run.connection == nil, let agent,
+              state == .working || state == .done || state == .idle else {
+            pane.cancelIdentityProbe()
+            return
+        }
+        let needsProbe: Bool
+        switch agent {
+        case .codex: needsProbe = pane.codexThreadID == nil && pane.codexThreadPrefix == nil
+        case .claude: needsProbe = pane.claudeSessionID == nil
+        case .agy: needsProbe = pane.agyConversationID == nil || !pane.agyTitleIsFinal
+        }
+        guard needsProbe else {
+            pane.cancelIdentityProbe()
+            return
+        }
+        pane.cancelIdentityProbe()
+        let work = DispatchWorkItem { [weak self, weak pane, weak run] in
+            guard let self, let pane, let run, !isShuttingDown,
+                  runs[run.record.id] === run, run.panes[pane.id] === pane,
+                  pane.state == .running, run.connection == nil else { return }
+            pane.identityProbeWork = nil
+            let liveAgent = pane.program.flatMap { SessionAgent(application: $0.application) }
+            guard liveAgent == agent else { return }
+            let changed = sampleForegroundIdentity(for: pane, agent: liveAgent, titleChanged: false)
+            if changed {
+                if pane.resumeConversation?.agent == liveAgent {
+                    pane.resumeConversation = nil
+                }
+                if liveAgent == .codex, let id = pane.codexThreadID {
+                    loadCodexTitle(id, for: pane, in: run)
+                }
+                persistTerminalState(run, inspectForeground: false)
+            }
+            if liveAgent == .agy,
+               let id = pane.agyConversationID ?? (pane.resumeConversation?.agent == .agy ? pane.resumeConversation?.id : nil),
+               changed || !pane.agyTitleIsFinal {
+                loadAgyTitle(id, for: pane, in: run)
+            }
+        }
+        pane.identityProbeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
     private func updateConversationTitle(_ title: String, for pane: WorkspacePane, in run: WorkspaceSession) -> Bool {
@@ -122,6 +223,25 @@ extension WorkspaceController {
                 pane.resumeCodexThreadID = nil
                 persistTerminalState(run, inspectForeground: false)
                 loadCodexTitle(id, for: pane, in: run)
+            }
+        }
+    }
+
+    private func loadAgyTitle(_ id: UUID, for pane: WorkspacePane, in run: WorkspaceSession) {
+        let store = agyTitles
+        codexTitleQueue.async { [weak self, weak pane, weak run] in
+            guard let result = store.title(for: id) else { return }
+            DispatchQueue.main.async { [weak self, weak pane, weak run] in
+                guard let self, let pane, let run, !isShuttingDown,
+                      pane.state == .running,
+                      pane.program?.application == "antigravity",
+                      pane.agyConversationID == id || pane.resumeConversation == SavedAgentConversation(agent: .agy, id: id),
+                      runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
+                pane.agyTitleIsFinal = result.isFinal
+                guard setConversationTitle(result.text, for: pane, in: run) else { return }
+                persistTerminalState(run, metadataChanged: true, inspectForeground: false)
+                sidebar.refresh(run.record)
+                if activeTab == .agents { detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id) }
             }
         }
     }

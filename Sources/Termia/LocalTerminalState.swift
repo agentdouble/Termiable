@@ -15,8 +15,42 @@ struct LocalTerminalState: Codable, Equatable {
     }
 }
 
+struct SavedAgentConversation: Codable, Equatable {
+    let agent: SessionAgent
+    let id: UUID
+}
+
 struct LocalTerminalPane: Codable, Equatable {
     let id: UUID
     let directory: String
     let codexThreadID: UUID?
+    let agentConversation: SavedAgentConversation?
+
+    init(id: UUID, directory: String, codexThreadID: UUID? = nil, agentConversation: SavedAgentConversation? = nil) {
+        self.id = id
+        self.directory = directory
+        if let agentConversation {
+            self.agentConversation = agentConversation
+            self.codexThreadID = agentConversation.agent == .codex ? agentConversation.id : nil
+        } else if let codexThreadID {
+            self.codexThreadID = codexThreadID
+            self.agentConversation = SavedAgentConversation(agent: .codex, id: codexThreadID)
+        } else {
+            self.codexThreadID = nil
+            self.agentConversation = nil
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, directory, codexThreadID, agentConversation
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decode(UUID.self, forKey: .id)
+        let directory = try container.decode(String.self, forKey: .directory)
+        let codexThreadID = try container.decodeIfPresent(UUID.self, forKey: .codexThreadID)
+        let agentConversation = try container.decodeIfPresent(SavedAgentConversation.self, forKey: .agentConversation)
+        self.init(id: id, directory: directory, codexThreadID: codexThreadID, agentConversation: agentConversation)
+    }
 }

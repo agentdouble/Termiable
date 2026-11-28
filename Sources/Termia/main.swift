@@ -51,7 +51,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         guard workspaceWindow?.workspace.hasActiveSessions == true else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Quit \(AppIdentity.displayName) and stop running sessions?"
-        alert.informativeText = "Local processes will stop. Codex conversations resume when you reopen their terminals. Remote sessions stay running."
+        alert.informativeText = "Local processes will stop. Codex, Claude and AGY conversations resume when you reopen their terminals. Remote sessions stay running."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel

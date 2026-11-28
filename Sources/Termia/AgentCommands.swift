@@ -3,12 +3,49 @@ import Foundation
 
 enum AgentCommands {
     static func resumeArguments(thread: UUID, directory: String, shell: String, command: String? = nil) -> [String] {
-        let bundled = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands/termia-codex").path
-        let executable = command ?? bundled.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil } ?? "codex"
-        // Start after the user's interactive startup files. A normal login shell remains on exit.
-        let script = ShellQuote.command([executable, "resume", thread.uuidString.lowercased(), "--cd", directory])
-            + "\nexec " + ShellQuote.command([shell, "-l"])
+        resumeArguments(conversation: SavedAgentConversation(agent: .codex, id: thread),
+                        directory: directory, shell: shell, command: command)
+    }
+
+    static func resumeArguments(conversation: SavedAgentConversation, directory: String, shell: String, command: String? = nil) -> [String] {
+        let identifier = conversation.id.uuidString.lowercased()
+        let resumeCommand: [String]
+        let clearApps: [String]
+        switch conversation.agent {
+        case .codex:
+            let executable = command ?? bundledExecutable(["mimpli-codex", "termia-codex"]) ?? "codex"
+            resumeCommand = [executable, "resume", identifier, "--cd", directory]
+            clearApps = ["codex"]
+        case .claude:
+            let executable = command ?? bundledExecutable(["mimpli-claude", "termia-claude"]) ?? "claude"
+            resumeCommand = [executable, "--resume", identifier]
+            clearApps = ["claude", "claude-code"]
+        case .agy:
+            let executable = command ?? bundledExecutable(["mimpli-agy", "termia-agy"]) ?? "agy"
+            resumeCommand = [executable, "--resume", identifier]
+            clearApps = ["antigravity"]
+        }
+        // Start after the user's interactive startup files. Clear status and leave a normal login shell on exit.
+        let clearLines = clearApps.map { "printf '\\033]7501;state=clear:app=\($0)\\007'" }.joined(separator: "\n")
+        let shellEnv = shellEnvironment(shell: shell)
+        let execLine: String
+        if !shellEnv.isEmpty {
+            let assignments = shellEnv.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+            execLine = "exec " + ShellQuote.command(["/usr/bin/env"] + assignments + [shell, "-l"])
+        } else {
+            execLine = "exec " + ShellQuote.command([shell, "-l"])
+        }
+        let script = [ShellQuote.command(resumeCommand), clearLines, execLine].joined(separator: "\n")
         return ["-l", "-i", "-c", script]
+    }
+
+    private static func bundledExecutable(_ names: [String]) -> String? {
+        guard let commands = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands") else { return nil }
+        for name in names {
+            let path = commands.appendingPathComponent(name).path
+            if FileManager.default.isExecutableFile(atPath: path) { return path }
+        }
+        return nil
     }
 
     static func shellEnvironment(shell: String) -> [String: String] {
@@ -26,7 +63,7 @@ enum AgentCommands {
     static func configureShellPath() {
         guard let commands = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands"),
               !commands.path.contains(":"),
-              ["mimpli-claude", "mimpli-codex"].contains(where: {
+              ["mimpli-claude", "mimpli-codex", "mimpli-agy"].contains(where: {
                   FileManager.default.isExecutableFile(atPath: commands.appendingPathComponent($0).path)
               }) else { return }
 

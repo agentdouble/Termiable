@@ -1,5 +1,5 @@
 /// Canonical agent identities, independent of their current activity state.
-enum SessionAgent: String, CaseIterable {
+enum SessionAgent: String, CaseIterable, Codable {
     case codex, claude, agy
 
     static let usageProviders: [Self] = [.codex, .claude, .agy]

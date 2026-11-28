@@ -416,21 +416,25 @@ dossier courant d'un terminal tmux.
 
 Quitter l’application arrête les processus locaux et sauvegarde la disposition
 des onglets et des panneaux, leurs proportions, le dossier courant de chaque
-shell et l’identifiant de sa conversation Codex active. Le dernier terminal
-sélectionné est rouvert au lancement ; les autres sessions restent fermées.
-Dans une session restaurée, seul le panneau sélectionné démarre. Cliquer dans
-un autre panneau ou sélectionner un autre onglet le rouvre à la demande.
+shell et l’identifiant de sa conversation active (**Codex**, **Claude Code** ou
+**AGY**). Le dernier terminal sélectionné est rouvert au lancement ; les autres
+sessions restent fermées. Dans une session restaurée, seul le panneau sélectionné
+démarre. Cliquer dans un autre panneau ou sélectionner un autre onglet le rouvre
+à la demande.
 
-Codex est repris avec `codex resume <identifiant>`, sans envoyer de message ni
-changer les permissions. Un Codex quitté volontairement n’est pas repris.
-L’identifiant est aussi retrouvé dans le fichier d’historique ouvert par le
-processus au premier plan du panneau, même si son titre ne l’annonce plus.
-Mimpli ne choisit jamais la dernière conversation d’un dossier à sa place.
-Les réglages et l’authentification Codex sont ceux de la machine au moment de
+Codex est repris avec `codex resume <identifiant> --cd <dossier>`, Claude Code
+avec `claude --resume <identifiant>` et AGY avec `agy --resume <identifiant>`,
+sans envoyer de message ni changer les permissions. Un agent quitté
+volontairement, une session vide sans historique enregistré ou une conversation
+supprimée sur disque n’est pas reprise. L’identifiant est retrouvé uniquement
+depuis le processus au premier plan du panneau (fichier rollout/verrou Codex,
+fichier de session PID Claude avec transcription `.jsonl`, verrou de présence ou
+base de conversation AGY), jamais en devinant la dernière conversation d’un
+dossier. Les réglages et l’authentification sont ceux de la machine au moment de
 la reprise. Aucun processus local n’est gardé par cette fonction après fermeture.
 L’historique visuel du shell, ses variables temporaires, une saisie non envoyée
-et une commande interrompue ne sont pas restaurés. Codex reconstruit sa propre
-conversation depuis son historique enregistré. Les sessions SSH conservent
+et une commande interrompue ne sont pas restaurés. Chaque agent reconstruit sa
+propre conversation depuis son historique enregistré. Les sessions SSH conservent
 leur fonctionnement avec tmux sur la machine distante.
 
 L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal,

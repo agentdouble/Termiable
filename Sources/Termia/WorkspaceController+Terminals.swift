@@ -138,6 +138,7 @@ extension WorkspaceController {
         guard let run = runs.removeValue(forKey: record.id) else { return }
         for pane in run.panes.values {
             AgentBrowserCoordinator.shared.revoke(pane.id)
+            pane.cancelIdentityProbe()
             pane.terminal.onExit = nil
             pane.terminal.stop()
             if pane.id != record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
@@ -232,6 +233,7 @@ extension WorkspaceController {
         guard !removed.isEmpty else { return }
         for pane in removed {
             AgentBrowserCoordinator.shared.revoke(pane.id)
+            pane.cancelIdentityProbe()
             pane.terminal.onExit = nil
             pane.terminal.stop()
             detail.agentOverview.forgetHiddenPane(pane.id)
@@ -298,8 +300,35 @@ extension WorkspaceController {
                 .merging(MimpliControlCoordinator.shared.environment) { _, control in control }
                 .merging(["MIMPLI_PANE_ID": pane.id.uuidString]) { _, value in value }
             let shell = TerminalPane.loginShell
-            let arguments = pane.resumeCodexThreadID.map {
-                AgentCommands.resumeArguments(thread: $0, directory: directory, shell: shell)
+            let resumeConversation: SavedAgentConversation?
+            if let saved = pane.resumeConversation {
+                switch saved.agent {
+                case .codex:
+                    resumeConversation = saved
+                case .claude:
+                    let projectsDir = claudeIdentity.resolvedHome.appendingPathComponent("projects", isDirectory: true)
+                    if FileManager.default.fileExists(atPath: projectsDir.path)
+                        && !claudeIdentity.hasTranscript(for: saved.id, cwd: directory) {
+                        pane.resumeConversation = nil
+                        resumeConversation = nil
+                    } else {
+                        resumeConversation = saved
+                    }
+                case .agy:
+                    let conversationsDir = agyTitles.resolvedHome.appendingPathComponent("conversations", isDirectory: true)
+                    if FileManager.default.fileExists(atPath: conversationsDir.path)
+                        && !agyTitles.hasConversation(saved.id) {
+                        pane.resumeConversation = nil
+                        resumeConversation = nil
+                    } else {
+                        resumeConversation = saved
+                    }
+                }
+            } else {
+                resumeConversation = nil
+            }
+            let arguments = resumeConversation.map {
+                AgentCommands.resumeArguments(conversation: $0, directory: directory, shell: shell)
             }
             try pane.terminal.launch(shell: shell, directory: directory, environment: environment, arguments: arguments)
         } catch {
@@ -361,6 +390,7 @@ extension WorkspaceController {
             return
         }
         AgentBrowserCoordinator.shared.revoke(pane.id)
+        pane.cancelIdentityProbe()
         pane.terminal.onExit = nil
         pane.terminal.stop()
         run.removePane(pane)
@@ -418,6 +448,7 @@ extension WorkspaceController {
         let hadAgents = panes.contains(where: \.showsInAgentOverview)
         for pane in panes where pane.state == .running {
             AgentBrowserCoordinator.shared.revoke(pane.id)
+            pane.cancelIdentityProbe()
             pane.state = .stopping
             pane.terminal.stop()
             if run.connection != nil { pane.state = .failed }
