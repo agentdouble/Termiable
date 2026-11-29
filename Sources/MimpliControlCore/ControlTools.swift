@@ -17,7 +17,7 @@ public enum ControlTools {
     }
     private static let boolean: [String: Any] = ["type": "boolean"]
     private static let stringArray: [String: Any] = ["type": "array", "items": ["type": "string"]]
-    private static let kanbanStatuses = ["todo", "in_progress", "review", "done"]
+    private static let kanbanStatuses = ["rejected", "ideas", "todo", "in_progress", "review", "merge", "done"]
     private static func integer(_ min: Int, _ max: Int) -> [String: Any] { ["type": "integer", "minimum": min, "maximum": max] }
     private static func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], _ required: [String] = [], read: Bool = false, destructive: Bool = false) -> [String: Any] {
         ["name": name, "description": description,

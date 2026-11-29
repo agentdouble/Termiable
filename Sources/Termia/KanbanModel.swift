@@ -1,16 +1,34 @@
 import Foundation
 
 enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
+    case rejected = "rejected"
+    case ideas = "ideas"
     case todo = "todo"
     case inProgress = "in_progress"
     case review = "review"
+    case merge = "merge"
     case done = "done"
 
     var title: String {
         switch self {
+        case .rejected: return "Idées refusées"
+        case .ideas: return "Idées agent"
         case .todo: return "Todo"
         case .inProgress: return "In Progress"
         case .review: return "Review"
+        case .merge: return "Merge"
+        case .done: return "Done"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .rejected: return "Refusées"
+        case .ideas: return "Idées"
+        case .todo: return "Todo"
+        case .inProgress: return "In Progress"
+        case .review: return "Review"
+        case .merge: return "Merge"
         case .done: return "Done"
         }
     }
@@ -23,12 +41,18 @@ enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
             .replacingOccurrences(of: "-", with: "_")
             .replacingOccurrences(of: " ", with: "_")
         switch raw {
+        case "rejected", "refused", "declined", "dismissed", "idees_refusees":
+            self = .rejected
+        case "ideas", "idea", "proposed", "suggestions", "idees", "idees_agent":
+            self = .ideas
         case "todo", "backlog", "queued", "open":
             self = .todo
         case "in_progress", "inprogress", "running", "working", "doing", "active":
             self = .inProgress
         case "review", "in_review", "pr_opened", "pr", "awaiting_review", "verified":
             self = .review
+        case "merge", "merging", "to_merge", "merge_queue":
+            self = .merge
         case "done", "completed", "merged", "closed":
             self = .done
         default:

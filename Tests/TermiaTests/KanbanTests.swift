@@ -267,11 +267,12 @@ final class KanbanTests: XCTestCase {
         XCTAssertFalse(sheet.submitButton.isEnabled)
 
         // Status SegmentedPill exposes accessible radio buttons and supports arrow key selection.
+        let inProgressIndex = try XCTUnwrap(KanbanStatus.allCases.firstIndex(of: .inProgress))
         XCTAssertFalse(sheet.statusPicker.isAccessibilityElement())
         XCTAssertEqual(sheet.statusPicker.accessibilityRole(), .radioGroup)
         XCTAssertEqual(sheet.statusPicker.buttons.count, KanbanStatus.allCases.count)
-        XCTAssertEqual(sheet.statusPicker.buttons[1].accessibilityRole(), .radioButton)
-        XCTAssertEqual(sheet.statusPicker.buttons[1].accessibilityValue() as? Int, 1)
+        XCTAssertEqual(sheet.statusPicker.buttons[inProgressIndex].accessibilityRole(), .radioButton)
+        XCTAssertEqual(sheet.statusPicker.buttons[inProgressIndex].accessibilityValue() as? Int, 1)
         XCTAssertEqual(sheet.statusPicker.buttons[0].accessibilityValue() as? Int, 0)
 
         var submitted: KanbanTicketDraft?
@@ -613,5 +614,78 @@ final class KanbanTests: XCTestCase {
         ])
         let clearedTicket = try XCTUnwrap(cleared["ticket"] as? [String: Any])
         XCTAssertTrue(clearedTicket["review_feedback"] is NSNull)
+    }
+
+    @MainActor func testIdeasRejectedAndMergeColumnsAndCollapsibleBehavior() async throws {
+        _ = NSApplication.shared
+        let json = """
+        [
+          {"title": "Old rejected idea", "status": "rejected"},
+          {"title": "Fresh agent idea", "status": "ideas"},
+          {"title": "Ready to merge", "status": "merge", "pr_url": "https://github.com/agentdouble/termia/pull/9"}
+        ]
+        """
+        let doc = try JSONDecoder().decode(KanbanBoardDocument.self, from: Data(json.utf8))
+        XCTAssertEqual(doc.tickets.map(\.status), [.rejected, .ideas, .merge])
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 640),
+                              styleMask: [.titled, .closable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let kanban = KanbanController()
+        window.contentViewController = kanban
+        _ = kanban.view
+        kanban.update(tickets: doc.tickets, projects: [])
+        window.layoutIfNeeded()
+
+        XCTAssertEqual(KanbanStatus.allCases, [.rejected, .ideas, .todo, .inProgress, .review, .merge, .done])
+        XCTAssertTrue(kanban.isRejectedColumnCollapsed)
+        let rejectedCol = try XCTUnwrap(kanban.columnView(for: .rejected))
+        XCTAssertEqual(rejectedCol.frame.width, 42, accuracy: 1)
+        XCTAssertTrue(rejectedCol.accessibilityLabel()?.contains("collapsed") == true)
+
+        // Expand Idées refusées column -> full column width
+        kanban.setRejectedColumnCollapsed(false)
+        window.layoutIfNeeded()
+        XCTAssertFalse(kanban.isRejectedColumnCollapsed)
+        XCTAssertGreaterThanOrEqual(rejectedCol.frame.width, 185)
+        XCTAssertEqual(rejectedCol.accessibilityLabel(), "Idées refusées, 1 task")
+
+        // Collapse again
+        kanban.setRejectedColumnCollapsed(true)
+        window.layoutIfNeeded()
+        XCTAssertEqual(rejectedCol.frame.width, 42, accuracy: 1)
+
+        // Control API accepts rejected, ideas, and merge statuses
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = WorkspaceController(
+            settings: TermiaSettings(),
+            store: WorkspaceStore(url: root.appendingPathComponent("workspace.json")),
+            kanbanStore: KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        )
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        let idea = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Audit auth tokens",
+            "status": "ideas",
+        ])
+        let ideaID = try XCTUnwrap(idea["id"] as? String)
+        let movedRejected = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": ideaID,
+            "status": "rejected",
+        ])
+        XCTAssertEqual((movedRejected["ticket"] as? [String: Any])?["status"] as? String, "rejected")
+        let movedMerge = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": ideaID,
+            "status": "merge",
+        ])
+        XCTAssertEqual((movedMerge["ticket"] as? [String: Any])?["status"] as? String, "merge")
+        let mergeList = try await controller.performControl("mimpli_kanban_list", arguments: ["status": "merge"])
+        XCTAssertEqual((mergeList["tickets"] as? [[String: Any]])?.count, 1)
     }
 }

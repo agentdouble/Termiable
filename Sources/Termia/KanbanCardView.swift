@@ -93,7 +93,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
             stack.addArrangedSubview(errorLabel)
             errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else if let progress = ticket.progress, !progress.isEmpty {
-            let color = ticket.status == .inProgress ? WorkspaceTheme.accent : WorkspaceTheme.muted
+            let color = (ticket.status == .inProgress || ticket.status == .merge) ? WorkspaceTheme.accent : WorkspaceTheme.muted
             let progressLabel = WorkspaceTheme.label(progress, size: 11.5, color: color, weight: .regular)
             progressLabel.maximumNumberOfLines = 2
             progressLabel.lineBreakMode = .byTruncatingTail

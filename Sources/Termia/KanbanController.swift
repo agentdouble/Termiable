@@ -20,6 +20,8 @@ final class KanbanController: NSViewController {
     private let boardContent = KanbanDoubleClickView()
     private let columnsStack = NSStackView()
     private var columnViews: [KanbanStatus: KanbanColumnView] = [:]
+    private var columnWidthConstraints: [NSLayoutConstraint] = []
+    private(set) var isRejectedColumnCollapsed = true
 
     private var pendingFocusTicketID: UUID?
     private var pendingFallbackFocus: (status: KanbanStatus, index: Int)?
@@ -66,22 +68,31 @@ final class KanbanController: NSViewController {
 
         // Board columns inside horizontal scroll view (fills width when wide, scrolls cleanly when narrow)
         columnsStack.orientation = .horizontal
-        columnsStack.distribution = .fillEqually
+        columnsStack.distribution = .fill
         columnsStack.alignment = .top
         columnsStack.spacing = 10
         columnsStack.translatesAutoresizingMaskIntoConstraints = false
 
         for status in KanbanStatus.allCases {
-            let column = KanbanColumnView(status: status, showAdd: status == .todo)
+            let collapsible = status == .rejected
+            let column = KanbanColumnView(
+                status: status,
+                showAdd: status == .todo,
+                isCollapsible: collapsible,
+                initiallyCollapsed: collapsible ? isRejectedColumnCollapsed : false
+            )
             column.onAdd = { [weak self] in self?.presentEditor(existing: nil, status: status) }
             column.onDropTicket = { [weak self] ticketID, targetStatus, index in
                 self?.pendingFocusTicketID = ticketID
                 self?.onMoveTicket?(ticketID, targetStatus, index)
             }
+            column.onToggleCollapse = { [weak self] collapsed in
+                self?.setRejectedColumnCollapsed(collapsed)
+            }
             columnViews[status] = column
             columnsStack.addArrangedSubview(column)
-            column.widthAnchor.constraint(greaterThanOrEqualToConstant: 190).isActive = true
         }
+        rebuildColumnWidthConstraints()
 
         boardContent.translatesAutoresizingMaskIntoConstraints = false
         boardContent.shouldIgnoreDoubleClick = { [weak self] point in
@@ -209,6 +220,39 @@ final class KanbanController: NSViewController {
         columnViews[status]?.bodyDocumentView
     }
 
+    func setRejectedColumnCollapsed(_ collapsed: Bool) {
+        isRejectedColumnCollapsed = collapsed
+        NSLayoutConstraint.deactivate(columnWidthConstraints)
+        columnViews[.rejected]?.setCollapsed(collapsed)
+        rebuildColumnWidthConstraints()
+        if isViewLoaded {
+            rebuildKeyViewLoop()
+            view.needsLayout = true
+            announce(collapsed ? "Collapsed Idées refusées" : "Expanded Idées refusées")
+        }
+    }
+
+    private func rebuildColumnWidthConstraints() {
+        NSLayoutConstraint.deactivate(columnWidthConstraints)
+        columnWidthConstraints.removeAll(keepingCapacity: true)
+        var expanded: [KanbanColumnView] = []
+        for status in KanbanStatus.allCases {
+            guard let column = columnViews[status] else { continue }
+            if column.isCollapsed {
+                columnWidthConstraints.append(column.widthAnchor.constraint(equalToConstant: 42))
+            } else {
+                columnWidthConstraints.append(column.widthAnchor.constraint(greaterThanOrEqualToConstant: 185))
+                expanded.append(column)
+            }
+        }
+        if let first = expanded.first {
+            for other in expanded.dropFirst() {
+                columnWidthConstraints.append(other.widthAnchor.constraint(equalTo: first.widthAnchor))
+            }
+        }
+        NSLayoutConstraint.activate(columnWidthConstraints)
+    }
+
     func focusBoard() {
         guard isViewLoaded, let window = view.window, window.attachedSheet == nil else { return }
         if let responder = window.firstResponder as? NSView, responder.isDescendant(of: view) {
@@ -308,6 +352,12 @@ final class KanbanController: NSViewController {
         var views: [NSView] = [projectFilter, newButton]
         for status in KanbanStatus.allCases {
             guard let column = columnViews[status] else { continue }
+            if let toggleButton = column.collapseButton {
+                views.append(toggleButton)
+            }
+            if column.isCollapsed {
+                continue
+            }
             if let addButton = column.addButton {
                 views.append(addButton)
             }
@@ -394,6 +444,10 @@ final class KanbanController: NSViewController {
             let step = direction == .left ? -1 : 1
             var candidate = colIndex + step
             while statuses.indices.contains(candidate) {
+                if columnViews[statuses[candidate]]?.isCollapsed == true {
+                    candidate += step
+                    continue
+                }
                 let views = cardViews(in: statuses[candidate])
                 if !views.isEmpty {
                     let target = views[min(pos.index, views.count - 1)]
@@ -541,21 +595,34 @@ private final class KanbanDoubleClickView: NSView {
 
 private final class KanbanColumnView: NSView {
     let status: KanbanStatus
+    let isCollapsible: Bool
+    private(set) var isCollapsed: Bool
     var onAdd: (() -> Void)?
     var onDropTicket: ((UUID, KanbanStatus, Int?) -> Void)?
+    var onToggleCollapse: ((Bool) -> Void)?
 
     private(set) var addButton: WorkspaceButton?
+    private(set) var collapseButton: WorkspaceButton?
     private(set) var cardViews: [KanbanCardView] = []
+    private let header = NSView()
+    private let collapsedRail = NSView()
+    private let collapsedExpandButton = WorkspaceButton(symbol: "chevron.right", help: "Expand Idées refusées", symbolSize: 11.5)
+    private let collapsedCountLabel = WorkspaceTheme.label("0", size: 11, color: WorkspaceTheme.muted, weight: .medium)
     private let countLabel = WorkspaceTheme.label("0", size: 11, color: WorkspaceTheme.muted, weight: .medium)
     private let scroll = NSScrollView()
     private let documentView = KanbanDoubleClickView()
     private let cardsStack = NSStackView()
+    private var expandedConstraints: [NSLayoutConstraint] = []
+    private var collapsedConstraints: [NSLayoutConstraint] = []
+    private var lastTicketCount = 0
     private var isDropHighlighted = false { didSet { updateBorder() } }
 
     var bodyDocumentView: NSView { documentView }
 
-    init(status: KanbanStatus, showAdd: Bool) {
+    init(status: KanbanStatus, showAdd: Bool, isCollapsible: Bool = false, initiallyCollapsed: Bool = false) {
         self.status = status
+        self.isCollapsible = isCollapsible
+        self.isCollapsed = isCollapsible && initiallyCollapsed
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
@@ -568,7 +635,6 @@ private final class KanbanColumnView: NSView {
         setAccessibilityIdentifier("kanban.column.\(status.rawValue)")
         setAccessibilityHelp("Double-click empty area to create a new task in \(status.title).")
 
-        let header = NSView()
         header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(header)
 
@@ -600,6 +666,21 @@ private final class KanbanColumnView: NSView {
             button.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(button)
             addButton = button
+            headerConstraints += [
+                button.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
+                button.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+                button.widthAnchor.constraint(equalToConstant: 26),
+                button.heightAnchor.constraint(equalToConstant: 26),
+                countLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -6),
+            ]
+        } else if isCollapsible {
+            let button = WorkspaceButton(symbol: "chevron.left", help: "Collapse \(status.title)", symbolSize: 11.5)
+            button.setAccessibilityIdentifier("kanban.column.\(status.rawValue).toggle")
+            button.target = self
+            button.action = #selector(toggleCollapseClicked)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(button)
+            collapseButton = button
             headerConstraints += [
                 button.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
                 button.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -642,11 +723,24 @@ private final class KanbanColumnView: NSView {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
 
+        collapsedRail.translatesAutoresizingMaskIntoConstraints = false
+        collapsedExpandButton.setAccessibilityIdentifier("kanban.column.\(status.rawValue).expand")
+        collapsedExpandButton.target = self
+        collapsedExpandButton.action = #selector(toggleCollapseClicked)
+        collapsedExpandButton.translatesAutoresizingMaskIntoConstraints = false
+        collapsedCountLabel.font = WorkspaceTheme.mono(11, weight: .medium)
+        collapsedCountLabel.alignment = .center
+        collapsedCountLabel.translatesAutoresizingMaskIntoConstraints = false
+        collapsedRail.addSubview(collapsedExpandButton)
+        collapsedRail.addSubview(collapsedCountLabel)
+        collapsedRail.toolTip = "\(status.title) · cliquer pour déplier ou glisser une carte ici"
+        addSubview(collapsedRail)
+
         let clip = scroll.contentView
         let fitHeight = documentView.heightAnchor.constraint(equalTo: scroll.heightAnchor)
         fitHeight.priority = NSLayoutConstraint.Priority(200)
 
-        NSLayoutConstraint.activate(headerConstraints + [
+        expandedConstraints = headerConstraints + [
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
@@ -662,12 +756,60 @@ private final class KanbanColumnView: NSView {
             cardsStack.trailingAnchor.constraint(equalTo: documentView.trailingAnchor, constant: -8),
             cardsStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 8),
             cardsStack.bottomAnchor.constraint(lessThanOrEqualTo: documentView.bottomAnchor, constant: -10),
-        ])
+        ]
 
+        collapsedConstraints = [
+            collapsedRail.leadingAnchor.constraint(equalTo: leadingAnchor),
+            collapsedRail.trailingAnchor.constraint(equalTo: trailingAnchor),
+            collapsedRail.topAnchor.constraint(equalTo: topAnchor),
+            collapsedRail.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            collapsedExpandButton.centerXAnchor.constraint(equalTo: collapsedRail.centerXAnchor),
+            collapsedExpandButton.topAnchor.constraint(equalTo: collapsedRail.topAnchor, constant: 8),
+            collapsedExpandButton.widthAnchor.constraint(equalToConstant: 26),
+            collapsedExpandButton.heightAnchor.constraint(equalToConstant: 26),
+
+            collapsedCountLabel.centerXAnchor.constraint(equalTo: collapsedRail.centerXAnchor),
+            collapsedCountLabel.topAnchor.constraint(equalTo: collapsedExpandButton.bottomAnchor, constant: 6),
+        ]
+
+        applyCollapsedState()
         registerForDraggedTypes([KanbanCardView.dragPasteboardType])
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func setCollapsed(_ collapsed: Bool) {
+        guard isCollapsible else { return }
+        isCollapsed = collapsed
+        applyCollapsedState()
+    }
+
+    private func applyCollapsedState() {
+        header.isHidden = isCollapsed
+        scroll.isHidden = isCollapsed
+        collapsedRail.isHidden = !isCollapsed
+        if isCollapsed {
+            NSLayoutConstraint.deactivate(expandedConstraints)
+            NSLayoutConstraint.activate(collapsedConstraints)
+        } else {
+            NSLayoutConstraint.deactivate(collapsedConstraints)
+            NSLayoutConstraint.activate(expandedConstraints)
+        }
+        if isCollapsible {
+            collapseButton = isCollapsed ? collapsedExpandButton : header.subviews.compactMap { $0 as? WorkspaceButton }.first
+        }
+        updateAccessibilityLabel()
+    }
+
+    private func updateAccessibilityLabel() {
+        let countText = "\(lastTicketCount) \(lastTicketCount == 1 ? "task" : "tasks")"
+        if isCollapsed {
+            setAccessibilityLabel("\(status.title), collapsed, \(countText)")
+        } else {
+            setAccessibilityLabel("\(status.title), \(countText)")
+        }
+    }
 
     func update(
         tickets: [KanbanTicket],
@@ -682,10 +824,13 @@ private final class KanbanColumnView: NSView {
         onKeyboardMove: @escaping (UUID, KanbanNavigationDirection) -> Void,
         onNewTask: @escaping (KanbanStatus) -> Void
     ) {
+        lastTicketCount = tickets.count
         let countText = "\(tickets.count) \(tickets.count == 1 ? "task" : "tasks")"
         countLabel.stringValue = "\(tickets.count)"
         countLabel.setAccessibilityLabel(countText)
-        setAccessibilityLabel("\(status.title), \(countText)")
+        collapsedCountLabel.stringValue = "\(tickets.count)"
+        collapsedCountLabel.setAccessibilityLabel(countText)
+        updateAccessibilityLabel()
 
         for child in cardsStack.arrangedSubviews {
             cardsStack.removeArrangedSubview(child)
@@ -721,11 +866,16 @@ private final class KanbanColumnView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if isCollapsed {
+            onToggleCollapse?(false)
+            return
+        }
         if event.clickCount == 2 {
             let point = convert(event.locationInWindow, from: nil)
             let onAddButton = addButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
+            let onCollapseButton = collapseButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
             let onCard = cardViews.contains { $0.bounds.contains($0.convert(point, from: self)) }
-            if !onAddButton && !onCard {
+            if !onAddButton && !onCollapseButton && !onCard {
                 onAdd?()
                 return
             }
@@ -736,21 +886,45 @@ private final class KanbanColumnView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
         menu.appearance = NSApp.effectiveAppearance
+        if isCollapsible {
+            let toggle = menu.addItem(
+                withTitle: isCollapsed ? "Expand \(status.title)" : "Collapse \(status.title)",
+                action: #selector(toggleCollapseClicked),
+                keyEquivalent: ""
+            )
+            toggle.target = self
+        }
         let add = menu.addItem(withTitle: "New Task…", action: #selector(addClicked), keyEquivalent: "")
         add.target = self
         return menu
     }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        [
+        var actions: [NSAccessibilityCustomAction] = []
+        if isCollapsible {
+            let label = isCollapsed ? "Expand \(status.title)" : "Collapse \(status.title)"
+            actions.append(
+                NSAccessibilityCustomAction(name: label) { [weak self] in
+                    guard let self else { return false }
+                    self.onToggleCollapse?(!self.isCollapsed)
+                    return true
+                }
+            )
+        }
+        actions.append(
             NSAccessibilityCustomAction(name: "New Task in \(status.title)") { [weak self] in
                 self?.onAdd?()
                 return true
-            },
-        ]
+            }
+        )
+        return actions
     }
 
     @objc private func addClicked() { onAdd?() }
+
+    @objc private func toggleCollapseClicked() {
+        onToggleCollapse?(!isCollapsed)
+    }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard ticketID(from: sender) != nil else { return [] }
@@ -773,6 +947,10 @@ private final class KanbanColumnView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         isDropHighlighted = false
         guard let id = ticketID(from: sender) else { return false }
+        if isCollapsed {
+            onDropTicket?(id, status, nil)
+            return true
+        }
         let point = cardsStack.convert(sender.draggingLocation, from: nil)
         let flipped = cardsStack.isFlipped
         var targetIndex = cardsStack.arrangedSubviews.firstIndex { flipped ? point.y < $0.frame.midY : point.y > $0.frame.midY }

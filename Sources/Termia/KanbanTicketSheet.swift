@@ -55,7 +55,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         self.projects = projects
         self.initialStatus = existing?.status ?? defaultStatus
         self.initialProjectID = existing?.projectID ?? defaultProjectID
-        let statusItems = KanbanStatus.allCases.map { ($0.title, nil as String?) }
+        let statusItems = KanbanStatus.allCases.map { ($0.shortTitle, nil as String?) }
         let selectedIndex = KanbanStatus.allCases.firstIndex(of: existing?.status ?? defaultStatus) ?? 0
         statusPicker = SegmentedPill(statusItems, selected: selectedIndex, label: "Status")
         submitButton = WorkspaceButton(existing == nil ? "Create" : "Save", emphasized: true)
@@ -81,7 +81,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
         NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: 460),
+            root.widthAnchor.constraint(equalToConstant: 560),
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 18),
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
             stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
