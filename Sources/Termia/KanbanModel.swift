@@ -433,28 +433,212 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct KanbanPausedProject: Codable, Equatable, Sendable {
+    var name: String
+    var path: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, path
+    }
+
+    init(name: String, path: String? = nil) {
+        self.name = KanbanTicket.cleanedOptional(name) ?? (path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")
+        self.path = KanbanTicket.cleanedOptional(path).map(KanbanTicket.standardizedPath)
+    }
+
+    init(from decoder: Decoder) throws {
+        if let raw = try? decoder.singleValueContainer().decode(String.self) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw DecodingError.dataCorrupted(
+                    DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Empty paused project")
+                )
+            }
+            name = trimmed
+            path = nil
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedPath = KanbanTicket.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .path))
+            .map(KanbanTicket.standardizedPath)
+        let decodedName = KanbanTicket.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .name))
+            ?? decodedPath.map { URL(fileURLWithPath: $0).lastPathComponent }
+            ?? ""
+        guard !decodedName.isEmpty || decodedPath != nil else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Empty paused project")
+            )
+        }
+        name = decodedName
+        path = decodedPath
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(path, forKey: .path)
+    }
+
+    func matches(name candidateName: String?, path candidatePath: String?) -> Bool {
+        if let path, let candidatePath = KanbanTicket.cleanedOptional(candidatePath) {
+            if KanbanTicket.standardizedPath(path) == KanbanTicket.standardizedPath(candidatePath) {
+                return true
+            }
+        }
+        if let candidateName = KanbanTicket.cleanedOptional(candidateName),
+           !name.isEmpty,
+           name.caseInsensitiveCompare(candidateName) == .orderedSame {
+            return true
+        }
+        return false
+    }
+
+    func controlDictionary() -> [String: Any] {
+        var dict: [String: Any] = ["name": name]
+        if let path { dict["path"] = path }
+        return dict
+    }
+}
+
+struct KanbanPauseState: Codable, Equatable, Sendable {
+    var all: Bool
+    var projects: [KanbanPausedProject]
+    var updatedAt: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case all, projects
+        case updatedAt = "updated_at"
+    }
+
+    init(all: Bool = false, projects: [KanbanPausedProject] = [], updatedAt: Date? = nil) {
+        self.all = all
+        self.projects = Self.normalized(projects)
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        all = try c.decodeIfPresent(Bool.self, forKey: .all) ?? false
+        if var list = try? c.nestedUnkeyedContainer(forKey: .projects) {
+            var items: [KanbanPausedProject] = []
+            while !list.isAtEnd {
+                if let item = try? list.decode(KanbanPausedProject.self) {
+                    items.append(item)
+                } else {
+                    _ = try? list.decode(AnyCodableSkip.self)
+                }
+            }
+            projects = Self.normalized(items)
+        } else {
+            projects = []
+        }
+        updatedAt = KanbanDateCodec.decode(from: c, forKey: .updatedAt)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(all, forKey: .all)
+        try c.encode(Self.normalized(projects), forKey: .projects)
+        if let updatedAt {
+            try c.encode(KanbanDateCodec.string(from: updatedAt), forKey: .updatedAt)
+        }
+    }
+
+    var isEmpty: Bool {
+        !all && projects.isEmpty
+    }
+
+    func isProjectPaused(name: String?, path: String?) -> Bool {
+        projects.contains { $0.matches(name: name, path: path) }
+    }
+
+    func isEffectivelyPaused(name: String?, path: String?) -> Bool {
+        all || isProjectPaused(name: name, path: path)
+    }
+
+    mutating func setProjectPaused(_ paused: Bool, name: String, path: String?) {
+        let entry = KanbanPausedProject(name: name, path: path)
+        projects.removeAll { $0.matches(name: entry.name, path: entry.path) }
+        if paused {
+            projects.append(entry)
+        }
+        projects = Self.normalized(projects)
+        updatedAt = Date()
+    }
+
+    mutating func setAllPaused(_ paused: Bool, clearProjects: Bool = false) {
+        all = paused
+        if clearProjects {
+            projects = []
+        }
+        updatedAt = Date()
+    }
+
+    func controlDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "all": all,
+            "projects": projects.map { $0.controlDictionary() },
+        ]
+        if let updatedAt {
+            dict["updated_at"] = KanbanDateCodec.string(from: updatedAt)
+        }
+        return dict
+    }
+
+    private static func normalized(_ items: [KanbanPausedProject]) -> [KanbanPausedProject] {
+        var result: [KanbanPausedProject] = []
+        for item in items {
+            guard !item.name.isEmpty || item.path != nil else { continue }
+            if !result.contains(where: { $0.matches(name: item.name, path: item.path) }) {
+                result.append(item)
+            }
+        }
+        return result.sorted {
+            let lhs = $0.name.lowercased()
+            let rhs = $1.name.lowercased()
+            if lhs != rhs { return lhs < rhs }
+            return ($0.path ?? "").lowercased() < ($1.path ?? "").lowercased()
+        }
+    }
+}
+
 struct KanbanBoardDocument: Codable, Equatable, Sendable {
     var version: Int
     var tickets: [KanbanTicket]
+    var pause: KanbanPauseState?
 
     private enum CodingKeys: String, CodingKey {
-        case version, tickets
+        case version, tickets, pause
     }
 
-    init(version: Int = 1, tickets: [KanbanTicket] = []) {
+    init(version: Int = 1, tickets: [KanbanTicket] = [], pause: KanbanPauseState? = nil) {
         self.version = version
         self.tickets = tickets
+        self.pause = pause
+    }
+
+    var effectivePause: KanbanPauseState {
+        pause ?? KanbanPauseState()
     }
 
     init(from decoder: Decoder) throws {
         if let array = try? decoder.singleValueContainer().decode([KanbanTicket].self) {
             version = 1
             tickets = array
+            pause = nil
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         tickets = try container.decodeIfPresent([KanbanTicket].self, forKey: .tickets) ?? []
+        pause = try container.decodeIfPresent(KanbanPauseState.self, forKey: .pause)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version, forKey: .version)
+        try container.encode(tickets, forKey: .tickets)
+        try container.encodeIfPresent(pause, forKey: .pause)
     }
 }
 

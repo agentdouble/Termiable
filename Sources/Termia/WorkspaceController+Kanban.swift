@@ -19,6 +19,12 @@ extension WorkspaceController {
             guard let self, KanbanTicket.validWebURL(url.absoluteString) != nil else { return }
             _ = openExternalURL(url)
         }
+        detail.kanban.onToggleProjectPause = { [weak self] name, path, paused in
+            self?.setKanbanProjectPaused(paused, name: name, path: path)
+        }
+        detail.kanban.onToggleAllPause = { [weak self] paused, clearProjects in
+            self?.setKanbanAllPaused(paused, clearProjects: clearProjects)
+        }
         kanbanWatcher.onChange = { [weak self] in
             self?.reloadKanbanFromDisk()
         }
@@ -48,7 +54,7 @@ extension WorkspaceController {
         let options = document.activeProjects.map {
             KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path)
         }
-        detail.kanban.update(tickets: kanbanDocument.tickets, projects: options)
+        detail.kanban.update(tickets: kanbanDocument.tickets, projects: options, pauseState: kanbanDocument.effectivePause)
     }
 
     func reloadKanbanFromDisk(allowRetry: Bool = true) {
@@ -212,6 +218,30 @@ extension WorkspaceController {
         }
     }
 
+    func setKanbanProjectPaused(_ paused: Bool, name: String, path: String?) {
+        do {
+            try applyKanbanMutation { doc in
+                var state = doc.effectivePause
+                state.setProjectPaused(paused, name: name, path: path)
+                doc.pause = state
+            }
+        } catch {
+            showError("Couldn’t update Kanban pause state", error)
+        }
+    }
+
+    func setKanbanAllPaused(_ paused: Bool, clearProjects: Bool = false) {
+        do {
+            try applyKanbanMutation { doc in
+                var state = doc.effectivePause
+                state.setAllPaused(paused, clearProjects: clearProjects)
+                doc.pause = state
+            }
+        } catch {
+            showError("Couldn’t update Kanban pause state", error)
+        }
+    }
+
     // MARK: - Control API (CLI / MCP)
 
     func controlKanbanList(_ args: [String: Any]) throws -> [String: Any] {
@@ -238,6 +268,7 @@ extension WorkspaceController {
         }
         return [
             "kanban_file": kanbanStore.url.path,
+            "pause": kanbanDocument.effectivePause.controlDictionary(),
             "tickets": tickets.map { $0.controlDictionary() },
         ]
     }

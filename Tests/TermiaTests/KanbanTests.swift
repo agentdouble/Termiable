@@ -1066,4 +1066,100 @@ final class KanbanTests: XCTestCase {
             }
         }
     }
+
+    @MainActor func testKanbanPauseButtonMenuAndPersistence() async throws {
+        _ = NSApplication.shared
+
+        // Lenient pause JSON decoding (object + bare string)
+        let rawJSON = """
+        {
+          "version": 1,
+          "pause": {
+            "all": false,
+            "projects": [
+              {"name": "ProjetB", "path": "/tmp/ProjetB"},
+              "LegacyProj"
+            ],
+            "updated_at": "2026-11-30T01:00:00Z"
+          },
+          "tickets": []
+        }
+        """
+        let decoded = try JSONDecoder().decode(KanbanBoardDocument.self, from: Data(rawJSON.utf8))
+        let decodedPause = try XCTUnwrap(decoded.pause)
+        XCTAssertFalse(decodedPause.all)
+        XCTAssertEqual(decodedPause.projects.count, 2)
+        XCTAssertTrue(decodedPause.isProjectPaused(name: "projetb", path: nil))
+        XCTAssertTrue(decodedPause.isProjectPaused(name: nil, path: "/tmp/ProjetB"))
+        XCTAssertTrue(decodedPause.isProjectPaused(name: "LegacyProj", path: nil))
+
+        // End-to-end WorkspaceController + KanbanController UI + persistence
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "Mimpli.KanbanPauseTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        let projB = try await controller.performControl("mimpli_project_create", arguments: ["name": "ProjetB"])
+        let projBID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(projB["id"] as? String)))
+        _ = try await controller.performControl("mimpli_project_create", arguments: ["name": "SoftwareFactory"])
+        controller.showKanban()
+
+        // Initially active on "All Projects"
+        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "Pause")
+        XCTAssertFalse(controller.detail.kanban.pauseButton.emphasized)
+
+        // Filter to ProjetB -> 1-click pause toggles ProjetB directly and persists to kanban.json
+        controller.detail.kanban.setProjectFilter(projBID)
+        controller.detail.kanban.pauseButtonTapped()
+        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "Reprendre")
+        XCTAssertTrue(controller.detail.kanban.pauseButton.emphasized)
+
+        let savedAfterPause = try kanbanStore.load().document
+        XCTAssertTrue(savedAfterPause.effectivePause.isProjectPaused(name: "ProjetB", path: nil))
+        XCTAssertFalse(savedAfterPause.effectivePause.all)
+
+        // Switch back to All Projects -> button displays "En pause · ProjetB" and menu has checkmark
+        controller.detail.kanban.setProjectFilter(nil)
+        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "En pause · ProjetB")
+        XCTAssertTrue(controller.detail.kanban.pauseButton.emphasized)
+        let menu = controller.detail.kanban.buildPauseMenu()
+        let projBItem = try XCTUnwrap(menu.items.first(where: { $0.title == "ProjetB" }))
+        XCTAssertEqual(projBItem.state, .on)
+        let sfItem = try XCTUnwrap(menu.items.first(where: { $0.title == "SoftwareFactory" }))
+        XCTAssertEqual(sfItem.state, .off)
+        XCTAssertTrue(menu.items.contains(where: { $0.title == "Tout mettre en pause" }))
+        XCTAssertTrue(menu.items.contains(where: { $0.title == "Tout reprendre" }))
+
+        // Pause SoftwareFactory too -> "En pause (2)"
+        controller.setKanbanProjectPaused(true, name: "SoftwareFactory", path: nil)
+        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "En pause (2)")
+
+        // Global pause -> "En pause · Tout"
+        controller.setKanbanAllPaused(true, clearProjects: false)
+        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "En pause · Tout")
+        let globalMenu = controller.detail.kanban.buildPauseMenu()
+        XCTAssertEqual(globalMenu.items.first?.title, "Reprendre tout")
+
+        // Resume all -> back to "Pause"
+        controller.setKanbanAllPaused(false, clearProjects: true)
+        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "Pause")
+        XCTAssertFalse(controller.detail.kanban.pauseButton.emphasized)
+
+        let listed = try controller.controlKanbanList([:])
+        let pauseDict = try XCTUnwrap(listed["pause"] as? [String: Any])
+        XCTAssertEqual(pauseDict["all"] as? Bool, false)
+        XCTAssertEqual((pauseDict["projects"] as? [[String: Any]])?.count, 0)
+    }
 }

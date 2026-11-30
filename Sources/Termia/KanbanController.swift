@@ -6,15 +6,19 @@ final class KanbanController: NSViewController {
     var onMoveTicket: ((UUID, KanbanStatus, Int?) -> Void)?
     var onDeleteTicket: ((UUID) -> Void)?
     var onOpenURL: ((URL) -> Void)?
+    var onToggleProjectPause: ((String, String?, Bool) -> Void)?
+    var onToggleAllPause: ((Bool, Bool) -> Void)?
     var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
     private(set) var tickets: [KanbanTicket] = []
     private(set) var projects: [KanbanProjectOption] = []
+    private(set) var pauseState = KanbanPauseState()
     private(set) var selectedProjectID: UUID?
     var defaultCreateProjectID: UUID?
 
     private let topBar = NSView()
     private let projectFilter = NSPopUpButton()
+    let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
     private let newButton = WorkspaceButton(symbol: "plus", help: "New Task", title: "New", emphasized: true)
     private let boardScroll = NSScrollView()
     private let boardContent = KanbanDoubleClickView()
@@ -59,6 +63,14 @@ final class KanbanController: NSViewController {
         projectFilter.action = #selector(changeProjectFilter)
         projectFilter.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(projectFilter)
+
+        pauseButton.setAccessibilityIdentifier("kanban.pauseButton")
+        pauseButton.target = self
+        pauseButton.action = #selector(pauseButtonTapped)
+        pauseButton.setContentHuggingPriority(.required, for: .horizontal)
+        pauseButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        pauseButton.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(pauseButton)
 
         newButton.setAccessibilityIdentifier("kanban.newButton")
         newButton.target = self
@@ -130,7 +142,11 @@ final class KanbanController: NSViewController {
             projectFilter.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 14),
             projectFilter.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 150),
-            projectFilter.widthAnchor.constraint(lessThanOrEqualToConstant: 280),
+            projectFilter.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
+
+            pauseButton.leadingAnchor.constraint(equalTo: projectFilter.trailingAnchor, constant: 8),
+            pauseButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            pauseButton.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -10),
 
             newButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
             newButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
@@ -166,17 +182,20 @@ final class KanbanController: NSViewController {
             self.restorePendingFocusIfNeeded()
         }
         rebuildFilterMenu()
+        updatePauseButton()
         renderColumns()
     }
 
-    func update(tickets: [KanbanTicket], projects: [KanbanProjectOption]) {
+    func update(tickets: [KanbanTicket], projects: [KanbanProjectOption], pauseState: KanbanPauseState = KanbanPauseState()) {
         self.tickets = tickets
         self.projects = projects
+        self.pauseState = pauseState
         if let selectedProjectID, !projects.contains(where: { $0.id == selectedProjectID }) {
             self.selectedProjectID = nil
         }
         guard isViewLoaded else { return }
         rebuildFilterMenu()
+        updatePauseButton()
         renderColumns()
     }
 
@@ -188,6 +207,7 @@ final class KanbanController: NSViewController {
         }
         guard isViewLoaded else { return }
         rebuildFilterMenu()
+        updatePauseButton()
         renderColumns()
     }
 
@@ -301,7 +321,8 @@ final class KanbanController: NSViewController {
         if !projects.isEmpty {
             projectFilter.menu?.addItem(.separator())
             for project in projects {
-                projectFilter.addItem(withTitle: project.name)
+                let isPaused = pauseState.isProjectPaused(name: project.name, path: project.path)
+                projectFilter.addItem(withTitle: isPaused ? "\(project.name) · En pause" : project.name)
                 projectFilter.lastItem?.representedObject = project.id
             }
         }
@@ -349,7 +370,7 @@ final class KanbanController: NSViewController {
     }
 
     private func rebuildKeyViewLoop() {
-        var views: [NSView] = [projectFilter, newButton]
+        var views: [NSView] = [projectFilter, pauseButton, newButton]
         for status in KanbanStatus.allCases {
             guard let column = columnViews[status] else { continue }
             if let toggleButton = column.collapseButton {
@@ -503,6 +524,7 @@ final class KanbanController: NSViewController {
 
     @objc private func changeProjectFilter() {
         selectedProjectID = projectFilter.selectedItem?.representedObject as? UUID
+        updatePauseButton()
         renderColumns()
         let count = filteredTickets.count
         let noun = count == 1 ? "task" : "tasks"
@@ -511,6 +533,139 @@ final class KanbanController: NSViewController {
         } else {
             announce("Showing all \(count) \(noun)")
         }
+    }
+
+    private var selectedProject: KanbanProjectOption? {
+        guard let selectedProjectID else { return nil }
+        return projects.first(where: { $0.id == selectedProjectID })
+    }
+
+    private func knownPauseTargets() -> [(name: String, path: String?)] {
+        var targets: [(name: String, path: String?)] = []
+        func appendIfNew(name: String?, path: String?) {
+            let cleanedPath = KanbanTicket.cleanedOptional(path).map(KanbanTicket.standardizedPath)
+            let cleanedName = KanbanTicket.cleanedOptional(name)
+                ?? cleanedPath.map { URL(fileURLWithPath: $0).lastPathComponent }
+                ?? ""
+            guard !cleanedName.isEmpty || cleanedPath != nil else { return }
+            let exists = targets.contains { existing in
+                if let p1 = existing.path, let p2 = cleanedPath, p1 == p2 { return true }
+                return !existing.name.isEmpty && existing.name.caseInsensitiveCompare(cleanedName) == .orderedSame
+            }
+            if !exists {
+                targets.append((name: cleanedName, path: cleanedPath))
+            }
+        }
+        for project in projects {
+            appendIfNew(name: project.name, path: project.path)
+        }
+        for ticket in tickets {
+            appendIfNew(name: ticket.displayProjectName, path: ticket.projectPath)
+        }
+        for paused in pauseState.projects {
+            appendIfNew(name: paused.name, path: paused.path)
+        }
+        return targets
+    }
+
+    private func updatePauseButton() {
+        if pauseState.all {
+            pauseButton.symbolName = "play.fill"
+            pauseButton.title = "En pause · Tout"
+            pauseButton.emphasized = true
+            pauseButton.toolTip = "SoftwareFactory est en pause globale"
+            pauseButton.setAccessibilityLabel("SoftwareFactory en pause globale")
+            return
+        }
+        if let selectedProject {
+            let paused = pauseState.isProjectPaused(name: selectedProject.name, path: selectedProject.path)
+            pauseButton.symbolName = paused ? "play.fill" : "pause.fill"
+            pauseButton.title = paused ? "Reprendre" : "Pause"
+            pauseButton.emphasized = paused
+            let label = paused ? "Reprendre \(selectedProject.name)" : "Mettre \(selectedProject.name) en pause"
+            pauseButton.toolTip = label
+            pauseButton.setAccessibilityLabel(label)
+            return
+        }
+        let pausedCount = pauseState.projects.count
+        if pausedCount == 1, let only = pauseState.projects.first {
+            pauseButton.symbolName = "pause.fill"
+            pauseButton.title = "En pause · \(only.name)"
+            pauseButton.emphasized = true
+            let label = "\(only.name) est en pause"
+            pauseButton.toolTip = label
+            pauseButton.setAccessibilityLabel(label)
+        } else if pausedCount > 1 {
+            pauseButton.symbolName = "pause.fill"
+            pauseButton.title = "En pause (\(pausedCount))"
+            pauseButton.emphasized = true
+            let label = "\(pausedCount) projets en pause"
+            pauseButton.toolTip = label
+            pauseButton.setAccessibilityLabel(label)
+        } else {
+            pauseButton.symbolName = "pause.fill"
+            pauseButton.title = "Pause"
+            pauseButton.emphasized = false
+            pauseButton.toolTip = "Mettre en pause un projet ou toute la factory"
+            pauseButton.setAccessibilityLabel("Pause SoftwareFactory")
+        }
+    }
+
+    func buildPauseMenu() -> NSMenu {
+        let menu = NSMenu(title: "Pause")
+        if pauseState.all {
+            let resumeAll = NSMenuItem(title: "Reprendre tout", action: #selector(pauseMenuToggleAll(_:)), keyEquivalent: "")
+            resumeAll.target = self
+            resumeAll.representedObject = PauseAllMenuPayload(shouldPause: false, clearProjects: true)
+            menu.addItem(resumeAll)
+        } else {
+            let pauseAllItem = NSMenuItem(title: "Tout mettre en pause", action: #selector(pauseMenuToggleAll(_:)), keyEquivalent: "")
+            pauseAllItem.target = self
+            pauseAllItem.representedObject = PauseAllMenuPayload(shouldPause: true, clearProjects: false)
+            menu.addItem(pauseAllItem)
+            if !pauseState.projects.isEmpty {
+                let resumeAll = NSMenuItem(title: "Tout reprendre", action: #selector(pauseMenuToggleAll(_:)), keyEquivalent: "")
+                resumeAll.target = self
+                resumeAll.representedObject = PauseAllMenuPayload(shouldPause: false, clearProjects: true)
+                menu.addItem(resumeAll)
+            }
+        }
+        let targets = knownPauseTargets()
+        if !targets.isEmpty {
+            menu.addItem(.separator())
+            for target in targets {
+                let isPaused = pauseState.isProjectPaused(name: target.name, path: target.path)
+                let item = NSMenuItem(title: target.name, action: #selector(pauseMenuToggleProject(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = isPaused ? .on : .off
+                item.representedObject = PauseProjectMenuPayload(name: target.name, path: target.path, shouldPause: !isPaused)
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+
+    @objc func pauseButtonTapped() {
+        if let selectedProject, !pauseState.all {
+            let isPaused = pauseState.isProjectPaused(name: selectedProject.name, path: selectedProject.path)
+            onToggleProjectPause?(selectedProject.name, selectedProject.path, !isPaused)
+            announce(isPaused ? "Resumed \(selectedProject.name)" : "Paused \(selectedProject.name)")
+            return
+        }
+        let menu = buildPauseMenu()
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: pauseButton.bounds.height + 4), in: pauseButton)
+    }
+
+    @objc private func pauseMenuToggleProject(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? PauseProjectMenuPayload else { return }
+        onToggleProjectPause?(payload.name, payload.path, payload.shouldPause)
+        announce(payload.shouldPause ? "Paused \(payload.name)" : "Resumed \(payload.name)")
+    }
+
+    @objc private func pauseMenuToggleAll(_ sender: NSMenuItem) {
+        guard let payload = sender.representedObject as? PauseAllMenuPayload else { return }
+        onToggleAllPause?(payload.shouldPause, payload.clearProjects)
+        announce(payload.shouldPause ? "Paused all projects" : "Resumed all projects")
     }
 
     @objc private func openNewTicketSheet() {
@@ -554,6 +709,28 @@ final class KanbanController: NSViewController {
         if view.window != nil {
             presentAsSheet(sheet)
         }
+    }
+}
+
+private final class PauseProjectMenuPayload: NSObject {
+    let name: String
+    let path: String?
+    let shouldPause: Bool
+
+    init(name: String, path: String?, shouldPause: Bool) {
+        self.name = name
+        self.path = path
+        self.shouldPause = shouldPause
+    }
+}
+
+private final class PauseAllMenuPayload: NSObject {
+    let shouldPause: Bool
+    let clearProjects: Bool
+
+    init(shouldPause: Bool, clearProjects: Bool) {
+        self.shouldPause = shouldPause
+        self.clearProjects = clearProjects
     }
 }
 
