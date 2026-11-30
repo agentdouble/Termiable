@@ -185,7 +185,12 @@ final class WorkspaceButton: NSButton {
     override var intrinsicContentSize: NSSize {
         if compact { return NSSize(width: 26, height: 24) }
         let width = (title as NSString).size(withAttributes: [.font: font ?? WorkspaceTheme.ui(12)]).width
-        return NSSize(width: ceil(width) + (symbolName == nil ? 20 : 38), height: 28)
+        if let symbolName {
+            let imageWidth = WorkspaceTheme.symbol(symbolName, size: symbolSize, color: WorkspaceTheme.text)?.size.width ?? 14
+            let gap: CGFloat = title.isEmpty ? 0 : 6
+            return NSSize(width: ceil(imageWidth + gap + width) + 22, height: 28)
+        }
+        return NSSize(width: ceil(width) + 20, height: 28)
     }
 
     override func updateTrackingAreas() {

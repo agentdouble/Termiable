@@ -350,8 +350,9 @@ final class KanbanController: NSViewController {
             columnViews[status]?.update(
                 tickets: statusTickets,
                 showProject: showProject,
-                onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false) },
-                onReply: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: true) },
+                onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false, initialTab: .task) },
+                onReply: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: true, initialTab: .task) },
+                onInspectActivity: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false, initialTab: .activity) },
                 onMove: { [weak self] id, destination in
                     self?.pendingFocusTicketID = id
                     self?.onMoveTicket?(id, destination, nil)
@@ -679,7 +680,12 @@ final class KanbanController: NSViewController {
         presentEditor(existing: nil, status: .todo)
     }
 
-    func makeEditorSheet(existing: KanbanTicket?, status: KanbanStatus, focusReply: Bool = false) -> KanbanTicketSheet {
+    func makeEditorSheet(
+        existing: KanbanTicket?,
+        status: KanbanStatus,
+        focusReply: Bool = false,
+        initialTab: KanbanSheetTab = .task
+    ) -> KanbanTicketSheet {
         let preferredProject = existing?.projectID ?? selectedProjectID ?? defaultCreateProjectID
         let sheet = KanbanTicketSheet(
             existing: existing,
@@ -687,6 +693,7 @@ final class KanbanController: NSViewController {
             defaultStatus: status,
             defaultProjectID: preferredProject,
             focusReply: focusReply,
+            initialTab: initialTab,
             hostWindowSize: view.window?.contentLayoutRect.size
         )
         sheet.onSubmit = { [weak self] draft in
@@ -706,9 +713,14 @@ final class KanbanController: NSViewController {
         return sheet
     }
 
-    func presentEditor(existing: KanbanTicket?, status: KanbanStatus, focusReply: Bool = false) {
+    func presentEditor(
+        existing: KanbanTicket?,
+        status: KanbanStatus,
+        focusReply: Bool = false,
+        initialTab: KanbanSheetTab = .task
+    ) {
         guard view.window?.attachedSheet == nil else { return }
-        let sheet = makeEditorSheet(existing: existing, status: status, focusReply: focusReply)
+        let sheet = makeEditorSheet(existing: existing, status: status, focusReply: focusReply, initialTab: initialTab)
         if let override = presentEditorSheetOverride {
             override(sheet, status)
             return
@@ -1002,6 +1014,7 @@ private final class KanbanColumnView: NSView {
         showProject: Bool,
         onEdit: @escaping (KanbanTicket) -> Void,
         onReply: @escaping (KanbanTicket) -> Void,
+        onInspectActivity: @escaping (KanbanTicket) -> Void,
         onMove: @escaping (UUID, KanbanStatus) -> Void,
         onReorder: @escaping (UUID, Int) -> Void,
         onDelete: @escaping (UUID) -> Void,
@@ -1033,6 +1046,7 @@ private final class KanbanColumnView: NSView {
             )
             card.onEdit = onEdit
             card.onReply = onReply
+            card.onInspectActivity = onInspectActivity
             card.onMove = onMove
             card.onReorder = onReorder
             card.onDelete = onDelete

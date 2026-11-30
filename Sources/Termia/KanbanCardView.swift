@@ -12,6 +12,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     let columnCount: Int
     var onEdit: ((KanbanTicket) -> Void)?
     var onReply: ((KanbanTicket) -> Void)?
+    var onInspectActivity: ((KanbanTicket) -> Void)?
     var onMove: ((UUID, KanbanStatus) -> Void)?
     var onReorder: ((UUID, Int) -> Void)?
     var onDelete: ((UUID) -> Void)?
@@ -27,6 +28,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     private var didDrag = false
     private(set) var prButtons: [NSButton] = []
     private(set) var replyButton: NSButton?
+    private weak var progressLabelView: NSView?
 
     init(ticket: KanbanTicket, showProject: Bool, positionInColumn: Int = 0, columnCount: Int = 1) {
         self.ticket = ticket
@@ -100,6 +102,10 @@ final class KanbanCardView: NSView, NSDraggingSource {
             progressLabel.usesSingleLineMode = false
             progressLabel.cell?.wraps = true
             progressLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            if ticket.jobID != nil {
+                progressLabel.toolTip = "\(progress)\nCliquer pour voir l’activité des agents"
+                progressLabelView = progressLabel
+            }
             stack.addArrangedSubview(progressLabel)
             progressLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else if let latestReply = ticket.replies.last {
@@ -326,7 +332,13 @@ final class KanbanCardView: NSView, NSDraggingSource {
         guard mouseDownPoint != nil, !didDrag else { return }
         let point = convert(event.locationInWindow, from: nil)
         if bounds.contains(point) {
-            onEdit?(ticket)
+            if ticket.jobID != nil,
+               let progressView = progressLabelView,
+               progressView.bounds.contains(progressView.convert(point, from: self)) {
+                (onInspectActivity ?? onEdit)?(ticket)
+            } else {
+                onEdit?(ticket)
+            }
         }
     }
 
@@ -406,6 +418,13 @@ final class KanbanCardView: NSView, NSDraggingSource {
             (self.onReply ?? self.onEdit)?(self.ticket)
             return true
         })
+        if ticket.jobID != nil {
+            actions.append(NSAccessibilityCustomAction(name: "Agent Activity") { [weak self] in
+                guard let self else { return false }
+                (self.onInspectActivity ?? self.onEdit)?(self.ticket)
+                return true
+            })
+        }
         actions.append(
             NSAccessibilityCustomAction(name: "Edit Task") { [weak self] in
                 guard let self else { return false }
@@ -469,6 +488,10 @@ final class KanbanCardView: NSView, NSDraggingSource {
         }
         let replyItem = menu.addItem(withTitle: replyTitle, action: #selector(replyToTicket), keyEquivalent: "")
         replyItem.target = self
+        if ticket.jobID != nil {
+            let activityItem = menu.addItem(withTitle: "Activité des agents…", action: #selector(inspectAgentActivity), keyEquivalent: "")
+            activityItem.target = self
+        }
         menu.addItem(.separator())
 
         for status in KanbanStatus.allCases where status != ticket.status {
@@ -527,6 +550,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     }
 
     @objc private func replyToTicket() { (onReply ?? onEdit)?(ticket) }
+    @objc private func inspectAgentActivity() { (onInspectActivity ?? onEdit)?(ticket) }
     @objc private func editTicket() { onEdit?(ticket) }
     @objc private func deleteTicket() { onDelete?(ticket.id) }
 }

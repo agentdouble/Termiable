@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import XCTest
 import MimpliControlCore
 @testable import Termia
@@ -1161,5 +1162,177 @@ final class KanbanTests: XCTestCase {
         let pauseDict = try XCTUnwrap(listed["pause"] as? [String: Any])
         XCTAssertEqual(pauseDict["all"] as? Bool, false)
         XCTAssertEqual((pauseDict["projects"] as? [[String: Any]])?.count, 0)
+    }
+
+    @MainActor func testKanbanAgentActivityParserStoreAndSheetTab() throws {
+        _ = NSApplication.shared
+
+        // 1. Parser handles AGY stream-json, Claude stream-json, Codex JSONL, and plain text
+        let agyLog = """
+        {"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-high","cwd":"/tmp/work/attempt-4/worker-api"}}
+        {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+        {"event":"step_update","step_index":1,"step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","duration_seconds":4.2,"usage":{"output_tokens":320}}}
+        {"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/tmp/work/attempt-4/worker-api/backend/cors.go","StartLine":1,"EndLine":80}}}}
+        {"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file","duration_seconds":0.25,"tool_info":{"name":"read_file","parameters":{"Path":"/tmp/work/attempt-4/worker-api/backend/cors.go","StartLine":1,"EndLine":80},"output":"80 lines"}}}
+        {"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"tool","tool_name":"edit_file","duration_seconds":0.4,"tool_info":{"name":"edit_file","parameters":{"Path":"/tmp/work/attempt-4/worker-api/backend/cors.go"}}}}
+        {"event":"step_update","step_update":{"step_index":4,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go test ./internal/api/..."}}}}
+        """
+        let parsedAgy = KanbanAgentLogParser.parse(raw: agyLog, isLiveHint: true)
+        XCTAssertEqual(parsedAgy.model, "gemini-4-neon-high")
+        XCTAssertEqual(parsedAgy.statusBadge, "En cours")
+        XCTAssertFalse(parsedAgy.isFinished)
+        XCTAssertTrue(parsedAgy.markdown.contains("backend/cors.go"))
+        XCTAssertTrue(parsedAgy.markdown.contains("L1–L80"))
+        XCTAssertTrue(parsedAgy.markdown.contains("Édition"))
+        XCTAssertTrue(parsedAgy.markdown.contains("go test ./internal/api/..."))
+        XCTAssertTrue(parsedAgy.markdown.contains("En cours…"))
+
+        let claudeLog = """
+        {"type":"system","model":"claude-sonnet-4-5"}
+        {"type":"assistant","message":{"content":[{"type":"text","text":"Je vérifie les tests CORS."},{"type":"tool_use","name":"Bash","input":{"command":"pytest -q"}}]}}
+        {"type":"result","is_error":false,"result":"{\\"summary\\":\\"CORS corrigé et vérifié.\\"}"}
+        """
+        let parsedClaude = KanbanAgentLogParser.parse(raw: claudeLog, isLiveHint: false)
+        XCTAssertEqual(parsedClaude.model, "claude-sonnet-4-5")
+        XCTAssertTrue(parsedClaude.isFinished)
+        XCTAssertTrue(parsedClaude.markdown.contains("pytest -q"))
+        XCTAssertTrue(parsedClaude.markdown.contains("CORS corrigé"))
+
+        let codexLog = """
+        {"type":"item.completed","item":{"type":"command_execution","command":"swift test","aggregated_output":"Test Suite passed"}}
+        {"type":"turn.completed"}
+        """
+        let parsedCodex = KanbanAgentLogParser.parse(raw: codexLog, isLiveHint: false)
+        XCTAssertTrue(parsedCodex.isFinished)
+        XCTAssertTrue(parsedCodex.markdown.contains("swift test"))
+        XCTAssertTrue(parsedCodex.markdown.contains("Test Suite passed"))
+
+        // 2. Store reads real SQLite DB + run logs + unblocker logs + active lock
+        let sfHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: sfHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sfHome) }
+
+        let jobID = "job-activity-test-123"
+        let dbURL = sfHome.appendingPathComponent("factory.sqlite3")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let schemaSQL = """
+        CREATE TABLE jobs(id TEXT PRIMARY KEY, project TEXT, source TEXT, request TEXT, profile TEXT, base TEXT, state TEXT, attempt INTEGER, plan TEXT, candidate TEXT, feedback TEXT, elapsed REAL);
+        CREATE TABLE events(seq INTEGER PRIMARY KEY, job TEXT, time TEXT, kind TEXT, detail TEXT);
+        CREATE TABLE task_outputs(seq INTEGER PRIMARY KEY, job TEXT, task TEXT, wave TEXT, source TEXT, head TEXT, base_sha TEXT, base_ref TEXT, slug TEXT, state TEXT, url TEXT, error TEXT);
+        CREATE TABLE unblock_runs(id TEXT PRIMARY KEY, job_id TEXT, project TEXT, fingerprint TEXT, category TEXT, action TEXT, state TEXT, summary TEXT, sf_commit TEXT, sf_branch TEXT, resumed_jobs TEXT, error TEXT, report_path TEXT, created_at TEXT);
+        INSERT INTO jobs VALUES ('\(jobID)','ProjetB','mimpli:1','Durcir CORS','{"github_origin":"org/app"}','abc','running',4,'{"criteria":["Strict allowlist"],"tasks":[{"id":"cors-api","instructions":"Durcir le middleware CORS"}]}',NULL,'',12.0);
+        INSERT INTO events VALUES (1,'\(jobID)','2026-11-30T09:10:00Z','running','4');
+        INSERT INTO events VALUES (2,'\(jobID)','2026-11-30T09:10:05Z','coordinator_started','');
+        INSERT INTO events VALUES (3,'\(jobID)','2026-11-30T09:10:30Z','worker_started','cors-api');
+        INSERT INTO unblock_runs VALUES ('unblock-demo1','\(jobID)','ProjetB','fp1','sf_bug','fix_sf','fixed_sf','Correction Playwright','deadbeef1234','sf-unblock/unblock-demo1','[]','','','2026-11-30T09:08:00Z');
+        """
+        XCTAssertEqual(sqlite3_exec(db, schemaSQL, nil, nil, nil), SQLITE_OK)
+
+        let workerDir = sfHome.appendingPathComponent("runs/\(jobID)/attempt-4-1000/worker-cors-api", isDirectory: true)
+        let coordDir = sfHome.appendingPathComponent("runs/\(jobID)/attempt-4-1000/coordinator", isDirectory: true)
+        let unblockDir = sfHome.appendingPathComponent("unblock/unblock-demo1/fixer-agent", isDirectory: true)
+        try FileManager.default.createDirectory(at: workerDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: coordDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: unblockDir, withIntermediateDirectories: true)
+        try Data(agyLog.utf8).write(to: workerDir.appendingPathComponent("agent.log"))
+        try Data("{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"{\\\"summary\\\":\\\"Plan validé\\\"}\"}}\n".utf8)
+            .write(to: coordDir.appendingPathComponent("agent.log"))
+        try Data("{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"{\\\"summary\\\":\\\"Fix browser.py appliqué\\\"}\"}}\n".utf8)
+            .write(to: unblockDir.appendingPathComponent("agent.log"))
+
+        // Hold controller lock to simulate live running job
+        let lockURL = sfHome.appendingPathComponent("runs/\(jobID)/lock")
+        FileManager.default.createFile(atPath: lockURL.path, contents: Data())
+        let lockFD = open(lockURL.path, O_RDWR)
+        XCTAssertGreaterThanOrEqual(lockFD, 0)
+        XCTAssertEqual(flock(lockFD, LOCK_EX | LOCK_NB), 0)
+        defer {
+            flock(lockFD, LOCK_UN)
+            close(lockFD)
+        }
+
+        let store = KanbanAgentActivityStore(sfHomeURL: sfHome)
+        let snapshot = store.loadSnapshot(jobID: jobID)
+        XCTAssertTrue(snapshot.isControllerLive)
+        XCTAssertTrue(snapshot.hasLiveAgent)
+        XCTAssertEqual(snapshot.sources.first?.id, "timeline")
+        XCTAssertTrue(snapshot.sources.contains(where: { $0.title == "Worker · cors-api" && $0.isLive }))
+        XCTAssertTrue(snapshot.sources.contains(where: { $0.title == "Débloqueur · Fix SF" }))
+        XCTAssertTrue(snapshot.sources.contains(where: { $0.title == "Coordinateur" }))
+
+        // 3. Sheet renders Activité tab cleanly, switches between Lisible/Brut and Tâche/Activité
+        let project = KanbanProjectOption(id: UUID(), name: "ProjetB", path: "/tmp/ProjetB")
+        let ticket = KanbanTicket(
+            title: "Durcir CORS et limiter le bruteforce",
+            description: "Appliquer une allowlist stricte en production.",
+            status: .inProgress,
+            projectID: project.id,
+            projectName: project.name,
+            projectPath: project.path,
+            progress: "Worker · cors-api",
+            jobID: jobID
+        )
+        let sheet = KanbanTicketSheet(
+            existing: ticket,
+            projects: [project],
+            initialTab: .activity,
+            sfHomeURL: sfHome,
+            hostWindowSize: NSSize(width: 1280, height: 840)
+        )
+        _ = sheet.view
+        sheet.selectTab(.activity, synchronous: true)
+
+        let activity = try XCTUnwrap(sheet.activityView)
+        XCTAssertEqual(sheet.selectedTab, .activity)
+        XCTAssertTrue(sheet.editToggleButton.isHidden)
+        XCTAssertTrue(activity.sourceTitles.contains("Worker · cors-api"))
+        XCTAssertTrue(activity.markdownView.string.contains("backend/cors.go"))
+
+        // Toggle raw mode
+        activity.toggleRawMode()
+        XCTAssertTrue(activity.isRawMode)
+        XCTAssertTrue(activity.rawTextView.string.contains("gemini-4-neon-high"))
+        activity.toggleRawMode()
+        XCTAssertFalse(activity.isRawMode)
+
+        // Optional visual preview captures of the Activité tab in Night and Day modes
+        if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: sheet.targetSheetSize),
+                styleMask: [.titled, .closable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentViewController = sheet
+            defer { window.close() }
+            let previousAppearance = NSApp.appearance
+            defer {
+                NSApp.appearance = previousAppearance
+                WorkspaceTheme.refresh()
+            }
+            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+            for (name, appearance) in [
+                ("kanban-activity-night.png", NSAppearance.Name.darkAqua),
+                ("kanban-activity-day.png", NSAppearance.Name.aqua),
+            ] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                WorkspaceTheme.refresh()
+                sheet.selectTab(.activity, synchronous: true)
+                window.setContentSize(NSSize(width: 940, height: 720))
+                window.layoutIfNeeded()
+                sheet.view.layoutSubtreeIfNeeded()
+                window.orderFront(nil)
+                window.displayIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+                let bitmap = try XCTUnwrap(sheet.view.bitmapImageRepForCachingDisplay(in: sheet.view.bounds))
+                sheet.view.cacheDisplay(in: sheet.view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: output).appendingPathComponent(name)
+                )
+            }
+        }
     }
 }

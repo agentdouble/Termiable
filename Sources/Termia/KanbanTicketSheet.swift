@@ -22,12 +22,19 @@ struct KanbanTicketDraft: Equatable {
     var addedReply: KanbanReply? = nil
 }
 
+enum KanbanSheetTab: Int, Equatable {
+    case task = 0
+    case activity = 1
+}
+
 final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextViewDelegate {
     private let existing: KanbanTicket?
     private let projects: [KanbanProjectOption]
     let initialStatus: KanbanStatus
     private let initialProjectID: UUID?
     let focusReply: Bool
+    let initialTab: KanbanSheetTab
+    private let sfHomeURL: URL?
     private let hostWindowSize: NSSize?
 
     var onSubmit: ((KanbanTicketDraft) -> Void)?
@@ -36,10 +43,14 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     let requestView = KanbanRequestTextView()
     let requestMarkdownView = KanbanMarkdownTextView()
+    private let heroContainer = NSView()
     private let requestFrame = NSView()
     private var requestScroll: NSScrollView?
     private var requestMarkdownScroll: NSScrollView?
     private(set) var isEditingRequest: Bool
+    private(set) var selectedTab: KanbanSheetTab
+    private(set) var viewModePicker: SegmentedPill?
+    private(set) var activityView: KanbanAgentActivityView?
     let editToggleButton = WorkspaceButton(symbol: "pencil", help: "Edit task (⌘E)", title: "Edit", symbolSize: 11.5)
 
     let agentMessageView = KanbanMarkdownTextView()
@@ -69,6 +80,8 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         defaultStatus: KanbanStatus = .todo,
         defaultProjectID: UUID? = nil,
         focusReply: Bool = false,
+        initialTab: KanbanSheetTab = .task,
+        sfHomeURL: URL? = nil,
         hostWindowSize: NSSize? = nil
     ) {
         self.existing = existing
@@ -76,6 +89,10 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         self.initialStatus = existing?.status ?? defaultStatus
         self.initialProjectID = existing?.projectID ?? defaultProjectID
         self.focusReply = focusReply
+        let hasJob = existing?.jobID != nil
+        self.initialTab = hasJob ? initialTab : .task
+        self.selectedTab = self.initialTab
+        self.sfHomeURL = sfHomeURL
         self.hostWindowSize = hostWindowSize
         self.isEditingRequest = (existing == nil)
         let statusItems = KanbanStatus.allCases.map { ($0.shortTitle, nil as String?) }
@@ -84,6 +101,10 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         submitButton = WorkspaceButton(existing == nil ? "Create" : "Save", emphasized: true)
         super.init(nibName: nil, bundle: nil)
         requestView.string = existing?.requestText ?? ""
+    }
+
+    deinit {
+        activityView?.stopPolling()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -132,7 +153,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         root.onCommandReturn = { [weak self] in self?.submitAction() }
         root.onEscape = { [weak self] in self?.cancelAction() }
         root.onToggleEdit = { [weak self] in
-            guard let self, self.existing != nil else { return }
+            guard let self, self.existing != nil, self.selectedTab == .task else { return }
             self.toggleRequestEditMode()
         }
         root.setAccessibilityRole(.sheet)
@@ -197,7 +218,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         topSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         topRow.addArrangedSubview(topSpacer)
 
-        if existing != nil {
+        let hasLinkedJob = existing?.jobID != nil
+
+        if existing != nil && !hasLinkedJob {
             editToggleButton.setAccessibilityIdentifier("kanban.sheet.toggleEdit")
             editToggleButton.target = self
             editToggleButton.action = #selector(toggleRequestEditModeAction)
@@ -209,6 +232,40 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         topRow.setContentCompressionResistancePriority(.required, for: .vertical)
         addRow(topRow, fullWidth: true, fixedHeight: 34)
 
+        if hasLinkedJob {
+            let picker = SegmentedPill(
+                [("Tâche", "doc.text"), ("Activité", "waveform.path.ecg")],
+                selected: selectedTab.rawValue,
+                label: "View"
+            )
+            picker.setAccessibilityIdentifier("kanban.sheet.viewMode")
+            picker.setContentHuggingPriority(.required, for: .horizontal)
+            picker.setContentCompressionResistancePriority(.required, for: .horizontal)
+            picker.onChange = { [weak self] index in
+                guard let self, let tab = KanbanSheetTab(rawValue: index) else { return }
+                self.selectTab(tab)
+            }
+            viewModePicker = picker
+
+            editToggleButton.setAccessibilityIdentifier("kanban.sheet.toggleEdit")
+            editToggleButton.target = self
+            editToggleButton.action = #selector(toggleRequestEditModeAction)
+            editToggleButton.setContentHuggingPriority(.required, for: .horizontal)
+            editToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let barSpacer = NSView()
+            barSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            barSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            let modeRow = NSStackView(views: [picker, barSpacer, editToggleButton])
+            modeRow.orientation = .horizontal
+            modeRow.alignment = .centerY
+            modeRow.spacing = 8
+            modeRow.setContentHuggingPriority(.required, for: .vertical)
+            modeRow.setContentCompressionResistancePriority(.required, for: .vertical)
+            addRow(modeRow, fullWidth: true, fixedHeight: 32)
+        }
+
         // Optional urgent agent message right below the top bar so it is never missed
         if let existing, existing.hasAttentionState, let message = existing.error, !message.isEmpty {
             let (messageBox, messageHeight) = makeAgentMessageBox(message, contentWidth: innerContentWidth)
@@ -217,8 +274,8 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             addRow(messageBox, fullWidth: true, fixedHeight: messageHeight)
         }
 
-        // Main task content area (hero flexible region: Markdown preview by default for existing cards, editable text for new/edit)
-        let requestMinHeight: CGFloat = existing != nil ? 180 : 160
+        // Main task content area (hero flexible region: Markdown preview / Edit, or live Agent Activity when linked to a job)
+        let requestMinHeight: CGFloat = hasLinkedJob ? 220 : (existing != nil ? 180 : 160)
         let editScroll = makeMultilineScrollView(
             for: requestView,
             placeholder: "Describe the task…",
@@ -239,13 +296,11 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         WorkspaceTheme.fill(requestFrame, color: WorkspaceTheme.sidebar)
         setFrameFocused(requestFrame, focused: false)
         requestFrame.layer?.cornerRadius = 8
-        requestFrame.setContentHuggingPriority(.init(200), for: .vertical)
-        requestFrame.setContentCompressionResistancePriority(.init(250), for: .vertical)
+        requestFrame.translatesAutoresizingMaskIntoConstraints = false
 
         editScroll.translatesAutoresizingMaskIntoConstraints = false
         requestFrame.addSubview(editScroll)
         NSLayoutConstraint.activate([
-            requestFrame.heightAnchor.constraint(greaterThanOrEqualToConstant: requestMinHeight),
             editScroll.leadingAnchor.constraint(equalTo: requestFrame.leadingAnchor, constant: 2),
             editScroll.trailingAnchor.constraint(equalTo: requestFrame.trailingAnchor, constant: -2),
             editScroll.topAnchor.constraint(equalTo: requestFrame.topAnchor, constant: 2),
@@ -276,7 +331,39 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
                 inset: NSSize(width: 14, height: 12)
             )
         }
-        addRow(requestFrame, fullWidth: true)
+
+        heroContainer.translatesAutoresizingMaskIntoConstraints = false
+        heroContainer.setContentHuggingPriority(.init(200), for: .vertical)
+        heroContainer.setContentCompressionResistancePriority(.init(250), for: .vertical)
+        heroContainer.addSubview(requestFrame)
+        NSLayoutConstraint.activate([
+            heroContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: requestMinHeight),
+            requestFrame.leadingAnchor.constraint(equalTo: heroContainer.leadingAnchor),
+            requestFrame.trailingAnchor.constraint(equalTo: heroContainer.trailingAnchor),
+            requestFrame.topAnchor.constraint(equalTo: heroContainer.topAnchor),
+            requestFrame.bottomAnchor.constraint(equalTo: heroContainer.bottomAnchor),
+        ])
+
+        if let jobID = existing?.jobID {
+            let activity = KanbanAgentActivityView(
+                jobID: jobID,
+                prURLs: existing?.effectivePRURLs ?? [],
+                sfHomeURL: sfHomeURL
+            )
+            activity.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
+            heroContainer.addSubview(activity)
+            NSLayoutConstraint.activate([
+                activity.leadingAnchor.constraint(equalTo: heroContainer.leadingAnchor),
+                activity.trailingAnchor.constraint(equalTo: heroContainer.trailingAnchor),
+                activity.topAnchor.constraint(equalTo: heroContainer.topAnchor),
+                activity.bottomAnchor.constraint(equalTo: heroContainer.bottomAnchor),
+            ])
+            activityView = activity
+            if selectedTab == .activity {
+                estimatedBodyHeight = max(estimatedBodyHeight, 360)
+            }
+        }
+        addRow(heroContainer, fullWidth: true)
 
         // Existing-task conversation & compact metadata rows
         if let existing {
@@ -487,6 +574,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         ])
 
         applyRequestDisplayMode(focus: false)
+        applyTabMode(startPollingIfVisible: false)
         updateSubmitState()
         view = root
     }
@@ -502,6 +590,14 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
                 window.setContentSize(targetSheetSize)
             }
         }
+        if selectedTab == .activity {
+            activityView?.startPolling()
+        }
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        activityView?.stopPolling()
     }
 
     override func viewDidAppear() {
@@ -509,6 +605,8 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let initial: NSView
         if existing == nil {
             initial = requestView
+        } else if selectedTab == .activity, let activity = activityView {
+            initial = activity.markdownView
         } else if focusReply || existing?.canSendFeedback == true {
             initial = feedbackView
         } else {
@@ -516,6 +614,35 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         }
         view.window?.initialFirstResponder = initial
         view.window?.makeFirstResponder(initial)
+    }
+
+    func selectTab(_ tab: KanbanSheetTab, synchronous: Bool = false) {
+        let effective: KanbanSheetTab = (activityView != nil) ? tab : .task
+        selectedTab = effective
+        if let viewModePicker, viewModePicker.selectedIndex != effective.rawValue {
+            viewModePicker.selectedIndex = effective.rawValue
+        }
+        applyTabMode(startPollingIfVisible: !synchronous)
+        if synchronous && effective == .activity {
+            activityView?.reloadSynchronously()
+        }
+    }
+
+    private func applyTabMode(startPollingIfVisible: Bool) {
+        let showingActivity = (selectedTab == .activity && activityView != nil)
+        requestFrame.isHidden = showingActivity
+        activityView?.isHidden = !showingActivity
+        if existing != nil {
+            editToggleButton.isHidden = showingActivity
+        }
+        if showingActivity {
+            if startPollingIfVisible {
+                activityView?.startPolling()
+            }
+        } else {
+            activityView?.stopPolling()
+        }
+        rebuildKeyViewLoop()
     }
 
     override func viewDidLayout() {
@@ -594,10 +721,17 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     private func rebuildKeyViewLoop() {
         var keyLoop: [NSView] = [projectPopup] + statusPicker.buttons
-        if existing != nil {
+        if let viewModePicker {
+            keyLoop.append(contentsOf: viewModePicker.buttons)
+        }
+        if existing != nil && selectedTab == .task {
             keyLoop.append(editToggleButton)
         }
-        keyLoop.append(isEditingRequest ? requestView : requestMarkdownView)
+        if selectedTab == .activity, let activityView {
+            keyLoop.append(activityView.isRawMode ? activityView.rawTextView : activityView.markdownView)
+        } else {
+            keyLoop.append(isEditingRequest ? requestView : requestMarkdownView)
+        }
         if existing != nil {
             keyLoop.append(contentsOf: [feedbackView, sendFeedbackButton])
             if errorField.superview != nil {
