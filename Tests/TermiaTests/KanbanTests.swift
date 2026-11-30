@@ -569,17 +569,25 @@ final class KanbanTests: XCTestCase {
         XCTAssertFalse(replyDraft?.needsAttention ?? true)
         XCTAssertNil(replyDraft?.error)
 
-        // 3. Regular Todo or non-SF Review ticket hides feedback field and card Reply button
+        // 3. Every existing ticket (including Idées agent and non-SF cards) supports replying directly
         let plainReview = KanbanTicket(title: "Manual review", status: .review)
         XCTAssertFalse(plainReview.canSendFeedback)
         let plainCard = KanbanCardView(ticket: plainReview, showProject: true)
-        XCTAssertNil(plainCard.replyButton)
+        XCTAssertNotNil(plainCard.replyButton)
+        XCTAssertEqual(plainCard.replyButton?.title, "Reply")
         let plainSheet = KanbanTicketSheet(existing: plainReview, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
         _ = plainSheet.view
-        XCTAssertNil(plainSheet.feedbackView.superview)
+        XCTAssertNotNil(plainSheet.feedbackView.superview)
+        XCTAssertEqual(plainSheet.feedbackView.placeholder, "Reply…")
         XCTAssertNil(plainSheet.agentMessageView.superview)
+        XCTAssertNil(plainSheet.repliesView.superview)
 
-        // 4. JSON round-trip & Control API support review_feedback
+        // Create mode (existing == nil) stays single-field without reply section
+        let newSheet = KanbanTicketSheet(existing: nil, projects: [project], defaultStatus: .todo, defaultProjectID: project.id)
+        _ = newSheet.view
+        XCTAssertNil(newSheet.feedbackView.superview)
+
+        // 4. JSON round-trip & Control API support review_feedback and reply/replies
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -614,6 +622,141 @@ final class KanbanTests: XCTestCase {
         ])
         let clearedTicket = try XCTUnwrap(cleared["ticket"] as? [String: Any])
         XCTAssertTrue(clearedTicket["review_feedback"] is NSNull)
+    }
+
+    @MainActor func testReplyOnIdeasAndEveryTaskColumnBeforeAndDuringExecution() async throws {
+        _ = NSApplication.shared
+        let project = KanbanProjectOption(id: UUID(), name: "ProjetB", path: "/tmp/projetb")
+
+        // 1. Lenient decoding of replies (objects + bare strings, ignoring empty items)
+        let rawJSON = """
+        {
+          "version": 1,
+          "tickets": [
+            {
+              "title": "Ajouter export CSV",
+              "description": "Exporter les données du tableau",
+              "status": "ideas",
+              "replies": [
+                {"author": "user", "text": "Uniquement pour les admins"},
+                "Séparateur point-virgule",
+                ""
+              ]
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(KanbanBoardDocument.self, from: Data(rawJSON.utf8))
+        let decodedIdea = try XCTUnwrap(decoded.tickets.first)
+        XCTAssertEqual(decodedIdea.replies.map(\.text), ["Uniquement pour les admins", "Séparateur point-virgule"])
+
+        // 2. Card displays Reply button with reply count + preview tooltip
+        let ideaCardWithReplies = KanbanCardView(ticket: decodedIdea, showProject: true)
+        XCTAssertEqual(ideaCardWithReplies.replyButton?.title, "Reply · 2")
+        XCTAssertTrue((ideaCardWithReplies.accessibilityValue() as? String)?.contains("2 replies") == true)
+        XCTAssertTrue((ideaCardWithReplies.accessibilityCustomActions() ?? []).contains { $0.name == "Reply" })
+
+        // 3. Sheet on an Idées agent card shows existing replies, "Reply before launching…" placeholder, and keeps status .ideas on Send
+        let freshIdea = KanbanTicket(
+            title: "Ajouter cache Redis",
+            description: "Mettre en cache les sessions",
+            status: .ideas,
+            projectID: project.id,
+            projectName: project.name,
+            projectPath: project.path
+        )
+        let ideaSheet = KanbanTicketSheet(
+            existing: freshIdea,
+            projects: [project],
+            defaultStatus: .ideas,
+            defaultProjectID: project.id,
+            focusReply: true
+        )
+        _ = ideaSheet.view
+        XCTAssertTrue(ideaSheet.focusReply)
+        XCTAssertEqual(ideaSheet.feedbackView.placeholder, "Reply before launching…")
+        XCTAssertNil(ideaSheet.repliesView.superview)
+
+        var ideaDraft: KanbanTicketDraft?
+        ideaSheet.onSubmit = { ideaDraft = $0 }
+        ideaSheet.feedbackView.string = "Prévoir un fallback mémoire en dev"
+        ideaSheet.textDidChange(Notification(name: NSText.didChangeNotification, object: ideaSheet.feedbackView))
+        ideaSheet.sendFeedbackAction()
+
+        let submittedIdea = try XCTUnwrap(ideaDraft)
+        XCTAssertEqual(submittedIdea.status, .ideas)
+        XCTAssertNil(submittedIdea.reviewFeedback)
+        XCTAssertEqual(submittedIdea.addedReply?.text, "Prévoir un fallback mémoire en dev")
+
+        // 4. Persisting via WorkspaceController appends replies atomically & merges review_feedback for active jobs
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(
+            settings: TermiaSettings(),
+            store: WorkspaceStore(url: root.appendingPathComponent("workspace.json")),
+            kanbanStore: kanbanStore
+        )
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        // Create idea via control API and append reply before launch
+        let createdIdea = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Audit API",
+            "status": "ideas",
+            "project_path": project.path,
+            "reply": "Commencer par les endpoints auth",
+        ])
+        let ideaID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(createdIdea["id"] as? String)))
+        let afterFirstReply = try XCTUnwrap(controller.kanbanDocument.tickets.first { $0.id == ideaID })
+        XCTAssertEqual(afterFirstReply.status, .ideas)
+        XCTAssertEqual(afterFirstReply.replies.map(\.text), ["Commencer par les endpoints auth"])
+        XCTAssertNil(afterFirstReply.reviewFeedback)
+
+        // Second reply via sheet preserves first reply and displays thread in repliesView
+        let secondSheet = KanbanTicketSheet(
+            existing: afterFirstReply,
+            projects: [project],
+            defaultStatus: .ideas,
+            defaultProjectID: project.id
+        )
+        _ = secondSheet.view
+        XCTAssertNotNil(secondSheet.repliesView.superview)
+        XCTAssertTrue(secondSheet.repliesView.string.contains("Commencer par les endpoints auth"))
+        secondSheet.onSubmit = { controller.updateKanbanTicket(id: ideaID, draft: $0) }
+        secondSheet.feedbackView.string = "Ajouter un test d'intégration"
+        secondSheet.textDidChange(Notification(name: NSText.didChangeNotification, object: secondSheet.feedbackView))
+        secondSheet.sendFeedbackAction()
+
+        let reloadedIdea = try XCTUnwrap(try kanbanStore.load().document.tickets.first { $0.id == ideaID })
+        XCTAssertEqual(reloadedIdea.status, .ideas)
+        XCTAssertEqual(reloadedIdea.replies.map(\.text), ["Commencer par les endpoints auth", "Ajouter un test d'intégration"])
+        XCTAssertNil(reloadedIdea.reviewFeedback)
+
+        // Live running job: sending two replies queues both into reviewFeedback without overwriting
+        let runningCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Refactor exporter",
+            "status": "in_progress",
+            "project_path": project.path,
+            "job_id": "job-live-1",
+            "progress": "Worker · coding",
+        ])
+        let runningID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(runningCreated["id"] as? String)))
+        _ = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": runningID.uuidString,
+            "reply": "Garder la compatibilité ZIP64",
+        ])
+        _ = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": runningID.uuidString,
+            "reply": "Limiter le buffer à 16 Mo",
+        ])
+        let reloadedRunning = try XCTUnwrap(try kanbanStore.load().document.tickets.first { $0.id == runningID })
+        XCTAssertEqual(reloadedRunning.status, .inProgress)
+        XCTAssertEqual(reloadedRunning.replies.map(\.text), ["Garder la compatibilité ZIP64", "Limiter le buffer à 16 Mo"])
+        XCTAssertEqual(reloadedRunning.reviewFeedback, "Garder la compatibilité ZIP64\n\nLimiter le buffer à 16 Mo")
     }
 
     @MainActor func testIdeasRejectedAndMergeColumnsAndCollapsibleBehavior() async throws {
@@ -661,10 +804,11 @@ final class KanbanTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
         let controller = WorkspaceController(
             settings: TermiaSettings(),
             store: WorkspaceStore(url: root.appendingPathComponent("workspace.json")),
-            kanbanStore: KanbanStore(url: root.appendingPathComponent("kanban.json"))
+            kanbanStore: kanbanStore
         )
         _ = controller.view
         controller.loadProjects()

@@ -19,6 +19,7 @@ struct KanbanTicketDraft: Equatable {
     var needsAttention: Bool
     var error: String?
     var reviewFeedback: String? = nil
+    var addedReply: KanbanReply? = nil
 }
 
 final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextViewDelegate {
@@ -26,6 +27,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     private let projects: [KanbanProjectOption]
     let initialStatus: KanbanStatus
     private let initialProjectID: UUID?
+    let focusReply: Bool
 
     var onSubmit: ((KanbanTicketDraft) -> Void)?
     var onDelete: ((UUID) -> Void)?
@@ -34,6 +36,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     let requestView = KanbanRequestTextView()
     private let requestFrame = NSView()
     let agentMessageView = NSTextView()
+    let repliesView = NSTextView()
     let feedbackView = KanbanRequestTextView()
     private let feedbackFrame = NSView()
     let sendFeedbackButton = WorkspaceButton("Send", emphasized: true)
@@ -50,11 +53,18 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     let submitButton: WorkspaceButton
     private var fieldFrames: [ObjectIdentifier: NSView] = [:]
 
-    init(existing: KanbanTicket? = nil, projects: [KanbanProjectOption], defaultStatus: KanbanStatus = .todo, defaultProjectID: UUID? = nil) {
+    init(
+        existing: KanbanTicket? = nil,
+        projects: [KanbanProjectOption],
+        defaultStatus: KanbanStatus = .todo,
+        defaultProjectID: UUID? = nil,
+        focusReply: Bool = false
+    ) {
         self.existing = existing
         self.projects = projects
         self.initialStatus = existing?.status ?? defaultStatus
         self.initialProjectID = existing?.projectID ?? defaultProjectID
+        self.focusReply = focusReply
         let statusItems = KanbanStatus.allCases.map { ($0.shortTitle, nil as String?) }
         let selectedIndex = KanbanStatus.allCases.firstIndex(of: existing?.status ?? defaultStatus) ?? 0
         statusPicker = SegmentedPill(statusItems, selected: selectedIndex, label: "Status")
@@ -90,23 +100,42 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
         var keyLoop: [NSView] = []
 
-        // Top reply section when the agent is waiting for an answer or PR feedback
-        if let existing, existing.canSendFeedback {
-            if let message = existing.error, !message.isEmpty {
+        // Top reply section available on every existing task
+        if let existing {
+            if existing.hasAttentionState, let message = existing.error, !message.isEmpty {
                 let messageBox = makeAgentMessageBox(message)
                 stack.addArrangedSubview(messageBox)
                 messageBox.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             }
 
-            let isRevisionRequest = existing.status == .review && !existing.hasAttentionState
-            let placeholder = isRevisionRequest ? "Request changes…" : "Reply to agent…"
+            var displayedReplies = existing.replies.map(\.text)
+            if displayedReplies.isEmpty, let pending = existing.reviewFeedback, !pending.isEmpty {
+                displayedReplies.append(pending)
+            }
+            if !displayedReplies.isEmpty {
+                let repliesBox = makeRepliesBox(displayedReplies)
+                stack.addArrangedSubview(repliesBox)
+                repliesBox.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+
+            let isRevisionRequest = existing.jobID != nil && existing.status == .review && !existing.hasAttentionState
+            let placeholder: String
+            if existing.canSendFeedback && existing.hasAttentionState {
+                placeholder = "Reply to agent…"
+            } else if isRevisionRequest {
+                placeholder = "Request changes…"
+            } else if existing.jobID == nil && existing.status == .ideas {
+                placeholder = "Reply before launching…"
+            } else {
+                placeholder = "Reply…"
+            }
             let feedbackScroll = makeMultilineScrollView(
                 for: feedbackView,
                 placeholder: placeholder,
-                value: existing.reviewFeedback ?? "",
+                value: "",
                 identifier: "kanban.sheet.feedback",
                 label: placeholder,
-                help: "Type a reply to the agent. Press Return to send, Shift-Return for a new line.",
+                help: "Type a reply. Press Return to send, Shift-Return for a new line.",
                 minHeight: 64
             )
             feedbackView.onReturnSubmit = { [weak self] in self?.sendFeedbackAction() }
@@ -130,7 +159,13 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
             sendFeedbackButton.target = self
             sendFeedbackButton.action = #selector(sendFeedbackAction)
-            sendFeedbackButton.toolTip = isRevisionRequest ? "Send revision request (↩)" : "Send reply (↩)"
+            if isRevisionRequest {
+                sendFeedbackButton.toolTip = "Send revision request (↩)"
+            } else if existing.jobID == nil {
+                sendFeedbackButton.toolTip = "Add reply (↩)"
+            } else {
+                sendFeedbackButton.toolTip = "Send reply (↩)"
+            }
             sendFeedbackButton.setAccessibilityIdentifier("kanban.sheet.sendFeedback")
             sendFeedbackButton.setContentHuggingPriority(.required, for: .horizontal)
             sendFeedbackButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -154,7 +189,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         }
 
         // Single multiline text field for the task request
-        let requestHeight: CGFloat = existing?.canSendFeedback == true ? 84 : 116
+        let requestHeight: CGFloat = existing != nil ? 84 : 116
         let requestScroll = makeMultilineScrollView(
             for: requestView,
             placeholder: "Describe the task…",
@@ -215,7 +250,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             keyLoop.append(contentsOf: [prURLField, openPRButton])
 
             if existing.hasAttentionState {
-                if !existing.canSendFeedback {
+                if (existing.error ?? "").isEmpty {
                     configureField(errorField, placeholder: "Error / Question", identifier: "kanban.sheet.error", value: existing.error ?? "", mono: false)
                     let errorFrame = framedField(errorField, height: 30)
                     stack.addArrangedSubview(errorFrame)
@@ -293,7 +328,8 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        let initial: NSView = existing?.canSendFeedback == true ? feedbackView : requestView
+        let shouldFocusReply = existing != nil && (focusReply || existing?.canSendFeedback == true)
+        let initial: NSView = shouldFocusReply ? feedbackView : requestView
         view.window?.initialFirstResponder = initial
         view.window?.makeFirstResponder(initial)
     }
@@ -406,6 +442,74 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         return box
     }
 
+    private func makeRepliesBox(_ replies: [String]) -> NSView {
+        let box = NSView()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        WorkspaceTheme.fill(box, color: WorkspaceTheme.sidebar)
+        box.layer?.cornerRadius = 8
+        box.layer?.borderWidth = 1
+        WorkspaceTheme.setBorder(box, color: WorkspaceTheme.border)
+
+        let icon = NSImageView()
+        let symbol = WorkspaceTheme.symbol("arrowshape.turn.up.left.fill", size: 12, weight: .semibold, color: WorkspaceTheme.accent)
+        symbol?.accessibilityDescription = "Replies"
+        icon.image = symbol
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        box.addSubview(icon)
+
+        let font = WorkspaceTheme.ui(12.5)
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let combined = replies.map { "↳ \($0)" }.joined(separator: "\n")
+        repliesView.isEditable = false
+        repliesView.isSelectable = true
+        repliesView.isRichText = false
+        repliesView.drawsBackground = false
+        repliesView.font = font
+        repliesView.textColor = WorkspaceTheme.text
+        repliesView.textContainerInset = NSSize(width: 0, height: 1)
+        repliesView.textContainer?.lineFragmentPadding = 0
+        repliesView.isVerticallyResizable = true
+        repliesView.isHorizontallyResizable = false
+        repliesView.autoresizingMask = [.width]
+        repliesView.minSize = NSSize(width: 0, height: 18)
+        repliesView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        repliesView.textContainer?.widthTracksTextView = true
+        repliesView.string = combined
+        repliesView.setAccessibilityLabel("Replies")
+        repliesView.setAccessibilityIdentifier("kanban.sheet.replies")
+        scroll.documentView = repliesView
+        box.addSubview(scroll)
+
+        let measuredHeight = (combined as NSString).boundingRect(
+            with: NSSize(width: 472, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        ).height
+        let scrollHeight = min(max(ceil(measuredHeight) + 6, 20), 110)
+
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
+            icon.topAnchor.constraint(equalTo: box.topAnchor, constant: 10),
+            icon.widthAnchor.constraint(equalToConstant: 14),
+            icon.heightAnchor.constraint(equalToConstant: 14),
+
+            scroll.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            scroll.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
+            scroll.topAnchor.constraint(equalTo: box.topAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
+            scroll.heightAnchor.constraint(equalToConstant: scrollHeight),
+        ])
+        return box
+    }
+
     private func configureProjectPopup() {
         projectPopup.removeAllItems()
         projectPopup.toolTip = "Project"
@@ -512,27 +616,56 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     }
 
     @objc func sendFeedbackAction() {
-        guard let existing, existing.canSendFeedback else { return }
+        guard let existing else { return }
         guard let feedback = KanbanTicket.cleanedOptional(feedbackView.string) else { return }
         let request = requestView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !KanbanTicket.splitRequest(request).title.isEmpty else { return }
+        let selectedStatus = KanbanStatus.allCases[min(statusPicker.selectedIndex, KanbanStatus.allCases.count - 1)]
         let selectedProjectID = projectPopup.selectedItem?.representedObject as? UUID
         let selectedProject = projects.first { $0.id == selectedProjectID }
-        let isRevisionRequest = existing.status == .review && !existing.hasAttentionState
+        let isRevisionRequest = existing.jobID != nil && existing.status == .review && !existing.hasAttentionState
+        let triggersImmediateAgentRun = existing.jobID != nil && (existing.status == .review || existing.hasAttentionState)
+        let dispatchesToAgent = existing.jobID != nil && selectedStatus != .done
 
+        let nextStatus: KanbanStatus = triggersImmediateAgentRun ? .inProgress : selectedStatus
+        let nextProgress: String?
+        if triggersImmediateAgentRun {
+            nextProgress = isRevisionRequest ? "Revision requested…" : "Reply sent…"
+        } else {
+            nextProgress = KanbanTicket.cleanedOptional(progressField.stringValue)
+        }
+        let nextNeedsAttention: Bool
+        let nextError: String?
+        if triggersImmediateAgentRun {
+            nextNeedsAttention = false
+            nextError = nil
+        } else if existing.hasAttentionState {
+            nextNeedsAttention = attentionCheckbox.state == .on
+            if nextNeedsAttention {
+                nextError = errorField.superview != nil ? KanbanTicket.cleanedOptional(errorField.stringValue) : existing.error
+            } else {
+                nextError = nil
+            }
+        } else {
+            nextNeedsAttention = existing.needsAttention
+            nextError = existing.error
+        }
+
+        let newReply = KanbanReply(author: "user", text: feedback)
         let draft = KanbanTicketDraft(
             request: request,
-            status: .inProgress,
+            status: nextStatus,
             projectID: selectedProject?.id,
             projectName: selectedProject?.name ?? (selectedProjectID == nil ? nil : existing.projectName),
             projectPath: selectedProject?.path ?? (selectedProjectID == nil ? nil : existing.projectPath),
-            progress: isRevisionRequest ? "Revision requested…" : "Reply sent…",
+            progress: nextProgress,
             prURL: KanbanTicket.cleanedOptional(prURLField.stringValue),
             branch: branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing.branch,
             jobID: existing.jobID,
-            needsAttention: false,
-            error: nil,
-            reviewFeedback: feedback
+            needsAttention: nextNeedsAttention,
+            error: nextError,
+            reviewFeedback: dispatchesToAgent ? KanbanTicket.mergedFeedback(existing.reviewFeedback, appending: feedback) : nil,
+            addedReply: newReply
         )
         dismissIfPresented()
         onSubmit?(draft)
@@ -556,7 +689,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     }
 
     @objc func submitAction() {
-        if existing?.canSendFeedback == true, KanbanTicket.cleanedOptional(feedbackView.string) != nil {
+        if existing != nil, KanbanTicket.cleanedOptional(feedbackView.string) != nil {
             sendFeedbackAction()
             return
         }
@@ -568,10 +701,10 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
         let resolvedError: String?
         if existing?.hasAttentionState == true {
-            if existing?.canSendFeedback == true {
-                resolvedError = attentionCheckbox.state == .on ? existing?.error : nil
+            if errorField.superview != nil {
+                resolvedError = attentionCheckbox.state == .on ? KanbanTicket.cleanedOptional(errorField.stringValue) : nil
             } else {
-                resolvedError = KanbanTicket.cleanedOptional(errorField.stringValue)
+                resolvedError = attentionCheckbox.state == .on ? existing?.error : nil
             }
         } else {
             resolvedError = existing?.error
@@ -589,7 +722,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             jobID: existing?.jobID,
             needsAttention: existing?.hasAttentionState == true ? (attentionCheckbox.state == .on) : (existing?.needsAttention ?? false),
             error: resolvedError,
-            reviewFeedback: existing?.canSendFeedback == true ? nil : existing?.reviewFeedback
+            reviewFeedback: existing?.reviewFeedback
         )
         dismissIfPresented()
         onSubmit?(draft)

@@ -66,6 +66,76 @@ enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
     }
 }
 
+struct KanbanReply: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    var author: String
+    var text: String
+    let createdAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id, author, text
+        case createdAt = "created_at"
+    }
+
+    init(id: UUID = UUID(), author: String = "user", text: String, createdAt: Date = Date()) {
+        self.id = id
+        self.author = KanbanTicket.cleanedOptional(author) ?? "user"
+        self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        if let raw = try? decoder.singleValueContainer().decode(String.self) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw DecodingError.dataCorrupted(
+                    DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Empty kanban reply")
+                )
+            }
+            id = UUID()
+            author = "user"
+            text = trimmed
+            createdAt = Date()
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let uuid = try? c.decode(UUID.self, forKey: .id) {
+            id = uuid
+        } else if let rawID = try c.decodeIfPresent(String.self, forKey: .id), let uuid = UUID(uuidString: rawID) {
+            id = uuid
+        } else {
+            id = UUID()
+        }
+        author = KanbanTicket.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .author)) ?? "user"
+        let trimmed = (try c.decodeIfPresent(String.self, forKey: .text) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Empty kanban reply")
+            )
+        }
+        text = trimmed
+        createdAt = KanbanDateCodec.decode(from: c, forKey: .createdAt) ?? Date()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(author, forKey: .author)
+        try c.encode(text, forKey: .text)
+        try c.encode(KanbanDateCodec.string(from: createdAt), forKey: .createdAt)
+    }
+
+    func controlDictionary() -> [String: Any] {
+        [
+            "id": id.uuidString,
+            "author": author,
+            "text": text,
+            "created_at": KanbanDateCodec.string(from: createdAt),
+        ]
+    }
+}
+
 struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     var title: String
@@ -82,6 +152,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     var needsAttention: Bool
     var error: String?
     var reviewFeedback: String?
+    var replies: [KanbanReply]
     let createdAt: Date
     var updatedAt: Date
 
@@ -98,6 +169,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         case needsAttention = "needs_attention"
         case error
         case reviewFeedback = "review_feedback"
+        case replies
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -118,6 +190,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         needsAttention: Bool = false,
         error: String? = nil,
         reviewFeedback: String? = nil,
+        replies: [KanbanReply] = [],
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -137,6 +210,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         self.needsAttention = needsAttention
         self.error = Self.cleanedOptional(error)
         self.reviewFeedback = Self.cleanedOptional(reviewFeedback)
+        self.replies = replies.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -185,6 +259,19 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         needsAttention = try c.decodeIfPresent(Bool.self, forKey: .needsAttention) ?? false
         error = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .error))
         reviewFeedback = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .reviewFeedback))
+        if var repliesContainer = try? c.nestedUnkeyedContainer(forKey: .replies) {
+            var decodedReplies: [KanbanReply] = []
+            while !repliesContainer.isAtEnd {
+                if let item = try? repliesContainer.decode(KanbanReply.self), !item.text.isEmpty {
+                    decodedReplies.append(item)
+                } else {
+                    _ = try? repliesContainer.decode(AnyCodableSkip.self)
+                }
+            }
+            replies = decodedReplies
+        } else {
+            replies = []
+        }
         let now = Date()
         createdAt = KanbanDateCodec.decode(from: c, forKey: .createdAt) ?? now
         updatedAt = KanbanDateCodec.decode(from: c, forKey: .updatedAt) ?? createdAt
@@ -208,6 +295,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         if needsAttention { try c.encode(needsAttention, forKey: .needsAttention) }
         try c.encodeIfPresent(error, forKey: .error)
         try c.encodeIfPresent(reviewFeedback, forKey: .reviewFeedback)
+        if !replies.isEmpty { try c.encode(replies, forKey: .replies) }
         try c.encode(KanbanDateCodec.string(from: createdAt), forKey: .createdAt)
         try c.encode(KanbanDateCodec.string(from: updatedAt), forKey: .updatedAt)
     }
@@ -257,6 +345,14 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         jobID != nil && (status == .review || hasAttentionState)
     }
 
+    static func mergedFeedback(_ existing: String?, appending next: String) -> String {
+        let cleanedNext = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let cleanedExisting = cleanedOptional(existing), cleanedExisting != cleanedNext else {
+            return cleanedNext
+        }
+        return "\(cleanedExisting)\n\n\(cleanedNext)"
+    }
+
     func controlDictionary() -> [String: Any] {
         func opt(_ value: String?) -> Any { value ?? NSNull() }
         return [
@@ -275,6 +371,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
             "needs_attention": needsAttention,
             "error": opt(error),
             "review_feedback": opt(reviewFeedback),
+            "replies": replies.map { $0.controlDictionary() },
             "created_at": KanbanDateCodec.string(from: createdAt),
             "updated_at": KanbanDateCodec.string(from: updatedAt),
         ]
@@ -392,5 +489,18 @@ enum KanbanDateCodec {
             return Date(timeIntervalSince1970: timestamp)
         }
         return nil
+    }
+}
+
+private struct AnyCodableSkip: Decodable {
+    init(from decoder: Decoder) throws {
+        if let container = try? decoder.singleValueContainer() {
+            if container.decodeNil() { return }
+            if (try? container.decode(Bool.self)) != nil { return }
+            if (try? container.decode(Double.self)) != nil { return }
+            if (try? container.decode(String.self)) != nil { return }
+            if (try? container.decode([AnyCodableSkip].self)) != nil { return }
+            if (try? container.decode([String: AnyCodableSkip].self)) != nil { return }
+        }
     }
 }

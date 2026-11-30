@@ -112,6 +112,7 @@ extension WorkspaceController {
             needsAttention: draft.needsAttention,
             error: draft.error,
             reviewFeedback: draft.reviewFeedback,
+            replies: draft.addedReply.map { [$0] } ?? [],
             createdAt: now,
             updatedAt: now
         )
@@ -148,10 +149,19 @@ extension WorkspaceController {
                 ticket.prURL = cleanedPR ?? remaining.first
                 ticket.prURLs = remaining
                 ticket.branch = KanbanTicket.cleanedOptional(draft.branch)
-                ticket.jobID = KanbanTicket.cleanedOptional(draft.jobID)
+                if let draftJobID = KanbanTicket.cleanedOptional(draft.jobID) {
+                    ticket.jobID = draftJobID
+                }
                 ticket.needsAttention = draft.needsAttention
                 ticket.error = KanbanTicket.cleanedOptional(draft.error)
-                ticket.reviewFeedback = KanbanTicket.cleanedOptional(draft.reviewFeedback)
+                if let addedReply = draft.addedReply {
+                    ticket.replies.append(addedReply)
+                    if ticket.jobID != nil && ticket.status != .done {
+                        ticket.reviewFeedback = KanbanTicket.mergedFeedback(ticket.reviewFeedback, appending: addedReply.text)
+                    }
+                } else if let reviewFeedback = KanbanTicket.cleanedOptional(draft.reviewFeedback) {
+                    ticket.reviewFeedback = reviewFeedback
+                }
                 ticket.updatedAt = Date()
                 doc.tickets[index] = ticket
             }
@@ -240,6 +250,12 @@ extension WorkspaceController {
         let prURL = KanbanTicket.cleanedOptional(args["pr_url"] as? String)
         let prURLs = args["pr_urls"] as? [String] ?? []
         let now = Date()
+        let initialReplies: [KanbanReply]
+        if let rawReply = KanbanTicket.cleanedOptional(args["reply"] as? String) {
+            initialReplies = [KanbanReply(author: "user", text: rawReply, createdAt: now)]
+        } else {
+            initialReplies = []
+        }
         let ticket = KanbanTicket(
             title: title,
             description: args["description"] as? String ?? "",
@@ -255,6 +271,7 @@ extension WorkspaceController {
             needsAttention: args["needs_attention"] as? Bool ?? false,
             error: args["error"] as? String,
             reviewFeedback: args["review_feedback"] as? String,
+            replies: initialReplies,
             createdAt: now,
             updatedAt: now
         )
@@ -326,6 +343,12 @@ extension WorkspaceController {
             }
             if let reviewFeedback = args["review_feedback"] as? String {
                 ticket.reviewFeedback = KanbanTicket.cleanedOptional(reviewFeedback)
+            }
+            if let rawReply = args["reply"] as? String, let replyText = KanbanTicket.cleanedOptional(rawReply) {
+                ticket.replies.append(KanbanReply(author: "user", text: replyText))
+                if args["review_feedback"] == nil && ticket.jobID != nil && ticket.status != .done {
+                    ticket.reviewFeedback = KanbanTicket.mergedFeedback(ticket.reviewFeedback, appending: replyText)
+                }
             }
             ticket.updatedAt = Date()
             doc.tickets[index] = ticket

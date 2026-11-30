@@ -322,8 +322,8 @@ final class KanbanController: NSViewController {
             columnViews[status]?.update(
                 tickets: statusTickets,
                 showProject: showProject,
-                onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status) },
-                onReply: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status) },
+                onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false) },
+                onReply: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: true) },
                 onMove: { [weak self] id, destination in
                     self?.pendingFocusTicketID = id
                     self?.onMoveTicket?(id, destination, nil)
@@ -517,13 +517,14 @@ final class KanbanController: NSViewController {
         presentEditor(existing: nil, status: .todo)
     }
 
-    func makeEditorSheet(existing: KanbanTicket?, status: KanbanStatus) -> KanbanTicketSheet {
+    func makeEditorSheet(existing: KanbanTicket?, status: KanbanStatus, focusReply: Bool = false) -> KanbanTicketSheet {
         let preferredProject = existing?.projectID ?? selectedProjectID ?? defaultCreateProjectID
         let sheet = KanbanTicketSheet(
             existing: existing,
             projects: projects,
             defaultStatus: status,
-            defaultProjectID: preferredProject
+            defaultProjectID: preferredProject,
+            focusReply: focusReply
         )
         sheet.onSubmit = { [weak self] draft in
             guard let self else { return }
@@ -542,9 +543,9 @@ final class KanbanController: NSViewController {
         return sheet
     }
 
-    func presentEditor(existing: KanbanTicket?, status: KanbanStatus) {
+    func presentEditor(existing: KanbanTicket?, status: KanbanStatus, focusReply: Bool = false) {
         guard view.window?.attachedSheet == nil else { return }
-        let sheet = makeEditorSheet(existing: existing, status: status)
+        let sheet = makeEditorSheet(existing: existing, status: status, focusReply: focusReply)
         if let override = presentEditorSheetOverride {
             override(sheet, status)
             return
