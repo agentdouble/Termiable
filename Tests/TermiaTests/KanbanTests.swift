@@ -832,4 +832,238 @@ final class KanbanTests: XCTestCase {
         let mergeList = try await controller.performControl("mimpli_kanban_list", arguments: ["status": "merge"])
         XCTAssertEqual((mergeList["tickets"] as? [[String: Any]])?.count, 1)
     }
+
+    func testMarkdownRendererFormatsRichTicketAndPreservesIdentifiers() throws {
+        let sample = """
+        Streamer les exports ZIP sans buffer RAM
+
+        Dans `deploy/codein/dev/deployment.yaml`, `handleExport` construit `token_hash` et `demo_requests` avec `created_at` (voir also raw_snake_case).
+
+        ## Plan technique
+        1. **Preflight dans `backend/internal/exporter/`** :
+           - Introduire *Prepare* et ~~ancien_flux~~
+           - [Spec PR](https://github.com/agentdouble/termia/pull/42) et [bad](javascript:alert(1))
+        2. **Validation** :
+           - [x] Streaming vérifié
+           - [ ] Test mémoire 512Mi
+
+        > Note : ne pas bloquer les flux SSE actifs (https://example.com/sse).
+
+        ```go
+        func Stream(w io.Writer) error {
+            return nil // **not bold**
+        }
+        ```
+
+        ---
+        """
+
+        let rendered = KanbanMarkdownRenderer.render(sample)
+        let plain = rendered.string
+        XCTAssertTrue(plain.contains("Streamer les exports ZIP sans buffer RAM"))
+        XCTAssertTrue(plain.contains("Plan technique"))
+        XCTAssertTrue(plain.contains("Preflight dans backend/internal/exporter/"))
+        XCTAssertTrue(plain.contains("raw_snake_case"))
+        XCTAssertFalse(plain.contains("**Preflight"))
+        XCTAssertFalse(plain.contains("```"))
+        XCTAssertTrue(plain.contains("return nil // **not bold**"))
+        XCTAssertTrue(plain.contains("☑\tStreaming vérifié"))
+        XCTAssertTrue(plain.contains("☐\tTest mémoire 512Mi"))
+
+        // Verify title line uses larger semibold font than body text.
+        let titleFont = try XCTUnwrap(rendered.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        XCTAssertGreaterThan(titleFont.pointSize, 15)
+
+        // Verify inline code attribute & mono font on `backend/internal/exporter/`.
+        let codeRange = (plain as NSString).range(of: "backend/internal/exporter/")
+        XCTAssertNotEqual(codeRange.location, NSNotFound)
+        XCTAssertNotNil(rendered.attribute(.kanbanInlineCode, at: codeRange.location, effectiveRange: nil))
+        let codeFont = try XCTUnwrap(rendered.attribute(.font, at: codeRange.location, effectiveRange: nil) as? NSFont)
+        XCTAssertTrue(codeFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+
+        // Verify snake_case outside backticks is NOT turned into italic.
+        let snakeRange = (plain as NSString).range(of: "raw_snake_case")
+        XCTAssertNotEqual(snakeRange.location, NSNotFound)
+        let snakeFont = try XCTUnwrap(rendered.attribute(.font, at: snakeRange.location, effectiveRange: nil) as? NSFont)
+        XCTAssertFalse(snakeFont.fontDescriptor.symbolicTraits.contains(.italic))
+
+        // Verify nested list item has deeper hanging indent than top-level ordered item.
+        let orderedRange = (plain as NSString).range(of: "Preflight dans")
+        let nestedRange = (plain as NSString).range(of: "Introduire Prepare")
+        let orderedPara = try XCTUnwrap(rendered.attribute(.paragraphStyle, at: orderedRange.location, effectiveRange: nil) as? NSParagraphStyle)
+        let nestedPara = try XCTUnwrap(rendered.attribute(.paragraphStyle, at: nestedRange.location, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertGreaterThan(orderedPara.headIndent, orderedPara.firstLineHeadIndent)
+        XCTAssertGreaterThan(nestedPara.firstLineHeadIndent, orderedPara.firstLineHeadIndent)
+
+        // Verify safe link works and unsafe javascript: link has no .link attribute.
+        let safeLinkRange = (plain as NSString).range(of: "Spec PR")
+        XCTAssertEqual((rendered.attribute(.link, at: safeLinkRange.location, effectiveRange: nil) as? URL)?.absoluteString,
+                       "https://github.com/agentdouble/termia/pull/42")
+        let autoLinkRange = (plain as NSString).range(of: "https://example.com/sse")
+        XCTAssertEqual((rendered.attribute(.link, at: autoLinkRange.location, effectiveRange: nil) as? URL)?.absoluteString,
+                       "https://example.com/sse")
+        let unsafeLinkRange = (plain as NSString).range(of: "bad")
+        XCTAssertNotEqual(unsafeLinkRange.location, NSNotFound)
+        XCTAssertNil(rendered.attribute(.link, at: unsafeLinkRange.location, effectiveRange: nil))
+
+        // Verify code block, blockquote, and horizontal rule custom attributes exist.
+        let blockCodeRange = (plain as NSString).range(of: "func Stream")
+        XCTAssertNotNil(rendered.attribute(.kanbanCodeBlock, at: blockCodeRange.location, effectiveRange: nil))
+        let quoteRange = (plain as NSString).range(of: "Note : ne pas bloquer")
+        XCTAssertNotNil(rendered.attribute(.kanbanBlockquote, at: quoteRange.location, effectiveRange: nil))
+
+        var foundRule = false
+        rendered.enumerateAttribute(.kanbanRule, in: NSRange(location: 0, length: rendered.length), options: []) { value, _, _ in
+            if value != nil { foundRule = true }
+        }
+        XCTAssertTrue(foundRule)
+    }
+
+    @MainActor func testEnlargedMarkdownTicketSheetSizingResizingAndToggle() throws {
+        _ = NSApplication.shared
+        let project = KanbanProjectOption(id: UUID(), name: "formable", path: "/tmp/formable")
+        let richDescription = """
+        Dans `deploy/codein/dev/deployment.yaml`, le pod backend Go dispose d'une limite mémoire stricte de `512Mi` (`GOMEMLIMIT=384MiB`). Or `handleExport` (`backend/internal/api/server.go`) et `handleExportBrand` (`backend/internal/api/brands.go`) construisent l'intégralité des archives ZIP dans un `bytes.Buffer` en mémoire avant d'écrire le premier octet dans `http.ResponseWriter`.
+
+        Refactoriser les exports en streaming direct à mémoire bornée :
+        1. **Preflight + streaming dans `backend/internal/exporter/`** :
+           - Introduire une phase de validation/préparation (`Prepare(format, workspaceDir, fallbackTitle)`) vérifiant la présence des artefacts (`module/index.html`, `module/video/*.mp4`, `travail/quiz.json`) sans lire les gros fichiers en mémoire.
+           - Exposer `Stream(format, workspaceDir, fallbackTitle, w io.Writer) error` qui écrit le flux `zip.NewWriter(w)` directement vers `http.ResponseWriter` (voir [la PR de référence](https://github.com/agentdouble/termia/pull/42)).
+        2. **API backend** (`backend/internal/api/`) :
+           - Route publique `POST /api/contact/demo` avec validation serveur (`full_name`, `email`, `company`) et rate-limiting en mémoire par IP.
+           - Routes admin : `GET /api/admin/demo-requests`, `PATCH /api/admin/demo-requests/{id}` et `DELETE /api/admin/demo-requests/{id}`.
+
+        > Objectif : garantir une empreinte RAM bornée sous `128Mi` même pour des formations de 350 Mo.
+
+        ```go
+        func StreamExport(w io.Writer, plan ExportPlan) error {
+            zw := zip.NewWriter(w)
+            defer zw.Close()
+            return plan.CopyFiles(zw)
+        }
+        ```
+        """
+        let ticket = KanbanTicket(
+            title: "Streamer les exports ZIP (SCORM, HTML5, vidéos) sans buffer RAM",
+            description: richDescription,
+            status: .ideas,
+            projectID: project.id,
+            projectName: project.name,
+            projectPath: project.path,
+            progress: "Spec prête",
+            prURL: "https://github.com/agentdouble/termia/pull/42",
+            branch: "sf-task/zip-stream",
+            replies: [
+                KanbanReply(author: "user", text: "Prévoir aussi un test de régression sur `handleExportBrand`."),
+            ]
+        )
+
+        // Existing ticket opens large & in Markdown Preview mode by default
+        let sheet = KanbanTicketSheet(
+            existing: ticket,
+            projects: [project],
+            defaultStatus: .ideas,
+            defaultProjectID: project.id,
+            hostWindowSize: NSSize(width: 1440, height: 900)
+        )
+        _ = sheet.view
+        XCTAssertGreaterThanOrEqual(sheet.targetSheetSize.width, 880)
+        XCTAssertGreaterThanOrEqual(sheet.targetSheetSize.height, 640)
+        XCTAssertEqual(sheet.view.fittingSize.width, sheet.targetSheetSize.width, accuracy: 2)
+        XCTAssertEqual(sheet.view.fittingSize.height, sheet.targetSheetSize.height, accuracy: 2)
+        XCTAssertFalse(sheet.isEditingRequest)
+        XCTAssertEqual(sheet.editToggleButton.title, "Edit")
+        XCTAssertFalse(sheet.requestMarkdownView.isHidden)
+        XCTAssertTrue(sheet.requestMarkdownView.string.contains("Streamer les exports ZIP"))
+        XCTAssertTrue(sheet.requestMarkdownView.string.contains("Preflight + streaming"))
+
+        // Clicking a rendered web link forwards to onOpenURL
+        var openedURLs: [URL] = []
+        sheet.onOpenURL = { openedURLs.append($0) }
+        let validURL = try XCTUnwrap(URL(string: "https://github.com/agentdouble/termia/pull/42"))
+        XCTAssertTrue(sheet.textView(sheet.requestMarkdownView, clickedOnLink: validURL, at: 0))
+        XCTAssertEqual(openedURLs, [validURL])
+        XCTAssertTrue(sheet.textView(sheet.requestMarkdownView, clickedOnLink: "javascript:alert(1)", at: 0))
+        XCTAssertEqual(openedURLs, [validURL])
+
+        // Toggle to Edit mode, modify text, toggle back -> Markdown preview refreshes
+        sheet.toggleRequestEditMode()
+        XCTAssertTrue(sheet.isEditingRequest)
+        XCTAssertEqual(sheet.editToggleButton.title, "Preview")
+        sheet.requestView.string += "\n- Vérifier les en-têtes `Content-Disposition`"
+        sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.requestView))
+        sheet.toggleRequestEditMode()
+        XCTAssertFalse(sheet.isEditingRequest)
+        XCTAssertTrue(sheet.requestMarkdownView.string.contains("Content-Disposition"))
+
+        // Sheet window supports live resizing cleanly across small and large sizes
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: sheet.targetSheetSize),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = sheet
+        defer { window.close() }
+
+        sheet.viewWillAppear()
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        window.setContentSize(NSSize(width: 960, height: 780))
+        window.layoutIfNeeded()
+        sheet.view.layoutSubtreeIfNeeded()
+        let largeHeight = sheet.requestMarkdownView.enclosingScrollView?.frame.height ?? 0
+        XCTAssertGreaterThan(largeHeight, 360)
+
+        window.setContentSize(NSSize(width: 720, height: 500))
+        window.layoutIfNeeded()
+        sheet.view.layoutSubtreeIfNeeded()
+        let compactHeight = sheet.requestMarkdownView.enclosingScrollView?.frame.height ?? 0
+        XCTAssertGreaterThanOrEqual(compactHeight, 170)
+        XCTAssertLessThan(compactHeight, largeHeight)
+
+        // Create mode stays editable from the start and is also comfortably sized
+        let createSheet = KanbanTicketSheet(
+            existing: nil,
+            projects: [project],
+            defaultStatus: .todo,
+            defaultProjectID: project.id,
+            hostWindowSize: NSSize(width: 1440, height: 900)
+        )
+        _ = createSheet.view
+        XCTAssertTrue(createSheet.isEditingRequest)
+        XCTAssertNil(createSheet.editToggleButton.superview)
+        XCTAssertGreaterThanOrEqual(createSheet.targetSheetSize.width, 640)
+        XCTAssertGreaterThanOrEqual(createSheet.targetSheetSize.height, 340)
+
+        // Optional PNG visual previews when TERMISH_PREVIEW_DIR is set
+        if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
+            let previousAppearance = NSApp.appearance
+            defer {
+                NSApp.appearance = previousAppearance
+                WorkspaceTheme.refresh()
+            }
+            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+            for (name, editing, appearance) in [
+                ("kanban-sheet-night.png", false, NSAppearance.Name.darkAqua),
+                ("kanban-sheet-day.png", false, NSAppearance.Name.aqua),
+                ("kanban-sheet-edit-night.png", true, NSAppearance.Name.darkAqua),
+            ] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                WorkspaceTheme.refresh()
+                sheet.setEditingRequest(editing, focus: false)
+                window.setContentSize(NSSize(width: 940, height: 760))
+                window.layoutIfNeeded()
+                sheet.view.layoutSubtreeIfNeeded()
+                window.orderFront(nil)
+                window.displayIfNeeded()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+                let bitmap = try XCTUnwrap(sheet.view.bitmapImageRepForCachingDisplay(in: sheet.view.bounds))
+                sheet.view.cacheDisplay(in: sheet.view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: output).appendingPathComponent(name)
+                )
+            }
+        }
+    }
 }

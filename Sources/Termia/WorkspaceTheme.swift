@@ -133,7 +133,12 @@ enum WorkspaceTheme {
 
 final class WorkspaceButton: NSButton {
     private let compact: Bool
-    private let symbolName: String?
+    var symbolName: String? {
+        didSet {
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
+    }
     private let symbolSize: CGFloat
     var emphasized: Bool { didSet { needsDisplay = true } }
     /// Titled buttons draw an outline unless they sit inside a segmented pill.

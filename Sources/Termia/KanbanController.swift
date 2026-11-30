@@ -524,7 +524,8 @@ final class KanbanController: NSViewController {
             projects: projects,
             defaultStatus: status,
             defaultProjectID: preferredProject,
-            focusReply: focusReply
+            focusReply: focusReply,
+            hostWindowSize: view.window?.contentLayoutRect.size
         )
         sheet.onSubmit = { [weak self] draft in
             guard let self else { return }

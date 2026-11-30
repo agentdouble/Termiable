@@ -28,15 +28,22 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     let initialStatus: KanbanStatus
     private let initialProjectID: UUID?
     let focusReply: Bool
+    private let hostWindowSize: NSSize?
 
     var onSubmit: ((KanbanTicketDraft) -> Void)?
     var onDelete: ((UUID) -> Void)?
     var onOpenURL: ((URL) -> Void)?
 
     let requestView = KanbanRequestTextView()
+    let requestMarkdownView = KanbanMarkdownTextView()
     private let requestFrame = NSView()
-    let agentMessageView = NSTextView()
-    let repliesView = NSTextView()
+    private var requestScroll: NSScrollView?
+    private var requestMarkdownScroll: NSScrollView?
+    private(set) var isEditingRequest: Bool
+    let editToggleButton = WorkspaceButton(symbol: "pencil", help: "Edit task (⌘E)", title: "Edit", symbolSize: 11.5)
+
+    let agentMessageView = KanbanMarkdownTextView()
+    let repliesView = KanbanMarkdownTextView()
     let feedbackView = KanbanRequestTextView()
     private let feedbackFrame = NSView()
     let sendFeedbackButton = WorkspaceButton("Send", emphasized: true)
@@ -52,19 +59,25 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     let cancelButton = WorkspaceButton("Cancel")
     let submitButton: WorkspaceButton
     private var fieldFrames: [ObjectIdentifier: NSView] = [:]
+    private(set) var targetSheetSize = NSSize(width: 880, height: 640)
+    private(set) var minSheetSize = NSSize(width: 680, height: 420)
+    private var didConfigureWindow = false
 
     init(
         existing: KanbanTicket? = nil,
         projects: [KanbanProjectOption],
         defaultStatus: KanbanStatus = .todo,
         defaultProjectID: UUID? = nil,
-        focusReply: Bool = false
+        focusReply: Bool = false,
+        hostWindowSize: NSSize? = nil
     ) {
         self.existing = existing
         self.projects = projects
         self.initialStatus = existing?.status ?? defaultStatus
         self.initialProjectID = existing?.projectID ?? defaultProjectID
         self.focusReply = focusReply
+        self.hostWindowSize = hostWindowSize
+        self.isEditingRequest = (existing == nil)
         let statusItems = KanbanStatus.allCases.map { ($0.shortTitle, nil as String?) }
         let selectedIndex = KanbanStatus.allCases.firstIndex(of: existing?.status ?? defaultStatus) ?? 0
         statusPicker = SegmentedPill(statusItems, selected: selectedIndex, label: "Status")
@@ -75,47 +88,207 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     required init?(coder: NSCoder) { nil }
 
+    static func preferredSheetSize(
+        isExisting: Bool,
+        hostWindowSize: NSSize?,
+        estimatedBodyHeight: CGFloat,
+        extraChromeHeight: CGFloat
+    ) -> NSSize {
+        if isExisting {
+            let width: CGFloat
+            if let host = hostWindowSize, host.width > 0 {
+                width = min(960, max(680, floor(host.width - 96)))
+            } else {
+                width = 880
+            }
+            let maxHeight: CGFloat
+            if let host = hostWindowSize, host.height > 0 {
+                maxHeight = min(880, max(480, floor(host.height - 64)))
+            } else {
+                maxHeight = 760
+            }
+            let desiredBody = max(250, ceil(estimatedBodyHeight) + 16)
+            let height = min(maxHeight, max(480, ceil(extraChromeHeight + desiredBody)))
+            return NSSize(width: width, height: height)
+        } else {
+            let width: CGFloat
+            if let host = hostWindowSize, host.width > 0 {
+                width = min(740, max(620, floor(host.width - 140)))
+            } else {
+                width = 680
+            }
+            let maxHeight: CGFloat
+            if let host = hostWindowSize, host.height > 0 {
+                maxHeight = min(480, max(340, floor(host.height - 140)))
+            } else {
+                maxHeight = 380
+            }
+            return NSSize(width: width, height: min(maxHeight, 380))
+        }
+    }
+
     override func loadView() {
         let root = KanbanSheetContainerView()
         root.onCommandReturn = { [weak self] in self?.submitAction() }
         root.onEscape = { [weak self] in self?.cancelAction() }
+        root.onToggleEdit = { [weak self] in
+            guard let self, self.existing != nil else { return }
+            self.toggleRequestEditMode()
+        }
         root.setAccessibilityRole(.sheet)
         root.setAccessibilityLabel(existing == nil ? "New Task" : "Edit Task")
         root.setAccessibilityIdentifier("kanban.sheet")
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
 
+        let outerHorizontal: CGFloat = 18
+        let outerTop: CGFloat = 16
+        let outerBottom: CGFloat = 16
+        let stackSpacing: CGFloat = 10
+
+        // Compute provisional width first so Markdown & message boxes measure against the real text width.
+        let initialWidth = Self.preferredSheetSize(
+            isExisting: existing != nil,
+            hostWindowSize: hostWindowSize,
+            estimatedBodyHeight: 0,
+            extraChromeHeight: 0
+        ).width
+        let innerContentWidth = initialWidth - outerHorizontal * 2
+
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = stackSpacing
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
+
+        var extraChromeHeight: CGFloat = outerTop + outerBottom
+        var arrangedCount = 0
+        func addRow(_ subview: NSView, fullWidth: Bool = true, fixedHeight: CGFloat? = nil) {
+            stack.addArrangedSubview(subview)
+            arrangedCount += 1
+            if fullWidth {
+                subview.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+            if let fixedHeight {
+                extraChromeHeight += fixedHeight
+            }
+        }
+
+        // Row 1: Top bar — Project selector + Status segmented pill (+ Edit/Preview toggle on existing cards)
+        configureProjectPopup()
+        projectPopup.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        projectPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        projectPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true
+        projectPopup.widthAnchor.constraint(lessThanOrEqualToConstant: 210).isActive = true
+
+        statusPicker.setAccessibilityIdentifier("kanban.sheet.status")
+        statusPicker.setContentHuggingPriority(.required, for: .horizontal)
+        statusPicker.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let topRow = NSStackView()
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+        topRow.spacing = 8
+        topRow.addArrangedSubview(projectPopup)
+        topRow.addArrangedSubview(statusPicker)
+
+        let topSpacer = NSView()
+        topSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        topSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        topRow.addArrangedSubview(topSpacer)
+
+        if existing != nil {
+            editToggleButton.setAccessibilityIdentifier("kanban.sheet.toggleEdit")
+            editToggleButton.target = self
+            editToggleButton.action = #selector(toggleRequestEditModeAction)
+            editToggleButton.setContentHuggingPriority(.required, for: .horizontal)
+            editToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+            topRow.addArrangedSubview(editToggleButton)
+        }
+        topRow.setContentHuggingPriority(.required, for: .vertical)
+        topRow.setContentCompressionResistancePriority(.required, for: .vertical)
+        addRow(topRow, fullWidth: true, fixedHeight: 34)
+
+        // Optional urgent agent message right below the top bar so it is never missed
+        if let existing, existing.hasAttentionState, let message = existing.error, !message.isEmpty {
+            let (messageBox, messageHeight) = makeAgentMessageBox(message, contentWidth: innerContentWidth)
+            messageBox.setContentHuggingPriority(.required, for: .vertical)
+            messageBox.setContentCompressionResistancePriority(.required, for: .vertical)
+            addRow(messageBox, fullWidth: true, fixedHeight: messageHeight)
+        }
+
+        // Main task content area (hero flexible region: Markdown preview by default for existing cards, editable text for new/edit)
+        let requestMinHeight: CGFloat = existing != nil ? 180 : 160
+        let editScroll = makeMultilineScrollView(
+            for: requestView,
+            placeholder: "Describe the task…",
+            value: existing?.requestText ?? "",
+            identifier: "kanban.sheet.request",
+            label: "Task",
+            help: "Enter the task request. Press Command-Return to save, Tab to move to the next control.",
+            minHeight: requestMinHeight - 4,
+            fontSize: 13.5,
+            inset: NSSize(width: 10, height: 10)
+        )
+        requestScroll = editScroll
+        requestView.onFocusChanged = { [weak self] focused in
+            guard let self else { return }
+            self.setFrameFocused(self.requestFrame, focused: focused)
+        }
+
+        WorkspaceTheme.fill(requestFrame, color: WorkspaceTheme.sidebar)
+        setFrameFocused(requestFrame, focused: false)
+        requestFrame.layer?.cornerRadius = 8
+        requestFrame.setContentHuggingPriority(.init(200), for: .vertical)
+        requestFrame.setContentCompressionResistancePriority(.init(250), for: .vertical)
+
+        editScroll.translatesAutoresizingMaskIntoConstraints = false
+        requestFrame.addSubview(editScroll)
         NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: 560),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+            requestFrame.heightAnchor.constraint(greaterThanOrEqualToConstant: requestMinHeight),
+            editScroll.leadingAnchor.constraint(equalTo: requestFrame.leadingAnchor, constant: 2),
+            editScroll.trailingAnchor.constraint(equalTo: requestFrame.trailingAnchor, constant: -2),
+            editScroll.topAnchor.constraint(equalTo: requestFrame.topAnchor, constant: 2),
+            editScroll.bottomAnchor.constraint(equalTo: requestFrame.bottomAnchor, constant: -2),
         ])
 
-        var keyLoop: [NSView] = []
+        var estimatedBodyHeight: CGFloat = 0
+        if existing != nil {
+            let markdownScroll = makeMarkdownScrollView(
+                for: requestMarkdownView,
+                identifier: "kanban.sheet.preview",
+                label: "Task",
+                inset: NSSize(width: 14, height: 12)
+            )
+            requestMarkdownScroll = markdownScroll
+            markdownScroll.translatesAutoresizingMaskIntoConstraints = false
+            requestFrame.addSubview(markdownScroll)
+            NSLayoutConstraint.activate([
+                markdownScroll.leadingAnchor.constraint(equalTo: requestFrame.leadingAnchor, constant: 2),
+                markdownScroll.trailingAnchor.constraint(equalTo: requestFrame.trailingAnchor, constant: -2),
+                markdownScroll.topAnchor.constraint(equalTo: requestFrame.topAnchor, constant: 2),
+                markdownScroll.bottomAnchor.constraint(equalTo: requestFrame.bottomAnchor, constant: -2),
+            ])
+            let rendered = refreshMarkdownPreview()
+            estimatedBodyHeight = KanbanMarkdownRenderer.measuredHeight(
+                for: rendered,
+                width: innerContentWidth - 4,
+                inset: NSSize(width: 14, height: 12)
+            )
+        }
+        addRow(requestFrame, fullWidth: true)
 
-        // Top reply section available on every existing task
+        // Existing-task conversation & compact metadata rows
         if let existing {
-            if existing.hasAttentionState, let message = existing.error, !message.isEmpty {
-                let messageBox = makeAgentMessageBox(message)
-                stack.addArrangedSubview(messageBox)
-                messageBox.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            }
-
             var displayedReplies = existing.replies.map(\.text)
             if displayedReplies.isEmpty, let pending = existing.reviewFeedback, !pending.isEmpty {
                 displayedReplies.append(pending)
             }
             if !displayedReplies.isEmpty {
-                let repliesBox = makeRepliesBox(displayedReplies)
-                stack.addArrangedSubview(repliesBox)
-                repliesBox.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                let (repliesBox, repliesHeight) = makeRepliesBox(displayedReplies, contentWidth: innerContentWidth)
+                repliesBox.setContentHuggingPriority(.required, for: .vertical)
+                repliesBox.setContentCompressionResistancePriority(.required, for: .vertical)
+                addRow(repliesBox, fullWidth: true, fixedHeight: repliesHeight)
             }
 
             let isRevisionRequest = existing.jobID != nil && existing.status == .review && !existing.hasAttentionState
@@ -136,7 +309,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
                 identifier: "kanban.sheet.feedback",
                 label: placeholder,
                 help: "Type a reply. Press Return to send, Shift-Return for a new line.",
-                minHeight: 64
+                minHeight: 56,
+                fontSize: 13,
+                inset: NSSize(width: 8, height: 7)
             )
             feedbackView.onReturnSubmit = { [weak self] in self?.sendFeedbackAction() }
             feedbackView.onFocusChanged = { [weak self] focused in
@@ -150,7 +325,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             feedbackScroll.translatesAutoresizingMaskIntoConstraints = false
             feedbackFrame.addSubview(feedbackScroll)
             NSLayoutConstraint.activate([
-                feedbackFrame.heightAnchor.constraint(equalToConstant: 68),
+                feedbackFrame.heightAnchor.constraint(equalToConstant: 60),
                 feedbackScroll.leadingAnchor.constraint(equalTo: feedbackFrame.leadingAnchor, constant: 2),
                 feedbackScroll.trailingAnchor.constraint(equalTo: feedbackFrame.trailingAnchor, constant: -2),
                 feedbackScroll.topAnchor.constraint(equalTo: feedbackFrame.topAnchor, constant: 2),
@@ -175,62 +350,19 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             feedbackRow.alignment = .bottom
             feedbackRow.spacing = 8
             sendFeedbackButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
-            stack.addArrangedSubview(feedbackRow)
-            feedbackRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            feedbackRow.setContentHuggingPriority(.required, for: .vertical)
+            feedbackRow.setContentCompressionResistancePriority(.required, for: .vertical)
+            addRow(feedbackRow, fullWidth: true, fixedHeight: 60)
             updateFeedbackButton()
-            keyLoop.append(contentsOf: [feedbackView, sendFeedbackButton])
 
-            let divider = NSView()
-            WorkspaceTheme.fill(divider, color: WorkspaceTheme.border)
-            divider.translatesAutoresizingMaskIntoConstraints = false
-            divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
-            stack.addArrangedSubview(divider)
-            divider.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
+            if existing.hasAttentionState && (existing.error ?? "").isEmpty {
+                configureField(errorField, placeholder: "Error / Question", identifier: "kanban.sheet.error", value: existing.error ?? "", mono: false)
+                let errorFrame = framedField(errorField, height: 30)
+                errorFrame.setContentHuggingPriority(.required, for: .vertical)
+                addRow(errorFrame, fullWidth: true, fixedHeight: 30)
+            }
 
-        // Single multiline text field for the task request
-        let requestHeight: CGFloat = existing != nil ? 84 : 116
-        let requestScroll = makeMultilineScrollView(
-            for: requestView,
-            placeholder: "Describe the task…",
-            value: existing?.requestText ?? "",
-            identifier: "kanban.sheet.request",
-            label: "Task",
-            help: "Enter the task request. Press Command-Return to save, Tab to move to the next control.",
-            minHeight: requestHeight - 4
-        )
-        requestView.onFocusChanged = { [weak self] focused in
-            guard let self else { return }
-            self.setFrameFocused(self.requestFrame, focused: focused)
-        }
-
-        WorkspaceTheme.fill(requestFrame, color: WorkspaceTheme.sidebar)
-        setFrameFocused(requestFrame, focused: false)
-        requestFrame.layer?.cornerRadius = 6
-        requestScroll.translatesAutoresizingMaskIntoConstraints = false
-        requestFrame.addSubview(requestScroll)
-        NSLayoutConstraint.activate([
-            requestFrame.heightAnchor.constraint(equalToConstant: requestHeight),
-            requestScroll.leadingAnchor.constraint(equalTo: requestFrame.leadingAnchor, constant: 2),
-            requestScroll.trailingAnchor.constraint(equalTo: requestFrame.trailingAnchor, constant: -2),
-            requestScroll.topAnchor.constraint(equalTo: requestFrame.topAnchor, constant: 2),
-            requestScroll.bottomAnchor.constraint(equalTo: requestFrame.bottomAnchor, constant: -2),
-        ])
-        stack.addArrangedSubview(requestFrame)
-        requestFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-
-        // Project selector + Status segmented control
-        configureProjectPopup()
-        stack.addArrangedSubview(projectPopup)
-        projectPopup.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-
-        statusPicker.setAccessibilityIdentifier("kanban.sheet.status")
-        stack.addArrangedSubview(statusPicker)
-
-        keyLoop.append(contentsOf: [requestView, projectPopup] + statusPicker.buttons)
-
-        // Editable agent/PR metadata in edit mode
-        if let existing {
+            // Compact horizontal metadata row: PR URL + Progress (+ Branch when linked + Attention checkbox when active)
             configureField(prURLField, placeholder: "PR URL", identifier: "kanban.sheet.prURL", value: existing.prURL ?? existing.effectivePRURLs.first ?? "", mono: true)
             let prFrame = framedField(prURLField, height: 30)
             openPRButton.target = self
@@ -244,41 +376,51 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
                 openPRButton.widthAnchor.constraint(equalToConstant: 30),
                 openPRButton.heightAnchor.constraint(equalToConstant: 30),
             ])
-            stack.addArrangedSubview(prRow)
-            prRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             refreshOpenPRButton()
-            keyLoop.append(contentsOf: [prURLField, openPRButton])
+
+            configureField(progressField, placeholder: "Progress", identifier: "kanban.sheet.progress", value: existing.progress ?? "", mono: false)
+            let progressFrame = framedField(progressField, height: 30)
+
+            let metaRow = NSStackView()
+            metaRow.orientation = .horizontal
+            metaRow.alignment = .centerY
+            metaRow.spacing = 8
+            metaRow.addArrangedSubview(prRow)
+            metaRow.addArrangedSubview(progressFrame)
+
+            var branchFrame: NSView?
+            if existing.branch != nil || existing.jobID != nil {
+                configureField(branchField, placeholder: "Branch", identifier: "kanban.sheet.branch", value: existing.branch ?? "", mono: true)
+                let frame = framedField(branchField, height: 30)
+                metaRow.addArrangedSubview(frame)
+                branchFrame = frame
+            }
 
             if existing.hasAttentionState {
-                if (existing.error ?? "").isEmpty {
-                    configureField(errorField, placeholder: "Error / Question", identifier: "kanban.sheet.error", value: existing.error ?? "", mono: false)
-                    let errorFrame = framedField(errorField, height: 30)
-                    stack.addArrangedSubview(errorFrame)
-                    errorFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-                    keyLoop.append(errorField)
-                }
-
                 attentionCheckbox.state = existing.needsAttention ? .on : .off
                 attentionCheckbox.font = WorkspaceTheme.ui(12.5)
                 attentionCheckbox.setAccessibilityLabel("Needs attention")
                 attentionCheckbox.setAccessibilityIdentifier("kanban.sheet.attention")
-                stack.addArrangedSubview(attentionCheckbox)
-                keyLoop.append(attentionCheckbox)
+                attentionCheckbox.setContentHuggingPriority(.required, for: .horizontal)
+                attentionCheckbox.setContentCompressionResistancePriority(.required, for: .horizontal)
+                metaRow.addArrangedSubview(attentionCheckbox)
             }
 
-            configureField(progressField, placeholder: "Progress", identifier: "kanban.sheet.progress", value: existing.progress ?? "", mono: false)
-            let progressFrame = framedField(progressField, height: 30)
-            stack.addArrangedSubview(progressFrame)
-            progressFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            keyLoop.append(progressField)
-
-            if existing.branch != nil || existing.jobID != nil {
-                configureField(branchField, placeholder: "Branch", identifier: "kanban.sheet.branch", value: existing.branch ?? "", mono: true)
-                let branchFrame = framedField(branchField, height: 30)
-                stack.addArrangedSubview(branchFrame)
-                branchFrame.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-                keyLoop.append(branchField)
+            let prWidthRatio = prRow.widthAnchor.constraint(
+                equalTo: progressFrame.widthAnchor,
+                multiplier: branchFrame != nil ? 1.25 : 1.15
+            )
+            prWidthRatio.priority = .init(600)
+            prWidthRatio.isActive = true
+            if let branchFrame {
+                let branchRatio = branchFrame.widthAnchor.constraint(equalTo: progressFrame.widthAnchor)
+                branchRatio.priority = .init(600)
+                branchRatio.isActive = true
             }
+
+            metaRow.setContentHuggingPriority(.required, for: .vertical)
+            metaRow.setContentCompressionResistancePriority(.required, for: .vertical)
+            addRow(metaRow, fullWidth: true, fixedHeight: 30)
         }
 
         // Actions row
@@ -296,7 +438,6 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             delete.action = #selector(deleteAction)
             actions.addArrangedSubview(delete)
             deleteButton = delete
-            keyLoop.append(delete)
         }
 
         let spacer = NSView()
@@ -313,25 +454,207 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         submitButton.action = #selector(submitAction)
         actions.addArrangedSubview(cancelButton)
         actions.addArrangedSubview(submitButton)
-        keyLoop.append(contentsOf: [cancelButton, submitButton])
+        actions.setContentHuggingPriority(.required, for: .vertical)
+        actions.setContentCompressionResistancePriority(.required, for: .vertical)
+        addRow(actions, fullWidth: true, fixedHeight: 30)
 
-        for index in keyLoop.indices {
-            keyLoop[index].nextKeyView = keyLoop[(index + 1) % keyLoop.count]
-        }
+        extraChromeHeight += CGFloat(max(0, arrangedCount - 1)) * stackSpacing
 
-        stack.addArrangedSubview(actions)
-        actions.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        targetSheetSize = Self.preferredSheetSize(
+            isExisting: existing != nil,
+            hostWindowSize: hostWindowSize,
+            estimatedBodyHeight: estimatedBodyHeight,
+            extraChromeHeight: extraChromeHeight
+        )
+        minSheetSize = existing != nil
+            ? NSSize(width: 680, height: min(440, targetSheetSize.height))
+            : NSSize(width: 620, height: 320)
 
+        let preferredWidth = root.widthAnchor.constraint(equalToConstant: targetSheetSize.width)
+        preferredWidth.priority = NSLayoutConstraint.Priority(240)
+        let preferredHeight = root.heightAnchor.constraint(equalToConstant: targetSheetSize.height)
+        preferredHeight.priority = NSLayoutConstraint.Priority(240)
+
+        NSLayoutConstraint.activate([
+            root.widthAnchor.constraint(greaterThanOrEqualToConstant: minSheetSize.width),
+            root.heightAnchor.constraint(greaterThanOrEqualToConstant: minSheetSize.height),
+            preferredWidth,
+            preferredHeight,
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: outerHorizontal),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -outerHorizontal),
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: outerTop),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -outerBottom),
+        ])
+
+        applyRequestDisplayMode(focus: false)
         updateSubmitState()
         view = root
     }
 
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        if let window = view.window, !didConfigureWindow {
+            didConfigureWindow = true
+            window.styleMask.insert(.resizable)
+            window.contentMinSize = minSheetSize
+            if abs(window.contentLayoutRect.width - targetSheetSize.width) > 2 ||
+               abs(window.contentLayoutRect.height - targetSheetSize.height) > 2 {
+                window.setContentSize(targetSheetSize)
+            }
+        }
+    }
+
     override func viewDidAppear() {
         super.viewDidAppear()
-        let shouldFocusReply = existing != nil && (focusReply || existing?.canSendFeedback == true)
-        let initial: NSView = shouldFocusReply ? feedbackView : requestView
+        let initial: NSView
+        if existing == nil {
+            initial = requestView
+        } else if focusReply || existing?.canSendFeedback == true {
+            initial = feedbackView
+        } else {
+            initial = isEditingRequest ? requestView : requestMarkdownView
+        }
         view.window?.initialFirstResponder = initial
         view.window?.makeFirstResponder(initial)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        if let editScroll = requestScroll {
+            let minH = max(120, editScroll.contentSize.height)
+            if abs(requestView.minSize.height - minH) > 1 {
+                requestView.minSize = NSSize(width: 0, height: minH)
+            }
+        }
+        if let markdownScroll = requestMarkdownScroll {
+            let minH = max(120, markdownScroll.contentSize.height)
+            if abs(requestMarkdownView.minSize.height - minH) > 1 {
+                requestMarkdownView.minSize = NSSize(width: 0, height: minH)
+            }
+        }
+    }
+
+    func setEditingRequest(_ editing: Bool, focus: Bool = true) {
+        guard existing != nil else { return }
+        isEditingRequest = editing
+        applyRequestDisplayMode(focus: focus)
+    }
+
+    func toggleRequestEditMode() {
+        setEditingRequest(!isEditingRequest, focus: true)
+    }
+
+    @objc private func toggleRequestEditModeAction() {
+        toggleRequestEditMode()
+    }
+
+    private func applyRequestDisplayMode(focus: Bool) {
+        if existing == nil {
+            requestScroll?.isHidden = false
+            requestMarkdownScroll?.isHidden = true
+            rebuildKeyViewLoop()
+            return
+        }
+
+        if isEditingRequest {
+            requestMarkdownScroll?.isHidden = true
+            requestScroll?.isHidden = false
+            editToggleButton.symbolName = "eye"
+            editToggleButton.title = "Preview"
+            editToggleButton.toolTip = "Preview Markdown (⌘E)"
+            editToggleButton.setAccessibilityLabel("Preview Markdown")
+            editToggleButton.emphasized = true
+            if focus {
+                view.window?.makeFirstResponder(requestView)
+            }
+        } else {
+            _ = refreshMarkdownPreview()
+            requestScroll?.isHidden = true
+            requestMarkdownScroll?.isHidden = false
+            setFrameFocused(requestFrame, focused: false)
+            editToggleButton.symbolName = "pencil"
+            editToggleButton.title = "Edit"
+            editToggleButton.toolTip = "Edit task (⌘E)"
+            editToggleButton.setAccessibilityLabel("Edit task")
+            editToggleButton.emphasized = false
+            if focus {
+                view.window?.makeFirstResponder(requestMarkdownView)
+            }
+        }
+        rebuildKeyViewLoop()
+    }
+
+    @discardableResult
+    private func refreshMarkdownPreview() -> NSAttributedString {
+        let rendered = KanbanMarkdownRenderer.render(requestView.string)
+        requestMarkdownView.textStorage?.setAttributedString(rendered)
+        requestMarkdownView.needsDisplay = true
+        return rendered
+    }
+
+    private func rebuildKeyViewLoop() {
+        var keyLoop: [NSView] = [projectPopup] + statusPicker.buttons
+        if existing != nil {
+            keyLoop.append(editToggleButton)
+        }
+        keyLoop.append(isEditingRequest ? requestView : requestMarkdownView)
+        if existing != nil {
+            keyLoop.append(contentsOf: [feedbackView, sendFeedbackButton])
+            if errorField.superview != nil {
+                keyLoop.append(errorField)
+            }
+            keyLoop.append(contentsOf: [prURLField, openPRButton, progressField])
+            if branchField.superview != nil {
+                keyLoop.append(branchField)
+            }
+            if attentionCheckbox.superview != nil {
+                keyLoop.append(attentionCheckbox)
+            }
+            if let deleteButton {
+                keyLoop.append(deleteButton)
+            }
+        }
+        keyLoop.append(contentsOf: [cancelButton, submitButton])
+        for index in keyLoop.indices {
+            keyLoop[index].nextKeyView = keyLoop[(index + 1) % keyLoop.count]
+        }
+    }
+
+    private func makeMarkdownScrollView(
+        for textView: KanbanMarkdownTextView,
+        identifier: String,
+        label: String,
+        inset: NSSize
+    ) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = true
+        textView.importsGraphics = false
+        textView.drawsBackground = false
+        textView.textContainerInset = inset
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 120)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.linkTextAttributes = [
+            .foregroundColor: WorkspaceTheme.accent,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand,
+        ]
+        textView.delegate = self
+        textView.setAccessibilityLabel(label)
+        textView.setAccessibilityIdentifier(identifier)
+        scroll.documentView = textView
+        return scroll
     }
 
     private func makeMultilineScrollView(
@@ -341,7 +664,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         identifier: String,
         label: String,
         help: String,
-        minHeight: CGFloat
+        minHeight: CGFloat,
+        fontSize: CGFloat = 13,
+        inset: NSSize = NSSize(width: 6, height: 7)
     ) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
@@ -354,11 +679,11 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         textView.importsGraphics = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
-        textView.font = WorkspaceTheme.ui(13)
+        textView.font = WorkspaceTheme.ui(fontSize)
         textView.textColor = WorkspaceTheme.text
         textView.insertionPointColor = WorkspaceTheme.spark
         textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 6, height: 7)
+        textView.textContainerInset = inset
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -375,7 +700,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         return scroll
     }
 
-    private func makeAgentMessageBox(_ message: String) -> NSView {
+    private func makeAgentMessageBox(_ message: String, contentWidth: CGFloat) -> (NSView, CGFloat) {
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
         WorkspaceTheme.fill(box, color: WorkspaceTheme.sidebar)
@@ -392,7 +717,6 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         icon.setContentCompressionResistancePriority(.required, for: .horizontal)
         box.addSubview(icon)
 
-        let font = WorkspaceTheme.ui(12.5)
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -400,12 +724,14 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
+        let rendered = KanbanMarkdownRenderer.render(
+            message,
+            style: .init(baseFontSize: 12.5, treatFirstLineAsTitle: false, textColor: WorkspaceTheme.text)
+        )
         agentMessageView.isEditable = false
         agentMessageView.isSelectable = true
-        agentMessageView.isRichText = false
+        agentMessageView.isRichText = true
         agentMessageView.drawsBackground = false
-        agentMessageView.font = font
-        agentMessageView.textColor = WorkspaceTheme.text
         agentMessageView.textContainerInset = NSSize(width: 0, height: 1)
         agentMessageView.textContainer?.lineFragmentPadding = 0
         agentMessageView.isVerticallyResizable = true
@@ -414,18 +740,21 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         agentMessageView.minSize = NSSize(width: 0, height: 20)
         agentMessageView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         agentMessageView.textContainer?.widthTracksTextView = true
-        agentMessageView.string = message
+        agentMessageView.linkTextAttributes = [
+            .foregroundColor: WorkspaceTheme.accent,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand,
+        ]
+        agentMessageView.delegate = self
+        agentMessageView.textStorage?.setAttributedString(rendered)
         agentMessageView.setAccessibilityLabel("Agent message")
         agentMessageView.setAccessibilityIdentifier("kanban.sheet.agentMessage")
         scroll.documentView = agentMessageView
         box.addSubview(scroll)
 
-        let measuredHeight = (message as NSString).boundingRect(
-            with: NSSize(width: 376, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font]
-        ).height
-        let scrollHeight = min(max(ceil(measuredHeight) + 6, 22), 140)
+        let textWidth = max(240, contentWidth - 44)
+        let measured = KanbanMarkdownRenderer.measuredHeight(for: rendered, width: textWidth, inset: NSSize(width: 0, height: 1))
+        let scrollHeight = min(max(ceil(measured) + 4, 22), 160)
 
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
@@ -439,10 +768,10 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -9),
             scroll.heightAnchor.constraint(equalToConstant: scrollHeight),
         ])
-        return box
+        return (box, scrollHeight + 18)
     }
 
-    private func makeRepliesBox(_ replies: [String]) -> NSView {
+    private func makeRepliesBox(_ replies: [String], contentWidth: CGFloat) -> (NSView, CGFloat) {
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
         WorkspaceTheme.fill(box, color: WorkspaceTheme.sidebar)
@@ -459,7 +788,6 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         icon.setContentCompressionResistancePriority(.required, for: .horizontal)
         box.addSubview(icon)
 
-        let font = WorkspaceTheme.ui(12.5)
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -468,12 +796,14 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
         let combined = replies.map { "↳ \($0)" }.joined(separator: "\n")
+        let rendered = KanbanMarkdownRenderer.render(
+            combined,
+            style: .init(baseFontSize: 12.5, treatFirstLineAsTitle: false, textColor: WorkspaceTheme.text)
+        )
         repliesView.isEditable = false
         repliesView.isSelectable = true
-        repliesView.isRichText = false
+        repliesView.isRichText = true
         repliesView.drawsBackground = false
-        repliesView.font = font
-        repliesView.textColor = WorkspaceTheme.text
         repliesView.textContainerInset = NSSize(width: 0, height: 1)
         repliesView.textContainer?.lineFragmentPadding = 0
         repliesView.isVerticallyResizable = true
@@ -482,18 +812,21 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         repliesView.minSize = NSSize(width: 0, height: 18)
         repliesView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         repliesView.textContainer?.widthTracksTextView = true
-        repliesView.string = combined
+        repliesView.linkTextAttributes = [
+            .foregroundColor: WorkspaceTheme.accent,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand,
+        ]
+        repliesView.delegate = self
+        repliesView.textStorage?.setAttributedString(rendered)
         repliesView.setAccessibilityLabel("Replies")
         repliesView.setAccessibilityIdentifier("kanban.sheet.replies")
         scroll.documentView = repliesView
         box.addSubview(scroll)
 
-        let measuredHeight = (combined as NSString).boundingRect(
-            with: NSSize(width: 472, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font]
-        ).height
-        let scrollHeight = min(max(ceil(measuredHeight) + 6, 20), 110)
+        let textWidth = max(240, contentWidth - 42)
+        let measured = KanbanMarkdownRenderer.measuredHeight(for: rendered, width: textWidth, inset: NSSize(width: 0, height: 1))
+        let scrollHeight = min(max(ceil(measured) + 4, 20), 130)
 
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
@@ -507,7 +840,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
             scroll.heightAnchor.constraint(equalToConstant: scrollHeight),
         ])
-        return box
+        return (box, scrollHeight + 16)
     }
 
     private func configureProjectPopup() {
@@ -582,6 +915,20 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         feedbackView.needsDisplay = true
         updateSubmitState()
         updateFeedbackButton()
+    }
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        let url: URL?
+        if let direct = link as? URL {
+            url = KanbanTicket.validWebURL(direct.absoluteString)
+        } else if let raw = link as? String {
+            url = KanbanTicket.validWebURL(raw)
+        } else {
+            url = nil
+        }
+        guard let url else { return true }
+        onOpenURL?(url)
+        return true
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) {
@@ -794,11 +1141,16 @@ final class KanbanRequestTextView: NSTextView {
 private final class KanbanSheetContainerView: NSView {
     var onCommandReturn: (() -> Void)?
     var onEscape: (() -> Void)?
+    var onToggleEdit: (() -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if modifiers == .command, event.keyCode == 36 || event.keyCode == 76 {
             onCommandReturn?()
+            return true
+        }
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "e" {
+            onToggleEdit?()
             return true
         }
         if modifiers.isEmpty, event.keyCode == 53 {
