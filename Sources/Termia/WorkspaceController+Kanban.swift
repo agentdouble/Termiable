@@ -25,6 +25,9 @@ extension WorkspaceController {
         detail.kanban.onToggleAllPause = { [weak self] paused, clearProjects in
             self?.setKanbanAllPaused(paused, clearProjects: clearProjects)
         }
+        detail.kanban.onToggleTicketPause = { [weak self] id, paused in
+            self?.setKanbanTicketPaused(id: id, paused: paused)
+        }
         kanbanWatcher.onChange = { [weak self] in
             self?.reloadKanbanFromDisk()
         }
@@ -115,6 +118,7 @@ extension WorkspaceController {
             prURL: draft.prURL,
             branch: draft.branch,
             jobID: draft.jobID,
+            paused: draft.paused,
             needsAttention: draft.needsAttention,
             error: draft.error,
             reviewFeedback: draft.reviewFeedback,
@@ -158,6 +162,7 @@ extension WorkspaceController {
                 if let draftJobID = KanbanTicket.cleanedOptional(draft.jobID) {
                     ticket.jobID = draftJobID
                 }
+                ticket.paused = draft.paused
                 ticket.needsAttention = draft.needsAttention
                 ticket.error = KanbanTicket.cleanedOptional(draft.error)
                 if let addedReply = draft.addedReply {
@@ -242,6 +247,29 @@ extension WorkspaceController {
         }
     }
 
+    func setKanbanTicketPaused(id: UUID, paused: Bool) {
+        do {
+            try applyKanbanMutation { doc in
+                guard let index = doc.tickets.firstIndex(where: { $0.id == id }) else { return }
+                var ticket = doc.tickets[index]
+                guard ticket.paused != paused else { return }
+                ticket.paused = paused
+                if paused {
+                    ticket.progress = ticket.status == .merge ? "En pause · Fusion" : "En pause"
+                } else if ticket.progress == "En pause"
+                    || ticket.progress == "En pause · Fusion"
+                    || ticket.progress == "En pause · Échec" {
+                    ticket.progress = nil
+                }
+                ticket.updatedAt = Date()
+                doc.tickets[index] = ticket
+            }
+            detail.kanban.handleTicketUpdated(id: id)
+        } catch {
+            showError("Couldn’t update Kanban task pause state", error)
+        }
+    }
+
     // MARK: - Control API (CLI / MCP)
 
     func controlKanbanList(_ args: [String: Any]) throws -> [String: Any] {
@@ -299,6 +327,7 @@ extension WorkspaceController {
             prURLs: prURLs,
             branch: args["branch"] as? String,
             jobID: args["job_id"] as? String,
+            paused: args["paused"] as? Bool ?? false,
             needsAttention: args["needs_attention"] as? Bool ?? false,
             error: args["error"] as? String,
             reviewFeedback: args["review_feedback"] as? String,
@@ -365,6 +394,17 @@ extension WorkspaceController {
             }
             if let jobID = args["job_id"] as? String {
                 ticket.jobID = KanbanTicket.cleanedOptional(jobID)
+            }
+            if let paused = args["paused"] as? Bool {
+                ticket.paused = paused
+                if paused && args["progress"] == nil {
+                    ticket.progress = ticket.status == .merge ? "En pause · Fusion" : "En pause"
+                } else if !paused && args["progress"] == nil,
+                          ticket.progress == "En pause"
+                              || ticket.progress == "En pause · Fusion"
+                              || ticket.progress == "En pause · Échec" {
+                    ticket.progress = nil
+                }
             }
             if let needsAttention = args["needs_attention"] as? Bool {
                 ticket.needsAttention = needsAttention

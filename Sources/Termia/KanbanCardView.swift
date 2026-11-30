@@ -13,6 +13,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     var onEdit: ((KanbanTicket) -> Void)?
     var onReply: ((KanbanTicket) -> Void)?
     var onInspectActivity: ((KanbanTicket) -> Void)?
+    var onTogglePause: ((UUID, Bool) -> Void)?
     var onMove: ((UUID, KanbanStatus) -> Void)?
     var onReorder: ((UUID, Int) -> Void)?
     var onDelete: ((UUID) -> Void)?
@@ -27,6 +28,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     private var mouseDownPoint: NSPoint?
     private var didDrag = false
     private(set) var prButtons: [NSButton] = []
+    private(set) var pauseButton: NSButton?
     private(set) var replyButton: NSButton?
     private weak var progressLabelView: NSView?
 
@@ -55,7 +57,12 @@ final class KanbanCardView: NSView, NSDraggingSource {
 
         // Row 1: Request text (+ optional attention indicator)
         let requestText = ticket.requestText
-        let requestLabel = WorkspaceTheme.label(requestText, size: 13, color: WorkspaceTheme.text, weight: .medium)
+        let requestLabel = WorkspaceTheme.label(
+            requestText,
+            size: 13,
+            color: ticket.paused ? WorkspaceTheme.muted : WorkspaceTheme.text,
+            weight: .medium
+        )
         requestLabel.maximumNumberOfLines = 3
         requestLabel.lineBreakMode = .byTruncatingTail
         requestLabel.usesSingleLineMode = false
@@ -95,7 +102,9 @@ final class KanbanCardView: NSView, NSDraggingSource {
             stack.addArrangedSubview(errorLabel)
             errorLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else if let progress = ticket.progress, !progress.isEmpty {
-            let color = (ticket.status == .inProgress || ticket.status == .merge) ? WorkspaceTheme.accent : WorkspaceTheme.muted
+            let color = ticket.paused
+                ? WorkspaceTheme.muted
+                : ((ticket.status == .inProgress || ticket.status == .merge) ? WorkspaceTheme.accent : WorkspaceTheme.muted)
             let progressLabel = WorkspaceTheme.label(progress, size: 11.5, color: color, weight: .regular)
             progressLabel.maximumNumberOfLines = 2
             progressLabel.lineBreakMode = .byTruncatingTail
@@ -108,6 +117,22 @@ final class KanbanCardView: NSView, NSDraggingSource {
             }
             stack.addArrangedSubview(progressLabel)
             progressLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        } else if ticket.paused {
+            let pausedLabel = WorkspaceTheme.label(
+                ticket.status == .merge ? "En pause · Fusion" : "En pause",
+                size: 11.5,
+                color: WorkspaceTheme.muted,
+                weight: .regular
+            )
+            pausedLabel.maximumNumberOfLines = 1
+            pausedLabel.lineBreakMode = .byTruncatingTail
+            pausedLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            if ticket.jobID != nil {
+                pausedLabel.toolTip = "En pause\nCliquer pour voir l’activité des agents"
+                progressLabelView = pausedLabel
+            }
+            stack.addArrangedSubview(pausedLabel)
+            pausedLabel.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         } else if let latestReply = ticket.replies.last {
             let replyPreview = WorkspaceTheme.label("↳ \(latestReply.text)", size: 11.5, color: WorkspaceTheme.accent, weight: .regular)
             replyPreview.maximumNumberOfLines = 2
@@ -155,6 +180,17 @@ final class KanbanCardView: NSView, NSDraggingSource {
             let button = KanbanPRLinkButton(label: KanbanTicket.shortPRLabel(for: raw), url: url)
             button.onOpen = { [weak self] target in self?.onOpenURL?(target) }
             prButtons.append(button)
+            meta.addArrangedSubview(button)
+        }
+
+        if ticket.supportsCardPause {
+            let button = KanbanPauseButton(paused: ticket.paused)
+            button.setAccessibilityIdentifier("kanban.card.pause.\(ticket.id.uuidString)")
+            button.onToggle = { [weak self] in
+                guard let self else { return }
+                self.onTogglePause?(self.ticket.id, !self.ticket.paused)
+            }
+            pauseButton = button
             meta.addArrangedSubview(button)
         }
 
@@ -214,6 +250,9 @@ final class KanbanCardView: NSView, NSDraggingSource {
 
     static func accessibilitySummary(for ticket: KanbanTicket, showProject: Bool) -> String {
         var parts: [String] = [ticket.status.title]
+        if ticket.paused {
+            parts.append("Paused")
+        }
         if let error = ticket.error, !error.isEmpty {
             parts.append("Needs attention: \(error)")
         } else if ticket.needsAttention {
@@ -297,7 +336,9 @@ final class KanbanCardView: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let actionButtons: [NSButton] = prButtons + (replyButton.map { [$0] } ?? [])
+        let actionButtons: [NSButton] = prButtons
+            + (pauseButton.map { [$0] } ?? [])
+            + (replyButton.map { [$0] } ?? [])
         if actionButtons.contains(where: { !$0.isHidden && $0.frame.contains($0.superview?.convert(point, from: self) ?? .zero) }) {
             super.mouseDown(with: event)
             return
@@ -425,6 +466,13 @@ final class KanbanCardView: NSView, NSDraggingSource {
                 return true
             })
         }
+        if ticket.supportsCardPause {
+            actions.append(NSAccessibilityCustomAction(name: ticket.paused ? "Resume Task" : "Pause Task") { [weak self] in
+                guard let self else { return false }
+                self.onTogglePause?(self.ticket.id, !self.ticket.paused)
+                return true
+            })
+        }
         actions.append(
             NSAccessibilityCustomAction(name: "Edit Task") { [weak self] in
                 guard let self else { return false }
@@ -492,6 +540,14 @@ final class KanbanCardView: NSView, NSDraggingSource {
             let activityItem = menu.addItem(withTitle: "Activité des agents…", action: #selector(inspectAgentActivity), keyEquivalent: "")
             activityItem.target = self
         }
+        if ticket.supportsCardPause {
+            let pauseItem = menu.addItem(
+                withTitle: ticket.paused ? "Reprendre la tâche" : "Mettre en pause",
+                action: #selector(togglePause),
+                keyEquivalent: ""
+            )
+            pauseItem.target = self
+        }
         menu.addItem(.separator())
 
         for status in KanbanStatus.allCases where status != ticket.status {
@@ -551,8 +607,96 @@ final class KanbanCardView: NSView, NSDraggingSource {
 
     @objc private func replyToTicket() { (onReply ?? onEdit)?(ticket) }
     @objc private func inspectAgentActivity() { (onInspectActivity ?? onEdit)?(ticket) }
+    @objc private func togglePause() { onTogglePause?(ticket.id, !ticket.paused) }
     @objc private func editTicket() { onEdit?(ticket) }
     @objc private func deleteTicket() { onDelete?(ticket.id) }
+}
+
+private final class KanbanPauseButton: NSButton {
+    let isPausedState: Bool
+    var onToggle: (() -> Void)?
+    private var hovered = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    init(paused: Bool) {
+        self.isPausedState = paused
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        toolTip = paused ? "Reprendre cette tâche" : "Mettre cette tâche en pause (stoppe le pipeline)"
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(paused ? "Resume task" : "Pause task")
+        target = self
+        action = #selector(triggerToggle)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: 24, height: 22)
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        let focused = window?.firstResponder === self
+
+        let fillColor: NSColor
+        let borderColor: NSColor
+        let foregroundColor: NSColor
+        if isPausedState {
+            fillColor = WorkspaceTheme.accent.withAlphaComponent(hovered ? 0.28 : 0.16)
+            borderColor = focused ? WorkspaceTheme.spark : WorkspaceTheme.accent.withAlphaComponent(0.55)
+            foregroundColor = WorkspaceTheme.accent
+        } else {
+            fillColor = hovered
+                ? (WorkspaceTheme.selected.blended(withFraction: 0.2, of: WorkspaceTheme.accent) ?? WorkspaceTheme.selected)
+                : WorkspaceTheme.selected
+            borderColor = focused ? WorkspaceTheme.spark : WorkspaceTheme.border
+            foregroundColor = hovered ? WorkspaceTheme.text : WorkspaceTheme.muted
+        }
+
+        fillColor.setFill()
+        path.fill()
+        borderColor.setStroke()
+        path.lineWidth = focused ? 1.5 : 1
+        path.stroke()
+
+        let symbolName = isPausedState ? "play.fill" : "pause.fill"
+        if let icon = WorkspaceTheme.symbol(symbolName, size: 9.5, weight: .semibold, color: foregroundColor) {
+            let xOffset: CGFloat = isPausedState ? 0.5 : 0
+            icon.draw(in: NSRect(
+                x: ((bounds.width - icon.size.width) / 2 + xOffset).rounded(),
+                y: ((bounds.height - icon.size.height) / 2).rounded(),
+                width: icon.size.width,
+                height: icon.size.height
+            ))
+        }
+    }
+
+    @objc private func triggerToggle() {
+        onToggle?()
+    }
 }
 
 private final class KanbanReplyButton: NSButton {

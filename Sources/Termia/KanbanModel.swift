@@ -149,6 +149,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     var prURLs: [String]
     var branch: String?
     var jobID: String?
+    var paused: Bool
     var needsAttention: Bool
     var error: String?
     var reviewFeedback: String?
@@ -166,6 +167,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         case prURLs = "pr_urls"
         case branch
         case jobID = "job_id"
+        case paused
         case needsAttention = "needs_attention"
         case error
         case reviewFeedback = "review_feedback"
@@ -187,6 +189,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         prURLs: [String] = [],
         branch: String? = nil,
         jobID: String? = nil,
+        paused: Bool = false,
         needsAttention: Bool = false,
         error: String? = nil,
         reviewFeedback: String? = nil,
@@ -207,6 +210,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         if self.prURL == nil { self.prURL = self.prURLs.first }
         self.branch = Self.cleanedOptional(branch)
         self.jobID = Self.cleanedOptional(jobID)
+        self.paused = paused
         self.needsAttention = needsAttention
         self.error = Self.cleanedOptional(error)
         self.reviewFeedback = Self.cleanedOptional(reviewFeedback)
@@ -256,6 +260,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         prURL = decodedPrimary ?? prURLs.first
         branch = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .branch))
         jobID = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .jobID))
+        paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         needsAttention = try c.decodeIfPresent(Bool.self, forKey: .needsAttention) ?? false
         error = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .error))
         reviewFeedback = Self.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .reviewFeedback))
@@ -292,6 +297,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         if !urls.isEmpty { try c.encode(urls, forKey: .prURLs) }
         try c.encodeIfPresent(branch, forKey: .branch)
         try c.encodeIfPresent(jobID, forKey: .jobID)
+        if paused { try c.encode(paused, forKey: .paused) }
         if needsAttention { try c.encode(needsAttention, forKey: .needsAttention) }
         try c.encodeIfPresent(error, forKey: .error)
         try c.encodeIfPresent(reviewFeedback, forKey: .reviewFeedback)
@@ -341,6 +347,10 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         needsAttention || (error != nil && !error!.isEmpty)
     }
 
+    var supportsCardPause: Bool {
+        paused || (status != .done && status != .rejected)
+    }
+
     var canSendFeedback: Bool {
         jobID != nil && (status == .review || hasAttentionState)
     }
@@ -368,6 +378,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
             "pr_urls": effectivePRURLs,
             "branch": opt(branch),
             "job_id": opt(jobID),
+            "paused": paused,
             "needs_attention": needsAttention,
             "error": opt(error),
             "review_feedback": opt(reviewFeedback),

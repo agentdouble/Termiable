@@ -1335,4 +1335,168 @@ final class KanbanTests: XCTestCase {
             }
         }
     }
+
+    @MainActor func testKanbanCardPauseButtonSheetAndPersistence() async throws {
+        _ = NSApplication.shared
+
+        // 1. JSON serialization omits `paused` when false and encodes `true` when paused
+        let activeTicket = KanbanTicket(title: "Active task", status: .todo)
+        let activeData = try JSONEncoder().encode(activeTicket)
+        let activeJSON = try XCTUnwrap(String(data: activeData, encoding: .utf8))
+        XCTAssertFalse(activeJSON.contains("\"paused\""))
+
+        let pausedTicket = KanbanTicket(title: "Low priority task", status: .todo, paused: true)
+        let pausedData = try JSONEncoder().encode(pausedTicket)
+        let pausedDecoded = try JSONDecoder().decode(KanbanTicket.self, from: pausedData)
+        XCTAssertTrue(pausedDecoded.paused)
+
+        // 2. End-to-end WorkspaceController + card button + sheet toggle + Control API
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "Mimpli.KanbanCardPauseTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        let proj = try await controller.performControl("mimpli_project_create", arguments: ["name": "ProjetA"])
+        let projID = try XCTUnwrap(proj["id"] as? String)
+        controller.showKanban()
+
+        let runningCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Refondre la navigation mobile",
+            "status": "in_progress",
+            "project_id": projID,
+            "job_id": "job-running-1",
+            "progress": "Worker · nav · en cours",
+        ])
+        let runningID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(runningCreated["id"] as? String)))
+
+        let todoCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Nettoyer les anciens scripts de migration",
+            "status": "todo",
+            "project_id": projID,
+            "paused": true,
+        ])
+        let todoID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(todoCreated["id"] as? String)))
+
+        let doneCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Corriger le build CI",
+            "status": "done",
+            "project_id": projID,
+        ])
+        let doneID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(doneCreated["id"] as? String)))
+
+        let mergeCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Fusionner PR #42",
+            "status": "merge",
+            "project_id": projID,
+            "pr_url": "https://github.com/org/app/pull/42",
+            "job_id": "job-merge-1",
+            "progress": "Fusion en cours · PR #42",
+        ])
+        let mergeID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(mergeCreated["id"] as? String)))
+
+        // Done card hides pause button; active/todo/merge cards show it
+        let doneCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .done).first(where: { $0.ticket.id == doneID }))
+        XCTAssertNil(doneCard.pauseButton)
+
+        let runningCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == runningID }))
+        let runningPauseBtn = try XCTUnwrap(runningCard.pauseButton)
+        XCTAssertEqual(runningPauseBtn.accessibilityLabel(), "Pause task")
+
+        let todoCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .todo).first(where: { $0.ticket.id == todoID }))
+        let todoPauseBtn = try XCTUnwrap(todoCard.pauseButton)
+        XCTAssertEqual(todoPauseBtn.accessibilityLabel(), "Resume task")
+
+        // Click pause button on the running card -> persists paused=true and "En pause"
+        runningPauseBtn.performClick(nil)
+        let savedPaused = try kanbanStore.load().document
+        let savedRunning = try XCTUnwrap(savedPaused.tickets.first(where: { $0.id == runningID }))
+        XCTAssertTrue(savedRunning.paused)
+        XCTAssertEqual(savedRunning.progress, "En pause")
+
+        let pausedCardAfter = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == runningID }))
+        XCTAssertEqual(pausedCardAfter.pauseButton?.accessibilityLabel(), "Resume task")
+
+        // Click pause button on merge card -> "En pause · Fusion"
+        let mergeCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .merge).first(where: { $0.ticket.id == mergeID }))
+        try XCTUnwrap(mergeCard.pauseButton).performClick(nil)
+        let savedMerge = try XCTUnwrap(try kanbanStore.load().document.tickets.first(where: { $0.id == mergeID }))
+        XCTAssertTrue(savedMerge.paused)
+        XCTAssertEqual(savedMerge.progress, "En pause · Fusion")
+
+        // Sheet pause toggle button works directly on linked card
+        let sheet = controller.detail.kanban.makeEditorSheet(existing: savedRunning, status: .inProgress)
+        _ = sheet.view
+        XCTAssertTrue(sheet.isPaused)
+        XCTAssertEqual(sheet.pauseToggleButton.title, "Reprendre")
+        sheet.togglePauseAction()
+        XCTAssertFalse(sheet.isPaused)
+        XCTAssertEqual(sheet.pauseToggleButton.title, "Pause")
+        let savedResumed = try XCTUnwrap(try kanbanStore.load().document.tickets.first(where: { $0.id == runningID }))
+        XCTAssertFalse(savedResumed.paused)
+        XCTAssertNil(savedResumed.progress)
+
+        // Control API update can toggle paused back on
+        let updated = try await controller.performControl("mimpli_kanban_update", arguments: [
+            "id": runningID.uuidString,
+            "paused": true,
+        ])
+        let ticketDict = try XCTUnwrap(updated["ticket"] as? [String: Any])
+        XCTAssertEqual(ticketDict["paused"] as? Bool, true)
+        XCTAssertEqual(ticketDict["progress"] as? String, "En pause")
+
+        // Optional visual preview captures of the Kanban board with active & paused cards
+        if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
+            // Re-enable running card as active so we see both active and paused side by side
+            controller.setKanbanTicketPaused(id: runningID, paused: false)
+            _ = try await controller.performControl("mimpli_kanban_update", arguments: [
+                "id": runningID.uuidString,
+                "progress": "Worker · nav · en cours",
+            ])
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: NSSize(width: 1180, height: 620)),
+                styleMask: [.titled, .closable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.contentViewController = controller.detail.kanban
+            defer { window.close() }
+            let previousAppearance = NSApp.appearance
+            defer {
+                NSApp.appearance = previousAppearance
+                WorkspaceTheme.refresh()
+            }
+            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+            for (name, appearance) in [
+                ("kanban-card-pause-night.png", NSAppearance.Name.darkAqua),
+                ("kanban-card-pause-day.png", NSAppearance.Name.aqua),
+            ] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                WorkspaceTheme.refresh()
+                window.setContentSize(NSSize(width: 1180, height: 620))
+                window.layoutIfNeeded()
+                controller.detail.kanban.view.layoutSubtreeIfNeeded()
+                window.orderFront(nil)
+                window.displayIfNeeded()
+                try await Task.sleep(nanoseconds: 80_000_000)
+                let bitmap = try XCTUnwrap(controller.detail.kanban.view.bitmapImageRepForCachingDisplay(in: controller.detail.kanban.view.bounds))
+                controller.detail.kanban.view.cacheDisplay(in: controller.detail.kanban.view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: output).appendingPathComponent(name)
+                )
+            }
+        }
+    }
 }

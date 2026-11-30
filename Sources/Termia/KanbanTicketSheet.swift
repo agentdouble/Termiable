@@ -16,6 +16,7 @@ struct KanbanTicketDraft: Equatable {
     var prURL: String?
     var branch: String?
     var jobID: String?
+    var paused: Bool = false
     var needsAttention: Bool
     var error: String?
     var reviewFeedback: String? = nil
@@ -39,6 +40,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
 
     var onSubmit: ((KanbanTicketDraft) -> Void)?
     var onDelete: ((UUID) -> Void)?
+    var onTogglePause: ((UUID, Bool) -> Void)?
     var onOpenURL: ((URL) -> Void)?
 
     let requestView = KanbanRequestTextView()
@@ -48,9 +50,11 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     private var requestScroll: NSScrollView?
     private var requestMarkdownScroll: NSScrollView?
     private(set) var isEditingRequest: Bool
+    private(set) var isPaused: Bool
     private(set) var selectedTab: KanbanSheetTab
     private(set) var viewModePicker: SegmentedPill?
     private(set) var activityView: KanbanAgentActivityView?
+    let pauseToggleButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre cette tâche en pause (stoppe le pipeline)", title: "Pause", symbolSize: 11)
     let editToggleButton = WorkspaceButton(symbol: "pencil", help: "Edit task (⌘E)", title: "Edit", symbolSize: 11.5)
 
     let agentMessageView = KanbanMarkdownTextView()
@@ -95,6 +99,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         self.sfHomeURL = sfHomeURL
         self.hostWindowSize = hostWindowSize
         self.isEditingRequest = (existing == nil)
+        self.isPaused = existing?.paused ?? false
         let statusItems = KanbanStatus.allCases.map { ($0.shortTitle, nil as String?) }
         let selectedIndex = KanbanStatus.allCases.firstIndex(of: existing?.status ?? defaultStatus) ?? 0
         statusPicker = SegmentedPill(statusItems, selected: selectedIndex, label: "Status")
@@ -257,7 +262,14 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             barSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             barSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-            let modeRow = NSStackView(views: [picker, barSpacer, editToggleButton])
+            var modeViews: [NSView] = [picker, barSpacer]
+            if existing?.supportsCardPause == true {
+                configurePauseToggleButton()
+                modeViews.append(pauseToggleButton)
+            }
+            modeViews.append(editToggleButton)
+
+            let modeRow = NSStackView(views: modeViews)
             modeRow.orientation = .horizontal
             modeRow.alignment = .centerY
             modeRow.spacing = 8
@@ -525,6 +537,10 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             delete.action = #selector(deleteAction)
             actions.addArrangedSubview(delete)
             deleteButton = delete
+            if !hasLinkedJob && existing?.supportsCardPause == true {
+                configurePauseToggleButton()
+                actions.addArrangedSubview(pauseToggleButton)
+            }
         }
 
         let spacer = NSView()
@@ -1143,6 +1159,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             prURL: KanbanTicket.cleanedOptional(prURLField.stringValue),
             branch: branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing.branch,
             jobID: existing.jobID,
+            paused: isPaused,
             needsAttention: nextNeedsAttention,
             error: nextError,
             reviewFeedback: dispatchesToAgent ? KanbanTicket.mergedFeedback(existing.reviewFeedback, appending: feedback) : nil,
@@ -1167,6 +1184,47 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let id = existing.id
         dismissIfPresented()
         onDelete?(id)
+    }
+
+    private func configurePauseToggleButton() {
+        pauseToggleButton.setAccessibilityIdentifier("kanban.sheet.pause")
+        pauseToggleButton.target = self
+        pauseToggleButton.action = #selector(togglePauseAction)
+        pauseToggleButton.setContentHuggingPriority(.required, for: .horizontal)
+        pauseToggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        updatePauseToggleButton()
+    }
+
+    private func updatePauseToggleButton() {
+        if isPaused {
+            pauseToggleButton.symbolName = "play.fill"
+            pauseToggleButton.title = "Reprendre"
+            pauseToggleButton.emphasized = true
+            pauseToggleButton.toolTip = "Reprendre cette tâche"
+            pauseToggleButton.setAccessibilityLabel("Resume task")
+        } else {
+            pauseToggleButton.symbolName = "pause.fill"
+            pauseToggleButton.title = "Pause"
+            pauseToggleButton.emphasized = false
+            pauseToggleButton.toolTip = "Mettre cette tâche en pause (stoppe le pipeline)"
+            pauseToggleButton.setAccessibilityLabel("Pause task")
+        }
+    }
+
+    @objc func togglePauseAction() {
+        guard let existing else { return }
+        isPaused.toggle()
+        updatePauseToggleButton()
+        let selectedStatus = KanbanStatus.allCases[min(statusPicker.selectedIndex, KanbanStatus.allCases.count - 1)]
+        if isPaused {
+            progressField.stringValue = selectedStatus == .merge ? "En pause · Fusion" : "En pause"
+        } else {
+            let current = progressField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if current == "En pause" || current == "En pause · Fusion" || current == "En pause · Échec" {
+                progressField.stringValue = ""
+            }
+        }
+        onTogglePause?(existing.id, isPaused)
     }
 
     @objc func submitAction() {
@@ -1201,6 +1259,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             prURL: existing == nil ? nil : KanbanTicket.cleanedOptional(prURLField.stringValue),
             branch: existing == nil ? nil : (branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing?.branch),
             jobID: existing?.jobID,
+            paused: isPaused,
             needsAttention: existing?.hasAttentionState == true ? (attentionCheckbox.state == .on) : (existing?.needsAttention ?? false),
             error: resolvedError,
             reviewFeedback: existing?.reviewFeedback

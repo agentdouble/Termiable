@@ -8,6 +8,7 @@ final class KanbanController: NSViewController {
     var onOpenURL: ((URL) -> Void)?
     var onToggleProjectPause: ((String, String?, Bool) -> Void)?
     var onToggleAllPause: ((Bool, Bool) -> Void)?
+    var onToggleTicketPause: ((UUID, Bool) -> Void)?
     var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
     private(set) var tickets: [KanbanTicket] = []
@@ -353,6 +354,11 @@ final class KanbanController: NSViewController {
                 onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false, initialTab: .task) },
                 onReply: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: true, initialTab: .task) },
                 onInspectActivity: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false, initialTab: .activity) },
+                onTogglePause: { [weak self] id, paused in
+                    self?.pendingFocusTicketID = id
+                    self?.onToggleTicketPause?(id, paused)
+                    self?.announce(paused ? "Task paused" : "Task resumed")
+                },
                 onMove: { [weak self] id, destination in
                     self?.pendingFocusTicketID = id
                     self?.onMoveTicket?(id, destination, nil)
@@ -393,6 +399,9 @@ final class KanbanController: NSViewController {
             for card in column.cardViews {
                 views.append(card)
                 views.append(contentsOf: card.prButtons)
+                if let pauseButton = card.pauseButton {
+                    views.append(pauseButton)
+                }
                 if let replyButton = card.replyButton {
                     views.append(replyButton)
                 }
@@ -707,6 +716,10 @@ final class KanbanController: NSViewController {
         sheet.onDelete = { [weak self] id in
             self?.requestDelete(ticketID: id)
         }
+        sheet.onTogglePause = { [weak self] id, paused in
+            self?.onToggleTicketPause?(id, paused)
+            self?.announce(paused ? "Task paused" : "Task resumed")
+        }
         sheet.onOpenURL = { [weak self] url in
             self?.onOpenURL?(url)
         }
@@ -1015,6 +1028,7 @@ private final class KanbanColumnView: NSView {
         onEdit: @escaping (KanbanTicket) -> Void,
         onReply: @escaping (KanbanTicket) -> Void,
         onInspectActivity: @escaping (KanbanTicket) -> Void,
+        onTogglePause: @escaping (UUID, Bool) -> Void,
         onMove: @escaping (UUID, KanbanStatus) -> Void,
         onReorder: @escaping (UUID, Int) -> Void,
         onDelete: @escaping (UUID) -> Void,
@@ -1047,6 +1061,7 @@ private final class KanbanColumnView: NSView {
             card.onEdit = onEdit
             card.onReply = onReply
             card.onInspectActivity = onInspectActivity
+            card.onTogglePause = onTogglePause
             card.onMove = onMove
             card.onReorder = onReorder
             card.onDelete = onDelete
