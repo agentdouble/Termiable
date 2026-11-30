@@ -12,6 +12,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
     init(id: UUID, terminal: TerminalView) {
         activeID = id
         super.init(frame: .zero)
+        clipsToBounds = true
         let slot = TerminalSlot(id: id, number: 1, terminal: terminal)
         slot.autoresizingMask = [.width, .height]
         addSubview(slot)
@@ -46,6 +47,9 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
 
     override func layout() {
         super.layout()
+        if let root = subviews.first, root.frame != bounds {
+            root.frame = bounds
+        }
         guard let fractions = pendingFractions, bounds.width > 0, bounds.height > 0 else { return }
         pendingFractions = nil
         var index = 0
@@ -82,6 +86,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         guard let source = slots[sourceID], source.superview != nil, slots[id] == nil else { return false }
         let branch = TerminalDivider(frame: source.frame, direction: direction)
         let newSlot = TerminalSlot(id: id, number: number, terminal: terminal)
+        newSlot.autoresizingMask = [.width, .height]
 
         replace(source, with: branch)
         source.frame = branch.bounds

@@ -375,6 +375,8 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        let emptyMaxWidth = emptyContainer.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32)
+        emptyMaxWidth.priority = NSLayoutConstraint.Priority(450)
         NSLayoutConstraint.activate([
             unifiedScroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             unifiedScroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -388,7 +390,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
 
             emptyContainer.centerXAnchor.constraint(equalTo: centerXAnchor),
             emptyContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-            emptyContainer.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32),
+            emptyMaxWidth,
             emptyIcon.widthAnchor.constraint(equalToConstant: 28),
             emptyIcon.heightAnchor.constraint(equalToConstant: 28),
         ])

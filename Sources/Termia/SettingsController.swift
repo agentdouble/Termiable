@@ -179,9 +179,9 @@ final class SettingsController: NSViewController {
         content.subviews.forEach { $0.removeFromSuperview() }
         pane.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(pane)
-        // A readable column, centered in wide panels.
+        // A readable column, centered in wide panels without forcing narrow windows wider.
         let preferred = pane.widthAnchor.constraint(equalToConstant: SettingsLayout.maximumWidth)
-        preferred.priority = .defaultHigh
+        preferred.priority = NSLayoutConstraint.Priority(450)
         NSLayoutConstraint.activate([
             preferred,
             pane.centerXAnchor.constraint(equalTo: content.centerXAnchor),

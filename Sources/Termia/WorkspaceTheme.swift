@@ -231,15 +231,32 @@ final class WorkspaceButton: NSButton {
         ]
         let label = title as NSString
         let size = label.size(withAttributes: attributes)
-        var x = (bounds.width - size.width) / 2
-        if let symbolName, let image = WorkspaceTheme.symbol(symbolName, size: symbolSize, color: foreground) {
-            let gap: CGFloat = title.isEmpty ? 0 : 6
-            let start = ((bounds.width - image.size.width - gap - size.width) / 2).rounded()
+        let horizontalInset: CGFloat = 10
+        let image = symbolName.flatMap { WorkspaceTheme.symbol($0, size: symbolSize, color: foreground) }
+        let gap: CGFloat = (image != nil && !title.isEmpty) ? 6 : 0
+        let imageWidth = image?.size.width ?? 0
+        let contentWidth = imageWidth + gap + size.width
+        let availableWidth = max(0, bounds.width - horizontalInset * 2)
+        let start = contentWidth <= availableWidth
+            ? ((bounds.width - contentWidth) / 2).rounded()
+            : horizontalInset
+        var x = start
+        if let image {
             image.draw(in: NSRect(x: start, y: ((bounds.height - image.size.height) / 2).rounded(),
                                   width: image.size.width, height: image.size.height))
             x = start + image.size.width + gap
         }
         guard !title.isEmpty else { return }
-        label.draw(at: NSPoint(x: x, y: (bounds.height - size.height) / 2), withAttributes: attributes)
+        let textWidth = max(0, bounds.width - horizontalInset - x)
+        if size.width <= textWidth {
+            label.draw(at: NSPoint(x: x, y: (bounds.height - size.height) / 2), withAttributes: attributes)
+        } else {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            var truncatedAttributes = attributes
+            truncatedAttributes[.paragraphStyle] = paragraph
+            label.draw(in: NSRect(x: x, y: (bounds.height - size.height) / 2, width: textWidth, height: size.height),
+                       withAttributes: truncatedAttributes)
+        }
     }
 }

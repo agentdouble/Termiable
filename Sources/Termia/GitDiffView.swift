@@ -206,10 +206,12 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         branchLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         syncLabel.font = WorkspaceTheme.mono(11, weight: .regular)
+        syncLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         syncLabel.isHidden = true
 
         repoPopup.controlSize = .small
         repoPopup.font = WorkspaceTheme.ui(11.5)
+        repoPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         repoPopup.target = self
         repoPopup.action = #selector(repoChanged)
         repoPopup.isHidden = true
@@ -272,7 +274,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         }
 
         let leftTrailing = leftStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -10)
-        leftTrailing.priority = .defaultHigh
+        leftTrailing.priority = NSLayoutConstraint.Priority(450)
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -407,6 +409,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         filePathLabel.lineBreakMode = .byTruncatingHead
         filePathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         fileStatsLabel.font = WorkspaceTheme.mono(11.5, weight: .regular)
+        fileStatsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         prevHunkButton.target = self
         prevHunkButton.action = #selector(previousHunk)
@@ -441,7 +444,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         }
 
         let leftInfoTrailing = leftInfo.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -8)
-        leftInfoTrailing.priority = .defaultHigh
+        leftInfoTrailing.priority = NSLayoutConstraint.Priority(450)
         NSLayoutConstraint.activate([
             diffHeader.leadingAnchor.constraint(equalTo: diffArea.leadingAnchor),
             diffHeader.trailingAnchor.constraint(equalTo: diffArea.trailingAnchor),
@@ -1129,12 +1132,14 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
 
     func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
-        let width = min(max(150, sidebar.frame.width), max(150, splitView.bounds.width - splitView.dividerThickness - 180))
+        let available = max(0, splitView.bounds.width - splitView.dividerThickness)
+        let preferred = min(max(150, sidebar.frame.width), max(150, available - 180))
+        let width = min(preferred, available)
         sidebar.frame = NSRect(x: 0, y: 0, width: width, height: splitView.bounds.height)
         diffArea.frame = NSRect(
             x: width + splitView.dividerThickness,
             y: 0,
-            width: max(0, splitView.bounds.width - width - splitView.dividerThickness),
+            width: max(0, available - width),
             height: splitView.bounds.height
         )
     }

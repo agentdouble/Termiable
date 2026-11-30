@@ -1,4 +1,5 @@
 import AppKit
+import TerminalCore
 import XCTest
 @testable import Termia
 
@@ -115,5 +116,350 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertLessThan(collapsedPanel.minX, toggle.minX)
         XCTAssertLessThanOrEqual(collapsedPanel.maxY, min(toggle.minY, new.minY),
                                  "collapsed, the panel still leaves the band to the header")
+    }
+
+    /// Opening Kanban (including cards with PR pills, expanded rejected column, and long pause
+    /// titles), Settings, Archived Projects, Compose, Agents, File Explorer, Git Diff, or many
+    /// terminal tabs and split/dock panes must never widen the window or push panes off-screen.
+    func testModesAndMultipleTerminalsNeverWidenWindowOrOverflowRightPane() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mimpli-layout-audit-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "Mimpli.LayoutAudit.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let workspace = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = workspace
+        window.setContentSize(NSSize(width: 1040, height: 640))
+        window.contentMinSize = NSSize(width: 640, height: 340)
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            workspace.stopAll()
+            window.orderOut(nil)
+            window.close()
+        }
+        workspace.loadProjects()
+        window.layoutIfNeeded()
+
+        func resetWidth(_ width: CGFloat) {
+            window.setContentSize(NSSize(width: width, height: 640))
+            window.layoutIfNeeded()
+        }
+        func assertWindowBounded(_ label: String, expectedWidth: CGFloat,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+            window.layoutIfNeeded()
+            XCTAssertEqual(window.frame.width, expectedWidth, accuracy: 1,
+                           "\(label) must not resize the window", file: file, line: line)
+            let panel = workspace.detail.panel
+            let panelRect = panel.convert(panel.bounds, to: nil)
+            XCTAssertLessThanOrEqual(panelRect.maxX, window.contentLayoutRect.maxX + 1,
+                                     "\(label): panel must stay inside window", file: file, line: line)
+        }
+        func assertPanesContained(_ label: String, in layout: TerminalSplitView, panes: [WorkspacePane],
+                                  file: StaticString = #filePath, line: UInt = #line) {
+            window.layoutIfNeeded()
+            workspace.detail.dock.layoutSubtreeIfNeeded()
+            layout.layoutSubtreeIfNeeded()
+            let layoutRect = layout.convert(layout.bounds, to: nil)
+            let panelRect = workspace.detail.panel.convert(workspace.detail.panel.bounds, to: nil)
+            XCTAssertGreaterThanOrEqual(layoutRect.minX, panelRect.minX - 1,
+                                        "\(label): split view leading edge outside panel", file: file, line: line)
+            XCTAssertLessThanOrEqual(layoutRect.maxX, panelRect.maxX + 1,
+                                     "\(label): split view trailing edge outside panel", file: file, line: line)
+            for pane in panes where pane.terminal.view.isDescendant(of: layout) {
+                let rect = pane.terminal.view.convert(pane.terminal.view.bounds, to: nil)
+                XCTAssertGreaterThanOrEqual(rect.minX, layoutRect.minX - 1,
+                                            "\(label): pane \(pane.number) overflows left", file: file, line: line)
+                XCTAssertLessThanOrEqual(rect.maxX, layoutRect.maxX + 1,
+                                         "\(label): pane \(pane.number) overflows right", file: file, line: line)
+                XCTAssertGreaterThan(rect.width, 10, "\(label): pane \(pane.number) collapsed", file: file, line: line)
+                XCTAssertGreaterThan(rect.height, 10, "\(label): pane \(pane.number) collapsed vertically", file: file, line: line)
+            }
+        }
+
+        // 1. Kanban: collapsed, expanded, with long titles, PR links, and long pause label.
+        let projectOption = KanbanProjectOption(id: UUID(), name: "VeryLongSoftwareFactoryProjectName", path: "/tmp/very-long")
+        var denseTicket = KanbanTicket(
+            id: UUID(),
+            title: String(repeating: "Long task description that wraps inside its column ", count: 4),
+            status: .review,
+            projectID: projectOption.id,
+            projectName: projectOption.name,
+            projectPath: projectOption.path
+        )
+        denseTicket.prURLs = [
+            "https://github.com/org/repo/pull/101",
+            "https://github.com/org/repo/pull/102",
+            "https://github.com/org/repo/pull/103",
+        ]
+        denseTicket.needsAttention = true
+        let pauseState = KanbanPauseState(all: false, projects: [KanbanPausedProject(name: projectOption.name, path: projectOption.path)])
+        workspace.detail.kanban.update(tickets: [denseTicket], projects: [projectOption], pauseState: pauseState)
+
+        workspace.showKanban()
+        assertWindowBounded("Kanban collapsed @1040", expectedWidth: 1040)
+        workspace.detail.kanban.setRejectedColumnCollapsed(false)
+        assertWindowBounded("Kanban expanded @1040", expectedWidth: 1040)
+        workspace.detail.kanban.setRejectedColumnCollapsed(true)
+        resetWidth(640)
+        assertWindowBounded("Kanban collapsed @640", expectedWidth: 640)
+
+        // When wide enough, Kanban columns still expand to fill the visible scroll width.
+        let plainTicket = KanbanTicket(id: UUID(), title: "Short task", status: .todo,
+                                       projectID: projectOption.id, projectName: projectOption.name, projectPath: projectOption.path)
+        workspace.detail.kanban.update(tickets: [plainTicket], projects: [projectOption], pauseState: KanbanPauseState())
+        resetWidth(1900)
+        assertWindowBounded("Kanban wide @1900", expectedWidth: 1900)
+        let todoColumn = try XCTUnwrap(workspace.detail.kanban.columnView(for: .todo))
+        XCTAssertGreaterThan(todoColumn.bounds.width, 220, "columns should stretch evenly when the window is wide")
+        workspace.leaveTab()
+
+        // 2. Settings (all 4 panes at 1040 and 640)
+        resetWidth(1040)
+        workspace.showSettings()
+        for pane in [SettingsController.Pane.shortcuts, .personalization, .connections, .agents] {
+            workspace.detail.settingsPanel.select(pane)
+            assertWindowBounded("Settings \(pane) @1040", expectedWidth: 1040)
+        }
+        resetWidth(640)
+        for pane in [SettingsController.Pane.shortcuts, .personalization, .connections, .agents] {
+            workspace.detail.settingsPanel.select(pane)
+            assertWindowBounded("Settings \(pane) @640", expectedWidth: 640)
+        }
+        workspace.leaveTab()
+
+        // 3. ArchivedProjects (at 1040 and 640)
+        resetWidth(1040)
+        workspace.showTab(.archivedProjects)
+        assertWindowBounded("ArchivedProjects @1040", expectedWidth: 1040)
+        resetWidth(640)
+        assertWindowBounded("ArchivedProjects @640", expectedWidth: 640)
+        workspace.leaveTab()
+
+        // 4. Compose form with wide preferredFieldWidth at narrow window width
+        resetWidth(640)
+        workspace.detail.compose(title: "Add Project", prompt: "Choose a folder", placeholder: "/path/to/project",
+                                 fieldLabel: "Path", button: "Add", preferredFieldWidth: 520,
+                                 submit: { _ in }, cancel: {})
+        assertWindowBounded("Compose preferredFieldWidth=520 @640", expectedWidth: 640)
+
+        // 5. Session with 15 tabs and 4 nested split panes
+        resetWidth(1040)
+        let record = SessionRecord(title: "Work")
+        workspace.document.sessions.append(record)
+        workspace.updateSidebar(selecting: record)
+        let run = WorkspaceSession(record: record, project: nil, appearance: settings.terminalAppearance)
+        workspace.runs[record.id] = run
+        for tab in run.terminalTabs { workspace.configureLayout(tab.layout, in: run) }
+        workspace.render(focus: false)
+        assertWindowBounded("Single terminal @1040", expectedWidth: 1040)
+
+        for _ in 0..<14 {
+            _ = run.addTerminalTab()
+            workspace.configureLayout(run.layout, in: run)
+        }
+        workspace.render(focus: false)
+        assertWindowBounded("15 terminal tabs @1040", expectedWidth: 1040)
+        resetWidth(640)
+        assertWindowBounded("15 terminal tabs @640", expectedWidth: 640)
+        resetWidth(1040)
+
+        let firstPaneID = try XCTUnwrap(run.focusedPane?.id)
+        let p2 = try XCTUnwrap(run.addPane(beside: firstPaneID, direction: .right))
+        let p3 = try XCTUnwrap(run.addPane(beside: p2.id, direction: .right))
+        _ = try XCTUnwrap(run.addPane(beside: p3.id, direction: .down))
+        workspace.render(focus: false)
+        assertWindowBounded("4 split panes @1040", expectedWidth: 1040)
+        assertPanesContained("4 split panes @1040", in: run.layout, panes: Array(run.panes.values))
+
+        let addButtonRect = workspace.detail.terminalTabs.addButton.convert(workspace.detail.terminalTabs.addButton.bounds, to: nil)
+        XCTAssertLessThanOrEqual(addButtonRect.maxX, window.contentLayoutRect.maxX + 1, "tab bar + button must stay visible")
+
+        // Sidebar collapse & expand while split
+        workspace.toggleSidebar(nil)
+        assertWindowBounded("Sidebar collapsed with splits", expectedWidth: 1040)
+        assertPanesContained("Sidebar collapsed with splits", in: run.layout, panes: Array(run.panes.values))
+        workspace.toggleSidebar(nil)
+        assertWindowBounded("Sidebar expanded with splits", expectedWidth: 1040)
+        assertPanesContained("Sidebar expanded with splits", in: run.layout, panes: Array(run.panes.values))
+
+        // Resize window down to 640, up to 1400, back to 1040
+        resetWidth(640)
+        assertWindowBounded("Splits shrunk to 640", expectedWidth: 640)
+        assertPanesContained("Splits shrunk to 640", in: run.layout, panes: Array(run.panes.values))
+        resetWidth(1400)
+        assertWindowBounded("Splits grown to 1400", expectedWidth: 1400)
+        assertPanesContained("Splits grown to 1400", in: run.layout, panes: Array(run.panes.values))
+        resetWidth(1040)
+        assertWindowBounded("Splits restored to 1040", expectedWidth: 1040)
+        assertPanesContained("Splits restored to 1040", in: run.layout, panes: Array(run.panes.values))
+
+        // Round-trip Kanban (expanded) -> back to split terminals: right pane stays inside window
+        workspace.showKanban()
+        workspace.detail.kanban.setRejectedColumnCollapsed(false)
+        assertWindowBounded("Kanban round-trip @1040", expectedWidth: 1040)
+        workspace.leaveTab()
+        workspace.render(focus: false)
+        assertWindowBounded("Return from Kanban @1040", expectedWidth: 1040)
+        assertPanesContained("Return from Kanban @1040", in: run.layout, panes: Array(run.panes.values))
+
+        // 6. Restored 3-pane split with nil dividerFractions
+        let restoredRecord = SessionRecord(title: "Restored")
+        let tabID = UUID()
+        let rp1 = UUID(), rp2 = UUID(), rp3 = UUID()
+        restoredRecord.localTerminalState = LocalTerminalState(
+            tabs: [
+                TerminalTabSnapshot(
+                    id: tabID,
+                    number: 1,
+                    layout: .split(.right, .pane(rp1), .split(.right, .pane(rp2), .pane(rp3))),
+                    activePaneID: rp2,
+                    dividerFractions: nil
+                )
+            ],
+            selectedTabID: tabID,
+            panes: [
+                LocalTerminalPane(id: rp1, directory: root.path),
+                LocalTerminalPane(id: rp2, directory: root.path),
+                LocalTerminalPane(id: rp3, directory: root.path),
+            ]
+        )
+        workspace.document.sessions.append(restoredRecord)
+        let restoredRun = WorkspaceSession(record: restoredRecord, project: nil, appearance: settings.terminalAppearance)
+        workspace.runs[restoredRecord.id] = restoredRun
+        for tab in restoredRun.terminalTabs { workspace.configureLayout(tab.layout, in: restoredRun) }
+        workspace.updateSidebar(selecting: restoredRecord)
+        workspace.render(focus: false)
+        assertWindowBounded("Restored 3-pane nil fractions @1040", expectedWidth: 1040)
+        assertPanesContained("Restored 3-pane nil fractions @1040", in: restoredRun.layout, panes: Array(restoredRun.panes.values))
+        resetWidth(640)
+        assertPanesContained("Restored 3-pane nil fractions @640", in: restoredRun.layout, panes: Array(restoredRun.panes.values))
+        resetWidth(1040)
+
+        // 7. 3 dock groups side by side containing split terminals
+        workspace.updateSidebar(selecting: record)
+        workspace.render(focus: false)
+        let tabs = run.terminalTabs
+        var dock = workspace.dockLayout(for: run)
+        XCTAssertTrue(dock.move(tabs[0].id, to: dock.activeGroup, edge: .right))
+        let rightGroup = dock.activeGroup
+        XCTAssertTrue(dock.move(tabs[1].id, to: rightGroup, edge: .right))
+        run.record.dockLayout = dock
+        workspace.render(focus: false)
+        assertWindowBounded("3 dock groups @1040", expectedWidth: 1040)
+        assertPanesContained("3 dock groups @1040", in: run.layout, panes: Array(run.panes.values))
+        resetWidth(640)
+        assertWindowBounded("3 dock groups @640", expectedWidth: 640)
+        assertPanesContained("3 dock groups @640", in: run.layout, panes: Array(run.panes.values))
+        resetWidth(1040)
+
+        // 8. Agents overview with 4 cards and long titles
+        workspace.showAgents()
+        let entries = Array(run.panes.values.prefix(4)).enumerated().map { idx, pane in
+            AgentOverviewEntry(id: pane.id, sessionID: record.id,
+                               title: "Very Long Agent Session Title That Should Truncate Cleanly \(idx)",
+                               terminal: pane.terminal.view)
+        }
+        workspace.detail.agentOverview.update(entries)
+        assertWindowBounded("Agents 4 cards @1040", expectedWidth: 1040)
+        resetWidth(640)
+        assertWindowBounded("Agents 4 cards @640", expectedWidth: 640)
+        workspace.leaveTab()
+        resetWidth(1040)
+        workspace.render(focus: false)
+        assertPanesContained("Back from Agents @1040", in: run.layout, panes: Array(run.panes.values))
+
+        // 9. File Explorer & Git Diff (inside docked layout at 1040 and 640)
+        workspace.showFileExplorer()
+        assertWindowBounded("FileExplorer @1040", expectedWidth: 1040)
+        resetWidth(640)
+        assertWindowBounded("FileExplorer @640", expectedWidth: 640)
+        resetWidth(1040)
+        workspace.showGitDiff()
+        assertWindowBounded("GitDiff @1040", expectedWidth: 1040)
+        resetWidth(640)
+        assertWindowBounded("GitDiff @640", expectedWidth: 640)
+    }
+
+    func testPopulatedGitDiffWithLongBranchAndPathNeverWidensNarrowWindow() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mimpli-gitdiff-width-\(UUID())")
+        let repoDir = root.appendingPathComponent("long-repo")
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func git(_ args: [String]) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = args
+            p.currentDirectoryURL = repoDir
+            try p.run()
+            p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0, "git \(args.joined(separator: " ")) failed")
+        }
+        try git(["init", "-b", "feature/very-long-branch-name-that-must-truncate-cleanly-without-widening-window"])
+        try git(["config", "user.email", "test@example.com"])
+        try git(["config", "user.name", "Test"])
+        let nested = repoDir.appendingPathComponent("Sources/VeryLongDirectoryName/SubDirectory/AnotherDeepFolder")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let fileURL = nested.appendingPathComponent("VeryLongSwiftFileNameThatMustTruncateCleanly.swift")
+        try "let a = 1\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        try git(["add", "."])
+        try git(["commit", "-m", "init"])
+        try "let a = 1\nlet b = 2\nlet c = 3\n".write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let suite = "Mimpli.GitDiffWidth.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TermiaSettings(defaults: defaults)
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let workspace = WorkspaceController(settings: settings, store: store,
+                                            kanbanStore: KanbanStore(url: root.appendingPathComponent("kanban.json")))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 500),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = workspace
+        window.setContentSize(NSSize(width: 640, height: 500))
+        window.contentMinSize = NSSize(width: 640, height: 340)
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            workspace.stopAll()
+            window.orderOut(nil)
+            window.close()
+        }
+
+        let project = WorkspaceProject(path: repoDir.path)
+        let record = SessionRecord(title: "GitWork")
+        project.sessions.append(record)
+        workspace.document.projects.append(project)
+        workspace.updateSidebar(selecting: record)
+        let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance)
+        workspace.runs[record.id] = run
+        workspace.render(focus: false)
+        workspace.showGitDiff()
+
+        let diffView = workspace.gitDiffView(in: run)
+        diffView.refreshNow(forceRender: true)
+        let deadline = Date().addingTimeInterval(3.0)
+        while diffView.snapshot == nil && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        window.layoutIfNeeded()
+
+        XCTAssertNotNil(diffView.snapshot)
+        XCTAssertEqual(window.frame.width, 640, accuracy: 1, "Populated Git Diff must not widen narrow window")
+        let panelRect = workspace.detail.panel.convert(workspace.detail.panel.bounds, to: nil)
+        XCTAssertLessThanOrEqual(panelRect.maxX, window.contentLayoutRect.maxX + 1)
     }
 }

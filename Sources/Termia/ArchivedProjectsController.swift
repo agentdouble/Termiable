@@ -38,7 +38,7 @@ final class ArchivedProjectsController: NSViewController {
         content.addSubview(section)
         self.section = section
         let width = section.widthAnchor.constraint(equalToConstant: SettingsLayout.maximumWidth)
-        width.priority = .defaultHigh
+        width.priority = NSLayoutConstraint.Priority(450)
         NSLayoutConstraint.activate([
             width,
             section.centerXAnchor.constraint(equalTo: content.centerXAnchor),

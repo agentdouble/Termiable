@@ -43,7 +43,10 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         self.state = state; filesystem = FileExplorerFileSystem(connection: connection)
         recovery = ExplorerRecovery(session: session, root: recoveryRoot)
         expandedPaths = Set(state.expandedPaths)
-        super.init(frame: .zero)
+        super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 560))
+        clipsToBounds = true
+        sidebar.frame = NSRect(x: 0, y: 0, width: 250, height: 560)
+        editorArea.frame = NSRect(x: 251, y: 0, width: 649, height: 560)
         WorkspaceTheme.fill(sidebar, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.fill(editorArea, color: WorkspaceTheme.canvas)
         columns.isVertical = true; columns.dividerStyle = .thin; columns.delegate = self
@@ -107,7 +110,9 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     func buildSidebar() {
         let title = WorkspaceTheme.label("Explorer", size: 13, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let newFile = button("doc.badge.plus", "New File", #selector(createFile))
         let newFolder = button("folder.badge.plus", "New Folder", #selector(createFolder))
         let refresh = button("arrow.clockwise", "Refresh Explorer", #selector(refreshAll))
@@ -187,10 +192,12 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 150 }
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { max(150, splitView.bounds.width - 180) }
     func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
-        let width = min(max(150, sidebar.frame.width), max(150, splitView.bounds.width - splitView.dividerThickness - 180))
+        let available = max(0, splitView.bounds.width - splitView.dividerThickness)
+        let preferred = min(max(150, sidebar.frame.width), max(150, available - 180))
+        let width = min(preferred, available)
         sidebar.frame = NSRect(x: 0, y: 0, width: width, height: splitView.bounds.height)
         editorArea.frame = NSRect(x: width + splitView.dividerThickness, y: 0,
-                                  width: max(0, splitView.bounds.width - width - splitView.dividerThickness), height: splitView.bounds.height)
+                                  width: max(0, available - width), height: splitView.bounds.height)
     }
 
 }

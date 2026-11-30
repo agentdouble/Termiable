@@ -127,7 +127,7 @@ final class WorkspaceDetail: NSViewController {
         nameField.translatesAutoresizingMaskIntoConstraints = false
         fieldFrame.addSubview(nameField)
         let preferredWidth = fieldFrame.widthAnchor.constraint(equalToConstant: Self.defaultFieldWidth)
-        preferredWidth.priority = .defaultHigh
+        preferredWidth.priority = NSLayoutConstraint.Priority(450)
         fieldWidth = preferredWidth
         NSLayoutConstraint.activate([
             preferredWidth,

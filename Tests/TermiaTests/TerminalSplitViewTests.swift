@@ -70,4 +70,57 @@ final class TerminalSplitViewTests: XCTestCase {
         XCTAssertNil(updated.shortcut(for: .splitRight))
         XCTAssertEqual(updated.shortcut(for: .splitDown), Shortcut("d", [.command, .shift]))
     }
+
+    func testNestedSplitsStayContainedAcrossWindowResizesAndNilFractionRestore() throws {
+        _ = NSApplication.shared
+        let first = UUID(), second = UUID(), third = UUID()
+        let t1 = TerminalView(terminal: Terminal())
+        let t2 = TerminalView(terminal: Terminal())
+        let t3 = TerminalView(terminal: Terminal())
+        let layout = TerminalSplitView(id: first, terminal: t1)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = layout
+        defer { window.close() }
+        window.layoutIfNeeded()
+
+        XCTAssertTrue(layout.split(first, direction: .right, adding: second, number: 2, terminal: t2))
+        XCTAssertTrue(layout.split(second, direction: .right, adding: third, number: 3, terminal: t3))
+
+        for width in [CGFloat(1200), 500, 1400, 760] {
+            window.setContentSize(NSSize(width: width, height: 600))
+            window.layoutIfNeeded()
+            layout.layoutSubtreeIfNeeded()
+            let outer = layout.convert(layout.bounds, to: nil)
+            for terminal in [t1, t2, t3] {
+                let frame = terminal.convert(terminal.bounds, to: nil)
+                XCTAssertGreaterThanOrEqual(frame.minX, outer.minX - 1)
+                XCTAssertLessThanOrEqual(frame.maxX, outer.maxX + 1)
+                XCTAssertGreaterThan(frame.width, 40)
+            }
+            let r3 = t3.convert(t3.bounds, to: nil)
+            XCTAssertEqual(r3.maxX, outer.maxX, accuracy: 1, "rightmost pane must align with split view trailing edge")
+        }
+
+        let rp1 = UUID(), rp2 = UUID(), rp3 = UUID()
+        let appearance = TerminalAppearance()
+        let wp1 = WorkspacePane(id: rp1, number: 1, appearance: appearance)
+        let wp2 = WorkspacePane(id: rp2, number: 2, appearance: appearance)
+        let wp3 = WorkspacePane(id: rp3, number: 3, appearance: appearance)
+        let restored = TerminalSplitView(id: rp1, terminal: wp1.terminal.view)
+        restored.restore(.split(.right, .pane(rp1), .split(.right, .pane(rp2), .pane(rp3))),
+                         panes: [rp1: wp1, rp2: wp2, rp3: wp3], active: rp1, fractions: nil)
+        window.contentView = restored
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        window.layoutIfNeeded()
+        restored.layoutSubtreeIfNeeded()
+        let restoredOuter = restored.convert(restored.bounds, to: nil)
+        for pane in [wp1, wp2, wp3] {
+            let frame = pane.terminal.view.convert(pane.terminal.view.bounds, to: nil)
+            XCTAssertGreaterThanOrEqual(frame.minX, restoredOuter.minX - 1)
+            XCTAssertLessThanOrEqual(frame.maxX, restoredOuter.maxX + 1)
+            XCTAssertGreaterThan(frame.width, 100)
+        }
+    }
 }

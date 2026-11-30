@@ -59,6 +59,7 @@ final class KanbanController: NSViewController {
         projectFilter.toolTip = "Filter by project"
         projectFilter.setAccessibilityLabel("Filter by project")
         projectFilter.setAccessibilityIdentifier("kanban.projectFilter")
+        projectFilter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         projectFilter.target = self
         projectFilter.action = #selector(changeProjectFilter)
         projectFilter.translatesAutoresizingMaskIntoConstraints = false
@@ -68,7 +69,7 @@ final class KanbanController: NSViewController {
         pauseButton.target = self
         pauseButton.action = #selector(pauseButtonTapped)
         pauseButton.setContentHuggingPriority(.required, for: .horizontal)
-        pauseButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        pauseButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         pauseButton.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(pauseButton)
 
@@ -126,7 +127,11 @@ final class KanbanController: NSViewController {
 
         let clip = boardScroll.contentView
         let fitWidth = boardContent.widthAnchor.constraint(equalTo: clip.widthAnchor)
-        fitWidth.priority = .defaultHigh
+        // Stay below windowSizeStayPut (500) so horizontal scrolling never widens the window,
+        // while staying above label compression resistance (250) so card text wraps cleanly.
+        fitWidth.priority = NSLayoutConstraint.Priority(450)
+        let preferredFilterMinWidth = projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 150)
+        preferredFilterMinWidth.priority = NSLayoutConstraint.Priority(450)
 
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -141,11 +146,13 @@ final class KanbanController: NSViewController {
 
             projectFilter.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 14),
             projectFilter.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 150),
+            projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 110),
+            preferredFilterMinWidth,
             projectFilter.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
 
             pauseButton.leadingAnchor.constraint(equalTo: projectFilter.trailingAnchor, constant: 8),
             pauseButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            pauseButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
             pauseButton.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -10),
 
             newButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
