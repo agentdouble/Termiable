@@ -28,6 +28,9 @@ extension WorkspaceController {
         detail.kanban.onToggleTicketPause = { [weak self] id, paused in
             self?.setKanbanTicketPaused(id: id, paused: paused)
         }
+        detail.kanban.onResumeTicket = { [weak self] id in
+            self?.resumeKanbanTicket(id: id)
+        }
         kanbanWatcher.onChange = { [weak self] in
             self?.reloadKanbanFromDisk()
         }
@@ -270,6 +273,25 @@ extension WorkspaceController {
         }
     }
 
+    func resumeKanbanTicket(id: UUID) {
+        do {
+            try applyKanbanMutation { doc in
+                guard let index = doc.tickets.firstIndex(where: { $0.id == id }) else { return }
+                var ticket = doc.tickets[index]
+                ticket.resumeRequested = true
+                ticket.paused = false
+                ticket.needsAttention = false
+                ticket.error = nil
+                ticket.progress = ticket.status == .merge ? "Reprise fusion…" : "Reprise…"
+                ticket.updatedAt = Date()
+                doc.tickets[index] = ticket
+            }
+            detail.kanban.handleTicketUpdated(id: id)
+        } catch {
+            showError("Couldn’t resume Kanban task", error)
+        }
+    }
+
     // MARK: - Control API (CLI / MCP)
 
     func controlKanbanList(_ args: [String: Any]) throws -> [String: Any] {
@@ -404,6 +426,21 @@ extension WorkspaceController {
                               || ticket.progress == "En pause · Fusion"
                               || ticket.progress == "En pause · Échec" {
                     ticket.progress = nil
+                }
+            }
+            if let resumeRequested = args["resume_requested"] as? Bool {
+                ticket.resumeRequested = resumeRequested
+                if resumeRequested {
+                    ticket.paused = false
+                    if args["needs_attention"] == nil {
+                        ticket.needsAttention = false
+                    }
+                    if args["error"] == nil {
+                        ticket.error = nil
+                    }
+                    if args["progress"] == nil {
+                        ticket.progress = ticket.status == .merge ? "Reprise fusion…" : "Reprise…"
+                    }
                 }
             }
             if let needsAttention = args["needs_attention"] as? Bool {

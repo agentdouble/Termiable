@@ -9,6 +9,7 @@ final class KanbanController: NSViewController {
     var onToggleProjectPause: ((String, String?, Bool) -> Void)?
     var onToggleAllPause: ((Bool, Bool) -> Void)?
     var onToggleTicketPause: ((UUID, Bool) -> Void)?
+    var onResumeTicket: ((UUID) -> Void)?
     var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
     private(set) var tickets: [KanbanTicket] = []
@@ -492,6 +493,11 @@ final class KanbanController: NSViewController {
                     self?.onToggleTicketPause?(id, paused)
                     self?.announce(paused ? "Task paused" : "Task resumed")
                 },
+                onResume: { [weak self] id in
+                    self?.pendingFocusTicketID = id
+                    self?.onResumeTicket?(id)
+                    self?.announce("Task resumed")
+                },
                 onMove: { [weak self] id, destination in
                     self?.pendingFocusTicketID = id
                     self?.onMoveTicket?(id, destination, nil)
@@ -859,6 +865,11 @@ final class KanbanController: NSViewController {
             self?.onToggleTicketPause?(id, paused)
             self?.announce(paused ? "Task paused" : "Task resumed")
         }
+        sheet.onResume = { [weak self] id in
+            self?.pendingFocusTicketID = id
+            self?.onResumeTicket?(id)
+            self?.announce("Task resumed")
+        }
         sheet.onOpenURL = { [weak self] url in
             self?.onOpenURL?(url)
         }
@@ -1221,6 +1232,7 @@ private final class KanbanColumnView: NSView {
         onReply: @escaping (KanbanTicket) -> Void,
         onInspectActivity: @escaping (KanbanTicket) -> Void,
         onTogglePause: @escaping (UUID, Bool) -> Void,
+        onResume: @escaping (UUID) -> Void,
         onMove: @escaping (UUID, KanbanStatus) -> Void,
         onReorder: @escaping (UUID, Int) -> Void,
         onDelete: @escaping (UUID) -> Void,
@@ -1254,6 +1266,7 @@ private final class KanbanColumnView: NSView {
             card.onReply = onReply
             card.onInspectActivity = onInspectActivity
             card.onTogglePause = onTogglePause
+            card.onResume = onResume
             card.onMove = onMove
             card.onReorder = onReorder
             card.onDelete = onDelete

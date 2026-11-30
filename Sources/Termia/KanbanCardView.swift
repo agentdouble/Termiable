@@ -14,6 +14,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     var onReply: ((KanbanTicket) -> Void)?
     var onInspectActivity: ((KanbanTicket) -> Void)?
     var onTogglePause: ((UUID, Bool) -> Void)?
+    var onResume: ((UUID) -> Void)?
     var onMove: ((UUID, KanbanStatus) -> Void)?
     var onReorder: ((UUID, Int) -> Void)?
     var onDelete: ((UUID) -> Void)?
@@ -29,6 +30,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     private var didDrag = false
     private(set) var prButtons: [NSButton] = []
     private(set) var pauseButton: NSButton?
+    private(set) var resumeButton: NSButton?
     private(set) var replyButton: NSButton?
     private weak var progressLabelView: NSView?
 
@@ -200,7 +202,17 @@ final class KanbanCardView: NSView, NSDraggingSource {
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         meta.addArrangedSubview(spacer)
 
-        if ticket.supportsCardPause {
+        let showResumeBlocked = ticket.canResumeBlocked
+        if showResumeBlocked {
+            let button = KanbanResumeButton()
+            button.setAccessibilityIdentifier("kanban.card.resume.\(ticket.id.uuidString)")
+            button.onResume = { [weak self] in
+                guard let self else { return }
+                self.onResume?(self.ticket.id)
+            }
+            resumeButton = button
+            meta.addArrangedSubview(button)
+        } else if ticket.supportsCardPause {
             let button = KanbanPauseButton(paused: ticket.paused)
             button.setAccessibilityIdentifier("kanban.card.pause.\(ticket.id.uuidString)")
             button.onToggle = { [weak self] in
@@ -211,11 +223,11 @@ final class KanbanCardView: NSView, NSDraggingSource {
             meta.addArrangedSubview(button)
         }
 
-        let compactReply = !urgentReply && ticket.supportsCardPause && (projectText?.count ?? 0) > 12
+        let compactReply = showResumeBlocked || (!urgentReply && ticket.supportsCardPause && (projectText?.count ?? 0) > 12)
         let replyTitle: String
         let replyLabel: String
         if urgentReply {
-            replyTitle = "Reply"
+            replyTitle = showResumeBlocked ? "" : "Reply"
             replyLabel = "Reply to agent"
         } else if ticket.status == .review && ticket.jobID != nil {
             if compactReply {
@@ -354,6 +366,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let actionButtons: [NSButton] = prButtons
+            + (resumeButton.map { [$0] } ?? [])
             + (pauseButton.map { [$0] } ?? [])
             + (replyButton.map { [$0] } ?? [])
         if actionButtons.contains(where: { !$0.isHidden && $0.frame.contains($0.superview?.convert(point, from: self) ?? .zero) }) {
@@ -483,7 +496,13 @@ final class KanbanCardView: NSView, NSDraggingSource {
                 return true
             })
         }
-        if ticket.supportsCardPause {
+        if ticket.canResumeBlocked {
+            actions.append(NSAccessibilityCustomAction(name: "Reprendre la tâche") { [weak self] in
+                guard let self else { return false }
+                self.onResume?(self.ticket.id)
+                return true
+            })
+        } else if ticket.supportsCardPause {
             actions.append(NSAccessibilityCustomAction(name: ticket.paused ? "Resume Task" : "Pause Task") { [weak self] in
                 guard let self else { return false }
                 self.onTogglePause?(self.ticket.id, !self.ticket.paused)
@@ -557,7 +576,14 @@ final class KanbanCardView: NSView, NSDraggingSource {
             let activityItem = menu.addItem(withTitle: "Activité des agents…", action: #selector(inspectAgentActivity), keyEquivalent: "")
             activityItem.target = self
         }
-        if ticket.supportsCardPause {
+        if ticket.canResumeBlocked {
+            let resumeItem = menu.addItem(
+                withTitle: "Reprendre la tâche",
+                action: #selector(resumeBlockedTask),
+                keyEquivalent: ""
+            )
+            resumeItem.target = self
+        } else if ticket.supportsCardPause {
             let pauseItem = menu.addItem(
                 withTitle: ticket.paused ? "Reprendre la tâche" : "Mettre en pause",
                 action: #selector(togglePause),
@@ -625,6 +651,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
     @objc private func replyToTicket() { (onReply ?? onEdit)?(ticket) }
     @objc private func inspectAgentActivity() { (onInspectActivity ?? onEdit)?(ticket) }
     @objc private func togglePause() { onTogglePause?(ticket.id, !ticket.paused) }
+    @objc private func resumeBlockedTask() { onResume?(ticket.id) }
     @objc private func editTicket() { onEdit?(ticket) }
     @objc private func deleteTicket() { onDelete?(ticket.id) }
 }
@@ -713,6 +740,88 @@ private final class KanbanPauseButton: NSButton {
 
     @objc private func triggerToggle() {
         onToggle?()
+    }
+}
+
+private final class KanbanResumeButton: NSButton {
+    var onResume: (() -> Void)?
+    private var hovered = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    init() {
+        super.init(frame: .zero)
+        title = "Reprendre"
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        font = WorkspaceTheme.ui(11, weight: .semibold)
+        toolTip = "Reprendre cette tâche bloquée"
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Reprendre")
+        target = self
+        action = #selector(triggerResume)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize {
+        let size = (title as NSString).size(withAttributes: [.font: font ?? WorkspaceTheme.ui(11, weight: .semibold)])
+        return NSSize(width: ceil(size.width) + 24, height: 22)
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        let focused = window?.firstResponder === self
+
+        let fillColor = WorkspaceTheme.accent.withAlphaComponent(hovered ? 0.28 : 0.16)
+        let borderColor = focused ? WorkspaceTheme.spark : WorkspaceTheme.accent.withAlphaComponent(0.55)
+        let foregroundColor = WorkspaceTheme.accent
+
+        fillColor.setFill()
+        path.fill()
+        borderColor.setStroke()
+        path.lineWidth = focused ? 1.5 : 1
+        path.stroke()
+
+        if let icon = WorkspaceTheme.symbol("play.fill", size: 9, weight: .semibold, color: foregroundColor) {
+            icon.draw(in: NSRect(
+                x: 6,
+                y: ((bounds.height - icon.size.height) / 2).rounded(),
+                width: icon.size.width,
+                height: icon.size.height
+            ))
+        }
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font ?? WorkspaceTheme.ui(11, weight: .semibold),
+            .foregroundColor: foregroundColor,
+        ]
+        let text = title as NSString
+        let textSize = text.size(withAttributes: attributes)
+        text.draw(at: NSPoint(x: bounds.width - textSize.width - 7, y: (bounds.height - textSize.height) / 2), withAttributes: attributes)
+    }
+
+    @objc private func triggerResume() {
+        onResume?()
     }
 }
 

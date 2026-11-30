@@ -41,6 +41,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     var onSubmit: ((KanbanTicketDraft) -> Void)?
     var onDelete: ((UUID) -> Void)?
     var onTogglePause: ((UUID, Bool) -> Void)?
+    var onResume: ((UUID) -> Void)?
     var onOpenURL: ((URL) -> Void)?
 
     let requestView = KanbanRequestTextView()
@@ -55,6 +56,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     private(set) var viewModePicker: SegmentedPill?
     private(set) var activityView: KanbanAgentActivityView?
     let pauseToggleButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre cette tâche en pause (stoppe le pipeline)", title: "Pause", symbolSize: 11)
+    let resumeBlockedButton = WorkspaceButton(symbol: "play.fill", help: "Reprendre cette tâche bloquée", title: "Reprendre", emphasized: true, symbolSize: 11)
     let editToggleButton = WorkspaceButton(symbol: "pencil", help: "Edit task (⌘E)", title: "Edit", symbolSize: 11.5)
 
     let agentMessageView = KanbanMarkdownTextView()
@@ -263,7 +265,10 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             barSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
             var modeViews: [NSView] = [picker, barSpacer]
-            if existing?.supportsCardPause == true {
+            if existing?.canResumeBlocked == true {
+                configureResumeBlockedButton()
+                modeViews.append(resumeBlockedButton)
+            } else if existing?.supportsCardPause == true {
                 configurePauseToggleButton()
                 modeViews.append(pauseToggleButton)
             }
@@ -537,7 +542,10 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             delete.action = #selector(deleteAction)
             actions.addArrangedSubview(delete)
             deleteButton = delete
-            if !hasLinkedJob && existing?.supportsCardPause == true {
+            if !hasLinkedJob && existing?.canResumeBlocked == true {
+                configureResumeBlockedButton()
+                actions.addArrangedSubview(resumeBlockedButton)
+            } else if !hasLinkedJob && existing?.supportsCardPause == true {
                 configurePauseToggleButton()
                 actions.addArrangedSubview(pauseToggleButton)
             }
@@ -1216,6 +1224,22 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let id = existing.id
         dismissIfPresented()
         onDelete?(id)
+    }
+
+    private func configureResumeBlockedButton() {
+        resumeBlockedButton.setAccessibilityIdentifier("kanban.sheet.resume")
+        resumeBlockedButton.setAccessibilityLabel("Reprendre")
+        resumeBlockedButton.target = self
+        resumeBlockedButton.action = #selector(resumeBlockedAction)
+        resumeBlockedButton.setContentHuggingPriority(.required, for: .horizontal)
+        resumeBlockedButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    @objc func resumeBlockedAction() {
+        guard let existing else { return }
+        let id = existing.id
+        dismissIfPresented()
+        onResume?(id)
     }
 
     private func configurePauseToggleButton() {

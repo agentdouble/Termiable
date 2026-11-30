@@ -1722,4 +1722,105 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(kanban.columnsButton.title, "Colonnes")
         XCTAssertFalse(kanban.columnsButton.emphasized)
     }
+
+    @MainActor
+    func testBlockedCardResumeButtonPersistsResumeRequestedAndHidesForClarify() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "Mimpli.KanbanBlockedResumeTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        let proj = try await controller.performControl("mimpli_project_create", arguments: ["name": "Formable"])
+        let projID = try XCTUnwrap(proj["id"] as? String)
+        controller.showKanban()
+
+        let failedCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Journal d'audit bloqué",
+            "status": "in_progress",
+            "project_id": projID,
+            "job_id": "job-failed-1",
+            "needs_attention": true,
+            "error": "sandbox-exec a quitté avec le code 1",
+        ])
+        let failedID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(failedCreated["id"] as? String)))
+
+        let mergeBlockedCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "PR bloquée en fusion",
+            "status": "merge",
+            "project_id": projID,
+            "job_id": "job-merge-1",
+            "pr_url": "https://github.com/agentdouble/formable/pull/22",
+            "progress": "Fusion bloquée",
+            "needs_attention": true,
+            "error": "Conflit sur server.go",
+        ])
+        let mergeBlockedID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(mergeBlockedCreated["id"] as? String)))
+
+        let clarifyCreated = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Question en attente",
+            "status": "in_progress",
+            "project_id": projID,
+            "job_id": "job-clarify-1",
+            "progress": "Question en attente",
+            "needs_attention": true,
+            "error": "Quel format d'export privilégier ?",
+        ])
+        let clarifyID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(clarifyCreated["id"] as? String)))
+
+        // 1. Blocked in_progress card shows Reprendre button + keeps compact Reply button, hides redundant Pause
+        let failedCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == failedID }))
+        let failedResumeBtn = try XCTUnwrap(failedCard.resumeButton)
+        XCTAssertEqual(failedResumeBtn.title, "Reprendre")
+        XCTAssertEqual(failedResumeBtn.accessibilityLabel(), "Reprendre")
+        XCTAssertNil(failedCard.pauseButton)
+        XCTAssertNotNil(failedCard.replyButton)
+        XCTAssertTrue((failedCard.accessibilityCustomActions() ?? []).contains { $0.name == "Reprendre la tâche" })
+
+        // 2. Clarify card (Question en attente) does NOT show Reprendre button — user must Reply
+        let clarifyCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == clarifyID }))
+        XCTAssertNil(clarifyCard.resumeButton)
+        XCTAssertNotNil(clarifyCard.replyButton)
+
+        // 3. Clicking Reprendre on failed card persists resume_requested=true, clears attention/error, sets Reprise…
+        failedResumeBtn.performClick(nil)
+        let savedAfterFailedResume = try kanbanStore.load().document
+        let resumedFailed = try XCTUnwrap(savedAfterFailedResume.tickets.first(where: { $0.id == failedID }))
+        XCTAssertTrue(resumedFailed.resumeRequested)
+        XCTAssertFalse(resumedFailed.needsAttention)
+        XCTAssertNil(resumedFailed.error)
+        XCTAssertFalse(resumedFailed.paused)
+        XCTAssertEqual(resumedFailed.status, .inProgress)
+        XCTAssertEqual(resumedFailed.progress, "Reprise…")
+
+        // After resume click, card is no longer blocked so Reprendre button disappears and Pause returns
+        let refreshedFailedCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == failedID }))
+        XCTAssertNil(refreshedFailedCard.resumeButton)
+        XCTAssertNotNil(refreshedFailedCard.pauseButton)
+
+        // 4. Blocked merge card exposes Reprendre on card AND in detail sheet, setting "Reprise fusion…"
+        let mergeCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .merge).first(where: { $0.ticket.id == mergeBlockedID }))
+        XCTAssertNotNil(mergeCard.resumeButton)
+        let sheet = controller.detail.kanban.makeEditorSheet(existing: mergeCard.ticket, status: .merge)
+        _ = sheet.view
+        XCTAssertNotNil(sheet.resumeBlockedButton.superview)
+        sheet.resumeBlockedAction()
+        let savedMerge = try XCTUnwrap(try kanbanStore.load().document.tickets.first(where: { $0.id == mergeBlockedID }))
+        XCTAssertTrue(savedMerge.resumeRequested)
+        XCTAssertFalse(savedMerge.needsAttention)
+        XCTAssertNil(savedMerge.error)
+        XCTAssertEqual(savedMerge.status, .merge)
+        XCTAssertEqual(savedMerge.progress, "Reprise fusion…")
+    }
 }
