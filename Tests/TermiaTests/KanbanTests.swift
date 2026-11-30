@@ -1553,4 +1553,50 @@ final class KanbanTests: XCTestCase {
         _ = newSheet.view
         XCTAssertEqual(newSheet.projectPopup.selectedItem?.title, "SoftwareFactory")
     }
+
+    func testKanbanStoreMutateSerializesWithExternalSiblingLock() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = KanbanStore(url: dir.appendingPathComponent("kanban.json"))
+        XCTAssertEqual(store.lockURL.lastPathComponent, ".kanban.json.lock")
+
+        let card1 = KanbanTicket(title: "Card 1", status: .review)
+        let card2 = KanbanTicket(title: "Card 2", status: .review)
+        try store.save(KanbanBoardDocument(tickets: [card1, card2]))
+
+        // External writer holds `.kanban.json.lock`, updates card1 -> .merge, then releases lock
+        let fd = open(store.lockURL.path, O_CREAT | O_RDWR, 0o600)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        XCTAssertEqual(flock(fd, LOCK_EX), 0)
+
+        let externalFinished = expectation(description: "External writer released lock")
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.08) {
+            do {
+                var doc = try store.load().document
+                if let idx = doc.tickets.firstIndex(where: { $0.id == card1.id }) {
+                    doc.tickets[idx].status = .merge
+                }
+                try store.save(doc)
+            } catch {
+                XCTFail("External save failed: \(error)")
+            }
+            flock(fd, LOCK_UN)
+            close(fd)
+            externalFinished.fulfill()
+        }
+
+        // Meanwhile Mimpli mutates card2 -> .merge; it must wait for the sibling lock and preserve card1 == .merge
+        let result = try store.mutate { doc in
+            if let idx = doc.tickets.firstIndex(where: { $0.id == card2.id }) {
+                doc.tickets[idx].status = .merge
+            }
+        }
+        wait(for: [externalFinished], timeout: 2.0)
+
+        let byID = Dictionary(uniqueKeysWithValues: result.document.tickets.map { ($0.id, $0) })
+        XCTAssertEqual(byID[card1.id]?.status, .merge)
+        XCTAssertEqual(byID[card2.id]?.status, .merge)
+    }
 }

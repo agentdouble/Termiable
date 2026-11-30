@@ -1,4 +1,5 @@
 import CoreServices
+import Darwin
 import Foundation
 
 struct KanbanStore {
@@ -56,13 +57,41 @@ struct KanbanStore {
         return data
     }
 
+    var lockURL: URL {
+        url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).lock")
+    }
+
+    private func withFileLock<T>(_ body: () throws -> T) throws -> T {
+        let directory = url.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        }
+        let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else {
+            return try body()
+        }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            break
+        }
+        defer { _ = flock(fd, LOCK_UN) }
+        return try body()
+    }
+
     /// Reloads the latest on-disk board before mutating so concurrent external edits (e.g. from `sf` or AI agents)
-    /// are preserved, then writes atomically.
+    /// are preserved, then writes atomically while coordinating with external writers via a sibling `.lock` file.
     func mutate(_ transform: (inout KanbanBoardDocument) throws -> Void) throws -> (document: KanbanBoardDocument, rawData: Data) {
-        var current = try load().document
-        try transform(&current)
-        let data = try save(current)
-        return (current, data)
+        try withFileLock {
+            var current = try load().document
+            try transform(&current)
+            let data = try save(current)
+            return (current, data)
+        }
     }
 }
 
