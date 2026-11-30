@@ -1499,4 +1499,58 @@ final class KanbanTests: XCTestCase {
             }
         }
     }
+
+    @MainActor func testExistingTicketWithoutProjectIDKeepsOwnProjectDespiteSidebarDefault() throws {
+        _ = NSApplication.shared
+
+        let sfProject = KanbanProjectOption(id: UUID(), name: "SoftwareFactory", path: "/Users/example/Projects/SoftwareFactory")
+        let projB = KanbanProjectOption(id: UUID(), name: "ProjetB", path: "/Users/example/Projects/ProjetB")
+
+        let kanban = KanbanController()
+        _ = kanban.view
+        kanban.defaultCreateProjectID = sfProject.id
+        kanban.update(tickets: [], projects: [sfProject, projB])
+
+        // 1. Existing SF-generated ticket (projectID == nil, projectPath == ProjetB) must select ProjetB, NOT sidebar default SoftwareFactory
+        let sfIdea = KanbanTicket(
+            title: "Bloquer l’évasion par liens symboliques",
+            status: .ideas,
+            projectID: nil,
+            projectName: "ProjetB",
+            projectPath: projB.path
+        )
+        let ideaSheet = kanban.makeEditorSheet(existing: sfIdea, status: .ideas)
+        _ = ideaSheet.view
+        XCTAssertEqual(ideaSheet.projectPopup.selectedItem?.title, "ProjetB")
+
+        var savedDraft: KanbanTicketDraft?
+        ideaSheet.onSubmit = { savedDraft = $0 }
+        ideaSheet.submitAction()
+        XCTAssertEqual(savedDraft?.projectID, projB.id)
+        XCTAssertEqual(savedDraft?.projectName, "ProjetB")
+        XCTAssertEqual(savedDraft?.projectPath, projB.path)
+
+        // 2. Existing ticket from an unlisted/archived external project preserves its original name & path
+        let externalTicket = KanbanTicket(
+            title: "Tâche sur un projet externe",
+            status: .todo,
+            projectID: nil,
+            projectName: "LegacyRepo",
+            projectPath: "/Users/example/Projects/LegacyRepo"
+        )
+        let extSheet = kanban.makeEditorSheet(existing: externalTicket, status: .todo)
+        _ = extSheet.view
+        XCTAssertEqual(extSheet.projectPopup.selectedItem?.title, "LegacyRepo")
+        var extDraft: KanbanTicketDraft?
+        extSheet.onSubmit = { extDraft = $0 }
+        extSheet.submitAction()
+        XCTAssertNil(extDraft?.projectID)
+        XCTAssertEqual(extDraft?.projectName, "LegacyRepo")
+        XCTAssertEqual(extDraft?.projectPath, "/Users/example/Projects/LegacyRepo")
+
+        // 3. Brand-new ticket still defaults to sidebar project (SoftwareFactory) when All Projects is selected
+        let newSheet = kanban.makeEditorSheet(existing: nil, status: .todo)
+        _ = newSheet.view
+        XCTAssertEqual(newSheet.projectPopup.selectedItem?.title, "SoftwareFactory")
+    }
 }

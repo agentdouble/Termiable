@@ -221,15 +221,38 @@ final class KanbanController: NSViewController {
 
     var filteredTickets: [KanbanTicket] {
         guard let selectedProjectID else { return tickets }
-        let selectedPath = projects.first(where: { $0.id == selectedProjectID }).map { KanbanTicket.standardizedPath($0.path) }
+        let selected = projects.first(where: { $0.id == selectedProjectID })
+        let selectedPath = selected.map { KanbanTicket.standardizedPath($0.path) }
+        let selectedName = selected?.name
         return tickets.filter { ticket in
             if ticket.projectID == selectedProjectID { return true }
             if let selectedPath, let path = ticket.projectPath,
                KanbanTicket.standardizedPath(path) == selectedPath {
                 return true
             }
+            if ticket.projectPath == nil, let selectedName, let name = ticket.displayProjectName,
+               name.caseInsensitiveCompare(selectedName) == .orderedSame {
+                return true
+            }
             return false
         }
+    }
+
+    private func resolvedProjectID(for ticket: KanbanTicket) -> UUID? {
+        if let projectID = ticket.projectID, projects.contains(where: { $0.id == projectID }) {
+            return projectID
+        }
+        if let path = ticket.projectPath {
+            let normalized = KanbanTicket.standardizedPath(path)
+            if let match = projects.first(where: { KanbanTicket.standardizedPath($0.path) == normalized }) {
+                return match.id
+            }
+        }
+        if let name = ticket.displayProjectName,
+           let match = projects.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            return match.id
+        }
+        return nil
     }
 
     func cards(in status: KanbanStatus) -> [KanbanTicket] {
@@ -695,7 +718,12 @@ final class KanbanController: NSViewController {
         focusReply: Bool = false,
         initialTab: KanbanSheetTab = .task
     ) -> KanbanTicketSheet {
-        let preferredProject = existing?.projectID ?? selectedProjectID ?? defaultCreateProjectID
+        let preferredProject: UUID?
+        if let existing {
+            preferredProject = resolvedProjectID(for: existing)
+        } else {
+            preferredProject = selectedProjectID ?? defaultCreateProjectID
+        }
         let sheet = KanbanTicketSheet(
             existing: existing,
             projects: projects,

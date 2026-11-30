@@ -91,7 +91,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         self.existing = existing
         self.projects = projects
         self.initialStatus = existing?.status ?? defaultStatus
-        self.initialProjectID = existing?.projectID ?? defaultProjectID
+        self.initialProjectID = existing == nil ? defaultProjectID : existing?.projectID
         self.focusReply = focusReply
         let hasJob = existing?.jobID != nil
         self.initialTab = hasJob ? initialTab : .task
@@ -1004,15 +1004,48 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             projectPopup.addItem(withTitle: project.name)
             projectPopup.lastItem?.representedObject = project.id
         }
-        if let targetID = initialProjectID,
-           let index = projects.firstIndex(where: { $0.id == targetID }) {
-            projectPopup.selectItem(at: index + 1)
-        } else if let path = existing?.projectPath,
-                  let index = projects.firstIndex(where: { KanbanTicket.standardizedPath($0.path) == KanbanTicket.standardizedPath(path) }) {
+        if let existing {
+            if let targetID = existing.projectID,
+               let index = projects.firstIndex(where: { $0.id == targetID }) {
+                projectPopup.selectItem(at: index + 1)
+            } else if let path = existing.projectPath,
+                      let index = projects.firstIndex(where: {
+                          KanbanTicket.standardizedPath($0.path) == KanbanTicket.standardizedPath(path)
+                      }) {
+                projectPopup.selectItem(at: index + 1)
+            } else if let name = existing.displayProjectName,
+                      let index = projects.firstIndex(where: {
+                          $0.name.caseInsensitiveCompare(name) == .orderedSame
+                      }) {
+                projectPopup.selectItem(at: index + 1)
+            } else if existing.projectPath != nil || existing.projectName != nil {
+                let fallbackTitle = existing.displayProjectName ?? existing.projectPath ?? "External Project"
+                projectPopup.addItem(withTitle: fallbackTitle)
+                projectPopup.lastItem?.representedObject = UnlistedKanbanProject(
+                    name: existing.projectName,
+                    path: existing.projectPath
+                )
+                projectPopup.select(projectPopup.lastItem)
+            } else {
+                projectPopup.selectItem(at: 0)
+            }
+        } else if let targetID = initialProjectID,
+                  let index = projects.firstIndex(where: { $0.id == targetID }) {
             projectPopup.selectItem(at: index + 1)
         } else {
             projectPopup.selectItem(at: 0)
         }
+    }
+
+    private func selectedProjectFields() -> (id: UUID?, name: String?, path: String?) {
+        if let selectedID = projectPopup.selectedItem?.representedObject as? UUID,
+           let project = projects.first(where: { $0.id == selectedID }) {
+            return (project.id, project.name, project.path)
+        }
+        if let unlisted = projectPopup.selectedItem?.representedObject as? UnlistedKanbanProject {
+            return (nil, unlisted.name, unlisted.path)
+        }
+        return (nil, nil, nil)
     }
 
     private func configureField(_ field: NSTextField, placeholder: String, identifier: String, value: String, mono: Bool) {
@@ -1118,8 +1151,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let request = requestView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !KanbanTicket.splitRequest(request).title.isEmpty else { return }
         let selectedStatus = KanbanStatus.allCases[min(statusPicker.selectedIndex, KanbanStatus.allCases.count - 1)]
-        let selectedProjectID = projectPopup.selectedItem?.representedObject as? UUID
-        let selectedProject = projects.first { $0.id == selectedProjectID }
+        let selectedProject = selectedProjectFields()
         let isRevisionRequest = existing.jobID != nil && existing.status == .review && !existing.hasAttentionState
         let triggersImmediateAgentRun = existing.jobID != nil && (existing.status == .review || existing.hasAttentionState)
         let dispatchesToAgent = existing.jobID != nil && selectedStatus != .done
@@ -1152,9 +1184,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let draft = KanbanTicketDraft(
             request: request,
             status: nextStatus,
-            projectID: selectedProject?.id,
-            projectName: selectedProject?.name ?? (selectedProjectID == nil ? nil : existing.projectName),
-            projectPath: selectedProject?.path ?? (selectedProjectID == nil ? nil : existing.projectPath),
+            projectID: selectedProject.id,
+            projectName: selectedProject.name,
+            projectPath: selectedProject.path,
             progress: nextProgress,
             prURL: KanbanTicket.cleanedOptional(prURLField.stringValue),
             branch: branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing.branch,
@@ -1235,8 +1267,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let request = requestView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !KanbanTicket.splitRequest(request).title.isEmpty else { return }
         let status = KanbanStatus.allCases[min(statusPicker.selectedIndex, KanbanStatus.allCases.count - 1)]
-        let selectedProjectID = projectPopup.selectedItem?.representedObject as? UUID
-        let selectedProject = projects.first { $0.id == selectedProjectID }
+        let selectedProject = selectedProjectFields()
 
         let resolvedError: String?
         if existing?.hasAttentionState == true {
@@ -1252,9 +1283,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let draft = KanbanTicketDraft(
             request: request,
             status: status,
-            projectID: selectedProject?.id,
-            projectName: selectedProject?.name ?? (selectedProjectID == nil ? nil : existing?.projectName),
-            projectPath: selectedProject?.path ?? (selectedProjectID == nil ? nil : existing?.projectPath),
+            projectID: selectedProject.id,
+            projectName: selectedProject.name,
+            projectPath: selectedProject.path,
             progress: existing == nil ? nil : KanbanTicket.cleanedOptional(progressField.stringValue),
             prURL: existing == nil ? nil : KanbanTicket.cleanedOptional(prURLField.stringValue),
             branch: existing == nil ? nil : (branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing?.branch),
@@ -1351,5 +1382,15 @@ private final class KanbanSheetContainerView: NSView {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+}
+
+private final class UnlistedKanbanProject: NSObject {
+    let name: String?
+    let path: String?
+
+    init(name: String?, path: String?) {
+        self.name = name
+        self.path = path
     }
 }

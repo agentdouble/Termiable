@@ -440,7 +440,10 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     }
 
     static func standardizedPath(_ path: String) -> String {
-        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
     }
 }
 
