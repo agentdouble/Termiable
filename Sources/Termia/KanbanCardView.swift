@@ -48,9 +48,11 @@ final class KanbanCardView: NSView, NSDraggingSource {
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        let stackTrailing = stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
+        stackTrailing.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            stackTrailing,
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 9),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
         ])
@@ -144,13 +146,35 @@ final class KanbanCardView: NSView, NSDraggingSource {
             replyPreview.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
-        // Row 3: Compact metadata (project name and/or clickable PR link chips / Reply pill / branch)
+        // Row 3 (optional): Clickable PR link chips on dedicated compact row(s) so long cards
+        // never crush the project label or inflate column minimum widths.
         let urls = ticket.effectivePRURLs.compactMap { raw -> (String, URL)? in
             guard let url = KanbanTicket.validWebURL(raw) else { return nil }
             return (raw, url)
         }
+        let limitedURLs = Array(urls.prefix(3))
+        if !limitedURLs.isEmpty {
+            var idx = 0
+            while idx < limitedURLs.count {
+                let slice = limitedURLs[idx..<min(idx + 2, limitedURLs.count)]
+                let prRow = NSStackView()
+                prRow.orientation = .horizontal
+                prRow.alignment = .centerY
+                prRow.spacing = 5
+                for (raw, url) in slice {
+                    let button = KanbanPRLinkButton(label: KanbanTicket.shortPRLabel(for: raw), url: url)
+                    button.onOpen = { [weak self] target in self?.onOpenURL?(target) }
+                    prButtons.append(button)
+                    prRow.addArrangedSubview(button)
+                }
+                stack.addArrangedSubview(prRow)
+                idx += 2
+            }
+        }
+
+        // Row 4: Compact metadata (project name or branch + Pause / Reply controls)
         let projectText = showProject ? ticket.displayProjectName : nil
-        let branchText = urls.isEmpty ? ticket.branch : nil
+        let branchText = limitedURLs.isEmpty ? ticket.branch : nil
         let urgentReply = ticket.canSendFeedback && ticket.hasAttentionState
 
         let meta = NSStackView()
@@ -176,13 +200,6 @@ final class KanbanCardView: NSView, NSDraggingSource {
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         meta.addArrangedSubview(spacer)
 
-        for (raw, url) in urls.prefix(3) {
-            let button = KanbanPRLinkButton(label: KanbanTicket.shortPRLabel(for: raw), url: url)
-            button.onOpen = { [weak self] target in self?.onOpenURL?(target) }
-            prButtons.append(button)
-            meta.addArrangedSubview(button)
-        }
-
         if ticket.supportsCardPause {
             let button = KanbanPauseButton(paused: ticket.paused)
             button.setAccessibilityIdentifier("kanban.card.pause.\(ticket.id.uuidString)")
@@ -194,7 +211,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
             meta.addArrangedSubview(button)
         }
 
-        let compactReply = !urgentReply && !urls.isEmpty
+        let compactReply = !urgentReply && ticket.supportsCardPause && (projectText?.count ?? 0) > 12
         let replyTitle: String
         let replyLabel: String
         if urgentReply {

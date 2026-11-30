@@ -1599,4 +1599,127 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(byID[card1.id]?.status, .merge)
         XCTAssertEqual(byID[card2.id]?.status, .merge)
     }
+
+    @MainActor func testKanbanBoardScrollsAllTheWayRightToDoneAndColumnsMenuTogglesColumns() throws {
+        _ = NSApplication.shared
+
+        let projB = KanbanProjectOption(id: UUID(), name: "ProjetB", path: "/Users/example/Projects/ProjetB")
+        let mergeCard1 = KanbanTicket(
+            title: "Persister les demandes de démo /contact en base avec suivi admin",
+            status: .merge,
+            projectID: projB.id,
+            projectName: projB.name,
+            projectPath: projB.path,
+            progress: "Fusion en cours · PR #3",
+            prURLs: [
+                "https://github.com/agentdouble/formable/pull/3",
+                "https://github.com/agentdouble/formable/pull/4",
+            ],
+            jobID: "job-merge-34"
+        )
+        let mergeCard2 = KanbanTicket(
+            title: "Sélecteur d’avatar et gestion des documents sources dans le Studio",
+            status: .merge,
+            projectID: projB.id,
+            projectName: projB.name,
+            projectPath: projB.path,
+            progress: "Fusion en file · PR #7",
+            prURLs: [
+                "https://github.com/agentdouble/formable/pull/7",
+                "https://github.com/agentdouble/formable/pull/8",
+                "https://github.com/agentdouble/formable/pull/9",
+            ],
+            jobID: "job-merge-78"
+        )
+        let doneCard = KanbanTicket(
+            title: "Corriger le build CI et déployer sur dev",
+            status: .done,
+            projectID: projB.id,
+            projectName: projB.name,
+            projectPath: projB.path,
+            progress: "Fusionnée",
+            jobID: "job-done-1"
+        )
+
+        let kanban = KanbanController()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 920, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = kanban
+        defer { window.close() }
+
+        kanban.update(tickets: [mergeCard1, mergeCard2, doneCard], projects: [projB])
+        window.setContentSize(NSSize(width: 920, height: 600))
+        window.layoutIfNeeded()
+        kanban.view.layoutSubtreeIfNeeded()
+
+        // 1. Multi-PR cards must NOT inflate board width past the standard 1240pt minimum
+        let docView = try XCTUnwrap(kanban.boardScroll.documentView)
+        let clipView = kanban.boardScroll.contentView
+        XCTAssertEqual(kanban.minimumBoardWidth(), 1240, accuracy: 1)
+        XCTAssertEqual(docView.frame.width, 1240, accuracy: 1)
+        XCTAssertEqual(docView.frame.origin, .zero)
+        XCTAssertGreaterThan(docView.frame.width, clipView.bounds.width)
+
+        // 2. Scroll all the way to the right edge -> clipView.bounds.origin.x moves AND stays put after layout!
+        let maxScrollX = docView.frame.width - clipView.bounds.width
+        clipView.scroll(to: NSPoint(x: maxScrollX, y: 0))
+        kanban.boardScroll.reflectScrolledClipView(clipView)
+        window.layoutIfNeeded()
+        kanban.view.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(clipView.bounds.origin.x, maxScrollX, accuracy: 1)
+        XCTAssertEqual(docView.frame.origin, .zero)
+        let doneColumn = try XCTUnwrap(kanban.columnView(for: .done))
+        let doneInScroll = kanban.boardScroll.convert(doneColumn.bounds, from: doneColumn)
+        XCTAssertGreaterThanOrEqual(doneInScroll.minX, 0)
+        XCTAssertLessThanOrEqual(doneInScroll.maxX, kanban.boardScroll.bounds.width + 1)
+
+        // Optional visual preview capture while scrolled all the way to the right (Day + Night)
+        if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
+            let previousAppearance = NSApp.appearance
+            defer {
+                NSApp.appearance = previousAppearance
+                WorkspaceTheme.refresh()
+            }
+            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+            for (name, appearance) in [
+                ("kanban-scroll-right-day.png", NSAppearance.Name.aqua),
+                ("kanban-scroll-right-night.png", NSAppearance.Name.darkAqua),
+            ] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                WorkspaceTheme.refresh()
+                window.layoutIfNeeded()
+                kanban.view.layoutSubtreeIfNeeded()
+                window.orderFront(nil)
+                window.displayIfNeeded()
+                let bitmap = try XCTUnwrap(kanban.view.bitmapImageRepForCachingDisplay(in: kanban.view.bounds))
+                kanban.view.cacheDisplay(in: kanban.view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: output).appendingPathComponent(name)
+                )
+            }
+        }
+
+        // 3. Columns dropdown menu lets the user collapse/expand any column cleanly
+        let menu = kanban.buildColumnsMenu()
+        XCTAssertEqual(menu.items.count, KanbanStatus.allCases.count)
+        let ideasItem = try XCTUnwrap(menu.items.first(where: { $0.title.hasPrefix("Idées agent") }))
+        XCTAssertEqual(ideasItem.state, .on)
+        kanban.setColumn(.ideas, collapsed: true)
+        XCTAssertTrue(kanban.collapsedColumns.contains(.ideas))
+        XCTAssertEqual(kanban.columnsButton.title, "Colonnes (5)")
+        XCTAssertTrue(kanban.columnsButton.emphasized)
+        XCTAssertLessThan(kanban.minimumBoardWidth(), 1150)
+
+        let updatedMenu = kanban.buildColumnsMenu()
+        XCTAssertTrue(updatedMenu.items.contains(where: { $0.title == "Afficher toutes les colonnes actives" }))
+        kanban.setColumn(.ideas, collapsed: false)
+        XCTAssertEqual(kanban.columnsButton.title, "Colonnes")
+        XCTAssertFalse(kanban.columnsButton.emphasized)
+    }
 }
