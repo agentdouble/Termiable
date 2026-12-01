@@ -315,6 +315,11 @@ final class WorkspaceController: NSSplitViewController {
         showTab(.settings)
     }
 
+    func showSoftwareFactorySettings(projectName: String? = nil) {
+        showTab(.settings)
+        detail.settingsPanel.showSoftwareFactory(projectName: projectName)
+    }
+
     func showTab(_ tab: WorkspaceTab) {
         guard activeTab != tab, view.window?.attachedSheet == nil else { return }
         if let activeTab { detail.hideTab(activeTab) }

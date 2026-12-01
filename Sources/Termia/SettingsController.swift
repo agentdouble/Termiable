@@ -3,10 +3,11 @@ import AppKit
 /// Settings share one layout: a pill to switch panes, then titled sections of
 /// rounded cards with evenly spaced rows, centered in the panel.
 final class SettingsController: NSViewController {
-    enum Pane: Int { case shortcuts, personalization, connections, agents }
+    enum Pane: Int { case shortcuts, personalization, connections, agents, softwareFactory }
 
     private let settings: TermiaSettings
-    private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network"), ("Agents", "sparkles")], label: "Settings")
+    private let sfSettingsStore: SoftwareFactorySettingsStore
+    private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network"), ("Agents", "sparkles"), ("SoftwareFactory", "cpu")], label: "Settings")
     let connectionsView = ConnectionsSettingsView()
     let archivesView = WorktreeArchivesView()
     private let scroll = NSScrollView()
@@ -15,6 +16,8 @@ final class SettingsController: NSViewController {
     private let personalization = NSStackView()
     private lazy var agentBrowserSettings = AgentBrowserSettingsView(settings: settings)
     private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
+    lazy var softwareFactorySettings = SoftwareFactorySettingsView(store: sfSettingsStore)
+    private var preferredSFProject: String?
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let rootField = NSTextField()
     private let rootStatus = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
@@ -31,8 +34,9 @@ final class SettingsController: NSViewController {
         ("Agents", ShortcutAction.agentActions),
     ]
 
-    init(settings: TermiaSettings) {
+    init(settings: TermiaSettings, sfSettingsStore: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()) {
         self.settings = settings
+        self.sfSettingsStore = sfSettingsStore
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -86,6 +90,14 @@ final class SettingsController: NSViewController {
         connectionsView.reload()
         agentBrowserSettings.refresh()
         if tabs.selectedIndex == Pane.personalization.rawValue { archivesView.refresh() }
+        if tabs.selectedIndex == Pane.softwareFactory.rawValue {
+            softwareFactorySettings.refresh(preferredProject: preferredSFProject)
+        }
+    }
+
+    func showSoftwareFactory(projectName: String? = nil) {
+        preferredSFProject = projectName
+        select(.softwareFactory)
     }
 
     func cancelRecording() {
@@ -105,6 +117,9 @@ final class SettingsController: NSViewController {
         case .personalization: archivesView.refresh(); display(personalization)
         case .connections: connectionsView.reload(); display(connectionsView)
         case .agents: agentBrowserSettings.refresh(); display(agentBrowserSettings)
+        case .softwareFactory:
+            softwareFactorySettings.refresh(preferredProject: preferredSFProject)
+            display(softwareFactorySettings)
         }
     }
 

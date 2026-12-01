@@ -31,6 +31,9 @@ extension WorkspaceController {
         detail.kanban.onResumeTicket = { [weak self] id in
             self?.resumeKanbanTicket(id: id)
         }
+        detail.kanban.onOpenSFSettings = { [weak self] projectName in
+            self?.showSoftwareFactorySettings(projectName: projectName)
+        }
         kanbanWatcher.onChange = { [weak self] in
             self?.reloadKanbanFromDisk()
         }

@@ -10,6 +10,7 @@ final class KanbanController: NSViewController {
     var onToggleAllPause: ((Bool, Bool) -> Void)?
     var onToggleTicketPause: ((UUID, Bool) -> Void)?
     var onResumeTicket: ((UUID) -> Void)?
+    var onOpenSFSettings: ((String?) -> Void)?
     var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
     private(set) var tickets: [KanbanTicket] = []
@@ -22,6 +23,7 @@ final class KanbanController: NSViewController {
     private let projectFilter = NSPopUpButton()
     let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
     let columnsButton = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Afficher ou replier des colonnes", title: "Colonnes")
+    let sfSettingsButton = WorkspaceButton(symbol: "slider.horizontal.3", help: "Réglages SoftwareFactory", title: "")
     private let newButton = WorkspaceButton(symbol: "plus", help: "New Task", title: "New", emphasized: true)
     let boardScroll = KanbanBoardScrollView()
     private let boardContent = KanbanDoubleClickView()
@@ -84,6 +86,14 @@ final class KanbanController: NSViewController {
         columnsButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         columnsButton.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(columnsButton)
+
+        sfSettingsButton.setAccessibilityLabel("Réglages SoftwareFactory")
+        sfSettingsButton.setAccessibilityIdentifier("kanban.sfSettingsButton")
+        sfSettingsButton.target = self
+        sfSettingsButton.action = #selector(sfSettingsButtonTapped)
+        sfSettingsButton.setContentHuggingPriority(.required, for: .horizontal)
+        sfSettingsButton.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(sfSettingsButton)
 
         newButton.setAccessibilityIdentifier("kanban.newButton")
         newButton.target = self
@@ -174,7 +184,10 @@ final class KanbanController: NSViewController {
             columnsButton.leadingAnchor.constraint(equalTo: pauseButton.trailingAnchor, constant: 8),
             columnsButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             columnsButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            columnsButton.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -10),
+            columnsButton.trailingAnchor.constraint(lessThanOrEqualTo: sfSettingsButton.leadingAnchor, constant: -10),
+
+            sfSettingsButton.trailingAnchor.constraint(equalTo: newButton.leadingAnchor, constant: -8),
+            sfSettingsButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
             newButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
             newButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
@@ -370,6 +383,11 @@ final class KanbanController: NSViewController {
     @objc func columnsButtonTapped() {
         let menu = buildColumnsMenu()
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: columnsButton.bounds.height + 4), in: columnsButton)
+    }
+
+    @objc func sfSettingsButtonTapped() {
+        let selectedName = selectedProjectID.flatMap { id in projects.first { $0.id == id }?.name }
+        onOpenSFSettings?(selectedName)
     }
 
     @objc private func columnsMenuToggle(_ sender: NSMenuItem) {
