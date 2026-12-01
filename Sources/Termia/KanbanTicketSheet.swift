@@ -37,6 +37,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     let initialTab: KanbanSheetTab
     private let sfHomeURL: URL?
     private let hostWindowSize: NSSize?
+    private let colorResolver: KanbanProjectPaletteResolver?
 
     var onSubmit: ((KanbanTicketDraft) -> Void)?
     var onDelete: ((UUID) -> Void)?
@@ -88,7 +89,8 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         focusReply: Bool = false,
         initialTab: KanbanSheetTab = .task,
         sfHomeURL: URL? = nil,
-        hostWindowSize: NSSize? = nil
+        hostWindowSize: NSSize? = nil,
+        colorResolver: KanbanProjectPaletteResolver? = nil
     ) {
         self.existing = existing
         self.projects = projects
@@ -100,6 +102,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         self.selectedTab = self.initialTab
         self.sfHomeURL = sfHomeURL
         self.hostWindowSize = hostWindowSize
+        self.colorResolver = colorResolver
         self.isEditingRequest = (existing == nil)
         self.isPaused = existing?.paused ?? false
         let statusItems = KanbanStatus.allCases.map { ($0.shortTitle, nil as String?) }
@@ -1011,6 +1014,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         for project in projects {
             projectPopup.addItem(withTitle: project.name)
             projectPopup.lastItem?.representedObject = project.id
+            if let colorResolver {
+                projectPopup.lastItem?.image = colorResolver.color(for: project).swatchImage(size: 8)
+            }
         }
         if let existing {
             if let targetID = existing.projectID,

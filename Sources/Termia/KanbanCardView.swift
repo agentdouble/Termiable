@@ -8,6 +8,9 @@ final class KanbanCardView: NSView, NSDraggingSource {
     static let dragPasteboardType = NSPasteboard.PasteboardType("com.agentdouble.termia.kanban-ticket")
 
     let ticket: KanbanTicket
+    let projectColor: KanbanProjectColor?
+    let projectColorKey: String?
+    let customProjectColor: KanbanProjectColor?
     let positionInColumn: Int
     let columnCount: Int
     var onEdit: ((KanbanTicket) -> Void)?
@@ -22,27 +25,56 @@ final class KanbanCardView: NSView, NSDraggingSource {
     var onNavigate: ((UUID, KanbanNavigationDirection) -> Void)?
     var onKeyboardMove: ((UUID, KanbanNavigationDirection) -> Void)?
     var onNewTask: ((KanbanStatus) -> Void)?
+    var onSelectProjectColor: ((String, KanbanProjectColor?) -> Void)?
 
     private var hovered = false { didSet { updateBorder() } }
     private var isFocused = false { didSet { updateBorder() } }
     private var trackingArea: NSTrackingArea?
     private var mouseDownPoint: NSPoint?
     private var didDrag = false
+    private(set) var projectAccentBar: NSView?
     private(set) var prButtons: [NSButton] = []
     private(set) var pauseButton: NSButton?
     private(set) var resumeButton: NSButton?
     private(set) var replyButton: NSButton?
     private weak var progressLabelView: NSView?
 
-    init(ticket: KanbanTicket, showProject: Bool, positionInColumn: Int = 0, columnCount: Int = 1) {
+    init(
+        ticket: KanbanTicket,
+        showProject: Bool,
+        projectColor: KanbanProjectColor? = nil,
+        projectColorKey: String? = nil,
+        customProjectColor: KanbanProjectColor? = nil,
+        positionInColumn: Int = 0,
+        columnCount: Int = 1
+    ) {
         self.ticket = ticket
+        self.projectColor = projectColor
+        self.projectColorKey = projectColorKey
+        self.customProjectColor = customProjectColor
         self.positionInColumn = positionInColumn
         self.columnCount = columnCount
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
+        let cardFill = projectColor.map { ticket.paused ? $0.pausedCardFill : $0.cardFill } ?? WorkspaceTheme.sidebar
+        WorkspaceTheme.fill(self, color: cardFill)
         layer?.cornerRadius = 8
+        layer?.masksToBounds = true
         updateBorder()
+
+        if let projectColor {
+            let accentBar = NSView()
+            accentBar.translatesAutoresizingMaskIntoConstraints = false
+            WorkspaceTheme.fill(accentBar, color: ticket.paused ? projectColor.pausedAccent : projectColor.accent)
+            addSubview(accentBar)
+            NSLayoutConstraint.activate([
+                accentBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+                accentBar.topAnchor.constraint(equalTo: topAnchor),
+                accentBar.bottomAnchor.constraint(equalTo: bottomAnchor),
+                accentBar.widthAnchor.constraint(equalToConstant: 3.5),
+            ])
+            projectAccentBar = accentBar
+        }
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -53,7 +85,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
         let stackTrailing = stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
         stackTrailing.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: projectColor != nil ? 12 : 10),
             stackTrailing,
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 9),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
@@ -185,7 +217,8 @@ final class KanbanCardView: NSView, NSDraggingSource {
         meta.spacing = 6
 
         if let projectText {
-            let projectLabel = WorkspaceTheme.label(projectText, size: 11, color: WorkspaceTheme.muted, weight: .medium)
+            let labelColor = projectColor.map { ticket.paused ? WorkspaceTheme.muted : $0.label } ?? WorkspaceTheme.muted
+            let projectLabel = WorkspaceTheme.label(projectText, size: 11, color: labelColor, weight: .medium)
             projectLabel.lineBreakMode = .byTruncatingTail
             projectLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             meta.addArrangedSubview(projectLabel)
@@ -338,10 +371,10 @@ final class KanbanCardView: NSView, NSDraggingSource {
             color = WorkspaceTheme.attention
             width = 1.5
         } else if hovered {
-            color = WorkspaceTheme.accent
-            width = 1
+            color = projectColor?.accent ?? WorkspaceTheme.accent
+            width = 1.25
         } else {
-            color = WorkspaceTheme.border
+            color = projectColor?.cardBorder ?? WorkspaceTheme.border
             width = 1
         }
         layer?.borderWidth = width
@@ -558,7 +591,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
         makeContextMenu()
     }
 
-    private func makeContextMenu() -> NSMenu {
+    func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.appearance = NSApp.effectiveAppearance
 
@@ -622,11 +655,31 @@ final class KanbanCardView: NSView, NSDraggingSource {
         }
 
         menu.addItem(.separator())
+        if projectColorKey != nil {
+            let colorMenuItem = menu.addItem(withTitle: "Couleur du projet", action: nil, keyEquivalent: "")
+            if let projectColor {
+                colorMenuItem.image = projectColor.swatchImage(size: 10)
+            }
+            colorMenuItem.submenu = KanbanProjectColor.makeSelectionMenu(
+                title: "Couleur du projet",
+                selected: customProjectColor,
+                target: self,
+                action: #selector(selectProjectColor(_:)),
+                representedObject: { $0?.rawValue }
+            )
+            menu.addItem(.separator())
+        }
         let edit = menu.addItem(withTitle: "Edit…", action: #selector(editTicket), keyEquivalent: "")
         edit.target = self
         let delete = menu.addItem(withTitle: "Delete", action: #selector(deleteTicket), keyEquivalent: "")
         delete.target = self
         return menu
+    }
+
+    @objc private func selectProjectColor(_ sender: NSMenuItem) {
+        guard let projectColorKey else { return }
+        let selected = (sender.representedObject as? String).flatMap(KanbanProjectColor.init(rawValue:))
+        onSelectProjectColor?(projectColorKey, selected)
     }
 
     @objc private func moveToStatus(_ sender: NSMenuItem) {
