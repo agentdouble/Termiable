@@ -334,4 +334,98 @@ final class SubprocessRunnerTests: XCTestCase {
         let leaked = afterFiles.subtracting(beforeFiles).filter { $0.hasPrefix("mimpli-ssh-") }
         XCTAssertTrue(leaked.isEmpty, "Temporary SSH input files leaked: \(leaked)")
     }
+
+    // MARK: - Resource Cleanup & Deallocation
+
+    func testProcessAndControllerDeallocateAcrossExitPaths() throws {
+        func assertDeallocates(
+            label: String,
+            file: StaticString = #filePath,
+            line: UInt = #line,
+            run: ((_ onResourcesCreated: @escaping (Process, AnyObject, Pipe, Pipe) -> Void) throws -> Void)
+        ) rethrows {
+            weak var weakProcess: Process?
+            weak var weakController: AnyObject?
+            weak var weakOutPipe: Pipe?
+            weak var weakErrPipe: Pipe?
+
+            try autoreleasepool {
+                try run { process, controller, outPipe, errPipe in
+                    weakProcess = process
+                    weakController = controller
+                    weakOutPipe = outPipe
+                    weakErrPipe = errPipe
+                }
+            }
+
+            let deadline = Date().addingTimeInterval(1.0)
+            while (weakProcess != nil || weakController != nil || weakOutPipe != nil || weakErrPipe != nil) && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+
+            XCTAssertNil(weakProcess, "Process leaked on \(label) path", file: file, line: line)
+            XCTAssertNil(weakController, "ProcessController leaked on \(label) path", file: file, line: line)
+            XCTAssertNil(weakOutPipe, "stdout Pipe leaked on \(label) path", file: file, line: line)
+            XCTAssertNil(weakErrPipe, "stderr Pipe leaked on \(label) path", file: file, line: line)
+        }
+
+        // 1. Normal exit
+        try assertDeallocates(label: "normal exit") { observe in
+            let result = try SubprocessRunner.runInternal(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "printf 'ok'"],
+                timeout: 5,
+                onResourcesCreated: observe
+            )
+            XCTAssertEqual(result.terminationStatus, 0)
+        }
+
+        // 2. Timeout with SIGKILL escalation
+        try assertDeallocates(label: "timeout") { observe in
+            XCTAssertThrowsError(
+                try SubprocessRunner.runInternal(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"),
+                    arguments: ["-c", "trap '' TERM; while :; do sleep 0.05; done"],
+                    timeout: 0.1,
+                    killGracePeriod: 0.1,
+                    onResourcesCreated: observe
+                )
+            ) { error in
+                XCTAssertEqual(error as? SubprocessRunner.Failure, .timedOut(0.1))
+            }
+        }
+
+        // 3. Strict overflow failure
+        try assertDeallocates(label: "overflow") { observe in
+            XCTAssertThrowsError(
+                try SubprocessRunner.runInternal(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"),
+                    arguments: ["-c", "dd if=/dev/zero bs=4096 count=8 2>/dev/null"],
+                    timeout: 5,
+                    killGracePeriod: 0.1,
+                    maxStdoutBytes: 256,
+                    stdoutOverflow: .fail,
+                    onResourcesCreated: observe
+                )
+            ) { error in
+                XCTAssertEqual(error as? SubprocessRunner.Failure, .outputExceededLimit(stream: .stdout, limit: 256))
+            }
+        }
+
+        // 4. Launch failure
+        try assertDeallocates(label: "launch failure") { observe in
+            XCTAssertThrowsError(
+                try SubprocessRunner.runInternal(
+                    executableURL: URL(fileURLWithPath: "/nonexistent/mimpli-missing-binary"),
+                    arguments: [],
+                    timeout: 5,
+                    onResourcesCreated: observe
+                )
+            ) { error in
+                guard case .launchFailed? = error as? SubprocessRunner.Failure else {
+                    return XCTFail("Expected launchFailed, got \(error)")
+                }
+            }
+        }
+    }
 }

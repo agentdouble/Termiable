@@ -111,6 +111,36 @@ enum SubprocessRunner {
         stdoutOverflow: OutputOverflowBehavior = .fail,
         stderrOverflow: OutputOverflowBehavior = .fail
     ) throws -> Result {
+        try runInternal(
+            executableURL: executableURL,
+            arguments: arguments,
+            environment: environment,
+            currentDirectoryURL: currentDirectoryURL,
+            standardInput: standardInput,
+            timeout: timeout,
+            killGracePeriod: killGracePeriod,
+            maxStdoutBytes: maxStdoutBytes,
+            maxStderrBytes: maxStderrBytes,
+            stdoutOverflow: stdoutOverflow,
+            stderrOverflow: stderrOverflow,
+            onResourcesCreated: nil
+        )
+    }
+
+    static func runInternal(
+        executableURL: URL,
+        arguments: [String] = [],
+        environment: [String: String]? = nil,
+        currentDirectoryURL: URL? = nil,
+        standardInput: Any = FileHandle.nullDevice,
+        timeout: TimeInterval = defaultTimeout,
+        killGracePeriod: TimeInterval = defaultKillGracePeriod,
+        maxStdoutBytes: Int = defaultMaxStdoutBytes,
+        maxStderrBytes: Int = defaultMaxStderrBytes,
+        stdoutOverflow: OutputOverflowBehavior = .fail,
+        stderrOverflow: OutputOverflowBehavior = .fail,
+        onResourcesCreated: ((_ process: Process, _ controller: AnyObject, _ stdoutPipe: Pipe, _ stderrPipe: Pipe) -> Void)? = nil
+    ) throws -> Result {
         let effectiveTimeout = max(0, timeout)
         let effectiveGrace = max(0, killGracePeriod)
         let effectiveMaxStdout = max(0, maxStdoutBytes)
@@ -137,14 +167,18 @@ enum SubprocessRunner {
             timeout: effectiveTimeout,
             killGracePeriod: effectiveGrace
         )
-        process.terminationHandler = { _ in
-            controller.markExited()
+        onResourcesCreated?(process, controller, outPipe, errPipe)
+
+        process.terminationHandler = { [weak controller] _ in
+            controller?.markExited()
+        }
+        defer {
+            process.terminationHandler = nil
         }
 
         do {
             try process.run()
         } catch {
-            process.terminationHandler = nil
             throw Failure.launchFailed(error.localizedDescription)
         }
 
@@ -153,11 +187,11 @@ enum SubprocessRunner {
             stream: .stdout,
             maxBytes: effectiveMaxStdout,
             overflow: stdoutOverflow,
-            onOverflow: { stream, limit in
-                controller.requestTermination(reason: .outputExceeded(stream, limit))
+            onOverflow: { [weak controller] stream, limit in
+                controller?.requestTermination(reason: .outputExceeded(stream, limit))
             },
-            onStdoutTruncated: {
-                controller.requestTermination(reason: .stdoutTruncated)
+            onStdoutTruncated: { [weak controller] in
+                controller?.requestTermination(reason: .stdoutTruncated)
             }
         )
         let errReader = PipeReader(
@@ -165,8 +199,8 @@ enum SubprocessRunner {
             stream: .stderr,
             maxBytes: effectiveMaxStderr,
             overflow: stderrOverflow,
-            onOverflow: { stream, limit in
-                controller.requestTermination(reason: .outputExceeded(stream, limit))
+            onOverflow: { [weak controller] stream, limit in
+                controller?.requestTermination(reason: .outputExceeded(stream, limit))
             },
             onStdoutTruncated: {}
         )
