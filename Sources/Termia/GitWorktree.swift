@@ -48,29 +48,55 @@ enum GitWorktree {
         return Creation(workspace: workspace, sourceHasChanges: sourceHasChanges)
     }
 
+    static let defaultGitTimeout: TimeInterval = 60
+
     @discardableResult
     static func git(_ arguments: [String], in directory: String) throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", directory] + arguments
-        var environment = ProcessInfo.processInfo.environment
-        for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-                    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"] {
-            environment.removeValue(forKey: key)
+        try runGit(arguments, in: directory)
+    }
+
+    @discardableResult
+    static func runGit(
+        _ arguments: [String],
+        in directory: String,
+        executableURL: URL = SubprocessRunner.gitExecutable(),
+        timeout: TimeInterval = defaultGitTimeout,
+        killGracePeriod: TimeInterval = SubprocessRunner.defaultKillGracePeriod,
+        maxStdoutBytes: Int = SubprocessRunner.defaultMaxStdoutBytes,
+        maxStderrBytes: Int = SubprocessRunner.defaultMaxStderrBytes
+    ) throws -> String {
+        let environment = SubprocessRunner.sanitizedGitEnvironment()
+        let result: SubprocessRunner.Result
+        do {
+            result = try SubprocessRunner.run(
+                executableURL: executableURL,
+                arguments: ["-C", directory] + arguments,
+                environment: environment,
+                timeout: timeout,
+                killGracePeriod: killGracePeriod,
+                maxStdoutBytes: maxStdoutBytes,
+                maxStderrBytes: maxStderrBytes,
+                stdoutOverflow: .fail,
+                stderrOverflow: .fail
+            )
+        } catch let error as SubprocessRunner.Failure {
+            switch error {
+            case .timedOut:
+                throw Failure(message: "Git command timed out.")
+            case .outputExceededLimit:
+                throw Failure(message: "Git command output exceeded the size limit.")
+            case let .launchFailed(message):
+                throw Failure(message: message.isEmpty ? "Git could not create the isolated workspace." : message)
+            }
         }
-        environment["GIT_TERMINAL_PROMPT"] = "0"
-        process.environment = environment
-        process.standardInput = FileHandle.nullDevice
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = output
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
-        guard process.terminationStatus == 0 else {
-            throw Failure(message: text.isEmpty ? "Git could not create the isolated workspace." : text)
+
+        let stdoutText = String(decoding: result.stdout, as: UTF8.self).trimmingCharacters(in: .newlines)
+        guard result.terminationStatus == 0 else {
+            let stderrText = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackText = stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = !stderrText.isEmpty ? stderrText : fallbackText
+            throw Failure(message: message.isEmpty ? "Git could not create the isolated workspace." : message)
         }
-        return text
+        return stdoutText
     }
 }
