@@ -31,6 +31,10 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     var draftWork: [UUID: DispatchWorkItem] = [:]
     var saving: Set<UUID> = []
     var timer: Timer?
+    let visibilityObserver = WindowVisibilityObserver()
+    private var isAttachingWindow = false
+    var isPollingTimerActive: Bool { timer != nil }
+    var pollingInterval: TimeInterval { filesystem.connection == nil ? 2 : 5 }
     var initialLayout = true
     var restored = false
     var expandedPaths: Set<String>
@@ -74,10 +78,43 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             view.onSplit = { [weak self] in self?.splitEditor() }
         }
         editor.show(nil)
+        visibilityObserver.onVisibilityChanged = { [weak self] isVisible in
+            guard let self else { return }
+            if isVisible {
+                startPollingTimer()
+                if !isAttachingWindow, !isHiddenOrHasHiddenAncestor {
+                    refreshRoots()
+                    refreshLoadedDirectories()
+                }
+            } else {
+                stopPollingTimer()
+            }
+        }
     }
 
     required init?(coder: NSCoder) { nil }
-    deinit { timer?.invalidate() }
+    deinit {
+        stopPollingTimer()
+        visibilityObserver.detach()
+    }
+
+    private func startPollingTimer() {
+        guard window != nil, visibilityObserver.isVisible else {
+            stopPollingTimer()
+            return
+        }
+        if let timer, timer.isValid { return }
+        stopPollingTimer()
+        timer = Timer.scheduledTimer(withTimeInterval: pollingInterval, repeats: true) { [weak self] _ in
+            guard let self, !isHiddenOrHasHiddenAncestor else { return }
+            refreshRoots(); refreshLoadedDirectories()
+        }
+    }
+
+    private func stopPollingTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
     override func layout() {
         super.layout()
         if initialLayout, bounds.width > 0 {
@@ -92,19 +129,23 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        timer?.invalidate(); timer = nil
-        if window != nil {
-            let restorePaths = state.paths
-            let selectedPath = state.selectedPath.flatMap { restorePaths.contains($0) ? $0 : nil } ?? restorePaths.first
-            refreshRoots()
-            timer = Timer.scheduledTimer(withTimeInterval: filesystem.connection == nil ? 2 : 5, repeats: true) { [weak self] _ in
-                guard let self, !isHiddenOrHasHiddenAncestor else { return }
-                refreshRoots(); refreshLoadedDirectories()
-            }
-            if !restored {
-                restored = true
-                for path in restorePaths { open(path, pinned: true, activate: path == selectedPath) }
-            }
+        stopPollingTimer()
+        guard let window else {
+            visibilityObserver.detach()
+            return
+        }
+        let restorePaths = state.paths
+        let selectedPath = state.selectedPath.flatMap { restorePaths.contains($0) ? $0 : nil } ?? restorePaths.first
+        isAttachingWindow = true
+        visibilityObserver.attach(to: window)
+        isAttachingWindow = false
+        refreshRoots()
+        if visibilityObserver.isVisible {
+            startPollingTimer()
+        }
+        if !restored {
+            restored = true
+            for path in restorePaths { open(path, pinned: true, activate: path == selectedPath) }
         }
     }
 

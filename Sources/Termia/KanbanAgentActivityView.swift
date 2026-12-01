@@ -13,8 +13,20 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
     private var userSelectedSource = false
     private var lastRenderedKey = ""
     private var pollTimer: Timer?
+    private var pollingRequested = false
+    private let visibilityObserver = WindowVisibilityObserver()
     private let ioQueue = DispatchQueue(label: "Mimpli.KanbanActivity", qos: .userInitiated)
     private var loadGeneration = 0
+    private var isLoading = false
+    private var pendingReload = false
+    private var pendingForceScrollBottom = false
+
+    var loadSnapshot: ((String, [String]) -> KanbanTaskActivitySnapshot)?
+    var loadSourceContent: ((KanbanActivitySource, KanbanTaskActivitySnapshot) -> KanbanParsedLog)?
+
+    var isPollingActive: Bool {
+        pollTimer != nil
+    }
 
     private let sidebarScroll = NSScrollView()
     private let sidebarContent = KanbanFlippedStackContainer()
@@ -31,17 +43,29 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
     let rawTextView = NSTextView()
     private let rawScroll = NSScrollView()
 
-    init(jobID: String, prURLs: [String] = [], sfHomeURL: URL? = nil) {
+    init(
+        jobID: String,
+        prURLs: [String] = [],
+        sfHomeURL: URL? = nil,
+        loadSnapshot: ((String, [String]) -> KanbanTaskActivitySnapshot)? = nil,
+        loadSourceContent: ((KanbanActivitySource, KanbanTaskActivitySnapshot) -> KanbanParsedLog)? = nil
+    ) {
         self.jobID = jobID
         self.prURLs = prURLs
         self.store = KanbanAgentActivityStore(sfHomeURL: sfHomeURL)
+        self.loadSnapshot = loadSnapshot
+        self.loadSourceContent = loadSourceContent
         super.init(frame: .zero)
+        visibilityObserver.onVisibilityChanged = { [weak self] isVisible in
+            self?.handleWindowVisibilityChanged(isVisible)
+        }
         setupUI()
     }
 
     required init?(coder: NSCoder) { nil }
 
     deinit {
+        visibilityObserver.detach()
         stopPolling()
     }
 
@@ -224,29 +248,90 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         ])
     }
 
-    func startPolling() {
-        stopPolling()
-        reloadAsync()
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            self?.reloadAsync()
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        visibilityObserver.attach(to: window)
+        reconcilePollTimer()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        reconcilePollTimer()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if pollingRequested && window != nil && visibilityObserver.isVisible && !isHiddenOrHasHiddenAncestor {
+            reloadAsync()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        pollTimer = timer
+        reconcilePollTimer()
+    }
+
+    func startPolling() {
+        pollingRequested = true
+        if window != nil && visibilityObserver.isVisible && !isHiddenOrHasHiddenAncestor {
+            reloadAsync()
+        }
+        reconcilePollTimer()
     }
 
     func stopPolling() {
+        pollingRequested = false
+        invalidatePollTimer()
+    }
+
+    private var shouldRunPollTimer: Bool {
+        guard pollingRequested,
+              window != nil,
+              visibilityObserver.isVisible,
+              !isHiddenOrHasHiddenAncestor
+        else {
+            return false
+        }
+        guard let snapshot else { return true }
+        return snapshot.isControllerLive || snapshot.hasLiveAgent
+    }
+
+    private func handleWindowVisibilityChanged(_ isVisible: Bool) {
+        if isVisible {
+            if pollingRequested && !isHiddenOrHasHiddenAncestor {
+                reloadAsync()
+            }
+            reconcilePollTimer()
+        } else {
+            invalidatePollTimer()
+        }
+    }
+
+    private func reconcilePollTimer() {
+        if shouldRunPollTimer {
+            guard pollTimer == nil else { return }
+            let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                self?.reloadAsync()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            pollTimer = timer
+        } else {
+            invalidatePollTimer()
+        }
+    }
+
+    private func invalidatePollTimer() {
         pollTimer?.invalidate()
         pollTimer = nil
     }
 
     func reloadSynchronously() {
-        let snap = store.loadSnapshot(jobID: jobID, prURLs: prURLs)
+        loadGeneration += 1
+        let snap = loadSnapshot?(jobID, prURLs) ?? store.loadSnapshot(jobID: jobID, prURLs: prURLs)
         let target = resolveSelectedSource(in: snap)
-        let parsed = target.map { store.loadSourceContent($0, snapshot: snap) }
+        let parsed = target.map { loadSourceContent?($0, snap) ?? store.loadSourceContent($0, snapshot: snap) }
         applyLoaded(snapshot: snap, selected: target, parsed: parsed, forceScrollBottom: lastRenderedKey.isEmpty)
+        reconcilePollTimer()
     }
 
     func selectSource(id: String) {
+        loadGeneration += 1
         userSelectedSource = true
         selectedSourceID = id
         lastRenderedKey = ""
@@ -257,13 +342,36 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         isRawMode.toggle()
         updateRawToggleAppearance()
         lastRenderedKey = ""
-        if let snap = snapshot, let target = resolveSelectedSource(in: snap) {
-            let parsed = store.loadSourceContent(target, snapshot: snap)
-            applyLoaded(snapshot: snap, selected: target, parsed: parsed, forceScrollBottom: false)
+        guard let snap = snapshot, let target = resolveSelectedSource(in: snap) else {
+            return
+        }
+        loadGeneration += 1
+        let gen = loadGeneration
+        let store = self.store
+        let sourceContentLoader = self.loadSourceContent ?? { source, snapshot in
+            store.loadSourceContent(source, snapshot: snapshot)
+        }
+        ioQueue.async { [weak self] in
+            let parsed = sourceContentLoader(target, snap)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.loadGeneration == gen else { return }
+                self.applyLoaded(snapshot: snap, selected: target, parsed: parsed, forceScrollBottom: false)
+                self.reconcilePollTimer()
+            }
         }
     }
 
-    private func reloadAsync(forceScrollBottom: Bool = false) {
+    func reloadAsync(forceScrollBottom: Bool = false) {
+        if isLoading {
+            pendingReload = true
+            pendingForceScrollBottom = pendingForceScrollBottom || forceScrollBottom
+            return
+        }
+        startLoad(forceScrollBottom: forceScrollBottom)
+    }
+
+    private func startLoad(forceScrollBottom: Bool) {
+        isLoading = true
         loadGeneration += 1
         let gen = loadGeneration
         let currentSelected = selectedSourceID
@@ -273,24 +381,74 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         let store = self.store
         let jobID = self.jobID
         let prURLs = self.prURLs
+        let snapshotLoader = self.loadSnapshot ?? { jobID, prURLs in
+            store.loadSnapshot(jobID: jobID, prURLs: prURLs)
+        }
+        let sourceContentLoader = self.loadSourceContent ?? { source, snapshot in
+            store.loadSourceContent(source, snapshot: snapshot)
+        }
 
         ioQueue.async { [weak self] in
-            let snap = store.loadSnapshot(jobID: jobID, prURLs: prURLs)
+            let snap = snapshotLoader(jobID, prURLs)
             let resolved = Self.pickSource(in: snap, currentID: currentSelected, userSelected: userChose)
             let key = "\(snap.fingerprint)|\(resolved?.id ?? "")|\(currentRaw ? 1 : 0)"
             if key == previousKey {
+                DispatchQueue.main.async { [weak self] in
+                    self?.finishLoad(
+                        generation: gen,
+                        snapshot: snap,
+                        selected: resolved,
+                        parsed: nil,
+                        unchanged: true,
+                        forceScrollBottom: forceScrollBottom,
+                        previousKeyWasEmpty: previousKey.isEmpty
+                    )
+                }
                 return
             }
-            let parsed = resolved.map { store.loadSourceContent($0, snapshot: snap) }
+            let parsed = resolved.map { sourceContentLoader($0, snap) }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.loadGeneration == gen else { return }
-                self.applyLoaded(
+                self?.finishLoad(
+                    generation: gen,
                     snapshot: snap,
                     selected: resolved,
                     parsed: parsed,
-                    forceScrollBottom: forceScrollBottom || previousKey.isEmpty
+                    unchanged: false,
+                    forceScrollBottom: forceScrollBottom,
+                    previousKeyWasEmpty: previousKey.isEmpty
                 )
             }
+        }
+    }
+
+    private func finishLoad(
+        generation gen: Int,
+        snapshot snap: KanbanTaskActivitySnapshot,
+        selected resolved: KanbanActivitySource?,
+        parsed: KanbanParsedLog?,
+        unchanged: Bool,
+        forceScrollBottom: Bool,
+        previousKeyWasEmpty: Bool
+    ) {
+        isLoading = false
+        if loadGeneration == gen {
+            if unchanged {
+                self.snapshot = snap
+            } else {
+                applyLoaded(
+                    snapshot: snap,
+                    selected: resolved,
+                    parsed: parsed,
+                    forceScrollBottom: forceScrollBottom || previousKeyWasEmpty
+                )
+            }
+        }
+        reconcilePollTimer()
+        if pendingReload {
+            let shouldScroll = pendingForceScrollBottom
+            pendingReload = false
+            pendingForceScrollBottom = false
+            startLoad(forceScrollBottom: shouldScroll)
         }
     }
 
