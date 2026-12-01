@@ -261,6 +261,34 @@ final class FileExplorerTests: XCTestCase {
         XCTAssertEqual(run.record.fileExplorer?.isOpen, true)
         XCTAssertEqual(controller.dockLayout(for: run).selected, explorerID)
     }
+    private final class MockVisibilityWindow: NSWindow {
+        var simulatedOcclusionState: NSWindow.OcclusionState
+        var simulatedMiniaturized: Bool
+
+        override var occlusionState: NSWindow.OcclusionState {
+            simulatedOcclusionState
+        }
+
+        override var isMiniaturized: Bool {
+            simulatedMiniaturized
+        }
+
+        init(
+            occlusionState: NSWindow.OcclusionState = .visible,
+            isMiniaturized: Bool = false
+        ) {
+            self.simulatedOcclusionState = occlusionState
+            self.simulatedMiniaturized = isMiniaturized
+            super.init(
+                contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+                styleMask: [.titled, .resizable, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            isReleasedWhenClosed = false
+        }
+    }
+
     func testLazyTreeCellsUseTheWholeSidebarWidth() throws {
         _ = NSApplication.shared
         let root = try temporaryDirectory()
@@ -281,5 +309,91 @@ final class FileExplorerTests: XCTestCase {
             let cell = try XCTUnwrap(view.outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView)
             XCTAssertGreaterThan(try XCTUnwrap(cell.textField).bounds.width, 120)
         }
+    }
+
+    func testFileExplorerSuspendsPollingWhenOccludedOrMiniaturizedAndRefreshesOnForegroundReturn() throws {
+        _ = NSApplication.shared
+        let root = try temporaryDirectory()
+        try "initial".write(to: root.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+
+        var directoryQueryCount = 0
+        let view = FileExplorerView(state: FileExplorerState(), session: UUID(), connection: nil, recoveryRoot: root)
+        view.directories = {
+            directoryQueryCount += 1
+            return [root.path]
+        }
+
+        let window = MockVisibilityWindow(occlusionState: .visible, isMiniaturized: false)
+        window.contentView = view
+        defer { window.contentView = nil; window.close() }
+
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertNotNil(view.timer)
+        XCTAssertEqual(view.pollingInterval, 2)
+        waitUntil { view.outline.numberOfRows == 2 }
+
+        // Duplicate visible notifications must not trigger redundant refreshes.
+        let countAfterAttach = directoryQueryCount
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+        XCTAssertEqual(directoryQueryCount, countAfterAttach)
+
+        // Occluding the window suspends the polling timer.
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+        XCTAssertNil(view.timer)
+
+        // Create a file while occluded; miniaturizing/deminiaturizing while still occluded stays suspended.
+        try "added while occluded".write(to: root.appendingPathComponent("b.txt"), atomically: true, encoding: .utf8)
+        window.simulatedMiniaturized = true
+        NotificationCenter.default.post(name: NSWindow.didMiniaturizeNotification, object: window)
+        window.simulatedMiniaturized = false
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countAfterAttach)
+
+        // Returning to foreground resumes polling and immediately refreshes roots and loaded directories.
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countAfterAttach + 1)
+        waitUntil { view.outline.numberOfRows == 3 }
+
+        // Miniaturizing suspends the polling timer; deminiaturizing resumes and refreshes immediately.
+        let countBeforeMiniaturize = directoryQueryCount
+        window.simulatedMiniaturized = true
+        NotificationCenter.default.post(name: NSWindow.didMiniaturizeNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+
+        try "added while miniaturized".write(to: root.appendingPathComponent("c.txt"), atomically: true, encoding: .utf8)
+        window.simulatedMiniaturized = false
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countBeforeMiniaturize + 1)
+        waitUntil { view.outline.numberOfRows == 4 }
+
+        // Returning to foreground while hidden resumes the timer without triggering an immediate refresh.
+        view.isHidden = true
+        let countWhileHidden = directoryQueryCount
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countWhileHidden)
+        view.isHidden = false
+
+        // Detaching from the window stops polling and removes notification observers.
+        window.contentView = nil
+        XCTAssertFalse(view.isPollingTimerActive)
+        let countAfterDetach = directoryQueryCount
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countAfterDetach)
     }
 }
