@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <util.h>
@@ -97,9 +98,17 @@ int termia_pty_open_process(const char *shell, const char *directory,
         .ws_xpixel = (unsigned short)(columns * 8),
         .ws_ypixel = (unsigned short)(rows * 18)
     };
+    int max_fd = 65536;
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < (rlim_t)max_fd) {
+        max_fd = (int)rl.rlim_cur;
+    }
     int fd = -1;
     pid_t pid = forkpty(&fd, NULL, NULL, &size);
     if (pid == 0) {
+        for (int i = 3; i < max_fd; i++) {
+            close(i);
+        }
         if (chdir(directory) == -1) _exit(126);
         execve(shell, arguments ? (char * const *)arguments : argv, env);
         _exit(127);
