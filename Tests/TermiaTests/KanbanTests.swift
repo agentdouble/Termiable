@@ -1607,31 +1607,75 @@ final class KanbanTests: XCTestCase {
 
         let store = KanbanStore(url: dir.appendingPathComponent("kanban.json"))
 
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/bin/sh")
-        child.arguments = ["-c", "echo ready; exec /bin/sleep 30"]
-        let stdoutPipe = Pipe()
-        child.standardOutput = stdoutPipe
-        child.standardError = FileHandle.nullDevice
+        // Control FD opened WITHOUT O_CLOEXEC and flock-locked to prove our raw posix_spawn
+        // harness inherits non-CLOEXEC descriptors (unlike Foundation.Process which sets
+        // POSIX_SPAWN_CLOEXEC_DEFAULT on Darwin).
+        let controlURL = dir.appendingPathComponent("control.lock")
+        var controlFD = open(controlURL.path, O_CREAT | O_RDWR, 0o600)
+        XCTAssertGreaterThanOrEqual(controlFD, 0)
+        defer { if controlFD >= 0 { close(controlFD) } }
+        let controlFlags = fcntl(controlFD, F_GETFD)
+        XCTAssertGreaterThanOrEqual(controlFlags, 0)
+        XCTAssertEqual(controlFlags & FD_CLOEXEC, 0, "Control fd must not have FD_CLOEXEC set")
+        XCTAssertEqual(flock(controlFD, LOCK_EX), 0)
+
+        let readyURL = dir.appendingPathComponent("child-ready")
+        let script = """
+        if [ -e "/dev/fd/$1" ]; then printf 'inherited\\n' > "$2.tmp"; else printf 'closed\\n' > "$2.tmp"; fi
+        mv "$2.tmp" "$2"
+        exec /bin/sleep 30
+        """
+
+        var childPID: pid_t = 0
         defer {
-            if child.isRunning {
-                child.terminate()
-                child.waitUntilExit()
+            if childPID > 0 {
+                _ = kill(childPID, SIGKILL)
+                var status: Int32 = 0
+                _ = waitpid(childPID, &status, 0)
             }
         }
 
         _ = try store.mutate { doc in
             XCTAssertTrue(KanbanAgentActivityStore.isLockHeld(at: store.lockURL))
-            try child.run()
-            let readyData = stdoutPipe.fileHandleForReading.availableData
-            XCTAssertEqual(String(data: readyData, encoding: .utf8), "ready\n")
+
+            let args = ["/bin/sh", "-c", script, "sh", "\(controlFD)", readyURL.path]
+            let cArgs: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
+            defer { cArgs.forEach { free($0) } }
+            let env = ["PATH=/usr/bin:/bin"]
+            let cEnv: [UnsafeMutablePointer<CChar>?] = env.map { strdup($0) } + [nil]
+            defer { cEnv.forEach { free($0) } }
+
+            // Raw posix_spawn with attrp == nil (no POSIX_SPAWN_CLOEXEC_DEFAULT)
+            let rc = posix_spawn(&childPID, "/bin/sh", nil, nil, cArgs, cEnv)
+            XCTAssertEqual(rc, 0, "posix_spawn failed with errno \(rc)")
+            XCTAssertGreaterThan(childPID, 0)
+
+            // Wait until the child has exec'd and recorded /dev/fd/<controlFD> while store.mutate holds .lock
+            let deadline = Date().addingTimeInterval(5.0)
+            while !FileManager.default.fileExists(atPath: readyURL.path), Date() < deadline {
+                usleep(10_000)
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: readyURL.path), "Child did not signal readiness before timeout")
+            let report = try String(contentsOf: readyURL, encoding: .utf8)
+            XCTAssertEqual(report, "inherited\n", "Spawned child must inherit non-CLOEXEC control fd to validate the test harness")
+
             doc.tickets.append(KanbanTicket(title: "Initial ticket", status: .todo))
         }
 
-        XCTAssertTrue(child.isRunning)
-        XCTAssertFalse(KanbanAgentActivityStore.isLockHeld(at: store.lockURL))
+        // Child must still be alive after mutate returns.
+        XCTAssertEqual(kill(childPID, 0), 0, "Spawned child should still be running")
 
-        // Verify an exclusive non-blocking flock succeeds immediately while the child is still alive.
+        // Control check: close parent's controlFD and verify the live child still holds its flock.
+        close(controlFD)
+        controlFD = -1
+        let controlProbeFD = open(controlURL.path, O_RDWR | O_CLOEXEC)
+        XCTAssertGreaterThanOrEqual(controlProbeFD, 0)
+        defer { if controlProbeFD >= 0 { close(controlProbeFD) } }
+        XCTAssertEqual(flock(controlProbeFD, LOCK_EX | LOCK_NB), -1, "Control flock should remain held by the live child")
+        XCTAssertEqual(errno, EWOULDBLOCK)
+
+        // Lock assertion: KanbanStore's .lock must NOT be held by the live child because it was opened with O_CLOEXEC.
+        XCTAssertFalse(KanbanAgentActivityStore.isLockHeld(at: store.lockURL))
         let probeFD = open(store.lockURL.path, O_RDWR | O_CLOEXEC)
         XCTAssertGreaterThanOrEqual(probeFD, 0)
         defer { if probeFD >= 0 { close(probeFD) } }
@@ -1643,7 +1687,7 @@ final class KanbanTests: XCTestCase {
             doc.tickets.append(KanbanTicket(title: "Second ticket", status: .done))
         }
         XCTAssertEqual(second.document.tickets.count, 2)
-        XCTAssertTrue(child.isRunning)
+        XCTAssertEqual(kill(childPID, 0), 0)
     }
 
     func testKanbanStoreMutateThrowsWhenLockOpenFailsWithoutRunningTransformOrWriting() throws {
