@@ -10,11 +10,15 @@ final class KanbanController: NSViewController {
     var onToggleAllPause: ((Bool, Bool) -> Void)?
     var onToggleTicketPause: ((UUID, Bool) -> Void)?
     var onResumeTicket: ((UUID) -> Void)?
+    var onOpenSFSettings: ((String?) -> Void)?
+    var onSelectProjectColor: ((String, KanbanProjectColor?) -> Void)?
     var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
     private(set) var tickets: [KanbanTicket] = []
     private(set) var projects: [KanbanProjectOption] = []
     private(set) var pauseState = KanbanPauseState()
+    private(set) var projectColors: [String: KanbanProjectColor] = [:]
+    private(set) var colorResolver = KanbanProjectPaletteResolver()
     private(set) var selectedProjectID: UUID?
     var defaultCreateProjectID: UUID?
 
@@ -22,6 +26,7 @@ final class KanbanController: NSViewController {
     private let projectFilter = NSPopUpButton()
     let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
     let columnsButton = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Afficher ou replier des colonnes", title: "Colonnes")
+    let sfSettingsButton = WorkspaceButton(symbol: "slider.horizontal.3", help: "Réglages SoftwareFactory", title: "")
     private let newButton = WorkspaceButton(symbol: "plus", help: "New Task", title: "New", emphasized: true)
     let boardScroll = KanbanBoardScrollView()
     private let boardContent = KanbanDoubleClickView()
@@ -84,6 +89,14 @@ final class KanbanController: NSViewController {
         columnsButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         columnsButton.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(columnsButton)
+
+        sfSettingsButton.setAccessibilityLabel("Réglages SoftwareFactory")
+        sfSettingsButton.setAccessibilityIdentifier("kanban.sfSettingsButton")
+        sfSettingsButton.target = self
+        sfSettingsButton.action = #selector(sfSettingsButtonTapped)
+        sfSettingsButton.setContentHuggingPriority(.required, for: .horizontal)
+        sfSettingsButton.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(sfSettingsButton)
 
         newButton.setAccessibilityIdentifier("kanban.newButton")
         newButton.target = self
@@ -174,7 +187,10 @@ final class KanbanController: NSViewController {
             columnsButton.leadingAnchor.constraint(equalTo: pauseButton.trailingAnchor, constant: 8),
             columnsButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             columnsButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            columnsButton.trailingAnchor.constraint(lessThanOrEqualTo: newButton.leadingAnchor, constant: -10),
+            columnsButton.trailingAnchor.constraint(lessThanOrEqualTo: sfSettingsButton.leadingAnchor, constant: -10),
+
+            sfSettingsButton.trailingAnchor.constraint(equalTo: newButton.leadingAnchor, constant: -8),
+            sfSettingsButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
             newButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
             newButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
@@ -210,10 +226,21 @@ final class KanbanController: NSViewController {
         boardScroll.syncDocumentFrame()
     }
 
-    func update(tickets: [KanbanTicket], projects: [KanbanProjectOption], pauseState: KanbanPauseState = KanbanPauseState()) {
+    func update(
+        tickets: [KanbanTicket],
+        projects: [KanbanProjectOption],
+        pauseState: KanbanPauseState = KanbanPauseState(),
+        projectColors: [String: KanbanProjectColor] = [:]
+    ) {
         self.tickets = tickets
         self.projects = projects
         self.pauseState = pauseState
+        self.projectColors = projectColors
+        self.colorResolver = KanbanProjectPaletteResolver(
+            projects: projects,
+            tickets: tickets,
+            overrides: projectColors
+        )
         if let selectedProjectID, !projects.contains(where: { $0.id == selectedProjectID }) {
             self.selectedProjectID = nil
         }
@@ -372,6 +399,11 @@ final class KanbanController: NSViewController {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: columnsButton.bounds.height + 4), in: columnsButton)
     }
 
+    @objc func sfSettingsButtonTapped() {
+        let selectedName = selectedProjectID.flatMap { id in projects.first { $0.id == id }?.name }
+        onOpenSFSettings?(selectedName)
+    }
+
     @objc private func columnsMenuToggle(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let status = KanbanStatus(rawValue: raw) else { return }
         let currentlyCollapsed = collapsedColumns.contains(status)
@@ -466,6 +498,7 @@ final class KanbanController: NSViewController {
                 let isPaused = pauseState.isProjectPaused(name: project.name, path: project.path)
                 projectFilter.addItem(withTitle: isPaused ? "\(project.name) · En pause" : project.name)
                 projectFilter.lastItem?.representedObject = project.id
+                projectFilter.lastItem?.image = colorResolver.color(for: project).swatchImage(size: 8)
             }
         }
         if let selectedProjectID,
@@ -485,6 +518,7 @@ final class KanbanController: NSViewController {
             columnViews[status]?.update(
                 tickets: statusTickets,
                 showProject: showProject,
+                colorResolver: colorResolver,
                 onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false, initialTab: .task) },
                 onReply: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: true, initialTab: .task) },
                 onInspectActivity: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false, initialTab: .activity) },
@@ -510,7 +544,10 @@ final class KanbanController: NSViewController {
                 onOpenURL: { [weak self] url in self?.onOpenURL?(url) },
                 onNavigate: { [weak self] id, direction in self?.navigate(from: id, direction: direction) },
                 onKeyboardMove: { [weak self] id, direction in self?.keyboardMove(ticketID: id, direction: direction) },
-                onNewTask: { [weak self] colStatus in self?.presentEditor(existing: nil, status: colStatus) }
+                onNewTask: { [weak self] colStatus in self?.presentEditor(existing: nil, status: colStatus) },
+                onSelectProjectColor: { [weak self] projectKey, color in
+                    self?.onSelectProjectColor?(projectKey, color)
+                }
             )
         }
 
@@ -795,6 +832,11 @@ final class KanbanController: NSViewController {
                 let item = NSMenuItem(title: target.name, action: #selector(pauseMenuToggleProject(_:)), keyEquivalent: "")
                 item.target = self
                 item.state = isPaused ? .on : .off
+                let colorKey = target.path.map(KanbanProjectPaletteResolver.projectKey(forPath:))
+                    ?? KanbanProjectPaletteResolver.normalizeStorageKey(target.name)
+                if let colorKey {
+                    item.image = colorResolver.color(forKey: colorKey).swatchImage(size: 8)
+                }
                 item.representedObject = PauseProjectMenuPayload(name: target.name, path: target.path, shouldPause: !isPaused)
                 menu.addItem(item)
             }
@@ -848,7 +890,8 @@ final class KanbanController: NSViewController {
             defaultProjectID: preferredProject,
             focusReply: focusReply,
             initialTab: initialTab,
-            hostWindowSize: view.window?.contentLayoutRect.size
+            hostWindowSize: view.window?.contentLayoutRect.size,
+            colorResolver: colorResolver
         )
         sheet.onSubmit = { [weak self] draft in
             guard let self else { return }
@@ -1228,6 +1271,7 @@ private final class KanbanColumnView: NSView {
     func update(
         tickets: [KanbanTicket],
         showProject: Bool,
+        colorResolver: KanbanProjectPaletteResolver,
         onEdit: @escaping (KanbanTicket) -> Void,
         onReply: @escaping (KanbanTicket) -> Void,
         onInspectActivity: @escaping (KanbanTicket) -> Void,
@@ -1239,7 +1283,8 @@ private final class KanbanColumnView: NSView {
         onOpenURL: @escaping (URL) -> Void,
         onNavigate: @escaping (UUID, KanbanNavigationDirection) -> Void,
         onKeyboardMove: @escaping (UUID, KanbanNavigationDirection) -> Void,
-        onNewTask: @escaping (KanbanStatus) -> Void
+        onNewTask: @escaping (KanbanStatus) -> Void,
+        onSelectProjectColor: @escaping (String, KanbanProjectColor?) -> Void
     ) {
         lastTicketCount = tickets.count
         let countText = "\(tickets.count) \(tickets.count == 1 ? "task" : "tasks")"
@@ -1256,9 +1301,13 @@ private final class KanbanColumnView: NSView {
         cardViews.removeAll(keepingCapacity: true)
 
         for (index, ticket) in tickets.enumerated() {
+            let colorKey = colorResolver.canonicalKey(for: ticket)
             let card = KanbanCardView(
                 ticket: ticket,
                 showProject: showProject,
+                projectColor: colorKey.map { colorResolver.color(forKey: $0) },
+                projectColorKey: colorKey,
+                customProjectColor: colorKey.flatMap { colorResolver.customColor(forKey: $0) },
                 positionInColumn: index,
                 columnCount: tickets.count
             )
@@ -1274,6 +1323,7 @@ private final class KanbanColumnView: NSView {
             card.onNavigate = onNavigate
             card.onKeyboardMove = onKeyboardMove
             card.onNewTask = onNewTask
+            card.onSelectProjectColor = onSelectProjectColor
             cardsStack.addArrangedSubview(card)
             let cardWidth = card.widthAnchor.constraint(equalTo: cardsStack.widthAnchor)
             cardWidth.priority = NSLayoutConstraint.Priority(999)

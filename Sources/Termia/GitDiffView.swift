@@ -17,10 +17,28 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         case file(String)
     }
 
+    private static let localWatchedPollingInterval: TimeInterval = 20.0
+    private static let localFallbackPollingInterval: TimeInterval = 2.0
+    private static let remotePollingInterval: TimeInterval = 3.5
+
     let service: GitDiffService
     let queue = DispatchQueue(label: "Mimpli.GitDiff", qos: .userInitiated)
     private let watcher = GitDiffWatcher()
+    private let visibilityObserver = WindowVisibilityObserver()
     private var timer: Timer?
+    private var activePollingInterval: TimeInterval?
+    private var isAttachingWindow = false
+
+    var isPollingTimerActive: Bool {
+        timer != nil
+    }
+
+    var pollingInterval: TimeInterval {
+        if service.connection != nil {
+            return Self.remotePollingInterval
+        }
+        return watcher.isWatching ? Self.localWatchedPollingInterval : Self.localFallbackPollingInterval
+    }
 
     var state: GitDiffState
     var directories: (() -> [String])?
@@ -103,6 +121,18 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             guard let self, !isHiddenOrHasHiddenAncestor else { return }
             refreshNow()
         }
+
+        visibilityObserver.onVisibilityChanged = { [weak self] isVisible in
+            guard let self else { return }
+            if isVisible {
+                updatePollingTimer()
+                if !isAttachingWindow, !isHiddenOrHasHiddenAncestor {
+                    refreshNow()
+                }
+            } else {
+                stopPollingTimer()
+            }
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -113,8 +143,31 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     func stopMonitoring() {
         watcher.stop()
+        stopPollingTimer()
+        visibilityObserver.detach()
+    }
+
+    private func updatePollingTimer() {
+        guard window != nil, visibilityObserver.isVisible else {
+            stopPollingTimer()
+            return
+        }
+        let targetInterval = pollingInterval
+        if let timer, timer.isValid, activePollingInterval == targetInterval {
+            return
+        }
+        stopPollingTimer()
+        activePollingInterval = targetInterval
+        timer = Timer.scheduledTimer(withTimeInterval: targetInterval, repeats: true) { [weak self] _ in
+            guard let self, !isHiddenOrHasHiddenAncestor else { return }
+            refreshNow()
+        }
+    }
+
+    private func stopPollingTimer() {
         timer?.invalidate()
         timer = nil
+        activePollingInterval = nil
     }
 
     func focus() {
@@ -141,13 +194,12 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         stopMonitoring()
-        guard window != nil else { return }
+        guard let window else { return }
+        isAttachingWindow = true
+        visibilityObserver.attach(to: window)
+        isAttachingWindow = false
         refreshNow()
-        let interval: TimeInterval = service.connection == nil ? 2.0 : 3.5
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            guard let self, !isHiddenOrHasHiddenAncestor else { return }
-            refreshNow()
-        }
+        updatePollingTimer()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -538,6 +590,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
                 watcher.stop()
             }
         }
+        updatePollingTimer()
 
         let changed = forceRender || snapshot != newSnapshot
         snapshot = newSnapshot

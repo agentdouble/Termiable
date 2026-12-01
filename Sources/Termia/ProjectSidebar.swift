@@ -59,6 +59,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onArchiveProject: ((WorkspaceProject) -> Void)?
     var onShowArchivedProjects: (() -> Void)?
     var onRenameProject: ((WorkspaceProject) -> Void)?
+    var projectColorInfo: ((WorkspaceProject) -> (effective: KanbanProjectColor, custom: KanbanProjectColor?))?
+    var onSelectProjectColor: ((WorkspaceProject, KanbanProjectColor?) -> Void)?
     var onRenameSpace: ((WorkspaceSpace) -> Void)?
     var onDrop: ((WorkspaceDrop) -> Bool)?
     var onSettings: (() -> Void)?
@@ -393,6 +395,17 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             let rename = menu.addItem(withTitle: "Rename…", action: #selector(renameProject(_:)), keyEquivalent: "")
             rename.target = self
             rename.representedObject = project
+            if let colorInfo = projectColorInfo?(project), onSelectProjectColor != nil {
+                let colorItem = menu.addItem(withTitle: "Couleur des cartes", action: nil, keyEquivalent: "")
+                colorItem.image = colorInfo.effective.swatchImage(size: 10)
+                colorItem.submenu = KanbanProjectColor.makeSelectionMenu(
+                    title: "Couleur des cartes",
+                    selected: colorInfo.custom,
+                    target: self,
+                    action: #selector(selectProjectColor(_:)),
+                    representedObject: { ProjectColorSelectionPayload(project: project, color: $0) }
+                )
+            }
             if project.connectionID == nil {
                 let open = menu.addItem(withTitle: "Open in Finder", action: #selector(openProjectInFinder(_:)), keyEquivalent: "")
                 open.target = self
@@ -429,6 +442,12 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     @objc private func renameProject(_ sender: NSMenuItem) {
         if let project = sender.representedObject as? WorkspaceProject { onRenameProject?(project) }
+    }
+
+    @objc private func selectProjectColor(_ sender: NSMenuItem) {
+        if let payload = sender.representedObject as? ProjectColorSelectionPayload {
+            onSelectProjectColor?(payload.project, payload.color)
+        }
     }
 
     @objc private func renameSpace(_ sender: NSMenuItem) {
@@ -761,4 +780,14 @@ private final class WorkspaceSelectionRow: NSTableRowView {
     }
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+private final class ProjectColorSelectionPayload: NSObject {
+    let project: WorkspaceProject
+    let color: KanbanProjectColor?
+
+    init(project: WorkspaceProject, color: KanbanProjectColor?) {
+        self.project = project
+        self.color = color
+    }
 }

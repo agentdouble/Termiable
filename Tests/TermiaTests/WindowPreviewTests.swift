@@ -127,14 +127,17 @@ final class WindowPreviewTests: XCTestCase {
             detail.kanban.update(
                 tickets: [
                     KanbanTicket(title: "Add export CSV", status: .todo, projectID: brefgo.id, projectName: "brefgo", projectPath: brefgo.path),
+                    KanbanTicket(title: "Sync daily notes", status: .todo, projectID: notes.id, projectName: "notes", projectPath: notes.path, paused: true),
                     KanbanTicket(title: "Fix PTY resize", status: .inProgress, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, progress: "Worker · TerminalView.swift", branch: "sf-task/1/pty"),
-                    KanbanTicket(title: "Clarify shortcut", status: .inProgress, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, jobID: "sf-demo", needsAttention: true, error: "Confirm key binding"),
+                    KanbanTicket(title: "Clarify shortcut", status: .inProgress, projectID: brefgo.id, projectName: "brefgo", projectPath: brefgo.path, jobID: "sf-demo", needsAttention: true, error: "Confirm key binding"),
                     KanbanTicket(title: "Kanban mode", status: .review, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, progress: "Checks passed", prURL: "https://github.com/agentdouble/termia/pull/42"),
+                    KanbanTicket(title: "Markdown index", status: .merge, projectID: notes.id, projectName: "notes", projectPath: notes.path, progress: "Merge queue", prURL: "https://github.com/agentdouble/notes/pull/8"),
                     KanbanTicket(title: "Inherit split dir", status: .done, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, prURL: "https://github.com/agentdouble/termia/pull/39"),
                 ],
                 projects: [
                     KanbanProjectOption(id: mimpli.id, name: "mimpli", path: mimpli.path),
                     KanbanProjectOption(id: brefgo.id, name: "brefgo", path: brefgo.path),
+                    KanbanProjectOption(id: notes.id, name: "notes", path: notes.path),
                 ]
             )
         case "settings":

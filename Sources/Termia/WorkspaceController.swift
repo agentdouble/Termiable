@@ -131,6 +131,12 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onNewTerminal = { [weak self] in self?.newTerminal() }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onRenameProject = { [weak self] project in self?.renameProject(project) }
+        sidebar.projectColorInfo = { [weak self] project in
+            self?.kanbanProjectColorInfo(for: project) ?? (.cobalt, nil)
+        }
+        sidebar.onSelectProjectColor = { [weak self] project, color in
+            self?.setKanbanProjectColor(color, projectKey: KanbanProjectPaletteResolver.projectKey(forPath: project.path))
+        }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
         sidebar.onArchiveProject = { [weak self] project in self?.setProjectArchived(project, archived: true) }
         sidebar.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
@@ -313,6 +319,11 @@ final class WorkspaceController: NSSplitViewController {
 
     func showSettings() {
         showTab(.settings)
+    }
+
+    func showSoftwareFactorySettings(projectName: String? = nil) {
+        showTab(.settings)
+        detail.settingsPanel.showSoftwareFactory(projectName: projectName)
     }
 
     func showTab(_ tab: WorkspaceTab) {

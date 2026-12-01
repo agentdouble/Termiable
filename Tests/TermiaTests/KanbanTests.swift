@@ -1290,12 +1290,19 @@ final class KanbanTests: XCTestCase {
         XCTAssertTrue(activity.sourceTitles.contains("Worker · cors-api"))
         XCTAssertTrue(activity.markdownView.string.contains("backend/cors.go"))
 
-        // Toggle raw mode
+        // Toggle raw mode (loads asynchronously on ioQueue)
         activity.toggleRawMode()
         XCTAssertTrue(activity.isRawMode)
-        XCTAssertTrue(activity.rawTextView.string.contains("gemini-4-neon-high"))
+        let rawLoaded = waitUntilMain(timeout: 2.0) {
+            activity.rawTextView.string.contains("gemini-4-neon-high")
+        }
+        XCTAssertTrue(rawLoaded, "Expected rawTextView to populate asynchronously after toggleRawMode()")
         activity.toggleRawMode()
         XCTAssertFalse(activity.isRawMode)
+        let markdownRestored = waitUntilMain(timeout: 2.0) {
+            activity.markdownView.string.contains("backend/cors.go")
+        }
+        XCTAssertTrue(markdownRestored, "Expected markdownView to repopulate asynchronously after toggling back from raw mode")
 
         // Optional visual preview captures of the Activité tab in Night and Day modes
         if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
@@ -1822,5 +1829,546 @@ final class KanbanTests: XCTestCase {
         XCTAssertNil(savedMerge.error)
         XCTAssertEqual(savedMerge.status, .merge)
         XCTAssertEqual(savedMerge.progress, "Reprise fusion…")
+    }
+
+    // MARK: - KanbanAgentActivityView polling, visibility, coalescing & async raw toggle tests
+
+    private final class MockActivityVisibilityWindow: NSWindow {
+        var simulatedOcclusionState: NSWindow.OcclusionState
+        var simulatedMiniaturized: Bool
+
+        override var occlusionState: NSWindow.OcclusionState {
+            simulatedOcclusionState
+        }
+
+        override var isMiniaturized: Bool {
+            simulatedMiniaturized
+        }
+
+        init(
+            occlusionState: NSWindow.OcclusionState = .visible,
+            isMiniaturized: Bool = false
+        ) {
+            self.simulatedOcclusionState = occlusionState
+            self.simulatedMiniaturized = isMiniaturized
+            super.init(
+                contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                styleMask: [.titled, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            isReleasedWhenClosed = false
+        }
+    }
+
+    @MainActor
+    private func waitUntilMain(timeout: TimeInterval = 2.0, condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+        return condition()
+    }
+
+    private func makeTestActivitySnapshot(
+        jobID: String = "job-test",
+        isControllerLive: Bool,
+        hasLiveAgent: Bool,
+        fingerprint: String,
+        sourceID: String = "worker-1"
+    ) -> KanbanTaskActivitySnapshot {
+        let source = KanbanActivitySource(
+            id: sourceID,
+            title: "Worker · api",
+            subtitle: hasLiveAgent ? "En cours" : "Terminé",
+            kind: .agent,
+            fileURL: nil,
+            messageURL: nil,
+            modifiedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            isLive: hasLiveAgent
+        )
+        return KanbanTaskActivitySnapshot(
+            jobID: jobID,
+            state: isControllerLive ? "running" : "done",
+            attempt: 1,
+            isControllerLive: isControllerLive,
+            feedback: nil,
+            planTasks: [],
+            planCriteria: [],
+            timeline: [],
+            unblockRuns: [],
+            sources: [source],
+            fingerprint: fingerprint
+        )
+    }
+
+    @MainActor func testKanbanAgentActivityVisibilitySuspendsResumesAndRefreshesOnForeground() {
+        _ = NSApplication.shared
+
+        let lock = NSLock()
+        var loadCount = 0
+        let window = MockActivityVisibilityWindow(occlusionState: .visible, isMiniaturized: false)
+        let view = KanbanAgentActivityView(
+            jobID: "job-vis",
+            loadSnapshot: { [self] jobID, _ in
+                lock.lock()
+                loadCount += 1
+                let count = loadCount
+                lock.unlock()
+                return makeTestActivitySnapshot(
+                    jobID: jobID,
+                    isControllerLive: true,
+                    hasLiveAgent: true,
+                    fingerprint: "fp-\(count)"
+                )
+            },
+            loadSourceContent: { _, snap in
+                KanbanParsedLog(
+                    model: "test-model",
+                    statusBadge: "En cours",
+                    isFinished: false,
+                    markdown: "Body \(snap.fingerprint)",
+                    rawText: "Raw \(snap.fingerprint)"
+                )
+            }
+        )
+        defer {
+            view.stopPolling()
+            view.removeFromSuperview()
+            window.close()
+        }
+
+        window.contentView?.addSubview(view)
+        view.startPolling()
+
+        XCTAssertTrue(waitUntilMain {
+            lock.lock(); defer { lock.unlock() }
+            return loadCount == 1
+        })
+        XCTAssertTrue(view.isPollingActive)
+
+        // Occlude window -> timer suspends
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertFalse(view.isPollingActive)
+
+        // Duplicate occlusion and miniaturize/deminiaturize while still occluded -> no refresh, stays suspended
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        window.simulatedMiniaturized = true
+        NotificationCenter.default.post(name: NSWindow.didMiniaturizeNotification, object: window)
+        window.simulatedMiniaturized = false
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(view.isPollingActive)
+        lock.lock()
+        XCTAssertEqual(loadCount, 1)
+        lock.unlock()
+
+        // Return to foreground -> immediate refresh + timer resumes
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertTrue(view.isPollingActive)
+        XCTAssertTrue(waitUntilMain {
+            lock.lock(); defer { lock.unlock() }
+            return loadCount == 2
+        })
+
+        // Duplicate visible notification while already visible -> no redundant refresh
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        lock.lock()
+        XCTAssertEqual(loadCount, 2)
+        lock.unlock()
+
+        // Miniaturize -> timer suspends; Deminiaturize -> immediate refresh + timer resumes
+        window.simulatedMiniaturized = true
+        NotificationCenter.default.post(name: NSWindow.didMiniaturizeNotification, object: window)
+        XCTAssertFalse(view.isPollingActive)
+
+        window.simulatedMiniaturized = false
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+        XCTAssertTrue(view.isPollingActive)
+        XCTAssertTrue(waitUntilMain {
+            lock.lock(); defer { lock.unlock() }
+            return loadCount == 3
+        })
+
+        // Hidden view does not poll and does not refresh on foreground return
+        view.isHidden = true
+        XCTAssertFalse(view.isPollingActive)
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(view.isPollingActive)
+        lock.lock()
+        XCTAssertEqual(loadCount, 3)
+        lock.unlock()
+
+        // Unhide -> resumes polling and refreshes
+        view.isHidden = false
+        XCTAssertTrue(view.isPollingActive)
+        XCTAssertTrue(waitUntilMain {
+            lock.lock(); defer { lock.unlock() }
+            return loadCount == 4
+        })
+
+        // Detach from window -> suspends timer and ignores subsequent window notifications
+        view.removeFromSuperview()
+        XCTAssertFalse(view.isPollingActive)
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(view.isPollingActive)
+        lock.lock()
+        XCTAssertEqual(loadCount, 4)
+        lock.unlock()
+    }
+
+    @MainActor func testKanbanAgentActivityStopsPollingWhenIdleAndResumesWhenLive() {
+        _ = NSApplication.shared
+
+        let lock = NSLock()
+        var isLive = false
+        var version = 0
+        let window = MockActivityVisibilityWindow(occlusionState: .visible, isMiniaturized: false)
+        let view = KanbanAgentActivityView(
+            jobID: "job-idle",
+            loadSnapshot: { [self] jobID, _ in
+                lock.lock()
+                version += 1
+                let live = isLive
+                let v = version
+                lock.unlock()
+                return makeTestActivitySnapshot(
+                    jobID: jobID,
+                    isControllerLive: live,
+                    hasLiveAgent: live,
+                    fingerprint: "idle-\(live)-\(v)"
+                )
+            },
+            loadSourceContent: { _, snap in
+                KanbanParsedLog(
+                    model: "test-model",
+                    statusBadge: snap.isControllerLive ? "En cours" : "Terminé",
+                    isFinished: !snap.isControllerLive,
+                    markdown: "Snap \(snap.fingerprint)",
+                    rawText: "Raw \(snap.fingerprint)"
+                )
+            }
+        )
+        defer {
+            view.stopPolling()
+            view.removeFromSuperview()
+            window.close()
+        }
+
+        window.contentView?.addSubview(view)
+        view.startPolling()
+
+        // Initial snapshot is idle -> timer stops once snapshot loads
+        XCTAssertTrue(waitUntilMain { view.snapshot != nil && !view.isPollingActive })
+        XCTAssertFalse(view.isPollingActive)
+        XCTAssertEqual(view.snapshot?.isControllerLive, false)
+        XCTAssertEqual(view.snapshot?.hasLiveAgent, false)
+
+        // Window goes background then returns while job becomes live -> foreground refresh resumes polling
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        lock.lock()
+        isLive = true
+        lock.unlock()
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+
+        XCTAssertTrue(waitUntilMain { view.snapshot?.isControllerLive == true && view.isPollingActive })
+        XCTAssertTrue(view.isPollingActive)
+
+        // Job finishes again -> polling stops on next refresh
+        lock.lock()
+        isLive = false
+        lock.unlock()
+        view.reloadAsync()
+        XCTAssertTrue(waitUntilMain { view.snapshot?.isControllerLive == false && !view.isPollingActive })
+        XCTAssertFalse(view.isPollingActive)
+    }
+
+    @MainActor func testKanbanAgentActivityCoalescesConcurrentLoadsAndNeverStallsOnUnchangedFingerprint() {
+        _ = NSApplication.shared
+
+        let lock = NSLock()
+        let firstLoadEntered = DispatchSemaphore(value: 0)
+        let allowFirstLoadToFinish = DispatchSemaphore(value: 0)
+        let unchangedLoadEntered = DispatchSemaphore(value: 0)
+        let allowUnchangedLoadToFinish = DispatchSemaphore(value: 0)
+
+        var activeLoads = 0
+        var maxConcurrentLoads = 0
+        var totalLoads = 0
+        var calledOnMainThread = false
+        var fingerprints = ["fp-1", "fp-2", "fp-2", "fp-3", "fp-4"]
+
+        let view = KanbanAgentActivityView(
+            jobID: "job-coalesce",
+            loadSnapshot: { [self] jobID, _ in
+                if Thread.isMainThread {
+                    lock.lock()
+                    calledOnMainThread = true
+                    lock.unlock()
+                }
+                lock.lock()
+                totalLoads += 1
+                let callIndex = totalLoads
+                activeLoads += 1
+                maxConcurrentLoads = max(maxConcurrentLoads, activeLoads)
+                let fp = fingerprints.isEmpty ? "fp-last" : fingerprints.removeFirst()
+                lock.unlock()
+
+                if callIndex == 1 {
+                    firstLoadEntered.signal()
+                    allowFirstLoadToFinish.wait()
+                } else if callIndex == 3 {
+                    unchangedLoadEntered.signal()
+                    allowUnchangedLoadToFinish.wait()
+                }
+
+                lock.lock()
+                activeLoads -= 1
+                lock.unlock()
+
+                return makeTestActivitySnapshot(
+                    jobID: jobID,
+                    isControllerLive: true,
+                    hasLiveAgent: true,
+                    fingerprint: fp
+                )
+            },
+            loadSourceContent: { _, snap in
+                KanbanParsedLog(
+                    model: "m",
+                    statusBadge: "En cours",
+                    isFinished: false,
+                    markdown: "Content \(snap.fingerprint)",
+                    rawText: "Raw \(snap.fingerprint)"
+                )
+            }
+        )
+
+        // 1. Overlapping reloadAsync calls while load #1 is in flight coalesce into a single follow-up load (#2)
+        view.reloadAsync()
+        XCTAssertEqual(firstLoadEntered.wait(timeout: .now() + 2.0), .success)
+
+        view.reloadAsync()
+        view.reloadAsync()
+        view.reloadAsync()
+
+        allowFirstLoadToFinish.signal()
+
+        XCTAssertTrue(waitUntilMain { view.snapshot?.fingerprint == "fp-2" })
+        // Give any spurious extra loads a chance to run if coalescing were broken
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        lock.lock()
+        XCTAssertEqual(totalLoads, 2, "4 overlapping reloadAsync calls should coalesce into 2 sequential loads")
+        XCTAssertEqual(maxConcurrentLoads, 1, "Snapshot loads must never overlap concurrently")
+        XCTAssertFalse(calledOnMainThread)
+        lock.unlock()
+
+        // 2. Unchanged-fingerprint early path ("fp-2" again on call #3) must still clear isLoading and flush pendingReload (#4 -> "fp-3")
+        view.reloadAsync()
+        XCTAssertEqual(unchangedLoadEntered.wait(timeout: .now() + 2.0), .success)
+        view.reloadAsync() // queues pendingReload while unchanged load #3 is in flight
+        allowUnchangedLoadToFinish.signal()
+
+        XCTAssertTrue(waitUntilMain { view.snapshot?.fingerprint == "fp-3" })
+        XCTAssertTrue(view.markdownView.string.contains("Content fp-3"))
+
+        // 3. Subsequent load (#5 -> "fp-4") is not stalled
+        view.reloadAsync()
+        XCTAssertTrue(waitUntilMain { view.snapshot?.fingerprint == "fp-4" })
+        XCTAssertTrue(view.markdownView.string.contains("Content fp-4"))
+    }
+
+    @MainActor func testKanbanAgentActivityToggleRawModeLoadsOffMainThread() {
+        _ = NSApplication.shared
+
+        let lock = NSLock()
+        var contentLoadThreads: [Bool] = []
+
+        let view = KanbanAgentActivityView(
+            jobID: "job-raw",
+            loadSnapshot: { [self] jobID, _ in
+                makeTestActivitySnapshot(
+                    jobID: jobID,
+                    isControllerLive: false,
+                    hasLiveAgent: false,
+                    fingerprint: "fp-raw-1"
+                )
+            },
+            loadSourceContent: { _, _ in
+                lock.lock()
+                contentLoadThreads.append(Thread.isMainThread)
+                lock.unlock()
+                return KanbanParsedLog(
+                    model: "raw-model",
+                    statusBadge: "Terminé",
+                    isFinished: true,
+                    markdown: "Formatted markdown payload",
+                    rawText: "{\"event\":\"raw-line-payload\"}"
+                )
+            }
+        )
+
+        // Populate initial snapshot synchronously, then reset recorded threads
+        view.reloadSynchronously()
+        XCTAssertTrue(view.markdownView.string.contains("Formatted markdown payload"))
+        lock.lock()
+        contentLoadThreads.removeAll()
+        lock.unlock()
+
+        // Toggle to raw mode -> must load on background ioQueue, not main thread
+        view.toggleRawMode()
+        XCTAssertTrue(view.isRawMode)
+        XCTAssertTrue(waitUntilMain {
+            view.rawTextView.string.contains("raw-line-payload")
+        })
+        lock.lock()
+        XCTAssertEqual(contentLoadThreads, [false], "toggleRawMode must load source content off the main thread")
+        lock.unlock()
+
+        // Toggle back to readable mode -> also off the main thread
+        view.toggleRawMode()
+        XCTAssertFalse(view.isRawMode)
+        XCTAssertTrue(waitUntilMain {
+            lock.lock(); defer { lock.unlock() }
+            return contentLoadThreads.count == 2
+        })
+        XCTAssertTrue(view.markdownView.string.contains("Formatted markdown payload"))
+        lock.lock()
+        XCTAssertEqual(contentLoadThreads, [false, false])
+        lock.unlock()
+    }
+
+    // MARK: - Project card colors
+
+    @MainActor func testProjectCardColorsResolveDeterministicallyPersistOverridesAndStyleCards() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 1. Collision-free automatic colors for up to palette size projects, deterministic across calls.
+        let sampleProjects = (0..<KanbanProjectColor.allCases.count).map { index in
+            KanbanProjectOption(id: UUID(), name: "proj-\(index)", path: "/tmp/proj-\(index)")
+        }
+        let resolverA = KanbanProjectPaletteResolver(projects: sampleProjects)
+        let resolverB = KanbanProjectPaletteResolver(projects: sampleProjects.reversed())
+        let assignedColors = Set(sampleProjects.map { resolverA.color(for: $0) })
+        XCTAssertEqual(assignedColors.count, KanbanProjectColor.allCases.count)
+        for project in sampleProjects {
+            XCTAssertEqual(resolverA.color(for: project), resolverB.color(for: project))
+        }
+
+        // 2. Lenient JSON decoding ignores invalid colors and omits empty project_colors on encode.
+        let rawJSON = """
+        {
+          "version": 1,
+          "tickets": [],
+          "project_colors": {
+            "/tmp/alpha": "emerald",
+            "/tmp/invalid": "neon_rainbow"
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(KanbanBoardDocument.self, from: Data(rawJSON.utf8))
+        XCTAssertEqual(decoded.projectColors.count, 1)
+        XCTAssertEqual(decoded.projectColors[KanbanTicket.standardizedPath("/tmp/alpha")], .emerald)
+
+        let emptyEncoded = String(decoding: try JSONEncoder().encode(KanbanBoardDocument()), as: UTF8.self)
+        XCTAssertFalse(emptyEncoded.contains("project_colors"))
+
+        // 3. Full controller + card styling + context menu customization persistence.
+        let suite = "Mimpli.KanbanColors.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        let alpha = try await controller.performControl("mimpli_project_create", arguments: ["name": "Alpha"])
+        let beta = try await controller.performControl("mimpli_project_create", arguments: ["name": "Beta"])
+        let alphaID = try XCTUnwrap(alpha["id"] as? String)
+        let betaID = try XCTUnwrap(beta["id"] as? String)
+        let alphaPath = try XCTUnwrap(alpha["path"] as? String)
+
+        _ = try await controller.performControl("mimpli_view", arguments: ["view": "kanban"])
+
+        let alphaTicket = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Alpha task",
+            "status": "todo",
+            "project_id": alphaID,
+        ])
+        let betaTicket = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Beta task",
+            "status": "todo",
+            "project_id": betaID,
+        ])
+        let unlinkedTicket = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "No project task",
+            "status": "todo",
+        ])
+
+        let alphaTicketID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(alphaTicket["id"] as? String)))
+        let betaTicketID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(betaTicket["id"] as? String)))
+        let unlinkedTicketID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(unlinkedTicket["id"] as? String)))
+
+        let todoCards = controller.detail.kanban.cardViews(in: .todo)
+        let alphaCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == alphaTicketID }))
+        let betaCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == betaTicketID }))
+        let unlinkedCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == unlinkedTicketID }))
+
+        XCTAssertNotNil(alphaCard.projectColor)
+        XCTAssertNotNil(betaCard.projectColor)
+        XCTAssertNotEqual(alphaCard.projectColor, betaCard.projectColor)
+        XCTAssertNotNil(alphaCard.projectAccentBar)
+        XCTAssertNil(unlinkedCard.projectColor)
+        XCTAssertNil(unlinkedCard.projectAccentBar)
+
+        // Context menu exposes "Couleur du projet" submenu for project cards, not for unlinked cards.
+        let alphaMenu = alphaCard.makeContextMenu()
+        let colorParent = try XCTUnwrap(alphaMenu.item(withTitle: "Couleur du projet"))
+        let colorSubmenu = try XCTUnwrap(colorParent.submenu)
+        XCTAssertEqual(colorSubmenu.item(withTitle: "Automatique")?.state, .on)
+        XCTAssertNil(unlinkedCard.makeContextMenu().item(withTitle: "Couleur du projet"))
+
+        // Selecting a custom color persists to kanban.json and updates the card immediately.
+        let roseItem = try XCTUnwrap(colorSubmenu.item(withTitle: KanbanProjectColor.rose.displayName))
+        let action = try XCTUnwrap(roseItem.action)
+        _ = (roseItem.target as AnyObject?)?.perform(action, with: roseItem)
+
+        let persisted = try kanbanStore.load().document
+        XCTAssertEqual(persisted.projectColors[KanbanTicket.standardizedPath(alphaPath)], .rose)
+        let updatedAlphaCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .todo).first(where: { $0.ticket.id == alphaTicketID }))
+        XCTAssertEqual(updatedAlphaCard.projectColor, .rose)
+        XCTAssertEqual(updatedAlphaCard.customProjectColor, .rose)
+
+        // Resetting back to Automatique clears the override cleanly.
+        let updatedColorSubmenu = try XCTUnwrap(updatedAlphaCard.makeContextMenu().item(withTitle: "Couleur du projet")?.submenu)
+        XCTAssertEqual(updatedColorSubmenu.item(withTitle: KanbanProjectColor.rose.displayName)?.state, .on)
+        let autoItem = try XCTUnwrap(updatedColorSubmenu.item(withTitle: "Automatique"))
+        let autoAction = try XCTUnwrap(autoItem.action)
+        _ = (autoItem.target as AnyObject?)?.perform(autoAction, with: autoItem)
+
+        let afterReset = try kanbanStore.load().document
+        XCTAssertTrue(afterReset.projectColors.isEmpty)
     }
 }

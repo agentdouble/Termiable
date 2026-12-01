@@ -1,7 +1,23 @@
+import Darwin
 import XCTest
 @testable import MimpliControlCore
 
 final class ControlProtocolTests: XCTestCase {
+    private static func connectRawSocket(to path: String) throws -> Int32 {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        ControlSocket.protect(fd)
+        var address = try ControlSocket.address(path)
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard result == 0 else {
+            close(fd)
+            throw ControlFailure("Mimpli control is unavailable. Open the selected Mimpli app first.")
+        }
+        return fd
+    }
+
     func testSchemasRejectAmbiguousOrMistypedTargets() throws {
         let id = UUID().uuidString
         try ControlTools.validate("mimpli_terminal_send", arguments: ["pane_id": id, "text": "printf test", "submit": true])
@@ -67,6 +83,207 @@ final class ControlProtocolTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: access.socket))
         XCTAssertThrowsError(try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:]))
         XCTAssertNotEqual(ControlAccess.configuration(dev: true), ControlAccess.configuration(dev: false))
+    }
+
+    func testSlowNonReadingClientDoesNotBlockMainActor() async throws {
+        @MainActor final class SlowState {
+            var callCount = 0
+            private var slowReturned = false
+            private var waiters: [CheckedContinuation<Void, Never>] = []
+
+            func markSlowReturned() {
+                slowReturned = true
+                let pending = waiters
+                waiters.removeAll()
+                pending.forEach { $0.resume() }
+            }
+
+            func waitForSlowReturn() async {
+                if slowReturned { return }
+                await withCheckedContinuation { continuation in
+                    waiters.append(continuation)
+                }
+            }
+        }
+
+        let largePayload = String(repeating: "a", count: 768 * 1024)
+        let state = await MainActor.run { SlowState() }
+        let service = try ControlService { tool, _ in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(tool, "mimpli_state")
+            state.callCount += 1
+            if state.callCount == 1 {
+                state.markSlowReturned()
+                return ["payload": largePayload]
+            }
+            return ["ok": true, "call": state.callCount]
+        }
+        defer { service.stop() }
+
+        let access = service.access
+        let slowFD = try await Task.detached { () -> Int32 in
+            let fd = try Self.connectRawSocket(to: access.socket)
+            do {
+                try ControlSocket.write(["token": access.token, "tool": "mimpli_state", "arguments": [:]], to: fd)
+                return fd
+            } catch {
+                close(fd)
+                throw error
+            }
+        }.value
+        var slowClosed = false
+        defer { if !slowClosed { close(slowFD) } }
+
+        await state.waitForSlowReturn()
+        // Allow the background I/O queue to begin writing and block on the full AF_UNIX buffer.
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        let mainStart = Date()
+        let mainResponsive = await MainActor.run { state.callCount == 1 }
+        XCTAssertTrue(mainResponsive)
+        XCTAssertLessThan(Date().timeIntervalSince(mainStart), 1.0, "MainActor should remain responsive while slow client write is blocked")
+
+        let secondStart = Date()
+        let secondResult = try await Task.detached {
+            try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:])
+        }.value
+        XCTAssertEqual(secondResult["ok"] as? Bool, true)
+        XCTAssertEqual(secondResult["call"] as? Int, 2)
+        XCTAssertLessThan(Date().timeIntervalSince(secondStart), 1.0, "Another client request should succeed promptly while slow write is blocked")
+
+        close(slowFD)
+        slowClosed = true
+        service.stop()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: access.socket))
+    }
+
+    func testMaxConcurrentConnectionsRejectsExcessAndRecoversSlots() async throws {
+        @MainActor final class GateState {
+            var totalCalls = 0
+            private var heldContinuations: [CheckedContinuation<Void, Never>] = []
+            private var reachedTwoWaiters: [CheckedContinuation<Void, Error>] = []
+            private var holdRequests = true
+            private var failure: Error?
+
+            func handleCall() async -> Int {
+                totalCalls += 1
+                let callNumber = totalCalls
+                if holdRequests && heldContinuations.count < 2 {
+                    await withCheckedContinuation { continuation in
+                        heldContinuations.append(continuation)
+                        if heldContinuations.count == 2 {
+                            let waiters = reachedTwoWaiters
+                            reachedTwoWaiters.removeAll()
+                            waiters.forEach { $0.resume() }
+                        }
+                    }
+                }
+                return callNumber
+            }
+
+            func waitForTwoInFlight() async throws {
+                if let failure { throw failure }
+                if heldContinuations.count >= 2 { return }
+                try await withCheckedThrowingContinuation { continuation in
+                    reachedTwoWaiters.append(continuation)
+                }
+            }
+
+            func fail(_ error: Error) {
+                if failure == nil { failure = error }
+                let waiters = reachedTwoWaiters
+                reachedTwoWaiters.removeAll()
+                waiters.forEach { $0.resume(throwing: error) }
+                releaseAll()
+            }
+
+            func releaseAll() {
+                holdRequests = false
+                let held = heldContinuations
+                heldContinuations.removeAll()
+                held.forEach { $0.resume() }
+            }
+        }
+
+        let gate = await MainActor.run { GateState() }
+        let service = try ControlService(maxConcurrentConnections: 2) { _, _ in
+            ["call": await gate.handleCall()]
+        }
+        defer { service.stop() }
+
+        let access = service.access
+        let first = Task.detached { () throws -> [String: Any] in
+            do {
+                return try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:])
+            } catch {
+                await gate.fail(error)
+                throw error
+            }
+        }
+        let second = Task.detached { () throws -> [String: Any] in
+            do {
+                return try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:])
+            } catch {
+                await gate.fail(error)
+                throw error
+            }
+        }
+
+        do {
+            try await gate.waitForTwoInFlight()
+
+            let rejectStart = Date()
+            let rejectedPayload = try await Task.detached { () -> [String: Any] in
+                let fd = try Self.connectRawSocket(to: access.socket)
+                defer { close(fd) }
+                return try ControlSocket.read(fd)
+            }.value
+            XCTAssertEqual(rejectedPayload["error"] as? String, "Too many concurrent Mimpli control connections.")
+            XCTAssertLessThan(Date().timeIntervalSince(rejectStart), 1.0)
+
+            let clientRejectStart = Date()
+            let clientRejected = await Task.detached {
+                Result { try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:]) }
+            }.value
+            XCTAssertThrowsError(try clientRejected.get())
+            XCTAssertLessThan(Date().timeIntervalSince(clientRejectStart), 1.0)
+        } catch {
+            await gate.releaseAll()
+            throw error
+        }
+
+        await gate.releaseAll()
+        let firstResult = try await first.value
+        let secondResult = try await second.value
+        XCTAssertNotNil(firstResult["call"] as? Int)
+        XCTAssertNotNil(secondResult["call"] as? Int)
+
+        // Allow background writers to finish close(fd) and release connection slots.
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        // Verify error paths (such as unauthorized requests) also release slots.
+        let forged = ControlAccess(socket: access.socket, token: "wrong")
+        let denied = await Task.detached {
+            Result { try ControlClient.call(access: forged, tool: "mimpli_state", arguments: [:]) }
+        }.value
+        XCTAssertThrowsError(try denied.get())
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        let third = Task.detached { try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:]) }
+        let fourth = Task.detached { try ControlClient.call(access: access, tool: "mimpli_state", arguments: [:]) }
+        let thirdResult = try await third.value
+        let fourthResult = try await fourth.value
+        XCTAssertNotNil(thirdResult["call"] as? Int)
+        XCTAssertNotNil(fourthResult["call"] as? Int)
+
+        // Verify non-positive limits clamp to at least 1 concurrent connection.
+        let clampedService = try ControlService(maxConcurrentConnections: 0) { _, _ in ["clamped": true] }
+        defer { clampedService.stop() }
+        let clampedAccess = clampedService.access
+        let clampedResult = try await Task.detached {
+            try ControlClient.call(access: clampedAccess, tool: "mimpli_state", arguments: [:])
+        }.value
+        XCTAssertEqual(clampedResult["clamped"] as? Bool, true)
     }
 
 }

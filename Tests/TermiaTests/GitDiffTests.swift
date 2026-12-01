@@ -361,6 +361,34 @@ final class GitDiffTests: XCTestCase {
         XCTAssertEqual(controller.dockLayout(for: run).selected, diffID)
     }
 
+    private final class MockVisibilityWindow: NSWindow {
+        var simulatedOcclusionState: NSWindow.OcclusionState
+        var simulatedMiniaturized: Bool
+
+        override var occlusionState: NSWindow.OcclusionState {
+            simulatedOcclusionState
+        }
+
+        override var isMiniaturized: Bool {
+            simulatedMiniaturized
+        }
+
+        init(
+            occlusionState: NSWindow.OcclusionState = .visible,
+            isMiniaturized: Bool = false
+        ) {
+            self.simulatedOcclusionState = occlusionState
+            self.simulatedMiniaturized = isMiniaturized
+            super.init(
+                contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                styleMask: [.titled, .resizable, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            isReleasedWhenClosed = false
+        }
+    }
+
     func testWatcherCanonicalRootsKeepSeparateWorktreeGitDir() throws {
         let root = try temporaryDirectory()
         let innerGit = root.appendingPathComponent(".git")
@@ -373,5 +401,137 @@ final class GitDiffTests: XCTestCase {
         XCTAssertTrue(GitDiffWatcher.shouldIgnore(path: root.path + "/.git/index.lock"))
         XCTAssertFalse(GitDiffWatcher.shouldIgnore(path: root.path + "/.git/index"))
         XCTAssertFalse(GitDiffWatcher.shouldIgnore(path: root.path + "/Sources/Main.swift"))
+
+        let watcher = GitDiffWatcher()
+        XCTAssertFalse(watcher.isWatching)
+        watcher.watch(paths: [root.path])
+        XCTAssertTrue(watcher.isWatching)
+        watcher.stop()
+        XCTAssertFalse(watcher.isWatching)
+    }
+
+    func testGitDiffViewSuspendsPollingWhenOccludedOrMiniaturizedAndRefreshesOnForegroundReturn() throws {
+        _ = NSApplication.shared
+        let repo = try temporaryDirectory()
+        try initRepo(in: repo)
+        let file = repo.appendingPathComponent("App.swift")
+        try "let value = 1\n".write(to: file, atomically: true, encoding: .utf8)
+        try git(["add", "."], in: repo)
+        try git(["commit", "-m", "Initial"], in: repo)
+
+        var directoryQueryCount = 0
+        let view = GitDiffView(state: GitDiffState(), connection: nil)
+        view.directories = {
+            directoryQueryCount += 1
+            return [repo.path]
+        }
+
+        let window = MockVisibilityWindow(occlusionState: .visible, isMiniaturized: false)
+        window.contentView = view
+        defer { view.stopMonitoring(); window.close() }
+
+        XCTAssertTrue(view.isPollingTimerActive)
+        waitUntil { view.snapshot?.isRepository == true }
+        XCTAssertGreaterThanOrEqual(view.pollingInterval, 15.0)
+        XCTAssertLessThanOrEqual(view.pollingInterval, 30.0)
+        XCTAssertTrue(view.isPollingTimerActive)
+
+        // Duplicate visible notifications must not trigger redundant refreshes.
+        let countAfterAttach = directoryQueryCount
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+        XCTAssertEqual(directoryQueryCount, countAfterAttach)
+
+        // Occluding the window suspends the periodic timer.
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+
+        // Miniaturizing/deminiaturizing while still occluded must not resume polling or refresh.
+        window.simulatedMiniaturized = true
+        NotificationCenter.default.post(name: NSWindow.didMiniaturizeNotification, object: window)
+        window.simulatedMiniaturized = false
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countAfterAttach)
+
+        // Returning to foreground resumes polling and triggers an immediate refresh.
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countAfterAttach + 1)
+
+        // Miniaturizing suspends the periodic timer; deminiaturizing resumes and refreshes immediately.
+        let countBeforeMiniaturize = directoryQueryCount
+        window.simulatedMiniaturized = true
+        NotificationCenter.default.post(name: NSWindow.didMiniaturizeNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+
+        window.simulatedMiniaturized = false
+        NotificationCenter.default.post(name: NSWindow.didDeminiaturizeNotification, object: window)
+        XCTAssertTrue(view.isPollingTimerActive)
+        waitUntil { directoryQueryCount == countBeforeMiniaturize + 1 }
+
+        // Wait for the in-flight refresh to settle before testing hidden foreground return.
+        view.queue.sync {}
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+        // Returning to foreground while hidden resumes the timer without triggering an immediate refresh.
+        view.isHidden = true
+        let countWhileHidden = directoryQueryCount
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countWhileHidden)
+        view.isHidden = false
+
+        // Detaching from the window stops polling and removes notification observers.
+        window.contentView = nil
+        XCTAssertFalse(view.isPollingTimerActive)
+        let countAfterDetach = directoryQueryCount
+        window.simulatedOcclusionState = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        window.simulatedOcclusionState = .visible
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertFalse(view.isPollingTimerActive)
+        XCTAssertEqual(directoryQueryCount, countAfterDetach)
+    }
+
+    func testGitDiffViewPollingIntervalReconcilesWithWatcherState() throws {
+        _ = NSApplication.shared
+        let nonRepo = try temporaryDirectory()
+        let repo = try temporaryDirectory()
+        try initRepo(in: repo)
+        try "let a = 1\n".write(to: repo.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8)
+
+        var activeDirectory = nonRepo.path
+        let view = GitDiffView(state: GitDiffState(), connection: nil)
+        view.directories = { [activeDirectory] }
+
+        let window = MockVisibilityWindow(occlusionState: .visible, isMiniaturized: false)
+        window.contentView = view
+        defer { view.stopMonitoring(); window.close() }
+
+        waitUntil { view.snapshot != nil && view.snapshot?.isRepository == false }
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertEqual(view.pollingInterval, 2.0)
+
+        // Switching to a local repository activates FSEvents and spaces the fallback polling interval.
+        activeDirectory = repo.path
+        view.refreshNow()
+        waitUntil { view.snapshot?.isRepository == true }
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertGreaterThanOrEqual(view.pollingInterval, 15.0)
+        XCTAssertLessThanOrEqual(view.pollingInterval, 30.0)
+
+        // Switching back to a non-repo stops the watcher and restores the shorter fallback interval.
+        activeDirectory = nonRepo.path
+        view.refreshNow()
+        waitUntil { view.snapshot?.isRepository == false }
+        XCTAssertTrue(view.isPollingTimerActive)
+        XCTAssertEqual(view.pollingInterval, 2.0)
     }
 }

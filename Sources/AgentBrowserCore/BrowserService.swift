@@ -7,28 +7,61 @@ public final class BrowserService {
     public let controller: BrowserController
     private let directory: URL
     private let listener: Int32
+    private let maxConcurrentConnections: Int
+    private let ioQueue = DispatchQueue(label: "com.mimpli.agent-browser.io", qos: .utility, attributes: .concurrent)
     private let lock = NSLock()
     private var accesses: [String: BrowserAccess] = [:]
+    private var activeConnections = 0
     private var running = true
     private let handler: Handler?
 
-    public init(profile: URL, headless: Bool = false, handler: Handler? = nil) throws {
+    public convenience init(profile: URL, headless: Bool = false, maxConcurrentConnections: Int = 32, handler: Handler? = nil) throws {
+        try self.init(
+            profile: profile,
+            headless: headless,
+            maxConcurrentConnections: maxConcurrentConnections,
+            handler: handler,
+            socketFactory: { socket(AF_UNIX, SOCK_STREAM, 0) }
+        )
+    }
+
+    init(
+        profile: URL,
+        headless: Bool = false,
+        maxConcurrentConnections: Int = 32,
+        handler: Handler? = nil,
+        socketFactory: () -> Int32
+    ) throws {
         self.handler = handler
-        directory = URL(fileURLWithPath: "/tmp/termish-browser-\(getuid())-\(UUID().uuidString)")
+        self.maxConcurrentConnections = max(1, maxConcurrentConnections)
+        let directory = URL(fileURLWithPath: "/tmp/termish-browser-\(getuid())-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
-        socketPath = directory.appendingPathComponent("control.sock").path
-        controller = BrowserController(profile: profile, headless: headless)
-        listener = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard listener >= 0 else { throw POSIXError(.EIO) }
+        let socketPath = directory.appendingPathComponent("control.sock").path
+        let listener = socketFactory()
+        guard listener >= 0 else {
+            try? FileManager.default.removeItem(at: directory)
+            throw POSIXError(.EIO)
+        }
         _ = fcntl(listener, F_SETFD, FD_CLOEXEC)
-        var address = try BrowserSocket.address(socketPath)
+        var address: sockaddr_un
+        do {
+            address = try BrowserSocket.address(socketPath)
+        } catch {
+            close(listener)
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
         let result = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         guard result == 0, chmod(socketPath, 0o600) == 0, listen(listener, 16) == 0 else {
             close(listener); try? FileManager.default.removeItem(at: directory); throw POSIXError(.EIO)
         }
+        self.directory = directory
+        self.socketPath = socketPath
+        self.listener = listener
+        self.controller = BrowserController(profile: profile, headless: headless)
         DispatchQueue.global(qos: .utility).async { [self] in acceptConnections() }
     }
 
@@ -62,34 +95,108 @@ public final class BrowserService {
         return access
     }
 
+    private enum SlotAcquisition {
+        case acquired
+        case capacityExceeded
+        case stopped
+    }
+
+    var activeConnectionCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeConnections
+    }
+
+    private func acquireConnectionSlot() -> SlotAcquisition {
+        lock.lock()
+        defer { lock.unlock() }
+        guard running else { return .stopped }
+        guard activeConnections < maxConcurrentConnections else { return .capacityExceeded }
+        activeConnections += 1
+        return .acquired
+    }
+
+    private func releaseConnectionSlot() {
+        lock.lock()
+        if activeConnections > 0 { activeConnections -= 1 }
+        lock.unlock()
+    }
+
+    private static func rejectConnection(_ fd: Int32) {
+        var enabled: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout.size(ofValue: enabled)))
+        var receiveTimeout = timeval(tv_sec: 0, tv_usec: 5_000)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &receiveTimeout, socklen_t(MemoryLayout.size(ofValue: receiveTimeout)))
+        var sendTimeout = timeval(tv_sec: 0, tv_usec: 100_000)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, socklen_t(MemoryLayout.size(ofValue: sendTimeout)))
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var scratch = [UInt8](repeating: 0, count: 1024)
+        _ = Darwin.read(fd, &scratch, scratch.count)
+        try? BrowserSocket.writeMessage(BrowserTools.failure(BrowserFailure("Too many concurrent browser connections.")), to: fd)
+        close(fd)
+    }
+
+    private func finishConnection(_ fd: Int32, response: [String: Any]) {
+        ioQueue.async { [weak self] in
+            defer {
+                close(fd)
+                self?.releaseConnectionSlot()
+            }
+            try? BrowserSocket.writeMessage(response, to: fd)
+        }
+    }
+
     private func acceptConnections() {
         while true {
             let fd = accept(listener, nil, nil)
             if fd < 0 { if errno == EINTR { continue }; return }
+            switch acquireConnectionSlot() {
+            case .stopped:
+                close(fd)
+                return
+            case .capacityExceeded:
+                Self.rejectConnection(fd)
+                continue
+            case .acquired:
+                break
+            }
             BrowserSocket.protect(fd)
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                guard let self else { close(fd); return }
+            ioQueue.async { [weak self] in
+                guard let self else {
+                    close(fd)
+                    return
+                }
                 do {
                     let request = try BrowserSocket.readMessage(fd)
-                    guard let access = authorized(request) else { throw BrowserFailure("This browser session is no longer authorized. Start a new agent session in Mimpli.") }
+                    guard let access = self.authorized(request) else {
+                        throw BrowserFailure("This browser session is no longer authorized. Start a new agent session in Mimpli.")
+                    }
                     guard let tool = request["tool"] as? String, let args = request["arguments"] as? [String: Any] else {
                         throw BrowserFailure("Invalid browser command.")
                     }
-                    Task {
-                        defer { close(fd) }
+                    Task { [weak self] in
+                        guard let self else {
+                            close(fd)
+                            return
+                        }
+                        let response: [String: Any]
                         do {
-                            let response: [String: Any]
                             if let handler = self.handler, let custom = try await handler(access.session, access.label, tool, args) {
                                 response = custom
                             } else {
                                 response = try await self.controller.perform(session: access.session, label: access.label, tool: tool, arguments: args)
                             }
-                            try BrowserSocket.writeMessage(response, to: fd)
-                        } catch { try? BrowserSocket.writeMessage(BrowserTools.failure(error), to: fd) }
+                        } catch {
+                            response = BrowserTools.failure(error)
+                        }
+                        self.finishConnection(fd, response: response)
                     }
                 } catch {
+                    defer {
+                        close(fd)
+                        self.releaseConnectionSlot()
+                    }
                     try? BrowserSocket.writeMessage(BrowserTools.failure(error), to: fd)
-                    close(fd)
                 }
             }
         }

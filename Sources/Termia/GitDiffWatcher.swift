@@ -10,6 +10,7 @@ final class GitDiffWatcher {
 
     private let callbackQueue = DispatchQueue(label: "Mimpli.GitDiff.FSEvents", qos: .utility)
     private var stream: FSEventStreamRef?
+    var isWatching: Bool { stream != nil }
     private var watchedPaths: [String] = []
     private var pendingDebounce: DispatchWorkItem?
     var onChange: (() -> Void)?
