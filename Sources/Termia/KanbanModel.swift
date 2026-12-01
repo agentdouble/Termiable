@@ -634,15 +634,23 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
     var version: Int
     var tickets: [KanbanTicket]
     var pause: KanbanPauseState?
+    var projectColors: [String: KanbanProjectColor]
 
     private enum CodingKeys: String, CodingKey {
         case version, tickets, pause
+        case projectColors = "project_colors"
     }
 
-    init(version: Int = 1, tickets: [KanbanTicket] = [], pause: KanbanPauseState? = nil) {
+    init(
+        version: Int = 1,
+        tickets: [KanbanTicket] = [],
+        pause: KanbanPauseState? = nil,
+        projectColors: [String: KanbanProjectColor] = [:]
+    ) {
         self.version = version
         self.tickets = tickets
         self.pause = pause
+        self.projectColors = Self.normalizedProjectColors(projectColors)
     }
 
     var effectivePause: KanbanPauseState {
@@ -654,12 +662,26 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
             version = 1
             tickets = array
             pause = nil
+            projectColors = [:]
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         tickets = try container.decodeIfPresent([KanbanTicket].self, forKey: .tickets) ?? []
         pause = try container.decodeIfPresent(KanbanPauseState.self, forKey: .pause)
+        if let rawColors = try? container.decodeIfPresent([String: String].self, forKey: .projectColors) {
+            var decoded: [String: KanbanProjectColor] = [:]
+            for (rawKey, rawValue) in rawColors {
+                let normalizedValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if let key = KanbanProjectPaletteResolver.normalizeStorageKey(rawKey),
+                   let color = KanbanProjectColor(rawValue: normalizedValue) {
+                    decoded[key] = color
+                }
+            }
+            projectColors = decoded
+        } else {
+            projectColors = [:]
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -667,6 +689,20 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
         try container.encode(version, forKey: .version)
         try container.encode(tickets, forKey: .tickets)
         try container.encodeIfPresent(pause, forKey: .pause)
+        let cleanedColors = Self.normalizedProjectColors(projectColors)
+        if !cleanedColors.isEmpty {
+            try container.encode(cleanedColors, forKey: .projectColors)
+        }
+    }
+
+    private static func normalizedProjectColors(_ map: [String: KanbanProjectColor]) -> [String: KanbanProjectColor] {
+        var result: [String: KanbanProjectColor] = [:]
+        for (rawKey, color) in map {
+            if let key = KanbanProjectPaletteResolver.normalizeStorageKey(rawKey) {
+                result[key] = color
+            }
+        }
+        return result
     }
 }
 

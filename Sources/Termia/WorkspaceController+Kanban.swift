@@ -31,6 +31,12 @@ extension WorkspaceController {
         detail.kanban.onResumeTicket = { [weak self] id in
             self?.resumeKanbanTicket(id: id)
         }
+        detail.kanban.onOpenSFSettings = { [weak self] projectName in
+            self?.showSoftwareFactorySettings(projectName: projectName)
+        }
+        detail.kanban.onSelectProjectColor = { [weak self] projectKey, color in
+            self?.setKanbanProjectColor(color, projectKey: projectKey)
+        }
         kanbanWatcher.onChange = { [weak self] in
             self?.reloadKanbanFromDisk()
         }
@@ -60,7 +66,12 @@ extension WorkspaceController {
         let options = document.activeProjects.map {
             KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path)
         }
-        detail.kanban.update(tickets: kanbanDocument.tickets, projects: options, pauseState: kanbanDocument.effectivePause)
+        detail.kanban.update(
+            tickets: kanbanDocument.tickets,
+            projects: options,
+            pauseState: kanbanDocument.effectivePause,
+            projectColors: kanbanDocument.projectColors
+        )
     }
 
     func reloadKanbanFromDisk(allowRetry: Bool = true) {
@@ -289,6 +300,44 @@ extension WorkspaceController {
             detail.kanban.handleTicketUpdated(id: id)
         } catch {
             showError("Couldn’t resume Kanban task", error)
+        }
+    }
+
+    func kanbanProjectColorInfo(for project: WorkspaceProject) -> (effective: KanbanProjectColor, custom: KanbanProjectColor?) {
+        let options = document.activeProjects.map {
+            KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path)
+        }
+        let resolver = KanbanProjectPaletteResolver(
+            projects: options,
+            tickets: kanbanDocument.tickets,
+            overrides: kanbanDocument.projectColors
+        )
+        let key = KanbanProjectPaletteResolver.projectKey(forPath: project.path)
+        return (resolver.color(forKey: key), resolver.customColor(forKey: key))
+    }
+
+    func setKanbanProjectColor(_ color: KanbanProjectColor?, projectKey: String) {
+        guard let normalizedKey = KanbanProjectPaletteResolver.normalizeStorageKey(projectKey) else { return }
+        do {
+            try applyKanbanMutation { doc in
+                var colors = doc.projectColors
+                if let match = document.projects.first(where: { KanbanProjectPaletteResolver.projectKey(forPath: $0.path) == normalizedKey }) {
+                    colors.removeValue(forKey: "name:\(match.name.lowercased())")
+                } else if normalizedKey.hasPrefix("/") {
+                    let fallbackName = URL(fileURLWithPath: normalizedKey).lastPathComponent.lowercased()
+                    if !fallbackName.isEmpty {
+                        colors.removeValue(forKey: "name:\(fallbackName)")
+                    }
+                }
+                if let color {
+                    colors[normalizedKey] = color
+                } else {
+                    colors.removeValue(forKey: normalizedKey)
+                }
+                doc.projectColors = colors
+            }
+        } catch {
+            showError("Couldn’t update project card color", error)
         }
     }
 

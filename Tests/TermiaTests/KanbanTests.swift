@@ -2251,4 +2251,124 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(contentLoadThreads, [false, false])
         lock.unlock()
     }
+
+    // MARK: - Project card colors
+
+    @MainActor func testProjectCardColorsResolveDeterministicallyPersistOverridesAndStyleCards() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 1. Collision-free automatic colors for up to palette size projects, deterministic across calls.
+        let sampleProjects = (0..<KanbanProjectColor.allCases.count).map { index in
+            KanbanProjectOption(id: UUID(), name: "proj-\(index)", path: "/tmp/proj-\(index)")
+        }
+        let resolverA = KanbanProjectPaletteResolver(projects: sampleProjects)
+        let resolverB = KanbanProjectPaletteResolver(projects: sampleProjects.reversed())
+        let assignedColors = Set(sampleProjects.map { resolverA.color(for: $0) })
+        XCTAssertEqual(assignedColors.count, KanbanProjectColor.allCases.count)
+        for project in sampleProjects {
+            XCTAssertEqual(resolverA.color(for: project), resolverB.color(for: project))
+        }
+
+        // 2. Lenient JSON decoding ignores invalid colors and omits empty project_colors on encode.
+        let rawJSON = """
+        {
+          "version": 1,
+          "tickets": [],
+          "project_colors": {
+            "/tmp/alpha": "emerald",
+            "/tmp/invalid": "neon_rainbow"
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(KanbanBoardDocument.self, from: Data(rawJSON.utf8))
+        XCTAssertEqual(decoded.projectColors.count, 1)
+        XCTAssertEqual(decoded.projectColors[KanbanTicket.standardizedPath("/tmp/alpha")], .emerald)
+
+        let emptyEncoded = String(decoding: try JSONEncoder().encode(KanbanBoardDocument()), as: UTF8.self)
+        XCTAssertFalse(emptyEncoded.contains("project_colors"))
+
+        // 3. Full controller + card styling + context menu customization persistence.
+        let suite = "Mimpli.KanbanColors.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        let alpha = try await controller.performControl("mimpli_project_create", arguments: ["name": "Alpha"])
+        let beta = try await controller.performControl("mimpli_project_create", arguments: ["name": "Beta"])
+        let alphaID = try XCTUnwrap(alpha["id"] as? String)
+        let betaID = try XCTUnwrap(beta["id"] as? String)
+        let alphaPath = try XCTUnwrap(alpha["path"] as? String)
+
+        _ = try await controller.performControl("mimpli_view", arguments: ["view": "kanban"])
+
+        let alphaTicket = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Alpha task",
+            "status": "todo",
+            "project_id": alphaID,
+        ])
+        let betaTicket = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "Beta task",
+            "status": "todo",
+            "project_id": betaID,
+        ])
+        let unlinkedTicket = try await controller.performControl("mimpli_kanban_create", arguments: [
+            "title": "No project task",
+            "status": "todo",
+        ])
+
+        let alphaTicketID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(alphaTicket["id"] as? String)))
+        let betaTicketID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(betaTicket["id"] as? String)))
+        let unlinkedTicketID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(unlinkedTicket["id"] as? String)))
+
+        let todoCards = controller.detail.kanban.cardViews(in: .todo)
+        let alphaCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == alphaTicketID }))
+        let betaCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == betaTicketID }))
+        let unlinkedCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == unlinkedTicketID }))
+
+        XCTAssertNotNil(alphaCard.projectColor)
+        XCTAssertNotNil(betaCard.projectColor)
+        XCTAssertNotEqual(alphaCard.projectColor, betaCard.projectColor)
+        XCTAssertNotNil(alphaCard.projectAccentBar)
+        XCTAssertNil(unlinkedCard.projectColor)
+        XCTAssertNil(unlinkedCard.projectAccentBar)
+
+        // Context menu exposes "Couleur du projet" submenu for project cards, not for unlinked cards.
+        let alphaMenu = alphaCard.makeContextMenu()
+        let colorParent = try XCTUnwrap(alphaMenu.item(withTitle: "Couleur du projet"))
+        let colorSubmenu = try XCTUnwrap(colorParent.submenu)
+        XCTAssertEqual(colorSubmenu.item(withTitle: "Automatique")?.state, .on)
+        XCTAssertNil(unlinkedCard.makeContextMenu().item(withTitle: "Couleur du projet"))
+
+        // Selecting a custom color persists to kanban.json and updates the card immediately.
+        let roseItem = try XCTUnwrap(colorSubmenu.item(withTitle: KanbanProjectColor.rose.displayName))
+        let action = try XCTUnwrap(roseItem.action)
+        _ = (roseItem.target as AnyObject?)?.perform(action, with: roseItem)
+
+        let persisted = try kanbanStore.load().document
+        XCTAssertEqual(persisted.projectColors[KanbanTicket.standardizedPath(alphaPath)], .rose)
+        let updatedAlphaCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .todo).first(where: { $0.ticket.id == alphaTicketID }))
+        XCTAssertEqual(updatedAlphaCard.projectColor, .rose)
+        XCTAssertEqual(updatedAlphaCard.customProjectColor, .rose)
+
+        // Resetting back to Automatique clears the override cleanly.
+        let updatedColorSubmenu = try XCTUnwrap(updatedAlphaCard.makeContextMenu().item(withTitle: "Couleur du projet")?.submenu)
+        XCTAssertEqual(updatedColorSubmenu.item(withTitle: KanbanProjectColor.rose.displayName)?.state, .on)
+        let autoItem = try XCTUnwrap(updatedColorSubmenu.item(withTitle: "Automatique"))
+        let autoAction = try XCTUnwrap(autoItem.action)
+        _ = (autoItem.target as AnyObject?)?.perform(autoAction, with: autoItem)
+
+        let afterReset = try kanbanStore.load().document
+        XCTAssertTrue(afterReset.projectColors.isEmpty)
+    }
 }
