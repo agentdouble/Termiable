@@ -237,73 +237,54 @@ struct GitDiffService {
         }
     }
 
-    private struct GitOutput {
+    static let defaultGitTimeout: TimeInterval = 30
+
+    struct GitOutput {
         let data: Data
         let truncated: Bool
         var text: String { String(decoding: data, as: UTF8.self) }
     }
 
-    private func runGit(_ arguments: [String], in directory: String, maxBytes: Int = 8 * 1024 * 1024, allowOptionalLocks: Bool = false) throws -> GitOutput {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = ["-C", directory] + arguments
-        var environment = ProcessInfo.processInfo.environment
-        for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-                    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"] {
-            environment.removeValue(forKey: key)
-        }
-        environment["GIT_TERMINAL_PROMPT"] = "0"
-        if !allowOptionalLocks {
-            environment["GIT_OPTIONAL_LOCKS"] = "0"
-        }
-        process.environment = environment
-        process.standardInput = FileHandle.nullDevice
-
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-
-        try process.run()
-
-        let lock = NSLock()
-        var errorData = Data()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            let err = errPipe.fileHandleForReading.readDataToEndOfFile()
-            lock.lock(); errorData = err; lock.unlock()
-            group.leave()
-        }
-
-        var outputData = Data()
-        var truncated = false
-        let reader = outPipe.fileHandleForReading
-        while true {
-            let chunk = reader.readData(ofLength: 65_536)
-            if chunk.isEmpty { break }
-            if !truncated {
-                let remaining = maxBytes - outputData.count
-                if chunk.count <= remaining {
-                    outputData.append(chunk)
-                } else {
-                    if remaining > 0 { outputData.append(chunk.prefix(remaining)) }
-                    truncated = true
-                    if process.isRunning { process.terminate() }
-                    break
-                }
+    func runGit(
+        _ arguments: [String],
+        in directory: String,
+        maxBytes: Int = 8 * 1024 * 1024,
+        allowOptionalLocks: Bool = false,
+        executableURL: URL = SubprocessRunner.gitExecutable(),
+        timeout: TimeInterval = Self.defaultGitTimeout,
+        killGracePeriod: TimeInterval = SubprocessRunner.defaultKillGracePeriod,
+        maxErrorBytes: Int = SubprocessRunner.defaultMaxStderrBytes
+    ) throws -> GitOutput {
+        let environment = SubprocessRunner.sanitizedGitEnvironment(allowOptionalLocks: allowOptionalLocks)
+        let result: SubprocessRunner.Result
+        do {
+            result = try SubprocessRunner.run(
+                executableURL: executableURL,
+                arguments: ["-C", directory] + arguments,
+                environment: environment,
+                timeout: timeout,
+                killGracePeriod: killGracePeriod,
+                maxStdoutBytes: maxBytes,
+                maxStderrBytes: maxErrorBytes,
+                stdoutOverflow: .truncate,
+                stderrOverflow: .truncate
+            )
+        } catch let error as SubprocessRunner.Failure {
+            switch error {
+            case .timedOut:
+                throw Failure(message: "Git command timed out.")
+            case .outputExceededLimit:
+                throw Failure(message: "Git command output exceeded the size limit.")
+            case let .launchFailed(message):
+                throw Failure(message: message.isEmpty ? "Git command failed to launch." : message)
             }
         }
 
-        process.waitUntilExit()
-        group.wait()
-
-        if !truncated && process.terminationStatus != 0 {
-            lock.lock(); let err = errorData; lock.unlock()
-            let message = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failure(message: message.isEmpty ? "Git command failed (\(process.terminationStatus))." : message)
+        if !result.stdoutTruncated && result.terminationStatus != 0 {
+            let message = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw Failure(message: message.isEmpty ? "Git command failed (\(result.terminationStatus))." : message)
         }
-        return GitOutput(data: outputData, truncated: truncated)
+        return GitOutput(data: result.stdout, truncated: result.stdoutTruncated)
     }
 
     private func deduplicated(_ paths: [String]) -> [String] {

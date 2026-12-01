@@ -12,10 +12,23 @@ enum RemoteExecution {
 
     static func run(_ connection: SSHConnection, command: String, timeout: TimeInterval = 25, input: Data? = nil) throws -> Data {
         let connection = try connection.validated()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = connection.arguments(interactive: false) + [pathSetup + command]
-        process.standardInput = FileHandle.nullDevice
+        return try runProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/ssh"),
+            arguments: connection.arguments(interactive: false) + [pathSetup + command],
+            timeout: timeout,
+            input: input
+        )
+    }
+
+    static func runProcess(
+        executableURL: URL,
+        arguments: [String],
+        timeout: TimeInterval = 25,
+        input: Data? = nil,
+        killGracePeriod: TimeInterval = SubprocessRunner.defaultKillGracePeriod,
+        maxStdoutBytes: Int = SubprocessRunner.defaultMaxStdoutBytes,
+        maxStderrBytes: Int = SubprocessRunner.defaultMaxStderrBytes
+    ) throws -> Data {
         // A file avoids pipe deadlocks and argv limits when an editor saves over SSH.
         var inputURL: URL?
         var inputHandle: FileHandle?
@@ -29,40 +42,37 @@ enum RemoteExecution {
             FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
             try input.write(to: url)
             inputHandle = try FileHandle(forReadingFrom: url)
-            process.standardInput = inputHandle
         }
-        let output = Pipe(), errors = Pipe()
-        process.standardOutput = output
-        process.standardError = errors
-        let lock = NSLock()
-        var expired = false
-        var errorData = Data()
-        let errorReader = DispatchGroup()
-        try process.run()
-        errorReader.enter()
-        DispatchQueue.global(qos: .utility).async {
-            let data = errors.fileHandleForReading.readDataToEndOfFile()
-            lock.lock(); errorData = data; lock.unlock()
-            errorReader.leave()
+
+        let result: SubprocessRunner.Result
+        do {
+            result = try SubprocessRunner.run(
+                executableURL: executableURL,
+                arguments: arguments,
+                standardInput: inputHandle ?? FileHandle.nullDevice,
+                timeout: timeout,
+                killGracePeriod: killGracePeriod,
+                maxStdoutBytes: maxStdoutBytes,
+                maxStderrBytes: maxStderrBytes,
+                stdoutOverflow: .fail,
+                stderrOverflow: .fail
+            )
+        } catch let error as SubprocessRunner.Failure {
+            switch error {
+            case .timedOut:
+                throw RemoteFailure("The SSH request timed out. Check that the machine is online.")
+            case .outputExceededLimit:
+                throw RemoteFailure("The remote command output exceeded the size limit.")
+            case let .launchFailed(message):
+                throw RemoteFailure(message.isEmpty ? "The remote command could not be started." : message)
+            }
         }
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now() + timeout)
-        timer.setEventHandler {
-            lock.lock(); expired = true; lock.unlock()
-            if process.isRunning { process.terminate() }
+
+        guard result.terminationStatus == 0 else {
+            let message = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw RemoteFailure(message.isEmpty ? "The remote command failed (\(result.terminationStatus))." : message)
         }
-        timer.resume()
-        defer { timer.cancel() }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        errorReader.wait()
-        lock.lock(); let timedOut = expired; let diagnostic = errorData; lock.unlock()
-        if timedOut { throw RemoteFailure("The SSH request timed out. Check that the machine is online.") }
-        guard process.terminationStatus == 0 else {
-            let message = String(decoding: diagnostic, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw RemoteFailure(message.isEmpty ? "The remote command failed (\(process.terminationStatus))." : message)
-        }
-        return data
+        return result.stdout
     }
 
     static func folders(_ connection: SSHConnection, at path: String) throws -> RemoteFolder {
