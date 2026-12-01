@@ -1600,6 +1600,198 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(byID[card2.id]?.status, .merge)
     }
 
+    func testKanbanStoreMutateLockIsNotInheritedByChildProcess() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = KanbanStore(url: dir.appendingPathComponent("kanban.json"))
+
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sh")
+        child.arguments = ["-c", "echo ready; exec /bin/sleep 30"]
+        let stdoutPipe = Pipe()
+        child.standardOutput = stdoutPipe
+        child.standardError = FileHandle.nullDevice
+        defer {
+            if child.isRunning {
+                child.terminate()
+                child.waitUntilExit()
+            }
+        }
+
+        _ = try store.mutate { doc in
+            XCTAssertTrue(KanbanAgentActivityStore.isLockHeld(at: store.lockURL))
+            try child.run()
+            let readyData = stdoutPipe.fileHandleForReading.availableData
+            XCTAssertEqual(String(data: readyData, encoding: .utf8), "ready\n")
+            doc.tickets.append(KanbanTicket(title: "Initial ticket", status: .todo))
+        }
+
+        XCTAssertTrue(child.isRunning)
+        XCTAssertFalse(KanbanAgentActivityStore.isLockHeld(at: store.lockURL))
+
+        // Verify an exclusive non-blocking flock succeeds immediately while the child is still alive.
+        let probeFD = open(store.lockURL.path, O_RDWR | O_CLOEXEC)
+        XCTAssertGreaterThanOrEqual(probeFD, 0)
+        defer { if probeFD >= 0 { close(probeFD) } }
+        XCTAssertEqual(flock(probeFD, LOCK_EX | LOCK_NB), 0, "Child process must not inherit or retain the .lock flock")
+        XCTAssertEqual(flock(probeFD, LOCK_UN), 0)
+
+        // Subsequent mutations must also proceed without blocking while the child is still running.
+        let second = try store.mutate { doc in
+            doc.tickets.append(KanbanTicket(title: "Second ticket", status: .done))
+        }
+        XCTAssertEqual(second.document.tickets.count, 2)
+        XCTAssertTrue(child.isRunning)
+    }
+
+    func testKanbanStoreMutateThrowsWhenLockOpenFailsWithoutRunningTransformOrWriting() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = KanbanStore(url: dir.appendingPathComponent("kanban.json"))
+        // Creating a directory at lockURL makes open(..., O_CREAT | O_RDWR | O_CLOEXEC) fail with EISDIR.
+        try FileManager.default.createDirectory(at: store.lockURL, withIntermediateDirectories: true)
+
+        var transformCalled = false
+        XCTAssertThrowsError(try store.mutate { doc in
+            transformCalled = true
+            doc.tickets.append(KanbanTicket(title: "Should not be written", status: .todo))
+        }) { error in
+            let posixError = error as? POSIXError
+            XCTAssertEqual(posixError?.code, .EISDIR)
+        }
+        XCTAssertFalse(transformCalled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.url.path))
+    }
+
+    func testKanbanStoreMutateThrowsOnNonEINTRFlockFailureAndRetriesEINTR() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let boardURL = dir.appendingPathComponent("kanban.json")
+
+        // 1. Non-EINTR flock error must throw, never call transform, never write kanban.json, and never call LOCK_UN.
+        var failedOps: [Int32] = []
+        var sawCloexec = false
+        let failingStore = KanbanStore(url: boardURL) { fd, op in
+            failedOps.append(op)
+            let flags = fcntl(fd, F_GETFD)
+            if flags >= 0, (flags & FD_CLOEXEC) != 0 {
+                sawCloexec = true
+            }
+            errno = EBADF
+            return -1
+        }
+
+        var transformCalled = false
+        XCTAssertThrowsError(try failingStore.mutate { doc in
+            transformCalled = true
+            doc.tickets.append(KanbanTicket(title: "Must not write", status: .todo))
+        }) { error in
+            let posixError = error as? POSIXError
+            XCTAssertEqual(posixError?.code, .EBADF)
+        }
+        XCTAssertTrue(sawCloexec, "KanbanStore must open its lock file with O_CLOEXEC")
+        XCTAssertFalse(transformCalled)
+        XCTAssertEqual(failedOps, [LOCK_EX], "LOCK_UN must not be called when LOCK_EX fails")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: boardURL.path))
+
+        // 2. EINTR on LOCK_EX must be retried until lock acquisition succeeds, then unlocked cleanly.
+        var retryOps: [Int32] = []
+        var simulatedEINTR = false
+        let retryingStore = KanbanStore(url: boardURL) { fd, op in
+            retryOps.append(op)
+            if op == LOCK_EX, !simulatedEINTR {
+                simulatedEINTR = true
+                errno = EINTR
+                return -1
+            }
+            return flock(fd, op)
+        }
+
+        let result = try retryingStore.mutate { doc in
+            doc.tickets.append(KanbanTicket(title: "Retried write", status: .todo))
+        }
+        XCTAssertEqual(result.document.tickets.map(\.title), ["Retried write"])
+        XCTAssertEqual(retryOps, [LOCK_EX, LOCK_EX, LOCK_UN])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: boardURL.path))
+    }
+
+    func testKanbanAgentActivityStoreIsLockHeldUsesCLOEXECAndRetriesEINTR() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let lockURL = dir.appendingPathComponent("job.lock")
+
+        // Missing file -> not held
+        XCTAssertFalse(KanbanAgentActivityStore.isLockHeld(at: lockURL))
+
+        // Existing unlocked file -> not held
+        try Data().write(to: lockURL)
+        XCTAssertFalse(KanbanAgentActivityStore.isLockHeld(at: lockURL))
+
+        // Held by an exclusive flock -> true, then false after release
+        let holderFD = open(lockURL.path, O_RDWR | O_CLOEXEC)
+        XCTAssertGreaterThanOrEqual(holderFD, 0)
+        defer { if holderFD >= 0 { close(holderFD) } }
+        XCTAssertEqual(flock(holderFD, LOCK_EX), 0)
+        XCTAssertTrue(KanbanAgentActivityStore.isLockHeld(at: lockURL))
+        XCTAssertEqual(flock(holderFD, LOCK_UN), 0)
+        XCTAssertFalse(KanbanAgentActivityStore.isLockHeld(at: lockURL))
+
+        // Verify O_CLOEXEC is set on the descriptor and EINTR is retried before returning unlocked
+        var unlockedOps: [Int32] = []
+        var sawCloexec = false
+        var injectedEINTR = false
+        let heldAfterRetry = KanbanAgentActivityStore.isLockHeld(at: lockURL) { fd, op in
+            unlockedOps.append(op)
+            let flags = fcntl(fd, F_GETFD)
+            if flags >= 0, (flags & FD_CLOEXEC) != 0 {
+                sawCloexec = true
+            }
+            if op == (LOCK_SH | LOCK_NB), !injectedEINTR {
+                injectedEINTR = true
+                errno = EINTR
+                return -1
+            }
+            return flock(fd, op)
+        }
+        XCTAssertTrue(sawCloexec, "isLockHeld(at:) must open lock files with O_CLOEXEC")
+        XCTAssertFalse(heldAfterRetry)
+        XCTAssertEqual(unlockedOps, [LOCK_SH | LOCK_NB, LOCK_SH | LOCK_NB, LOCK_UN])
+
+        // Verify EINTR followed by EWOULDBLOCK reports held without calling LOCK_UN
+        var blockedOps: [Int32] = []
+        var injectedEINTRBlocked = false
+        let heldWhenBlocked = KanbanAgentActivityStore.isLockHeld(at: lockURL) { _, op in
+            blockedOps.append(op)
+            if !injectedEINTRBlocked {
+                injectedEINTRBlocked = true
+                errno = EINTR
+                return -1
+            }
+            errno = EWOULDBLOCK
+            return -1
+        }
+        XCTAssertTrue(heldWhenBlocked)
+        XCTAssertEqual(blockedOps, [LOCK_SH | LOCK_NB, LOCK_SH | LOCK_NB])
+
+        // Verify non-EWOULDBLOCK error reports false without calling LOCK_UN
+        var errorOps: [Int32] = []
+        let heldOnError = KanbanAgentActivityStore.isLockHeld(at: lockURL) { _, op in
+            errorOps.append(op)
+            errno = EIO
+            return -1
+        }
+        XCTAssertFalse(heldOnError)
+        XCTAssertEqual(errorOps, [LOCK_SH | LOCK_NB])
+    }
+
     @MainActor func testKanbanBoardScrollsAllTheWayRightToDoneAndColumnsMenuTogglesColumns() throws {
         _ = NSApplication.shared
 
