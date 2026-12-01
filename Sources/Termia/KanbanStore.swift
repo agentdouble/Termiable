@@ -3,10 +3,14 @@ import Darwin
 import Foundation
 
 struct KanbanStore {
-    let url: URL
+    typealias FlockHandler = (Int32, Int32) -> Int32
 
-    init(url: URL) {
+    let url: URL
+    private let flockHandler: FlockHandler
+
+    init(url: URL, flockHandler: @escaping FlockHandler = { flock($0, $1) }) {
         self.url = url
+        self.flockHandler = flockHandler
     }
 
     static func defaultURL(for workspaceStore: WorkspaceStore) -> URL {
@@ -70,16 +74,18 @@ struct KanbanStore {
                 attributes: [.posixPermissions: 0o700]
             )
         }
-        let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
+        let fd = open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else {
-            return try body()
+            let err = errno
+            throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
         }
         defer { close(fd) }
-        while flock(fd, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            break
+        while flockHandler(fd, LOCK_EX) != 0 {
+            let err = errno
+            if err == EINTR { continue }
+            throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
         }
-        defer { _ = flock(fd, LOCK_UN) }
+        defer { _ = flockHandler(fd, LOCK_UN) }
         return try body()
     }
 

@@ -442,15 +442,20 @@ final class KanbanAgentActivityStore {
         return nil
     }
 
-    static func isLockHeld(at url: URL) -> Bool {
-        let fd = open(url.path, O_RDONLY)
+    static func isLockHeld(
+        at url: URL,
+        flockHandler: (Int32, Int32) -> Int32 = { flock($0, $1) }
+    ) -> Bool {
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }
         defer { close(fd) }
-        if flock(fd, LOCK_SH | LOCK_NB) == 0 {
-            flock(fd, LOCK_UN)
-            return false
+        while flockHandler(fd, LOCK_SH | LOCK_NB) != 0 {
+            let err = errno
+            if err == EINTR { continue }
+            return err == EWOULDBLOCK
         }
-        return errno == EWOULDBLOCK
+        _ = flockHandler(fd, LOCK_UN)
+        return false
     }
 
     private static func latestAttemptDirectoryName(in runDir: URL) -> String? {

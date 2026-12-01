@@ -379,6 +379,87 @@ final class PTYSessionTests: XCTestCase {
         withExtendedLifetime(sessions) { waitForExpectations(timeout: 5) }
     }
 
+    func testChildDoesNotInheritParentFileDescriptorOrHoldFlockAfterParentCloses() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let lockFile = root.appendingPathComponent("parent.lock")
+        var parentFD = open(lockFile.path, O_CREAT | O_RDWR, 0o600)
+        XCTAssertGreaterThanOrEqual(parentFD, 3, "Expected valid non-stdio file descriptor, errno=\(errno)")
+        defer { if parentFD >= 0 { close(parentFD) } }
+        XCTAssertEqual(fcntl(parentFD, F_GETFD) & FD_CLOEXEC, 0)
+        XCTAssertEqual(flock(parentFD, LOCK_EX), 0, "Failed to acquire initial flock, errno=\(errno)")
+
+        let probeFD = open(lockFile.path, O_RDWR | O_CLOEXEC)
+        XCTAssertGreaterThanOrEqual(probeFD, 0, "Failed to open probe fd, errno=\(errno)")
+        defer { if probeFD >= 0 { close(probeFD) } }
+        XCTAssertEqual(flock(probeFD, LOCK_EX | LOCK_NB), -1)
+        XCTAssertEqual(errno, EWOULDBLOCK)
+
+        let script = try makeScript("""
+        #!/bin/sh
+        if [ -e "/dev/fd/$1" ]; then
+            printf 'FD_STATE=open\\n'
+        else
+            printf 'FD_STATE=closed\\n'
+        fi
+        printf 'READY\\n'
+        IFS= read -r _
+        printf 'DONE\\n'
+        """)
+
+        let ready = expectation(description: "child reported fd state and is waiting")
+        let exited = expectation(description: "child exited cleanly")
+        let session = try PTYSession(
+            shell: script.path,
+            directory: root.path,
+            columns: 80,
+            rows: 24,
+            arguments: [String(parentFD)]
+        )
+        defer { session.stop() }
+
+        var output = Data()
+        var signaledReady = false
+        session.onOutput = { chunk in
+            output.append(chunk)
+            let text = String(decoding: output, as: UTF8.self)
+            if !signaledReady, text.contains("READY") {
+                signaledReady = true
+                ready.fulfill()
+            }
+        }
+        session.onExit = { status in
+            XCTAssertEqual(status, 0)
+            let text = String(decoding: output, as: UTF8.self)
+            XCTAssertTrue(text.contains("DONE"), text)
+            exited.fulfill()
+        }
+
+        wait(for: [ready], timeout: 5)
+
+        let initialOutput = String(decoding: output, as: UTF8.self)
+        XCTAssertTrue(initialOutput.contains("FD_STATE=closed"), initialOutput)
+        XCTAssertFalse(initialOutput.contains("FD_STATE=open"), initialOutput)
+
+        let childPaths = Set(session.foregroundFilePaths.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path })
+        XCTAssertFalse(childPaths.contains(lockFile.resolvingSymlinksInPath().path))
+
+        // Close parentFD without calling LOCK_UN first: if the child inherited parentFD,
+        // the open file description stays alive in the child and keeps the flock held.
+        XCTAssertEqual(close(parentFD), 0)
+        parentFD = -1
+
+        XCTAssertEqual(flock(probeFD, LOCK_EX | LOCK_NB), 0, "Child kept flock held after parent closed FD, errno=\(errno)")
+        flock(probeFD, LOCK_UN)
+
+        XCTAssertTrue(session.send(Data("\n".utf8)))
+        wait(for: [exited], timeout: 5)
+        session.onOutput = nil
+        session.onExit = nil
+    }
+
     private final class WeakSession {
         weak var value: PTYSession?
         init(_ session: PTYSession) { value = session }
