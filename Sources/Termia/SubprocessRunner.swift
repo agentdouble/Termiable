@@ -178,14 +178,17 @@ enum SubprocessRunner {
         process.waitUntilExit()
         controller.markExited()
 
-        let stopReason = controller.stopReasonSnapshot()
-        if stopReason != nil {
+        if controller.stopReasonSnapshot() != nil {
             // Stop waiting on any orphan descendant that may have inherited pipe write ends.
             outReader.cancel()
             errReader.cancel()
         }
         outReader.wait()
         errReader.wait()
+
+        let outSnapshot = outReader.snapshot()
+        let errSnapshot = errReader.snapshot()
+        let stopReason = controller.stopReasonSnapshot()
 
         if let stopReason {
             switch stopReason {
@@ -197,9 +200,12 @@ enum SubprocessRunner {
                 break
             }
         }
-
-        let outSnapshot = outReader.snapshot()
-        let errSnapshot = errReader.snapshot()
+        if outSnapshot.exceeded {
+            throw Failure.outputExceededLimit(stream: .stdout, limit: effectiveMaxStdout)
+        }
+        if errSnapshot.exceeded {
+            throw Failure.outputExceededLimit(stream: .stderr, limit: effectiveMaxStderr)
+        }
 
         return Result(
             terminationStatus: process.terminationStatus,
@@ -258,6 +264,10 @@ private final class ProcessController: @unchecked Sendable {
 
     func requestTermination(reason: StopReason) {
         lock.lock()
+        if case .timedOut = reason, exited {
+            lock.unlock()
+            return
+        }
         if stopReason == nil {
             stopReason = reason
         }
@@ -394,10 +404,10 @@ private final class PipeReader: @unchecked Sendable {
         group.wait()
     }
 
-    func snapshot() -> (data: Data, truncated: Bool) {
+    func snapshot() -> (data: Data, truncated: Bool, exceeded: Bool) {
         lock.lock()
         defer { lock.unlock() }
-        return (data, truncated)
+        return (data, truncated, exceeded)
     }
 
     private func readAvailable() {

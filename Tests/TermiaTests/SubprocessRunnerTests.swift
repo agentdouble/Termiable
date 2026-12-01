@@ -55,6 +55,41 @@ final class SubprocessRunnerTests: XCTestCase {
         }
     }
 
+    func testStrictOutputLimitAlwaysFailsWhenChildExitsImmediatelyAfterOverflow() throws {
+        // 32 KiB fits inside the 64 KiB kernel pipe buffer, so the child can exit before the reader wakes.
+        for iteration in 0..<25 {
+            XCTAssertThrowsError(
+                try SubprocessRunner.run(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"),
+                    arguments: ["-c", "dd if=/dev/zero bs=4096 count=8 2>/dev/null"],
+                    timeout: 5,
+                    killGracePeriod: 0.15,
+                    maxStdoutBytes: 512,
+                    stdoutOverflow: .fail
+                ),
+                "Expected strict stdout overflow failure on iteration \(iteration)"
+            ) { error in
+                XCTAssertEqual(error as? SubprocessRunner.Failure, .outputExceededLimit(stream: .stdout, limit: 512))
+            }
+        }
+
+        for iteration in 0..<15 {
+            XCTAssertThrowsError(
+                try SubprocessRunner.run(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"),
+                    arguments: ["-c", "dd if=/dev/zero bs=4096 count=8 >&2 2>/dev/null"],
+                    timeout: 5,
+                    killGracePeriod: 0.15,
+                    maxStderrBytes: 512,
+                    stderrOverflow: .fail
+                ),
+                "Expected strict stderr overflow failure on iteration \(iteration)"
+            ) { error in
+                XCTAssertEqual(error as? SubprocessRunner.Failure, .outputExceededLimit(stream: .stderr, limit: 512))
+            }
+        }
+    }
+
     func testExactStdoutLimitSucceedsWithoutTruncation() throws {
         let result = try SubprocessRunner.run(
             executableURL: URL(fileURLWithPath: "/bin/sh"),
@@ -186,13 +221,16 @@ final class SubprocessRunnerTests: XCTestCase {
         }
 
         let noisyScript = try makeExecutableScript("dd if=/dev/zero bs=4096 count=8 2>/dev/null", name: "noisy-git", in: root)
-        XCTAssertThrowsError(
-            try GitWorktree.runGit([], in: root.path, executableURL: noisyScript, timeout: 5, killGracePeriod: 0.15, maxStdoutBytes: 512)
-        ) { error in
-            guard let failure = error as? GitWorktree.Failure else {
-                return XCTFail("Expected GitWorktree.Failure, got \(error)")
+        for iteration in 0..<10 {
+            XCTAssertThrowsError(
+                try GitWorktree.runGit([], in: root.path, executableURL: noisyScript, timeout: 5, killGracePeriod: 0.15, maxStdoutBytes: 512),
+                "Expected GitWorktree overflow failure on iteration \(iteration)"
+            ) { error in
+                guard let failure = error as? GitWorktree.Failure else {
+                    return XCTFail("Expected GitWorktree.Failure, got \(error)")
+                }
+                XCTAssertTrue(failure.message.localizedCaseInsensitiveContains("limit"))
             }
-            XCTAssertTrue(failure.message.localizedCaseInsensitiveContains("limit"))
         }
 
         let silentFailScript = try makeExecutableScript("exit 1", name: "silent-fail-git", in: root)
@@ -263,13 +301,16 @@ final class SubprocessRunnerTests: XCTestCase {
         }
 
         let noisyScript = try makeExecutableScript("dd if=/dev/zero bs=4096 count=8 2>/dev/null", name: "noisy-ssh", in: root)
-        XCTAssertThrowsError(
-            try RemoteExecution.runProcess(executableURL: noisyScript, arguments: [], timeout: 5, killGracePeriod: 0.15, maxStdoutBytes: 512)
-        ) { error in
-            guard let failure = error as? RemoteFailure else {
-                return XCTFail("Expected RemoteFailure, got \(error)")
+        for iteration in 0..<10 {
+            XCTAssertThrowsError(
+                try RemoteExecution.runProcess(executableURL: noisyScript, arguments: [], timeout: 5, killGracePeriod: 0.15, maxStdoutBytes: 512),
+                "Expected RemoteExecution overflow failure on iteration \(iteration)"
+            ) { error in
+                guard let failure = error as? RemoteFailure else {
+                    return XCTFail("Expected RemoteFailure, got \(error)")
+                }
+                XCTAssertEqual(failure.errorDescription, "The remote command output exceeded the size limit.")
             }
-            XCTAssertEqual(failure.errorDescription, "The remote command output exceeded the size limit.")
         }
 
         let failScript = try makeExecutableScript("exit 255", name: "fail-ssh", in: root)
