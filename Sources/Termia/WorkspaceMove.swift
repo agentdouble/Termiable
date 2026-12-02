@@ -19,11 +19,12 @@ struct WorkspaceDragItem: Codable, Equatable {
 }
 
 enum WorkspaceContainer: Equatable {
-    case root, space(UUID), project(UUID)
+    case root, machine(UUID), space(UUID), project(UUID)
 
     init?(_ object: Any?) {
         switch object {
         case nil: self = .root
+        case let machine as WorkspaceMachine: self = .machine(machine.id)
         case let space as WorkspaceSpace: self = .space(space.id)
         case let project as WorkspaceProject: self = .project(project.id)
         default: return nil
@@ -31,6 +32,7 @@ enum WorkspaceContainer: Equatable {
     }
 
     var spaceID: UUID? { if case .space(let id) = self { return id }; return nil }
+    var machineID: UUID? { if case .machine(let id) = self { return id }; return nil }
 }
 
 struct WorkspaceDrop {
@@ -62,25 +64,87 @@ enum WorkspaceMove {
     }
 
     static func canApply(_ drop: WorkspaceDrop, to document: WorkspaceDocument) -> Bool {
-        guard object(drop.item, in: document) != nil else { return false }
+        guard let item = object(drop.item, in: document) else { return false }
+        let connectionIDs = Set(document.connections.map(\.id))
+        func resolvedConnection(_ id: UUID?) -> UUID? {
+            guard let id, connectionIDs.contains(id) else { return nil }
+            return id
+        }
+        func sessionConnection(_ record: SessionRecord) -> UUID? {
+            let source = document.projects.first { $0.sessions.contains { $0.id == record.id } }
+            return resolvedConnection(record.connectionID ?? (record.directory == nil ? source?.connectionID : nil))
+        }
         switch drop.destination {
-        case .root: return true
-        case .space(let id): return drop.item.kind != .space && document.space(withID: id) != nil
-        case .project(let id): return drop.item.kind == .session && document.activeProjects.contains { $0.id == id }
+        case .root:
+            switch item {
+            case let space as WorkspaceSpace:
+                if resolvedConnection(space.connectionID) == nil { return true }
+                let projects = document.projects.filter { $0.spaceID == space.id }
+                let sessions = document.sessions.filter { $0.spaceID == space.id }
+                return projects.allSatisfy { resolvedConnection($0.connectionID) == nil }
+                    && sessions.allSatisfy { sessionConnection($0) == nil }
+            case let project as WorkspaceProject:
+                return resolvedConnection(project.connectionID) == nil
+            case let record as SessionRecord:
+                return sessionConnection(record) == nil
+            default:
+                return false
+            }
+        case .machine(let id):
+            guard connectionIDs.contains(id) else { return false }
+            switch item {
+            case let space as WorkspaceSpace:
+                if space.connectionID == id { return true }
+                let projects = document.projects.filter { $0.spaceID == space.id }
+                let sessions = document.sessions.filter { $0.spaceID == space.id }
+                return projects.allSatisfy { resolvedConnection($0.connectionID) == id }
+                    && sessions.allSatisfy { sessionConnection($0) == id }
+            case let project as WorkspaceProject:
+                return resolvedConnection(project.connectionID) == id
+            case let record as SessionRecord:
+                return sessionConnection(record) == id
+            default:
+                return false
+            }
+        case .space(let id):
+            guard let space = document.space(withID: id) else { return false }
+            switch item {
+            case is WorkspaceSpace:
+                return false
+            case let project as WorkspaceProject:
+                guard let targetConnection = resolvedConnection(space.connectionID) else { return true }
+                return resolvedConnection(project.connectionID) == targetConnection
+            case let record as SessionRecord:
+                guard let targetConnection = resolvedConnection(space.connectionID) else { return true }
+                return sessionConnection(record) == targetConnection
+            default:
+                return false
+            }
+        case .project(let id):
+            return drop.item.kind == .session && document.activeProjects.contains { $0.id == id }
         }
     }
 
     static func children(in container: WorkspaceContainer, of document: WorkspaceDocument) -> [AnyObject] {
+        let spaceIDs = Set(document.spaces.map(\.id))
+        let connectionIDs = Set(document.connections.map(\.id))
+        func resolvedConnection(_ id: UUID?) -> UUID? {
+            guard let id, connectionIDs.contains(id) else { return nil }
+            return id
+        }
         switch container {
         case .project(let id): return document.activeProjects.first { $0.id == id }?.sessions ?? []
         case .space(let id):
             return document.activeProjects.filter { $0.spaceID == id }.map { $0 as AnyObject }
                 + document.sessions.filter { $0.spaceID == id }.map { $0 as AnyObject }
+        case .machine(let id):
+            return document.spaces.filter { $0.connectionID == id }.map { $0 as AnyObject }
+                + document.activeProjects.filter { ($0.spaceID == nil || !spaceIDs.contains($0.spaceID!)) && resolvedConnection($0.connectionID) == id }.map { $0 as AnyObject }
+                + document.sessions.filter { ($0.spaceID == nil || !spaceIDs.contains($0.spaceID!)) && resolvedConnection($0.connectionID) == id }.map { $0 as AnyObject }
         case .root:
-            let spaces = Set(document.spaces.map(\.id))
-            return document.spaces.map { $0 as AnyObject }
-                + document.activeProjects.filter { $0.spaceID == nil || !spaces.contains($0.spaceID!) }.map { $0 as AnyObject }
-                + document.sessions.filter { $0.spaceID == nil || !spaces.contains($0.spaceID!) }.map { $0 as AnyObject }
+            return document.spaces.filter { resolvedConnection($0.connectionID) == nil }.map { $0 as AnyObject }
+                + document.activeProjects.filter { ($0.spaceID == nil || !spaceIDs.contains($0.spaceID!)) && resolvedConnection($0.connectionID) == nil }.map { $0 as AnyObject }
+                + document.sessions.filter { ($0.spaceID == nil || !spaceIDs.contains($0.spaceID!)) && resolvedConnection($0.connectionID) == nil }.map { $0 as AnyObject }
         }
     }
 
@@ -90,13 +154,26 @@ enum WorkspaceMove {
         let index = drop.childIndex < 0 ? children.count : min(drop.childIndex, children.count)
         let ordinal = children.prefix(index).compactMap(WorkspaceDragItem.init)
             .filter { $0.kind == drop.item.kind && $0.id != drop.item.id }.count
+        let connectionIDs = Set(document.connections.map(\.id))
+        func resolvedConnection(_ id: UUID?) -> UUID? {
+            guard let id, connectionIDs.contains(id) else { return nil }
+            return id
+        }
 
         switch drop.item.kind {
         case .space:
             let previous = document.spaces
             let space = document.spaces.remove(at: document.spaces.firstIndex { $0.id == drop.item.id }!)
-            document.spaces.insert(space, at: min(ordinal, document.spaces.count))
-            return Undo { $0.spaces = previous }
+            let oldConnection = space.connectionID
+            space.connectionID = drop.destination.machineID
+            let index = insertionIndex(in: document.spaces, ordinal: ordinal) {
+                resolvedConnection($0.connectionID) == drop.destination.machineID
+            }
+            document.spaces.insert(space, at: index)
+            return Undo { document in
+                space.connectionID = oldConnection
+                document.spaces = previous
+            }
 
         case .project:
             let previous = document.projects
@@ -107,7 +184,8 @@ enum WorkspaceMove {
             let index = insertionIndex(in: document.projects, ordinal: ordinal) {
                 guard $0.archivedAt == nil else { return false }
                 if let target = drop.destination.spaceID { return $0.spaceID == target }
-                return $0.spaceID == nil || !validSpaces.contains($0.spaceID!)
+                let unspaced = $0.spaceID == nil || !validSpaces.contains($0.spaceID!)
+                return unspaced && resolvedConnection($0.connectionID) == drop.destination.machineID
             }
             document.projects.insert(project, at: index)
             return Undo { document in project.spaceID = oldSpace; document.projects = previous }
@@ -139,7 +217,8 @@ enum WorkspaceMove {
                 let validSpaces = Set(document.spaces.map(\.id))
                 let index = insertionIndex(in: document.sessions, ordinal: ordinal) {
                     if let target = drop.destination.spaceID { return $0.spaceID == target }
-                    return $0.spaceID == nil || !validSpaces.contains($0.spaceID!)
+                    let unspaced = $0.spaceID == nil || !validSpaces.contains($0.spaceID!)
+                    return unspaced && resolvedConnection($0.connectionID) == drop.destination.machineID
                 }
                 document.sessions.insert(record, at: index)
             }

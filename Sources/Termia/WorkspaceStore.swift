@@ -75,11 +75,26 @@ final class WorkspaceProject: Codable {
 final class WorkspaceSpace: Codable {
     let id: UUID
     var name: String
+    var connectionID: UUID?
 
-    init(name: String) throws {
+    init(name: String, connectionID: UUID? = nil) throws {
         id = UUID()
         self.name = try WorkspaceName.validated(name)
+        self.connectionID = connectionID
     }
+}
+
+/// Stable reference-type node representing a configured SSH machine in the sidebar outline.
+final class WorkspaceMachine {
+    let id: UUID
+    var connection: SSHConnection
+
+    init(_ connection: SSHConnection) {
+        self.id = connection.id
+        self.connection = connection
+    }
+
+    var name: String { connection.name }
 }
 
 struct WorkspaceDocument: Codable {
@@ -113,6 +128,11 @@ struct WorkspaceDocument: Codable {
     func space(withID id: UUID?) -> WorkspaceSpace? {
         guard let id else { return nil }
         return spaces.first { $0.id == id }
+    }
+
+    func connection(withID id: UUID?) -> SSHConnection? {
+        guard let id else { return nil }
+        return connections.first { $0.id == id }
     }
 }
 

@@ -4,7 +4,16 @@ import MimpliControlCore
 
 extension WorkspaceController {
     @MainActor func controlProject(_ tool: String, args: [String: Any]) async throws -> [String: Any] {
-        let space = try controlSpace(args), connection = try controlConnection(args)
+        let space = try controlSpace(args)
+        var connection = try controlConnection(args)
+        if let spaceConnectionID = space?.connectionID {
+            if let explicit = connection {
+                guard explicit.id == spaceConnectionID else { throw ControlFailure("This space belongs to a different SSH machine.") }
+            } else {
+                guard let resolved = document.connection(withID: spaceConnectionID) else { throw ControlFailure("This space's SSH connection is missing.") }
+                connection = resolved
+            }
+        }
         let creating = tool == "mimpli_project_create"
         let folder: URL
         if let connection {
@@ -52,6 +61,9 @@ extension WorkspaceController {
         case "root":
             guard args["destination_id"] == nil else { throw ControlFailure("Root has no destination_id.") }
             destination = .root
+        case "machine":
+            guard let id = controlID(args, "destination_id") else { throw ControlFailure("Missing destination_id.") }
+            destination = .machine(id)
         case "space":
             guard let id = controlID(args, "destination_id") else { throw ControlFailure("Missing destination_id.") }
             destination = .space(id)

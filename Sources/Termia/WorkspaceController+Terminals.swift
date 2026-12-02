@@ -9,6 +9,10 @@ extension WorkspaceController {
             newSession(in: project)
         } else if let record = sidebar.selection as? SessionRecord {
             newSession(in: project(containing: record))
+        } else if let machine = sidebar.selection as? WorkspaceMachine {
+            let machineProjects = projects.filter { $0.connectionID == machine.id }
+            if machineProjects.count == 1, let project = machineProjects.first { newSession(in: project) }
+            else if machineProjects.isEmpty { addProject(in: nil, on: machine.connection) }
         } else if let space = sidebar.selection as? WorkspaceSpace {
             let spaceProjects = projects.filter { $0.spaceID == space.id }
             if spaceProjects.count == 1, let project = spaceProjects.first { newSession(in: project) }

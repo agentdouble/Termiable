@@ -101,7 +101,8 @@ final class WorkspaceController: NSSplitViewController {
                 }
                 let previous = updated.connections[index]
                 if previous.host != connection.host || previous.user != connection.user || previous.port != connection.port {
-                    let referenced = document.projects.contains { $0.connectionID == connection.id }
+                    let referenced = document.spaces.contains { $0.connectionID == connection.id }
+                        || document.projects.contains { $0.connectionID == connection.id }
                         || (document.sessions + document.projects.flatMap(\.sessions)).contains { $0.connectionID == connection.id }
                         || document.archivedWorktrees.contains { $0.connectionID == connection.id }
                     guard !referenced else { throw RemoteFailure("Add another connection to use a different machine for existing projects.") }
@@ -115,21 +116,24 @@ final class WorkspaceController: NSSplitViewController {
         }
         detail.settingsPanel.connectionsView.onRemove = { [weak self] id in
             guard let self, canSave else { throw RemoteFailure("The workspace is read-only.") }
-            guard !document.projects.contains(where: { $0.connectionID == id }),
+            guard !document.spaces.contains(where: { $0.connectionID == id }),
+                  !document.projects.contains(where: { $0.connectionID == id }),
                   !(document.sessions + document.projects.flatMap(\.sessions)).contains(where: { $0.connectionID == id }),
                   !document.archivedWorktrees.contains(where: { $0.connectionID == id }) else {
-                throw RemoteFailure("Remove this connection’s projects, sessions and archived worktrees before removing the connection.")
+                throw RemoteFailure("Remove this connection’s spaces, projects, sessions and archived worktrees before removing the connection.")
             }
             var updated = document
             updated.connections.removeAll { $0.id == id }
             try store.save(updated); document = updated
+            updateSidebar(selecting: sidebar.selection as AnyObject?)
         }
 
-        sidebar.onAddProject = { [weak self] space in self?.addProject(in: space) }
-        sidebar.onAttachProject = { [weak self] space in self?.attachProject(in: space) }
-        sidebar.onNewSpace = { [weak self] in self?.newSpace() }
+        sidebar.onAddProject = { [weak self] space, connection in self?.addProject(in: space, on: connection) }
+        sidebar.onAttachProject = { [weak self] space, connection in self?.attachProject(in: space, on: connection) }
+        sidebar.onNewSpace = { [weak self] connection in self?.newSpace(on: connection) }
         sidebar.onNewTerminal = { [weak self] in self?.newTerminal() }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
+        sidebar.onRemoveSpace = { [weak self] space in self?.confirmSpaceRemoval(space) }
         sidebar.onRenameProject = { [weak self] project in self?.renameProject(project) }
         sidebar.projectColorInfo = { [weak self] project in
             self?.kanbanProjectColorInfo(for: project) ?? (.cobalt, nil)
@@ -276,7 +280,8 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
-        sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions, spaces: document.spaces)
+        sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions,
+                                             spaces: document.spaces, connections: document.connections)
         sidebar.update(document, selecting: item, expanding: project)
         if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshKanbanUI()
@@ -437,8 +442,15 @@ final class WorkspaceController: NSSplitViewController {
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
+        } else if let machine = sidebar.selection as? WorkspaceMachine {
+            detail.show(title: machine.connection.projectsRoot,
+                        placeholder: machine.name, button: "New Space",
+                        perform: { [weak self] in self?.newSpace(on: machine.connection) },
+                        secondaryButton: "New Project",
+                        secondaryPerform: { [weak self] in self?.addProject(in: nil, on: machine.connection) })
         } else if let space = sidebar.selection as? WorkspaceSpace {
-            detail.show(placeholder: space.name, button: "New Project",
+            let machineTitle = document.connection(withID: space.connectionID)?.name ?? ""
+            detail.show(title: machineTitle, placeholder: space.name, button: "New Project",
                         perform: { [weak self] in self?.addProject(in: space) },
                         secondaryButton: "Existing Folder…",
                         secondaryPerform: { [weak self] in self?.attachProject(in: space) })

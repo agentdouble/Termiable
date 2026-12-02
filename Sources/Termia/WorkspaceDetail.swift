@@ -275,7 +275,8 @@ final class WorkspaceDetail: NSViewController {
                  preferredFieldWidth: CGFloat? = nil,
                  submit: @escaping (String) -> Void, cancel: @escaping () -> Void,
                  browseTitle: String = "Browse…", browse: (() -> Void)? = nil,
-                 connections: [SSHConnection]? = nil, onMachine: ((SSHConnection?) -> Void)? = nil) {
+                 connections: [SSHConnection]? = nil, selectedConnection: SSHConnection? = nil,
+                 onMachine: ((SSHConnection?) -> Void)? = nil) {
         show(title: title, placeholder: prompt, button: button)
         onAction = { [weak self] in
             if let self { submit(nameField.stringValue) }
@@ -297,6 +298,11 @@ final class WorkspaceDetail: NSViewController {
         machine.removeAllItems()
         machine.addItem(withTitle: "This Mac")
         for connection in machines { machine.addItem(withTitle: connection.name) }
+        if let selectedConnection, let index = machines.firstIndex(where: { $0.id == selectedConnection.id }) {
+            machine.selectItem(at: index + 1)
+        } else {
+            machine.selectItem(at: 0)
+        }
         machine.isHidden = connections == nil
         view.window?.makeFirstResponder(nameField)
     }

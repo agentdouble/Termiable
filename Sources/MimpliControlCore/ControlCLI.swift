@@ -71,7 +71,7 @@ public enum ControlCLI {
             return result
         }
         switch mode {
-        case "spaces": return ["spaces": spaces.map { fields($0, ["id", "name", "expanded"]) }]
+        case "spaces": return ["spaces": spaces.map { fields($0, ["id", "name", "connection_id", "expanded"]) }]
         case "projects":
             if let id, !spaces.contains(where: { equalID($0, id) }) { throw ControlFailure("Unknown space UUID. Refresh state spaces.") }
             return ["projects": projects.filter { project in
@@ -93,7 +93,7 @@ public enum ControlCLI {
             return result
         default:
             var result = fields(state, ["app", "channel", "revision", "view", "selection", "projects_root", "connections", "kanban_file", "kanban_count"])
-            result["spaces"] = spaces.map { fields($0, ["id", "name"]) }
+            result["spaces"] = spaces.map { fields($0, ["id", "name", "connection_id"]) }
             result["projects"] = projects.map(projectSummary)
             result["session_count"] = sessions.count
             result["root_session_count"] = loose.count

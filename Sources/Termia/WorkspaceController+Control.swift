@@ -22,11 +22,13 @@ extension WorkspaceController {
         try controlCheckWritable()
         switch tool {
         case "mimpli_space_create":
-            let space = try WorkspaceSpace(name: args["name"] as! String)
+            let connection = try controlConnection(args)
+            let space = try WorkspaceSpace(name: args["name"] as! String, connectionID: connection?.id)
             var updated = document; updated.spaces.append(space)
             try store.save(updated); document = updated
             controlRefresh(selecting: space)
-            return ["id": space.id.uuidString, "name": space.name]
+            return ["id": space.id.uuidString, "name": space.name,
+                    "connection_id": connection?.id.uuidString as Any? ?? NSNull()]
         case "mimpli_project_create", "mimpli_project_attach":
             return try await controlProject(tool, args: args)
         case "mimpli_session_create": return try await controlSession(args)
@@ -86,6 +88,7 @@ extension WorkspaceController {
     func controlObject(_ kind: String, id: UUID) throws -> AnyObject {
         let object: AnyObject?
         switch kind {
+        case "machine": object = sidebar.machineNode(for: id)
         case "space": object = document.space(withID: id)
         case "project": object = document.projects.first { $0.id == id }
         case "session": object = (document.sessions + document.projects.flatMap(\.sessions)).first { $0.id == id }

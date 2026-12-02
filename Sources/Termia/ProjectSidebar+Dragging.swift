@@ -22,6 +22,7 @@ extension ProjectSidebar {
         let parent: AnyObject?
         switch drop.destination {
         case .root: parent = nil
+        case .machine(let id): parent = machineNode(for: id)
         case .space(let id): parent = document.space(withID: id)
         case .project(let id): parent = document.projects.first { $0.id == id }
         }

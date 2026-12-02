@@ -46,16 +46,22 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private let agyUsage = AgentUsageButton(agent: .agy)
     private var selectionBeforeTab: AnyObject?
     private(set) var document = WorkspaceDocument()
+    private var hasLoaded = false
     private var rootItems: [AnyObject] = []
+    private var machineNodes: [UUID: WorkspaceMachine] = [:]
+    private var spacesByConnection: [UUID: [WorkspaceSpace]] = [:]
+    private var projectsByConnection: [UUID: [WorkspaceProject]] = [:]
+    private var sessionsByConnection: [UUID: [SessionRecord]] = [:]
     private var projectsBySpace: [UUID: [WorkspaceProject]] = [:]
     private var sessionsBySpace: [UUID: [SessionRecord]] = [:]
     private var isUpdating = false
 
-    var onAddProject: ((WorkspaceSpace?) -> Void)?
-    var onAttachProject: ((WorkspaceSpace?) -> Void)?
-    var onNewSpace: (() -> Void)?
+    var onAddProject: ((WorkspaceSpace?, SSHConnection?) -> Void)?
+    var onAttachProject: ((WorkspaceSpace?, SSHConnection?) -> Void)?
+    var onNewSpace: ((SSHConnection?) -> Void)?
     var onNewTerminal: (() -> Void)?
     var onRemoveProject: ((WorkspaceProject) -> Void)?
+    var onRemoveSpace: ((WorkspaceSpace) -> Void)?
     var onArchiveProject: ((WorkspaceProject) -> Void)?
     var onShowArchivedProjects: (() -> Void)?
     var onRenameProject: ((WorkspaceProject) -> Void)?
@@ -78,6 +84,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var canOpenSessionInFinder: ((SessionRecord) -> Bool)?
     var onOpenSessionInFinder: ((SessionRecord) -> Void)?
     var onOpenProjectInFinder: ((WorkspaceProject) -> Void)?
+
+    func machineNode(for connectionID: UUID) -> WorkspaceMachine? {
+        machineNodes[connectionID]
+    }
 
     var selection: Any? {
         let row = outline.selectedRow
@@ -197,18 +207,55 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         _ = view
         isUpdating = true
         defer { isUpdating = false }
-        let firstLoad = rootItems.isEmpty
+        let firstLoad = !hasLoaded
+        hasLoaded = true
+        let previousMachines = machineNodes
+        var nextMachines: [UUID: WorkspaceMachine] = [:]
+        var expandedMachines: [WorkspaceMachine] = []
+        for connection in document.connections {
+            let node: WorkspaceMachine
+            let isNew: Bool
+            if let existing = previousMachines[connection.id] {
+                existing.connection = connection
+                node = existing
+                isNew = false
+            } else {
+                node = WorkspaceMachine(connection)
+                isNew = true
+            }
+            nextMachines[connection.id] = node
+            if firstLoad || isNew || outline.isItemExpanded(node) {
+                expandedMachines.append(node)
+            }
+        }
+        machineNodes = nextMachines
+
         let expandedSpaces = firstLoad ? document.spaces : self.document.spaces.filter { outline.isItemExpanded($0) }
         let activeProjects = document.activeProjects
         let expandedProjects = firstLoad ? activeProjects : activeProjects.filter { outline.isItemExpanded($0) }
         self.document = document
-        rootItems = document.spaces.map { $0 as AnyObject }
+
+        let connectionIDs = Set(document.connections.map(\.id))
+        let spaceIDs = Set(document.spaces.map(\.id))
+        rootItems = []
+        spacesByConnection.removeAll(keepingCapacity: true)
+        projectsByConnection.removeAll(keepingCapacity: true)
+        sessionsByConnection.removeAll(keepingCapacity: true)
         projectsBySpace.removeAll(keepingCapacity: true)
         sessionsBySpace.removeAll(keepingCapacity: true)
-        let spaceIDs = Set(document.spaces.map(\.id))
+
+        for space in document.spaces {
+            if let connectionID = space.connectionID, connectionIDs.contains(connectionID) {
+                spacesByConnection[connectionID, default: []].append(space)
+            } else {
+                rootItems.append(space)
+            }
+        }
         for project in activeProjects {
             if let spaceID = project.spaceID, spaceIDs.contains(spaceID) {
                 projectsBySpace[spaceID, default: []].append(project)
+            } else if let connectionID = project.connectionID, connectionIDs.contains(connectionID) {
+                projectsByConnection[connectionID, default: []].append(project)
             } else {
                 rootItems.append(project)
             }
@@ -216,9 +263,20 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         for record in document.sessions {
             if let spaceID = record.spaceID, spaceIDs.contains(spaceID) {
                 sessionsBySpace[spaceID, default: []].append(record)
-            } else { rootItems.append(record) }
+            } else if let connectionID = record.connectionID, connectionIDs.contains(connectionID) {
+                sessionsByConnection[connectionID, default: []].append(record)
+            } else {
+                rootItems.append(record)
+            }
         }
+        for connection in document.connections {
+            if let node = machineNodes[connection.id] {
+                rootItems.append(node)
+            }
+        }
+
         outline.reloadData()
+        for machine in expandedMachines { outline.expandItem(machine) }
         for space in expandedSpaces { outline.expandItem(space) }
         for project in expandedProjects { outline.expandItem(project) }
         selectRow(for: item, expanding: project)
@@ -233,20 +291,50 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     func reveal(_ container: WorkspaceContainer) {
         switch container {
         case .root: break
+        case .machine(let id):
+            if let machine = machineNodes[id] { outline.expandItem(machine) }
         case .space(let id):
-            if let space = document.space(withID: id) { outline.expandItem(space) }
+            if let space = document.space(withID: id) {
+                if let machineID = space.connectionID, let machine = machineNodes[machineID] {
+                    outline.expandItem(machine)
+                }
+                outline.expandItem(space)
+            }
         case .project(let id):
             if let project = document.projects.first(where: { $0.id == id }) {
-                if let space = document.space(withID: project.spaceID) { outline.expandItem(space) }
+                if let space = document.space(withID: project.spaceID) {
+                    if let machineID = space.connectionID, let machine = machineNodes[machineID] {
+                        outline.expandItem(machine)
+                    }
+                    outline.expandItem(space)
+                } else if let machineID = project.connectionID, let machine = machineNodes[machineID] {
+                    outline.expandItem(machine)
+                }
                 outline.expandItem(project)
             }
         }
     }
 
     private func selectRow(for item: AnyObject?, expanding project: WorkspaceProject?) {
-        let spaceID = (project ?? (item as? WorkspaceProject))?.spaceID ?? (item as? SessionRecord)?.spaceID
-        if let space = document.space(withID: spaceID) {
-            outline.expandItem(space)
+        let parentSpaceID = (project ?? (item as? WorkspaceProject))?.spaceID ?? (item as? SessionRecord)?.spaceID
+        let parentSpace = document.space(withID: parentSpaceID)
+        let machineID: UUID?
+        if let parentSpace {
+            machineID = parentSpace.connectionID
+        } else if let space = item as? WorkspaceSpace {
+            machineID = space.connectionID
+        } else if let targetProject = project ?? (item as? WorkspaceProject) {
+            machineID = targetProject.connectionID
+        } else if let record = item as? SessionRecord {
+            machineID = record.connectionID
+        } else {
+            machineID = nil
+        }
+        if let machineID, let machine = machineNodes[machineID] {
+            outline.expandItem(machine)
+        }
+        if let parentSpace {
+            outline.expandItem(parentSpace)
         }
         if let project { outline.expandItem(project) }
         guard let item else { outline.deselectAll(nil); return }
@@ -312,38 +400,73 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: anchor)
     }
 
-    @objc private func addProject() { onAddProject?(nil) }
-    @objc private func newSpace() { onNewSpace?() }
+    @objc private func addProject() { onAddProject?(nil, nil) }
+    @objc private func newSpace() { onNewSpace?(nil) }
     @objc private func newTerminal() { onNewTerminal?() }
     @objc private func showSettings() { onSettings?() }
     @objc private func showAgents() { onAgents?() }
     @objc private func showKanban() { onKanban?() }
     @objc private func showArchivedProjects() { onShowArchivedProjects?() }
 
-    private func addExistingFolderItem(to menu: NSMenu, in space: WorkspaceSpace? = nil) {
+    private func addExistingFolderItem(to menu: NSMenu, in space: WorkspaceSpace? = nil, on machine: WorkspaceMachine? = nil) {
         let item = menu.addItem(withTitle: "Existing Folder…", action: #selector(attachProject(_:)), keyEquivalent: "")
         item.target = self
-        item.representedObject = space
+        item.representedObject = space ?? (machine as AnyObject?)
     }
 
     @objc private func attachProject(_ sender: NSMenuItem) {
-        onAttachProject?(sender.representedObject as? WorkspaceSpace)
+        if let space = sender.representedObject as? WorkspaceSpace {
+            onAttachProject?(space, document.connection(withID: space.connectionID))
+        } else if let machine = sender.representedObject as? WorkspaceMachine {
+            onAttachProject?(nil, machine.connection)
+        } else {
+            onAttachProject?(nil, nil)
+        }
     }
 
-    private func addNewProjectItem(to menu: NSMenu, in space: WorkspaceSpace) {
-        let item = menu.addItem(withTitle: "New Project", action: #selector(createProjectInSpace(_:)), keyEquivalent: "")
+    private func addNewProjectItem(to menu: NSMenu, in space: WorkspaceSpace? = nil, on machine: WorkspaceMachine? = nil) {
+        let item = menu.addItem(withTitle: "New Project", action: #selector(createProjectInContainer(_:)), keyEquivalent: "")
         item.target = self
-        item.representedObject = space
+        item.representedObject = space ?? (machine as AnyObject?)
     }
 
-    @objc private func createProjectInSpace(_ sender: NSMenuItem) {
-        onAddProject?(sender.representedObject as? WorkspaceSpace)
+    @objc private func createProjectInContainer(_ sender: NSMenuItem) {
+        if let space = sender.representedObject as? WorkspaceSpace {
+            onAddProject?(space, document.connection(withID: space.connectionID))
+        } else if let machine = sender.representedObject as? WorkspaceMachine {
+            onAddProject?(nil, machine.connection)
+        } else {
+            onAddProject?(nil, nil)
+        }
+    }
+
+    private func addNewSpaceItem(to menu: NSMenu, on machine: WorkspaceMachine) {
+        let item = menu.addItem(withTitle: "New Space", action: #selector(createSpaceOnMachine(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = machine
+    }
+
+    @objc private func createSpaceOnMachine(_ sender: NSMenuItem) {
+        if let machine = sender.representedObject as? WorkspaceMachine {
+            onNewSpace?(machine.connection)
+        }
     }
 
     private func showProjectMenu(in space: WorkspaceSpace, from row: NSView) {
         let menu = NSMenu()
         addNewProjectItem(to: menu, in: space)
         addExistingFolderItem(to: menu, in: space)
+        menu.appearance = NSApp.effectiveAppearance
+
+        menu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - SidebarLayout.gutter, y: row.bounds.minY), in: row)
+    }
+
+    private func showMachineAddMenu(for machine: WorkspaceMachine, from row: NSView) {
+        let menu = NSMenu()
+        addNewSpaceItem(to: menu, on: machine)
+        menu.addItem(.separator())
+        addNewProjectItem(to: menu, on: machine)
+        addExistingFolderItem(to: menu, on: machine)
         menu.appearance = NSApp.effectiveAppearance
 
         menu.popUp(positioning: nil, at: NSPoint(x: row.bounds.maxX - SidebarLayout.gutter, y: row.bounds.minY), in: row)
@@ -367,6 +490,17 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private func configure(_ menu: NSMenu, for item: Any) {
         menu.removeAllItems()
         switch item {
+        case let machine as WorkspaceMachine:
+            if outlineView(outline, isItemExpandable: machine) {
+                let disclosure = menu.addItem(withTitle: outline.isItemExpanded(machine) ? "Collapse Machine" : "Expand Machine",
+                                              action: #selector(toggleMachineDisclosure(_:)), keyEquivalent: "")
+                disclosure.target = self
+                disclosure.representedObject = machine
+                menu.addItem(.separator())
+            }
+            addNewSpaceItem(to: menu, on: machine)
+            addNewProjectItem(to: menu, on: machine)
+            addExistingFolderItem(to: menu, on: machine)
         case let space as WorkspaceSpace:
             let rename = menu.addItem(withTitle: "Rename…", action: #selector(renameSpace(_:)), keyEquivalent: "")
             rename.target = self
@@ -378,6 +512,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             menu.addItem(.separator())
             addNewProjectItem(to: menu, in: space)
             addExistingFolderItem(to: menu, in: space)
+            menu.addItem(.separator())
+            let remove = menu.addItem(withTitle: "Remove Space…", action: #selector(removeSpace(_:)), keyEquivalent: "")
+            remove.target = self
+            remove.representedObject = space
         case let record as SessionRecord:
             if let label = sessionActionLabel?(record) {
                 let item = menu.addItem(withTitle: label, action: #selector(performSessionAction(_:)), keyEquivalent: "")
@@ -454,6 +592,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         if let space = sender.representedObject as? WorkspaceSpace { onRenameSpace?(space) }
     }
 
+    @objc private func removeSpace(_ sender: NSMenuItem) {
+        if let space = sender.representedObject as? WorkspaceSpace { onRemoveSpace?(space) }
+    }
+
     @objc private func performSessionAction(_ sender: NSMenuItem) {
         if let record = sender.representedObject as? SessionRecord { onSessionAction?(record) }
     }
@@ -467,6 +609,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if let machine = item as? WorkspaceMachine {
+            return (spacesByConnection[machine.id]?.count ?? 0)
+                + (projectsByConnection[machine.id]?.count ?? 0)
+                + (sessionsByConnection[machine.id]?.count ?? 0)
+        }
         if let space = item as? WorkspaceSpace {
             return (projectsBySpace[space.id]?.count ?? 0) + (sessionsBySpace[space.id]?.count ?? 0)
         }
@@ -475,6 +622,13 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if let machine = item as? WorkspaceMachine {
+            let spaces = spacesByConnection[machine.id] ?? []
+            if index < spaces.count { return spaces[index] }
+            let projects = projectsByConnection[machine.id] ?? []
+            if index < spaces.count + projects.count { return projects[index - spaces.count] }
+            return sessionsByConnection[machine.id]![index - spaces.count - projects.count]
+        }
         if let space = item as? WorkspaceSpace {
             let projects = projectsBySpace[space.id] ?? []
             if index < projects.count { return projects[index] }
@@ -513,6 +667,20 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        if let machine = item as? WorkspaceMachine {
+            let row = SidebarRow(title: machine.name.uppercased(), symbol: "server.rack",
+                                 addLabel: "Add in \(machine.name)",
+                                 moreLabel: "Options for machine \(machine.name)",
+                                 isSpace: true, isMachine: true)
+            row.toolTip = [machine.connection.destination, machine.connection.projectsRoot].joined(separator: " · ")
+            row.onNew = { [weak self, weak machine, weak row] in
+                if let machine, let row { self?.showMachineAddMenu(for: machine, from: row) }
+            }
+            row.onMore = { [weak self, weak machine, weak row] in
+                if let machine, let row { self?.showOptions(for: machine, from: row) }
+            }
+            return row
+        }
         if let space = item as? WorkspaceSpace {
             let row = SidebarRow(title: space.name.uppercased(), addLabel: "Add Project in \(space.name)",
                                  moreLabel: "Options for space \(space.name)", isSpace: true)
@@ -576,16 +744,18 @@ private final class SidebarRow: NSTableCellView {
 
     init(title: String, symbol: String? = nil, addLabel: String? = nil,
          isolatedLabel: String? = nil, moreLabel: String? = nil,
-         preparingIsolation: Bool = false, isSpace: Bool = false) {
+         preparingIsolation: Bool = false, isSpace: Bool = false, isMachine: Bool = false) {
         super.init(frame: .zero)
+        let labelColor = isMachine ? WorkspaceTheme.text.withAlphaComponent(0.92)
+            : (isSpace ? WorkspaceTheme.muted : WorkspaceTheme.text)
         let label = WorkspaceTheme.label(title, size: isSpace ? 10.5 : 12,
-                                         color: isSpace ? WorkspaceTheme.muted : WorkspaceTheme.text,
+                                         color: labelColor,
                                          weight: isSpace || symbol != nil ? .semibold : .regular)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         if isSpace {
             label.attributedStringValue = NSAttributedString(string: title, attributes: [
-                .font: WorkspaceTheme.ui(10.5, weight: .semibold), .foregroundColor: WorkspaceTheme.muted, .kern: 1.1,
+                .font: WorkspaceTheme.ui(10.5, weight: .semibold), .foregroundColor: labelColor, .kern: 1.1,
             ])
         }
         textField = label
@@ -680,7 +850,7 @@ private final class SidebarRow: NSTableCellView {
         }
         if let symbol {
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-            icon.symbolConfiguration = .init(pointSize: 14, weight: .medium)
+            icon.symbolConfiguration = .init(pointSize: isMachine ? 12 : 14, weight: .medium)
             icon.contentTintColor = WorkspaceTheme.accent
             icon.translatesAutoresizingMaskIntoConstraints = false
             addSubview(icon)

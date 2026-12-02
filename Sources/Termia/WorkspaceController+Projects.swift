@@ -2,14 +2,22 @@ import AppKit
 import Darwin
 
 extension WorkspaceController {
-    func newSpace() {
+    func newSpace(on connection: SSHConnection? = nil) {
         guard canSave, view.window?.attachedSheet == nil else { return }
         leaveTab()
         composer = .newSpace
-        detail.compose(title: "", prompt: "New space", placeholder: "Space name",
+        composerConnection = connection
+        detail.compose(title: connection.map { "\($0.name) · \($0.destination)" } ?? "",
+                       prompt: "New space", placeholder: "Space name",
                        fieldLabel: "Space name", button: "Create Space",
                        submit: { [weak self] in self?.createSpace(named: $0) },
-                       cancel: { [weak self] in self?.cancelComposer() })
+                       cancel: { [weak self] in self?.cancelComposer() },
+                       connections: document.connections.isEmpty ? nil : document.connections,
+                       selectedConnection: connection,
+                       onMachine: { [weak self] selected in
+                           self?.composerConnection = selected
+                           self?.detail.updateHeading(selected.map { "\($0.name) · \($0.destination)" } ?? "")
+                       })
     }
 
     func renameProject(_ project: WorkspaceProject) {
@@ -30,6 +38,51 @@ extension WorkspaceController {
             do { try store.save(document) }
             catch { space.name = previous; throw error }
         }
+    }
+
+    func confirmSpaceRemoval(_ space: WorkspaceSpace) {
+        guard canSave, let window = view.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Remove “\(space.name)” from Mimpli?"
+        if let machine = document.connection(withID: space.connectionID) {
+            alert.informativeText = "Its projects and sessions will stay under \(machine.name)."
+        } else {
+            alert.informativeText = "Its projects and sessions will stay in the sidebar."
+        }
+        let remove = alert.addButton(withTitle: "Remove Space")
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.removeSpace(space) }
+        }
+    }
+
+    func removeSpace(_ space: WorkspaceSpace) {
+        guard canSave, document.spaces.contains(where: { $0 === space }) else { return }
+        let previousSpaces = document.spaces
+        let previousProjectSpaces = document.projects.map { ($0, $0.spaceID) }
+        let previousSessionSpaces = document.sessions.map { ($0, $0.spaceID) }
+        document.spaces.removeAll { $0 === space }
+        for project in document.projects where project.spaceID == space.id { project.spaceID = nil }
+        for session in document.sessions where session.spaceID == space.id { session.spaceID = nil }
+        do {
+            try store.save(document)
+        } catch {
+            document.spaces = previousSpaces
+            for (project, spaceID) in previousProjectSpaces { project.spaceID = spaceID }
+            for (session, spaceID) in previousSessionSpaces { session.spaceID = spaceID }
+            showError("Couldn’t remove space", error)
+            return
+        }
+        let selected = sidebar.selection as AnyObject?
+        let removesSelection = selected === space
+        let fallback: AnyObject? = space.connectionID.flatMap { sidebar.machineNode(for: $0) }
+            ?? document.activeProjects.first.map { $0 as AnyObject }
+            ?? document.spaces.first
+        updateSidebar(selecting: removesSelection ? fallback : selected)
+        refreshAgentOverview()
+        render(focus: removesSelection)
     }
 
     func promptForName(title: String, name: String, save: @escaping (String) throws -> Void) {
@@ -58,12 +111,13 @@ extension WorkspaceController {
 
     func createSpace(named name: String) {
         do {
-            let space = try WorkspaceSpace(name: name)
+            let space = try WorkspaceSpace(name: name, connectionID: composerConnection?.id)
             var updated = document
             updated.spaces.append(space)
             try store.save(updated)
             document = updated
             composer = nil
+            composerConnection = nil
             updateSidebar(selecting: space)
             render()
         } catch {
@@ -71,17 +125,26 @@ extension WorkspaceController {
         }
     }
 
-    func addProject(in space: WorkspaceSpace? = nil) {
+    func addProject(in space: WorkspaceSpace? = nil, on connection: SSHConnection? = nil) {
         guard canSave, view.window?.attachedSheet == nil else { return }
         leaveTab()
         composer = .newProject
-        composerConnection = nil
-        detail.compose(title: settings.projectsRoot, prompt: "New project", placeholder: "Project name",
+        let initialConnection = connection ?? document.connection(withID: space?.connectionID)
+        composerConnection = initialConnection
+        let lockedToSpaceMachine = space?.connectionID != nil && initialConnection != nil
+        let initialHeading = lockedToSpaceMachine
+            ? "\(initialConnection!.name) · \(initialConnection!.projectsRoot)"
+            : (initialConnection?.projectsRoot ?? settings.projectsRoot)
+        detail.compose(title: initialHeading, prompt: "New project", placeholder: "Project name",
                        fieldLabel: "Project name", button: "Create Project",
                        submit: { [weak self] in self?.createProject(named: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
-                       browseTitle: "Existing Folder", browse: { [weak self] in self?.attachProject(in: space) },
-                       connections: document.connections, onMachine: { [weak self] connection in
+                       browseTitle: "Existing Folder", browse: { [weak self] in
+                           self?.attachProject(in: space, on: self?.composerConnection)
+                       },
+                       connections: lockedToSpaceMachine ? nil : document.connections,
+                       selectedConnection: initialConnection,
+                       onMachine: { [weak self] connection in
                            self?.composerConnection = connection
                            self?.detail.updateHeading(connection?.projectsRoot ?? self?.settings.projectsRoot ?? "")
                        })
@@ -111,17 +174,25 @@ extension WorkspaceController {
         }
     }
 
-    func attachProject(in space: WorkspaceSpace?) {
+    func attachProject(in space: WorkspaceSpace?, on connection: SSHConnection? = nil) {
         guard canSave, view.window?.attachedSheet == nil else { return }
         leaveTab()
         composer = .existingFolder
-        composerConnection = nil
-        detail.compose(title: "", prompt: "Attach a folder", placeholder: "/Users/you/Projects/my-project",
+        let initialConnection = connection ?? document.connection(withID: space?.connectionID)
+        composerConnection = initialConnection
+        let lockedToSpaceMachine = space?.connectionID != nil && initialConnection != nil
+        let initialHeading = lockedToSpaceMachine
+            ? "\(initialConnection!.name) · \(initialConnection!.projectsRoot)"
+            : (initialConnection?.projectsRoot ?? "")
+        detail.compose(title: initialHeading, prompt: "Attach a folder",
+                       placeholder: initialConnection?.projectsRoot ?? "/Users/you/Projects/my-project",
                        fieldLabel: "Project folder path", button: "Add Project", preferredFieldWidth: 520,
                        submit: { [weak self] in self?.addFolder(at: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
                        browse: { [weak self] in self?.browseForProject(in: space) },
-                       connections: document.connections, onMachine: { [weak self] connection in
+                       connections: lockedToSpaceMachine ? nil : document.connections,
+                       selectedConnection: initialConnection,
+                       onMachine: { [weak self] connection in
                            self?.composerConnection = connection
                            self?.detail.updateHeading(connection?.projectsRoot ?? "")
                        })
@@ -314,7 +385,9 @@ extension WorkspaceController {
         if archived {
             let selected = sidebar.selection as AnyObject?
             let selectionIsArchived = selected === project || project.sessions.contains { $0 === selected }
-            let fallback = document.space(withID: project.spaceID) as AnyObject? ?? document.activeProjects.first
+            let fallback = document.space(withID: project.spaceID) as AnyObject?
+                ?? project.connectionID.flatMap { sidebar.machineNode(for: $0) }
+                ?? document.activeProjects.first
             if selectionIsArchived { composer = nil }
             updateSidebar(selecting: selectionIsArchived ? fallback : selected)
             refreshAgentOverview()
@@ -401,6 +474,7 @@ extension WorkspaceController {
         let selection: AnyObject?
         if removesSelection {
             selection = updated.space(withID: project.spaceID).map { $0 as AnyObject }
+                ?? project.connectionID.flatMap { sidebar.machineNode(for: $0) }
                 ?? updated.projects.first.map { $0 as AnyObject }
                 ?? updated.spaces.first
         } else {
