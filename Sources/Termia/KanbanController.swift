@@ -1,5 +1,11 @@
 import AppKit
 
+enum KanbanRemoteSyncState: Equatable {
+    case idle
+    case loading
+    case error(String)
+}
+
 final class KanbanController: NSViewController {
     var onCreateTicket: ((KanbanTicketDraft) -> Void)?
     var onUpdateTicket: ((UUID, KanbanTicketDraft) -> Void)?
@@ -12,6 +18,9 @@ final class KanbanController: NSViewController {
     var onResumeTicket: ((UUID) -> Void)?
     var onOpenSFSettings: ((String?) -> Void)?
     var onSelectProjectColor: ((String, KanbanProjectColor?) -> Void)?
+    var onSelectMachine: ((UUID?) -> Void)?
+    var onRefreshRemote: (() -> Void)?
+    var onVisibilityChanged: ((Bool) -> Void)?
     var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
     private(set) var tickets: [KanbanTicket] = []
@@ -20,12 +29,19 @@ final class KanbanController: NSViewController {
     private(set) var projectColors: [String: KanbanProjectColor] = [:]
     private(set) var colorResolver = KanbanProjectPaletteResolver()
     private(set) var selectedProjectID: UUID?
+    private(set) var connections: [SSHConnection] = []
+    private(set) var machineTarget: KanbanMachineTarget = .local
+    private(set) var remoteSyncState: KanbanRemoteSyncState = .idle
+    var remoteBridge: RemoteKanbanBridge = .shared
     var defaultCreateProjectID: UUID?
 
     private let topBar = NSView()
+    private let leftControls = NSStackView()
+    let machineSelector = NSPopUpButton()
     private let projectFilter = NSPopUpButton()
     let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
     let columnsButton = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Afficher ou replier des colonnes", title: "Colonnes")
+    let remoteStatusButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser le Kanban distant", title: "")
     let sfSettingsButton = WorkspaceButton(symbol: "slider.horizontal.3", help: "Réglages SoftwareFactory", title: "")
     private let newButton = WorkspaceButton(symbol: "plus", help: "New Task", title: "New", emphasized: true)
     let boardScroll = KanbanBoardScrollView()
@@ -39,8 +55,10 @@ final class KanbanController: NSViewController {
     private var pendingFocusTicketID: UUID?
     private var pendingFallbackFocus: (status: KanbanStatus, index: Int)?
     private var endSheetObserver: NSObjectProtocol?
+    private let visibilityObserver = WindowVisibilityObserver()
 
     deinit {
+        visibilityObserver.detach()
         if let endSheetObserver {
             NotificationCenter.default.removeObserver(endSheetObserver)
         }
@@ -50,12 +68,22 @@ final class KanbanController: NSViewController {
         let root = KanbanBoardRootView()
         root.onNewTaskShortcut = { [weak self] in self?.presentEditor(existing: nil, status: .todo) }
         root.onArrowEnter = { [weak self] in self?.focusFirstCard() }
+        root.onWindowChanged = { [weak self] window in
+            self?.visibilityObserver.attach(to: window)
+            self?.notifyVisibilityChanged()
+        }
+        root.onVisibilityFlagChanged = { [weak self] in
+            self?.notifyVisibilityChanged()
+        }
+        visibilityObserver.onVisibilityChanged = { [weak self] _ in
+            self?.notifyVisibilityChanged()
+        }
         root.setAccessibilityRole(.group)
         root.setAccessibilityLabel("Kanban Board")
         root.setAccessibilityIdentifier("kanban.board")
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
 
-        // Top bar: Project filter on the left, New task button on the right
+        // Top bar: Machine + Project filter + Pause + Columns on the left, Remote sync + SF Settings + New on the right
         WorkspaceTheme.fill(topBar, color: WorkspaceTheme.canvas)
         topBar.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(topBar)
@@ -65,6 +93,15 @@ final class KanbanController: NSViewController {
         divider.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(divider)
 
+        machineSelector.toolTip = "Machine Kanban (Ce Mac ou SSH)"
+        machineSelector.setAccessibilityLabel("Machine Kanban")
+        machineSelector.setAccessibilityIdentifier("kanban.machineSelector")
+        machineSelector.setContentHuggingPriority(.required, for: .horizontal)
+        machineSelector.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        machineSelector.target = self
+        machineSelector.action = #selector(changeMachineSelector)
+        machineSelector.translatesAutoresizingMaskIntoConstraints = false
+
         projectFilter.toolTip = "Filter by project"
         projectFilter.setAccessibilityLabel("Filter by project")
         projectFilter.setAccessibilityIdentifier("kanban.projectFilter")
@@ -72,7 +109,6 @@ final class KanbanController: NSViewController {
         projectFilter.target = self
         projectFilter.action = #selector(changeProjectFilter)
         projectFilter.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(projectFilter)
 
         pauseButton.setAccessibilityIdentifier("kanban.pauseButton")
         pauseButton.target = self
@@ -80,7 +116,6 @@ final class KanbanController: NSViewController {
         pauseButton.setContentHuggingPriority(.required, for: .horizontal)
         pauseButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         pauseButton.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(pauseButton)
 
         columnsButton.setAccessibilityIdentifier("kanban.columnsButton")
         columnsButton.target = self
@@ -88,7 +123,26 @@ final class KanbanController: NSViewController {
         columnsButton.setContentHuggingPriority(.required, for: .horizontal)
         columnsButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         columnsButton.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(columnsButton)
+
+        leftControls.orientation = .horizontal
+        leftControls.alignment = .centerY
+        leftControls.spacing = 8
+        leftControls.detachesHiddenViews = true
+        leftControls.translatesAutoresizingMaskIntoConstraints = false
+        leftControls.addArrangedSubview(machineSelector)
+        leftControls.addArrangedSubview(projectFilter)
+        leftControls.addArrangedSubview(pauseButton)
+        leftControls.addArrangedSubview(columnsButton)
+        topBar.addSubview(leftControls)
+
+        remoteStatusButton.setAccessibilityLabel("Actualiser le Kanban distant")
+        remoteStatusButton.setAccessibilityIdentifier("kanban.remoteStatusButton")
+        remoteStatusButton.target = self
+        remoteStatusButton.action = #selector(remoteStatusButtonTapped)
+        remoteStatusButton.setContentHuggingPriority(.required, for: .horizontal)
+        remoteStatusButton.translatesAutoresizingMaskIntoConstraints = false
+        remoteStatusButton.isHidden = true
+        topBar.addSubview(remoteStatusButton)
 
         sfSettingsButton.setAccessibilityLabel("Réglages SoftwareFactory")
         sfSettingsButton.setAccessibilityIdentifier("kanban.sfSettingsButton")
@@ -157,11 +211,21 @@ final class KanbanController: NSViewController {
 
         let preferredFilterMinWidth = projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 150)
         preferredFilterMinWidth.priority = NSLayoutConstraint.Priority(450)
+        let preferredMachineMinWidth = machineSelector.widthAnchor.constraint(greaterThanOrEqualToConstant: 96)
+        preferredMachineMinWidth.priority = NSLayoutConstraint.Priority(450)
 
         let stackTrailing = columnsStack.trailingAnchor.constraint(equalTo: boardContent.trailingAnchor, constant: -14)
         stackTrailing.priority = NSLayoutConstraint.Priority(999)
         let stackBottom = columnsStack.bottomAnchor.constraint(equalTo: boardContent.bottomAnchor, constant: -12)
         stackBottom.priority = NSLayoutConstraint.Priority(999)
+
+        let rightCluster = NSStackView(views: [remoteStatusButton, sfSettingsButton, newButton])
+        rightCluster.orientation = .horizontal
+        rightCluster.alignment = .centerY
+        rightCluster.spacing = 8
+        rightCluster.detachesHiddenViews = true
+        rightCluster.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(rightCluster)
 
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -174,26 +238,22 @@ final class KanbanController: NSViewController {
             divider.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
             divider.heightAnchor.constraint(equalToConstant: 1),
 
-            projectFilter.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 14),
-            projectFilter.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            leftControls.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 14),
+            leftControls.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            leftControls.trailingAnchor.constraint(lessThanOrEqualTo: rightCluster.leadingAnchor, constant: -10),
+
+            preferredMachineMinWidth,
+            machineSelector.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
+
             projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 110),
             preferredFilterMinWidth,
             projectFilter.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
 
-            pauseButton.leadingAnchor.constraint(equalTo: projectFilter.trailingAnchor, constant: 8),
-            pauseButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             pauseButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-
-            columnsButton.leadingAnchor.constraint(equalTo: pauseButton.trailingAnchor, constant: 8),
-            columnsButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             columnsButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            columnsButton.trailingAnchor.constraint(lessThanOrEqualTo: sfSettingsButton.leadingAnchor, constant: -10),
 
-            sfSettingsButton.trailingAnchor.constraint(equalTo: newButton.leadingAnchor, constant: -8),
-            sfSettingsButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-
-            newButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
-            newButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            rightCluster.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
+            rightCluster.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
             boardScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             boardScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -219,11 +279,105 @@ final class KanbanController: NSViewController {
             guard let self, let sheetWindow = notification.object as? NSWindow, sheetWindow === self.view.window else { return }
             self.restorePendingFocusIfNeeded()
         }
+        rebuildMachineSelector()
         rebuildFilterMenu()
         updatePauseButton()
         updateColumnsButton()
+        updateRemoteStatusButton()
         renderColumns()
         boardScroll.syncDocumentFrame()
+    }
+
+    func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
+        self.connections = connections
+        self.machineTarget = selected
+        guard isViewLoaded else { return }
+        rebuildMachineSelector()
+        updateRemoteStatusButton()
+    }
+
+    func setRemoteSyncState(_ state: KanbanRemoteSyncState) {
+        remoteSyncState = state
+        guard isViewLoaded else { return }
+        updateRemoteStatusButton()
+    }
+
+    private func rebuildMachineSelector() {
+        let shouldShow = !connections.isEmpty || machineTarget.isRemote
+        machineSelector.isHidden = !shouldShow
+        machineSelector.removeAllItems()
+
+        machineSelector.addItem(withTitle: "Ce Mac")
+        if let localItem = machineSelector.lastItem {
+            localItem.representedObject = nil
+            localItem.image = Self.machineSymbol("desktopcomputer")
+        }
+        for connection in connections {
+            machineSelector.addItem(withTitle: connection.name)
+            if let item = machineSelector.lastItem {
+                item.representedObject = connection.id
+                item.image = Self.machineSymbol("server.rack")
+            }
+        }
+        if let targetID = machineTarget.connectionID,
+           let idx = machineSelector.itemArray.firstIndex(where: { ($0.representedObject as? UUID) == targetID }) {
+            machineSelector.selectItem(at: idx)
+        } else {
+            machineSelector.selectItem(at: 0)
+        }
+    }
+
+    private func updateRemoteStatusButton() {
+        guard machineTarget.isRemote else {
+            remoteStatusButton.isHidden = true
+            return
+        }
+        remoteStatusButton.isHidden = false
+        switch remoteSyncState {
+        case .idle:
+            remoteStatusButton.symbolName = "arrow.clockwise"
+            remoteStatusButton.title = ""
+            remoteStatusButton.emphasized = false
+            let label = "Actualiser \(machineTarget.displayName)"
+            remoteStatusButton.toolTip = label
+            remoteStatusButton.setAccessibilityLabel(label)
+        case .loading:
+            remoteStatusButton.symbolName = "arrow.clockwise"
+            remoteStatusButton.title = "Synchro…"
+            remoteStatusButton.emphasized = false
+            let label = "Synchronisation avec \(machineTarget.displayName)…"
+            remoteStatusButton.toolTip = label
+            remoteStatusButton.setAccessibilityLabel(label)
+        case .error(let message):
+            remoteStatusButton.symbolName = "exclamationmark.triangle.fill"
+            remoteStatusButton.title = "Hors ligne"
+            remoteStatusButton.emphasized = true
+            remoteStatusButton.toolTip = "\(machineTarget.displayName) : \(message)\nCliquer pour réessayer."
+            remoteStatusButton.setAccessibilityLabel("Erreur SSH \(machineTarget.displayName) : \(message)")
+        }
+    }
+
+    private static func machineSymbol(_ name: String) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+    }
+
+    private func notifyVisibilityChanged() {
+        let visible = isViewLoaded
+            && view.window != nil
+            && visibilityObserver.isVisible
+            && !view.isHiddenOrHasHiddenAncestor
+        onVisibilityChanged?(visible)
+    }
+
+    @objc private func changeMachineSelector() {
+        let connectionID = machineSelector.selectedItem?.representedObject as? UUID
+        onSelectMachine?(connectionID)
+    }
+
+    @objc private func remoteStatusButtonTapped() {
+        onRefreshRemote?()
     }
 
     func update(
@@ -561,7 +715,15 @@ final class KanbanController: NSViewController {
     }
 
     private func rebuildKeyViewLoop() {
-        var views: [NSView] = [projectFilter, pauseButton, columnsButton, newButton]
+        var views: [NSView] = []
+        if !machineSelector.isHidden {
+            views.append(machineSelector)
+        }
+        views.append(contentsOf: [projectFilter, pauseButton, columnsButton])
+        if !remoteStatusButton.isHidden {
+            views.append(remoteStatusButton)
+        }
+        views.append(contentsOf: [sfSettingsButton, newButton])
         for status in KanbanStatus.allCases {
             guard let column = columnViews[status] else { continue }
             if let toggleButton = column.collapseButton {
@@ -890,6 +1052,8 @@ final class KanbanController: NSViewController {
             defaultProjectID: preferredProject,
             focusReply: focusReply,
             initialTab: initialTab,
+            machineTarget: machineTarget,
+            remoteBridge: remoteBridge,
             hostWindowSize: view.window?.contentLayoutRect.size,
             colorResolver: colorResolver
         )
@@ -962,8 +1126,25 @@ private final class PauseAllMenuPayload: NSObject {
 private final class KanbanBoardRootView: NSView {
     var onNewTaskShortcut: (() -> Void)?
     var onArrowEnter: (() -> Void)?
+    var onWindowChanged: ((NSWindow?) -> Void)?
+    var onVisibilityFlagChanged: (() -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChanged?(window)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        onVisibilityFlagChanged?()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        onVisibilityFlagChanged?()
+    }
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])

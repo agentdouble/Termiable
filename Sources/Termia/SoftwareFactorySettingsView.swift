@@ -15,14 +15,18 @@ final class SoftwareFactorySettingsView: NSStackView {
     }
 
     let store: SoftwareFactorySettingsStore
+    var onSelectMachine: ((UUID?) -> Void)?
 
     private var snapshot: SFSettingsSnapshot
+    private var connections: [SSHConnection] = []
     private var modelsByProvider: [SFProviderID: [SFModelOption]] = [:]
     private var modelsLoaded = false
     private var loadingModels = false
+    private var loadGeneration = 0
     private var isPopulating = false
     private var selectedProjectName: String?
 
+    let machinePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private var roleControls: [SFRoleID: RoleRowControls] = [:]
     private var allocTasksControl: NumericStepperRow!
     private var allocPerProjectControl: NumericStepperRow!
@@ -46,7 +50,16 @@ final class SoftwareFactorySettingsView: NSStackView {
 
     init(store: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()) {
         self.store = store
-        self.snapshot = store.loadSnapshot()
+        self.snapshot = store.target.isRemote
+            ? SFSettingsSnapshot(
+                sfAvailable: false,
+                sfBinaryPath: nil,
+                databasePresent: false,
+                roles: SoftwareFactorySettingsStore.parseRoles(from: [:]),
+                allocation: .default,
+                projects: []
+            )
+            : store.loadSnapshot()
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -55,27 +68,77 @@ final class SoftwareFactorySettingsView: NSStackView {
         setAccessibilityIdentifier("settings.softwareFactory")
 
         buildLayout()
+        rebuildMachinePopup()
         applySnapshot(snapshot, preferredProject: nil)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func refresh(preferredProject: String? = nil) {
-        let latest = store.loadSnapshot()
-        snapshot = latest
-        applySnapshot(latest, preferredProject: preferredProject)
+    func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
+        let targetChanged = store.target != selected
+        self.connections = connections
+        store.target = selected
+        rebuildMachinePopup()
+        if targetChanged {
+            loadGeneration += 1
+            modelsByProvider = [:]
+            modelsLoaded = false
+            loadingModels = false
+            if window != nil && !isHiddenOrHasHiddenAncestor {
+                refresh(preferredProject: selectedProjectName)
+            }
+        }
+    }
 
-        if latest.sfAvailable && !modelsLoaded && !loadingModels {
-            loadModels()
+    func refresh(preferredProject: String? = nil, announceSync: Bool = false) {
+        switch store.target {
+        case .local:
+            loadGeneration += 1
+            let latest = store.loadSnapshot()
+            snapshot = latest
+            applySnapshot(latest, preferredProject: preferredProject)
+            if announceSync {
+                showStatus("Synchronisé avec SoftwareFactory.", isError: false)
+            }
+            if latest.sfAvailable && !modelsLoaded && !loadingModels {
+                loadModels()
+            }
+        case .remote(let connection):
+            loadGeneration += 1
+            let generation = loadGeneration
+            let targetSnapshot = store.target
+            setControlsEnabled(false)
+            showStatus("Connexion à \(connection.name)…", isError: false)
+            store.loadSnapshotAsync(for: targetSnapshot) { [weak self] result in
+                guard let self, self.loadGeneration == generation else { return }
+                switch result {
+                case .success(let latest):
+                    self.snapshot = latest
+                    self.applySnapshot(latest, preferredProject: preferredProject)
+                    if announceSync && latest.sfAvailable {
+                        self.showStatus("Synchronisé avec \(connection.name).", isError: false)
+                    } else if latest.sfAvailable && latest.databasePresent {
+                        self.showStatus("Connecté · \(connection.name)", isError: false)
+                    }
+                    if latest.sfAvailable && !self.modelsLoaded && !self.loadingModels {
+                        self.loadModels()
+                    }
+                case .failure(let error):
+                    self.setControlsEnabled(false)
+                    self.showStatus("\(connection.name) · \(error.localizedDescription)", isError: true)
+                }
+            }
         }
     }
 
     func loadModels() {
         guard snapshot.sfAvailable, !loadingModels else { return }
         loadingModels = true
+        let generation = loadGeneration
         store.fetchAvailableModels { [weak self] result in
             guard let self else { return }
             self.loadingModels = false
+            guard self.loadGeneration == generation else { return }
             switch result {
             case .success(let models):
                 self.modelsByProvider = models
@@ -90,7 +153,17 @@ final class SoftwareFactorySettingsView: NSStackView {
     // MARK: - Layout
 
     private func buildLayout() {
-        // Header status + refresh button
+        // Header machine selector + status + refresh button
+        machinePopup.controlSize = .small
+        machinePopup.font = WorkspaceTheme.ui(12)
+        machinePopup.target = self
+        machinePopup.action = #selector(machineChanged)
+        machinePopup.setAccessibilityLabel("Machine SoftwareFactory")
+        machinePopup.setAccessibilityIdentifier("sf.settings.machine")
+        machinePopup.setContentHuggingPriority(.required, for: .horizontal)
+        machinePopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 104).isActive = true
+        machinePopup.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+
         statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.maximumNumberOfLines = 2
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -98,16 +171,22 @@ final class SoftwareFactorySettingsView: NSStackView {
         refreshButton.action = #selector(refreshTapped)
         refreshButton.setAccessibilityIdentifier("sf.settings.refresh")
 
+        let leftStack = NSStackView(views: [machinePopup, statusLabel])
+        leftStack.orientation = .horizontal
+        leftStack.alignment = .centerY
+        leftStack.spacing = 10
+        leftStack.detachesHiddenViews = true
+
         let headerBar = NSView()
-        for child in [statusLabel, refreshButton] as [NSView] {
+        for child in [leftStack, refreshButton] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             headerBar.addSubview(child)
         }
         NSLayoutConstraint.activate([
             headerBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 26),
-            statusLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: SettingsLayout.inset),
-            statusLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: refreshButton.leadingAnchor, constant: -10),
+            leftStack.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: SettingsLayout.inset),
+            leftStack.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            leftStack.trailingAnchor.constraint(lessThanOrEqualTo: refreshButton.leadingAnchor, constant: -10),
             refreshButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
             refreshButton.topAnchor.constraint(equalTo: headerBar.topAnchor),
             refreshButton.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
@@ -351,9 +430,14 @@ final class SoftwareFactorySettingsView: NSStackView {
         defer { isPopulating = false }
 
         if !snap.sfAvailable {
-            showStatus(SFSettingsError.binaryNotFound.localizedDescription, isError: true)
+            showStatus(
+                store.target.isRemote
+                    ? "Commande `sf` introuvable sur \(store.target.displayName)."
+                    : SFSettingsError.binaryNotFound.localizedDescription,
+                isError: true
+            )
         } else if !snap.databasePresent {
-            showStatus("Base SoftwareFactory absente (\(store.sfHomeURL.path)).", isError: false)
+            showStatus("Base SoftwareFactory absente (\(snap.sfHomePath)).", isError: false)
         } else if statusLabel.textColor == WorkspaceTheme.attention {
             statusLabel.stringValue = ""
         }
@@ -492,12 +576,75 @@ final class SoftwareFactorySettingsView: NSStackView {
         statusLabel.stringValue = message
     }
 
+    private func rebuildMachinePopup() {
+        let shouldShow = !connections.isEmpty || store.target.isRemote
+        machinePopup.isHidden = !shouldShow
+        let wasPopulating = isPopulating
+        isPopulating = true
+        defer { isPopulating = wasPopulating }
+
+        machinePopup.removeAllItems()
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+        machinePopup.addItem(withTitle: "Ce Mac")
+        machinePopup.lastItem?.representedObject = nil
+        machinePopup.lastItem?.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+
+        for conn in connections {
+            machinePopup.addItem(withTitle: conn.name)
+            machinePopup.lastItem?.representedObject = conn.id
+            machinePopup.lastItem?.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)
+        }
+        if let targetID = store.target.connectionID,
+           let idx = machinePopup.itemArray.firstIndex(where: { ($0.representedObject as? UUID) == targetID }) {
+            machinePopup.selectItem(at: idx)
+        } else {
+            machinePopup.selectItem(at: 0)
+        }
+    }
+
+    @objc private func machineChanged() {
+        guard !isPopulating else { return }
+        let connectionID = machinePopup.selectedItem?.representedObject as? UUID
+        let next: KanbanMachineTarget
+        if let connectionID, let conn = connections.first(where: { $0.id == connectionID }) {
+            next = .remote(conn)
+        } else {
+            next = .local
+        }
+        if let onSelectMachine {
+            onSelectMachine(next.connectionID)
+        } else {
+            updateMachines(connections, selected: next)
+            refresh(preferredProject: selectedProjectName)
+        }
+    }
+
+    private func reloadAfterMutation(preferredProject: String?, successStatus: String) {
+        switch store.target {
+        case .local:
+            self.snapshot = self.store.loadSnapshot()
+            self.applySnapshot(self.snapshot, preferredProject: preferredProject)
+            self.showStatus(successStatus, isError: false)
+        case .remote:
+            let generation = loadGeneration
+            store.loadSnapshotAsync { [weak self] result in
+                guard let self, self.loadGeneration == generation else { return }
+                if case .success(let latest) = result {
+                    self.snapshot = latest
+                    self.applySnapshot(latest, preferredProject: preferredProject)
+                }
+                self.showStatus(successStatus, isError: false)
+            }
+        }
+    }
+
     // MARK: - Actions
 
     @objc private func refreshTapped() {
         modelsLoaded = false
-        refresh(preferredProject: selectedProjectName)
-        showStatus("Synchronisé avec SoftwareFactory.", isError: false)
+        refresh(preferredProject: selectedProjectName, announceSync: true)
     }
 
     @objc private func roleProviderChanged(_ sender: NSPopUpButton) {
@@ -534,14 +681,16 @@ final class SoftwareFactorySettingsView: NSStackView {
             model: rawModel.isEmpty ? nil : rawModel
         )
         showStatus("Enregistrement · \(role.label)…", isError: false)
+        let generation = loadGeneration
         store.saveRole(role, config: config) { [weak self] result in
-            guard let self else { return }
+            guard let self, self.loadGeneration == generation else { return }
             switch result {
             case .success:
-                self.snapshot = self.store.loadSnapshot()
-                self.refreshAllRolePopups()
                 let modelPart = config.model.map { " · \($0)" } ?? ""
-                self.showStatus("Enregistré · \(role.label) · \(provider.shortLabel) · \(effort)\(modelPart)", isError: false)
+                self.reloadAfterMutation(
+                    preferredProject: self.selectedProjectName,
+                    successStatus: "Enregistré · \(role.label) · \(provider.shortLabel) · \(effort)\(modelPart)"
+                )
             case .failure(let error):
                 self.refresh(preferredProject: self.selectedProjectName)
                 self.showStatus(error.localizedDescription, isError: true)
@@ -578,14 +727,13 @@ final class SoftwareFactorySettingsView: NSStackView {
         )
         saveAllocationButton.isEnabled = false
         showStatus("Enregistrement de l’allocation…", isError: false)
+        let generation = loadGeneration
         store.saveAllocation(next) { [weak self] result in
-            guard let self else { return }
+            guard let self, self.loadGeneration == generation else { return }
             self.saveAllocationButton.isEnabled = self.snapshot.sfAvailable
             switch result {
             case .success:
-                self.snapshot = self.store.loadSnapshot()
-                self.applySnapshot(self.snapshot, preferredProject: self.selectedProjectName)
-                self.showStatus("Allocation enregistrée.", isError: false)
+                self.reloadAfterMutation(preferredProject: self.selectedProjectName, successStatus: "Allocation enregistrée.")
             case .failure(let error):
                 self.showStatus(error.localizedDescription, isError: true)
             }
@@ -618,14 +766,13 @@ final class SoftwareFactorySettingsView: NSStackView {
         )
         saveIdeasButton.isEnabled = false
         showStatus("Enregistrement Idées · \(name)…", isError: false)
+        let generation = loadGeneration
         store.saveIdeasPolicy(updated) { [weak self] result in
-            guard let self else { return }
+            guard let self, self.loadGeneration == generation else { return }
             self.saveIdeasButton.isEnabled = self.snapshot.sfAvailable
             switch result {
             case .success:
-                self.snapshot = self.store.loadSnapshot()
-                self.applySnapshot(self.snapshot, preferredProject: name)
-                self.showStatus("Idées enregistrées · \(name).", isError: false)
+                self.reloadAfterMutation(preferredProject: name, successStatus: "Idées enregistrées · \(name).")
             case .failure(let error):
                 self.showStatus(error.localizedDescription, isError: true)
             }

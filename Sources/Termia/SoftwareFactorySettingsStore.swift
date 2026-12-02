@@ -106,10 +106,29 @@ struct SFProjectIdeasPolicy: Equatable, Sendable {
 struct SFSettingsSnapshot: Equatable, Sendable {
     let sfAvailable: Bool
     let sfBinaryPath: String?
+    let sfHomePath: String
     let databasePresent: Bool
     let roles: [SFRoleID: SFRoleConfig]
     let allocation: SFAllocationConfig
     let projects: [SFProjectIdeasPolicy]
+
+    init(
+        sfAvailable: Bool,
+        sfBinaryPath: String?,
+        sfHomePath: String = "~/.local/state/softwarefactory",
+        databasePresent: Bool,
+        roles: [SFRoleID: SFRoleConfig],
+        allocation: SFAllocationConfig,
+        projects: [SFProjectIdeasPolicy]
+    ) {
+        self.sfAvailable = sfAvailable
+        self.sfBinaryPath = sfBinaryPath
+        self.sfHomePath = sfHomePath
+        self.databasePresent = databasePresent
+        self.roles = roles
+        self.allocation = allocation
+        self.projects = projects
+    }
 }
 
 struct SFCommandResult: Equatable, Sendable {
@@ -138,11 +157,42 @@ final class SoftwareFactorySettingsStore {
     let sfHomeURL: URL
     private let explicitBinaryPath: String?
     private let runner: CommandRunner
+    private let stateLock = NSLock()
+    private var _remoteBridge: RemoteKanbanBridge
+    private var _target: KanbanMachineTarget = .local
     private let queue = DispatchQueue(label: "com.agentdouble.termia.sf-settings", qos: .userInitiated)
+
+    var remoteBridge: RemoteKanbanBridge {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _remoteBridge
+        }
+        set {
+            stateLock.lock()
+            _remoteBridge = newValue
+            stateLock.unlock()
+        }
+    }
+
+    var target: KanbanMachineTarget {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _target
+        }
+        set {
+            stateLock.lock()
+            _target = newValue
+            stateLock.unlock()
+        }
+    }
 
     init(
         sfHomeURL: URL? = nil,
         binaryPath: String? = nil,
+        target: KanbanMachineTarget = .local,
+        remoteBridge: RemoteKanbanBridge = .shared,
         runner: CommandRunner? = nil
     ) {
         if let sfHomeURL {
@@ -156,6 +206,8 @@ final class SoftwareFactorySettingsStore {
                 .standardizedFileURL
         }
         self.explicitBinaryPath = binaryPath
+        self._target = target
+        self._remoteBridge = remoteBridge
         self.runner = runner ?? { executablePath, arguments in
             Self.defaultCommandRunner(executablePath: executablePath, arguments: arguments)
         }
@@ -227,11 +279,54 @@ final class SoftwareFactorySettingsStore {
         return SFSettingsSnapshot(
             sfAvailable: binary != nil,
             sfBinaryPath: binary,
+            sfHomePath: sfHomeURL.path,
             databasePresent: dbPresent,
             roles: roles,
             allocation: allocation,
             projects: projects
         )
+    }
+
+    func loadSnapshotAsync(
+        for explicitTarget: KanbanMachineTarget? = nil,
+        completion: @escaping @MainActor (Result<SFSettingsSnapshot, Error>) -> Void
+    ) {
+        let activeTarget = explicitTarget ?? target
+        switch activeTarget {
+        case .local:
+            let snapshot = loadSnapshot()
+            Task { @MainActor in completion(.success(snapshot)) }
+        case .remote(let connection):
+            let bridge = self.remoteBridge
+            queue.async {
+                let mapped: Result<SFSettingsSnapshot, Error>
+                do {
+                    let payload = try bridge.loadSFSettings(connection)
+                    let roles = Self.parseRoles(from: payload.settings)
+                    let allocation = Self.parseAllocation(
+                        from: payload.settings,
+                        tasksRunning: payload.tasksRunning,
+                        unblockersRunning: payload.unblockersRunning
+                    )
+                    let projects = payload.projects.map {
+                        Self.parseProjectIdeas(name: $0.name, profileJSON: $0.profile)
+                    }
+                    let snapshot = SFSettingsSnapshot(
+                        sfAvailable: payload.sfBinary != nil,
+                        sfBinaryPath: payload.sfBinary,
+                        sfHomePath: payload.sfHome,
+                        databasePresent: payload.dbPresent,
+                        roles: roles,
+                        allocation: allocation,
+                        projects: projects
+                    )
+                    mapped = .success(snapshot)
+                } catch {
+                    mapped = .failure(error)
+                }
+                Task { @MainActor in completion(mapped) }
+            }
+        }
     }
 
     func fetchAvailableModels(completion: @escaping @MainActor (Result<[SFProviderID: [SFModelOption]], Error>) -> Void) {
@@ -319,27 +414,43 @@ final class SoftwareFactorySettingsStore {
     }
 
     private func runSF(_ subArgs: [String], completion: @escaping @MainActor (Result<String, Error>) -> Void) {
-        guard let binary = resolveBinaryPath() else {
-            Task { @MainActor in completion(.failure(SFSettingsError.binaryNotFound)) }
-            return
-        }
-        let fullArgs = ["--home", sfHomeURL.path] + subArgs
-        let runner = self.runner
-        queue.async {
-            let outcome = runner(binary, fullArgs)
-            let mapped: Result<String, Error>
-            if outcome.exitCode == 0 {
-                mapped = .success(outcome.stdout)
-            } else {
-                let errText = outcome.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                let outText = outcome.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                let message = !errText.isEmpty ? errText : (!outText.isEmpty ? outText : "Échec de `sf` (code \(outcome.exitCode)).")
-                mapped = .failure(SFSettingsError.commandFailed(message))
+        let activeTarget = target
+        switch activeTarget {
+        case .local:
+            guard let binary = resolveBinaryPath() else {
+                Task { @MainActor in completion(.failure(SFSettingsError.binaryNotFound)) }
+                return
             }
-            Task { @MainActor in
-                completion(mapped)
+            let fullArgs = ["--home", sfHomeURL.path] + subArgs
+            let runner = self.runner
+            queue.async {
+                let outcome = runner(binary, fullArgs)
+                let mapped = Self.mapCommandOutcome(outcome)
+                Task { @MainActor in
+                    completion(mapped)
+                }
+            }
+        case .remote(let connection):
+            let bridge = self.remoteBridge
+            let timeout: TimeInterval = (subArgs.first == "ideas" && subArgs.dropFirst().first == "run") ? 120 : 60
+            queue.async {
+                let outcome = bridge.runSFCommand(connection, arguments: subArgs, timeout: timeout)
+                let mapped = Self.mapCommandOutcome(outcome)
+                Task { @MainActor in
+                    completion(mapped)
+                }
             }
         }
+    }
+
+    private static func mapCommandOutcome(_ outcome: SFCommandResult) -> Result<String, Error> {
+        if outcome.exitCode == 0 {
+            return .success(outcome.stdout)
+        }
+        let errText = outcome.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let outText = outcome.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = !errText.isEmpty ? errText : (!outText.isEmpty ? outText : "Échec de `sf` (code \(outcome.exitCode)).")
+        return .failure(SFSettingsError.commandFailed(message))
     }
 
     // MARK: - Parsing helpers
@@ -376,11 +487,6 @@ final class SoftwareFactorySettingsStore {
     }
 
     static func parseAllocation(from settings: [String: String], sfHomeURL: URL) -> SFAllocationConfig {
-        let tasks = clamp(Int(settings["kanban_max_parallel"] ?? "") ?? 2, min: 1, max: 20)
-        let perProject = clamp(Int(settings["kanban_max_parallel_per_project"] ?? "") ?? 0, min: 0, max: 20)
-        let workers = clamp(Int(settings["worker_parallel"] ?? "") ?? 2, min: 1, max: 12)
-        let unblockers = clamp(Int(settings["unblock_max_parallel"] ?? "") ?? 1, min: 1, max: 6)
-
         let fm = FileManager.default
         var tasksRunning = 0
         let runsDir = sfHomeURL.appendingPathComponent("runs", isDirectory: true)
@@ -408,6 +514,19 @@ final class SoftwareFactorySettingsStore {
                 unblockersRunning = 1
             }
         }
+
+        return parseAllocation(from: settings, tasksRunning: tasksRunning, unblockersRunning: unblockersRunning)
+    }
+
+    static func parseAllocation(
+        from settings: [String: String],
+        tasksRunning: Int,
+        unblockersRunning: Int
+    ) -> SFAllocationConfig {
+        let tasks = clamp(Int(settings["kanban_max_parallel"] ?? "") ?? 2, min: 1, max: 20)
+        let perProject = clamp(Int(settings["kanban_max_parallel_per_project"] ?? "") ?? 0, min: 0, max: 20)
+        let workers = clamp(Int(settings["worker_parallel"] ?? "") ?? 2, min: 1, max: 12)
+        let unblockers = clamp(Int(settings["unblock_max_parallel"] ?? "") ?? 1, min: 1, max: 6)
 
         return SFAllocationConfig(
             tasks: tasks,

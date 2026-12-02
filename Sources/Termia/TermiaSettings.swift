@@ -51,6 +51,7 @@ final class TermiaSettings {
     private static let terminalStyleKey = "terminalStyle"
     private static let interfaceAppearanceKey = "interfaceAppearance"
     private static let browserKey = "agentBrowserEnabled"
+    private static let kanbanConnectionKey = "kanbanConnectionID"
     let terminalAppearance: TerminalAppearance
     static let defaultRoot = "~/Projects"
 
@@ -95,6 +96,17 @@ final class TermiaSettings {
     var sidebarCollapsed: Bool {
         get { defaults.bool(forKey: "sidebarCollapsed") }
         set { defaults.set(newValue, forKey: "sidebarCollapsed") }
+    }
+
+    var kanbanConnectionID: UUID? {
+        get { defaults.string(forKey: Self.kanbanConnectionKey).flatMap(UUID.init(uuidString:)) }
+        set {
+            if let newValue {
+                defaults.set(newValue.uuidString, forKey: Self.kanbanConnectionKey)
+            } else {
+                defaults.removeObject(forKey: Self.kanbanConnectionKey)
+            }
+        }
     }
 
     var agentBrowserEnabled: Bool { defaults.bool(forKey: Self.browserKey) }

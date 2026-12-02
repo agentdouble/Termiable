@@ -6,7 +6,7 @@ final class SettingsController: NSViewController {
     enum Pane: Int { case shortcuts, personalization, connections, agents, softwareFactory }
 
     private let settings: TermiaSettings
-    private let sfSettingsStore: SoftwareFactorySettingsStore
+    let sfSettingsStore: SoftwareFactorySettingsStore
     private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network"), ("Agents", "sparkles"), ("SoftwareFactory", "cpu")], label: "Settings")
     let connectionsView = ConnectionsSettingsView()
     let archivesView = WorktreeArchivesView()
@@ -16,7 +16,18 @@ final class SettingsController: NSViewController {
     private let personalization = NSStackView()
     private lazy var agentBrowserSettings = AgentBrowserSettingsView(settings: settings)
     private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
-    lazy var softwareFactorySettings = SoftwareFactorySettingsView(store: sfSettingsStore)
+    lazy var softwareFactorySettings: SoftwareFactorySettingsView = {
+        let view = SoftwareFactorySettingsView(store: sfSettingsStore)
+        view.onSelectMachine = { [weak self] connectionID in
+            self?.onSelectSoftwareFactoryMachine?(connectionID)
+        }
+        view.updateMachines(sfConnections, selected: sfMachineTarget)
+        return view
+    }()
+    var onSelectSoftwareFactoryMachine: ((UUID?) -> Void)?
+    private var sfConnections: [SSHConnection] = []
+    private var sfMachineTarget: KanbanMachineTarget = .local
+    private var sfViewLoaded = false
     private var preferredSFProject: String?
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let rootField = NSTextField()
@@ -95,6 +106,15 @@ final class SettingsController: NSViewController {
         }
     }
 
+    func updateSoftwareFactoryMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
+        sfConnections = connections
+        sfMachineTarget = selected
+        sfSettingsStore.target = selected
+        if sfViewLoaded {
+            softwareFactorySettings.updateMachines(connections, selected: selected)
+        }
+    }
+
     func showSoftwareFactory(projectName: String? = nil) {
         preferredSFProject = projectName
         select(.softwareFactory)
@@ -118,6 +138,8 @@ final class SettingsController: NSViewController {
         case .connections: connectionsView.reload(); display(connectionsView)
         case .agents: agentBrowserSettings.refresh(); display(agentBrowserSettings)
         case .softwareFactory:
+            sfViewLoaded = true
+            softwareFactorySettings.updateMachines(sfConnections, selected: sfMachineTarget)
             softwareFactorySettings.refresh(preferredProject: preferredSFProject)
             display(softwareFactorySettings)
         }

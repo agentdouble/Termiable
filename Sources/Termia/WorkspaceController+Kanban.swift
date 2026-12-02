@@ -37,14 +37,40 @@ extension WorkspaceController {
         detail.kanban.onSelectProjectColor = { [weak self] projectKey, color in
             self?.setKanbanProjectColor(color, projectKey: projectKey)
         }
+        detail.kanban.onSelectMachine = { [weak self] connectionID in
+            self?.selectKanbanMachine(connectionID: connectionID)
+        }
+        detail.kanban.onRefreshRemote = { [weak self] in
+            self?.reloadRemoteKanban(force: true)
+        }
+        detail.kanban.onVisibilityChanged = { [weak self] visible in
+            guard let self else { return }
+            let becameVisible = visible && !self.kanbanViewVisible
+            self.kanbanViewVisible = visible
+            self.reconcileRemoteKanbanPolling()
+            if becameVisible && self.kanbanTarget.isRemote && self.activeTab == .kanban {
+                self.reloadRemoteKanban(force: false)
+            }
+        }
+        detail.settingsPanel.onSelectSoftwareFactoryMachine = { [weak self] connectionID in
+            self?.selectKanbanMachine(connectionID: connectionID)
+        }
         kanbanWatcher.onChange = { [weak self] in
             self?.reloadKanbanFromDisk()
         }
     }
 
     func loadKanban() {
+        detail.kanban.remoteBridge = remoteKanbanBridge
         reloadKanbanFromDisk(allowRetry: false)
         kanbanWatcher.watch(fileURL: kanbanStore.url)
+        if let savedID = settings.kanbanConnectionID,
+           let conn = document.connections.first(where: { $0.id == savedID }) {
+            kanbanTarget = .remote(conn)
+        } else {
+            kanbanTarget = .local
+        }
+        syncKanbanConnections()
         refreshKanbanUI()
     }
 
@@ -52,25 +78,190 @@ extension WorkspaceController {
         kanbanRetryWork?.cancel()
         kanbanRetryWork = nil
         kanbanWatcher.stop()
+        invalidateRemoteKanbanPollTimer()
     }
 
     func showKanban() {
         detail.kanban.defaultCreateProjectID = activeSidebarProjectID()
-        reloadKanbanFromDisk(allowRetry: false)
-        showTab(.kanban)
-        refreshKanbanUI()
+        syncKanbanConnections()
+        if kanbanTarget.isRemote {
+            showTab(.kanban)
+            refreshKanbanUI()
+            reloadRemoteKanban(force: false)
+        } else {
+            reloadKanbanFromDisk(allowRetry: false)
+            showTab(.kanban)
+            refreshKanbanUI()
+        }
         detail.kanban.focusBoard()
     }
 
-    func refreshKanbanUI() {
-        let options = document.activeProjects.map {
-            KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path)
+    var displayedKanbanDocument: KanbanBoardDocument {
+        kanbanTarget.isRemote ? remoteKanbanDocument : kanbanDocument
+    }
+
+    func syncKanbanConnections() {
+        if case .remote(let current) = kanbanTarget {
+            if let updated = document.connections.first(where: { $0.id == current.id }) {
+                kanbanTarget = .remote(updated)
+            } else {
+                kanbanTarget = .local
+                settings.kanbanConnectionID = nil
+                remoteKanbanGeneration += 1
+                remoteKanbanDocument = KanbanBoardDocument()
+                remoteKanbanProjects = []
+                remoteKanbanFingerprint = nil
+                invalidateRemoteKanbanPollTimer()
+                detail.kanban.setRemoteSyncState(.idle)
+            }
         }
+        detail.kanban.remoteBridge = remoteKanbanBridge
+        detail.settingsPanel.sfSettingsStore.remoteBridge = remoteKanbanBridge
+        detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
+        detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
+    }
+
+    func selectKanbanMachine(connectionID: UUID?) {
+        let nextTarget: KanbanMachineTarget
+        if let connectionID, let conn = document.connections.first(where: { $0.id == connectionID }) {
+            nextTarget = .remote(conn)
+        } else {
+            nextTarget = .local
+        }
+        guard nextTarget != kanbanTarget else { return }
+
+        kanbanTarget = nextTarget
+        settings.kanbanConnectionID = nextTarget.connectionID
+        remoteKanbanGeneration += 1
+        remoteKanbanInFlight = false
+        remoteKanbanPendingPoll = false
+        remoteKanbanFingerprint = nil
+        remoteKanbanDocument = KanbanBoardDocument()
+        remoteKanbanProjects = []
+
+        detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
+        detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
+
+        switch kanbanTarget {
+        case .local:
+            invalidateRemoteKanbanPollTimer()
+            detail.kanban.setRemoteSyncState(.idle)
+            reloadKanbanFromDisk(allowRetry: false)
+            refreshKanbanUI()
+        case .remote:
+            detail.kanban.setRemoteSyncState(.loading)
+            refreshKanbanUI()
+            reloadRemoteKanban(force: true)
+            reconcileRemoteKanbanPolling()
+        }
+    }
+
+    func reconcileRemoteKanbanPolling() {
+        let shouldPoll = kanbanTarget.isRemote && activeTab == .kanban && kanbanViewVisible
+        if shouldPoll {
+            guard remoteKanbanPollTimer == nil else { return }
+            let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
+                self?.reloadRemoteKanban(force: false)
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            remoteKanbanPollTimer = timer
+        } else {
+            invalidateRemoteKanbanPollTimer()
+        }
+    }
+
+    private func invalidateRemoteKanbanPollTimer() {
+        remoteKanbanPollTimer?.invalidate()
+        remoteKanbanPollTimer = nil
+    }
+
+    func reloadRemoteKanban(force: Bool) {
+        guard case .remote(let connection) = kanbanTarget else { return }
+        if remoteKanbanInFlight {
+            remoteKanbanPendingPoll = true
+            return
+        }
+        remoteKanbanInFlight = true
+        let generation = remoteKanbanGeneration
+        let previousFingerprint = force ? nil : remoteKanbanFingerprint
+        let bridge = remoteKanbanBridge
+        if force || remoteKanbanFingerprint == nil {
+            detail.kanban.setRemoteSyncState(.loading)
+        }
+
+        remoteQueue.async { [weak self] in
+            let outcome: Result<RemoteKanbanLoadResult, Error>
+            do {
+                let loaded = try bridge.loadBoard(connection, previousFingerprint: previousFingerprint)
+                outcome = .success(loaded)
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                guard self.remoteKanbanGeneration == generation else { return }
+                self.remoteKanbanInFlight = false
+                switch outcome {
+                case .success(let loaded):
+                    self.remoteKanbanFingerprint = loaded.fingerprint
+                    let projectsChanged = self.remoteKanbanProjects != loaded.projects
+                    self.remoteKanbanProjects = loaded.projects
+                    var boardChanged = false
+                    if !loaded.unchanged, let doc = loaded.document {
+                        if self.remoteKanbanDocument != doc {
+                            self.remoteKanbanDocument = doc
+                            boardChanged = true
+                        }
+                    }
+                    self.detail.kanban.setRemoteSyncState(.idle)
+                    if boardChanged || projectsChanged || force {
+                        self.refreshKanbanUI()
+                    }
+                case .failure(let error):
+                    self.detail.kanban.setRemoteSyncState(.error(error.localizedDescription))
+                }
+                if self.remoteKanbanPendingPoll {
+                    self.remoteKanbanPendingPoll = false
+                    self.reloadRemoteKanban(force: false)
+                }
+            }
+        }
+    }
+
+    func kanbanProjectOptions(for target: KanbanMachineTarget) -> [KanbanProjectOption] {
+        switch target {
+        case .local:
+            return document.activeProjects
+                .filter { $0.connectionID == nil }
+                .map { KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path) }
+        case .remote(let connection):
+            var result: [KanbanProjectOption] = []
+            var seenPaths = Set<String>()
+            for project in document.activeProjects where project.connectionID == connection.id {
+                let norm = KanbanTicket.standardizedPath(project.path)
+                if seenPaths.insert(norm).inserted {
+                    result.append(KanbanProjectOption(id: project.id, name: project.name, path: project.path))
+                }
+            }
+            for remote in remoteKanbanProjects {
+                let norm = KanbanTicket.standardizedPath(remote.path)
+                guard seenPaths.insert(norm).inserted else { continue }
+                let id = remote.id.flatMap(UUID.init(uuidString:))
+                    ?? RemoteKanbanBridge.stableProjectUUID(connectionID: connection.id, path: remote.path)
+                result.append(KanbanProjectOption(id: id, name: remote.name, path: remote.path))
+            }
+            return result
+        }
+    }
+
+    func refreshKanbanUI() {
+        let options = kanbanProjectOptions(for: kanbanTarget)
+        let activeDoc = displayedKanbanDocument
         detail.kanban.update(
-            tickets: kanbanDocument.tickets,
+            tickets: activeDoc.tickets,
             projects: options,
-            pauseState: kanbanDocument.effectivePause,
-            projectColors: kanbanDocument.projectColors
+            pauseState: activeDoc.effectivePause,
+            projectColors: activeDoc.projectColors
         )
     }
 
@@ -85,7 +276,9 @@ extension WorkspaceController {
             kanbanLastRawData = loaded.rawData
             if kanbanDocument != loaded.document {
                 kanbanDocument = loaded.document
-                refreshKanbanUI()
+                if !kanbanTarget.isRemote {
+                    refreshKanbanUI()
+                }
             }
         } catch {
             // An external writer may still be flushing a non-atomic write; retry briefly before giving up.
@@ -100,11 +293,13 @@ extension WorkspaceController {
 
     private func activeSidebarProjectID() -> UUID? {
         if let project = sidebar.selection as? WorkspaceProject {
-            return project.archivedAt == nil ? project.id : nil
+            guard project.archivedAt == nil, project.connectionID == kanbanTarget.connectionID else { return nil }
+            return project.id
         }
         if let session = sidebar.selection as? SessionRecord,
            let project = project(containing: session),
-           project.archivedAt == nil {
+           project.archivedAt == nil,
+           project.connectionID == kanbanTarget.connectionID {
             return project.id
         }
         return nil
@@ -114,7 +309,42 @@ extension WorkspaceController {
         let result = try kanbanStore.mutate(transform)
         kanbanDocument = result.document
         kanbanLastRawData = result.rawData
-        refreshKanbanUI()
+        if !kanbanTarget.isRemote {
+            refreshKanbanUI()
+        }
+    }
+
+    private func runRemoteKanbanMutation(
+        errorTitle: String,
+        operation: @escaping @Sendable (SSHConnection, RemoteKanbanBridge) throws -> RemoteKanbanMutateResult,
+        onSuccess: @escaping () -> Void = {}
+    ) {
+        guard case .remote(let connection) = kanbanTarget else { return }
+        let generation = remoteKanbanGeneration
+        let bridge = remoteKanbanBridge
+        detail.kanban.setRemoteSyncState(.loading)
+        remoteQueue.async { [weak self] in
+            let outcome: Result<RemoteKanbanMutateResult, Error>
+            do {
+                outcome = .success(try operation(connection, bridge))
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.remoteKanbanGeneration == generation else { return }
+                switch outcome {
+                case .success(let result):
+                    self.remoteKanbanDocument = result.document
+                    self.remoteKanbanFingerprint = result.fingerprint
+                    self.detail.kanban.setRemoteSyncState(.idle)
+                    self.refreshKanbanUI()
+                    onSuccess()
+                case .failure(let error):
+                    self.detail.kanban.setRemoteSyncState(.error(error.localizedDescription))
+                    self.showError(errorTitle, error)
+                }
+            }
+        }
     }
 
     func createKanbanTicket(from draft: KanbanTicketDraft) {
@@ -140,6 +370,14 @@ extension WorkspaceController {
             createdAt: now,
             updatedAt: now
         )
+        if kanbanTarget.isRemote {
+            runRemoteKanbanMutation(errorTitle: "Couldn’t save Kanban ticket") { connection, bridge in
+                try bridge.createTicket(connection, ticket: ticket)
+            } onSuccess: { [weak self] in
+                self?.detail.kanban.handleTicketCreated(ticket)
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 doc.tickets.append(ticket)
@@ -153,6 +391,15 @@ extension WorkspaceController {
     func updateKanbanTicket(id: UUID, draft: KanbanTicketDraft) {
         let content = KanbanTicket.splitRequest(draft.request)
         guard !content.title.isEmpty else { return }
+        if kanbanTarget.isRemote {
+            let now = Date()
+            runRemoteKanbanMutation(errorTitle: "Couldn’t update Kanban ticket") { connection, bridge in
+                try bridge.updateTicket(connection, id: id, title: content.title, description: content.description, draft: draft, updatedAt: now)
+            } onSuccess: { [weak self] in
+                self?.detail.kanban.handleTicketUpdated(id: id)
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 guard let index = doc.tickets.firstIndex(where: { $0.id == id }) else { return }
@@ -197,6 +444,16 @@ extension WorkspaceController {
     }
 
     func moveKanbanTicket(id: UUID, to status: KanbanStatus, index targetIndex: Int?) {
+        if kanbanTarget.isRemote {
+            let visibleIDs = detail.kanban.filteredTickets.map(\.id)
+            let now = Date()
+            runRemoteKanbanMutation(errorTitle: "Couldn’t move Kanban ticket") { connection, bridge in
+                try bridge.moveTicket(connection, id: id, to: status, targetIndex: targetIndex, visibleIDs: visibleIDs, updatedAt: now)
+            } onSuccess: { [weak self] in
+                self?.detail.kanban.handleTicketMoved(id: id, to: status)
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 guard let sourceIndex = doc.tickets.firstIndex(where: { $0.id == id }) else { return }
@@ -227,6 +484,14 @@ extension WorkspaceController {
     }
 
     func deleteKanbanTicket(id: UUID) {
+        if kanbanTarget.isRemote {
+            runRemoteKanbanMutation(errorTitle: "Couldn’t delete Kanban ticket") { connection, bridge in
+                try bridge.deleteTicket(connection, id: id)
+            } onSuccess: { [weak self] in
+                self?.detail.kanban.handleTicketDeleted()
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 doc.tickets.removeAll { $0.id == id }
@@ -238,6 +503,13 @@ extension WorkspaceController {
     }
 
     func setKanbanProjectPaused(_ paused: Bool, name: String, path: String?) {
+        if kanbanTarget.isRemote {
+            let now = Date()
+            runRemoteKanbanMutation(errorTitle: "Couldn’t update Kanban pause state") { connection, bridge in
+                try bridge.setProjectPaused(connection, paused: paused, name: name, path: path, updatedAt: now)
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 var state = doc.effectivePause
@@ -250,6 +522,13 @@ extension WorkspaceController {
     }
 
     func setKanbanAllPaused(_ paused: Bool, clearProjects: Bool = false) {
+        if kanbanTarget.isRemote {
+            let now = Date()
+            runRemoteKanbanMutation(errorTitle: "Couldn’t update Kanban pause state") { connection, bridge in
+                try bridge.setAllPaused(connection, paused: paused, clearProjects: clearProjects, updatedAt: now)
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 var state = doc.effectivePause
@@ -262,6 +541,15 @@ extension WorkspaceController {
     }
 
     func setKanbanTicketPaused(id: UUID, paused: Bool) {
+        if kanbanTarget.isRemote {
+            let now = Date()
+            runRemoteKanbanMutation(errorTitle: "Couldn’t update Kanban task pause state") { connection, bridge in
+                try bridge.setTicketPaused(connection, id: id, paused: paused, updatedAt: now)
+            } onSuccess: { [weak self] in
+                self?.detail.kanban.handleTicketUpdated(id: id)
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 guard let index = doc.tickets.firstIndex(where: { $0.id == id }) else { return }
@@ -285,6 +573,15 @@ extension WorkspaceController {
     }
 
     func resumeKanbanTicket(id: UUID) {
+        if kanbanTarget.isRemote {
+            let now = Date()
+            runRemoteKanbanMutation(errorTitle: "Couldn’t resume Kanban task") { connection, bridge in
+                try bridge.resumeTicket(connection, id: id, updatedAt: now)
+            } onSuccess: { [weak self] in
+                self?.detail.kanban.handleTicketUpdated(id: id)
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 guard let index = doc.tickets.firstIndex(where: { $0.id == id }) else { return }
@@ -304,30 +601,73 @@ extension WorkspaceController {
     }
 
     func kanbanProjectColorInfo(for project: WorkspaceProject) -> (effective: KanbanProjectColor, custom: KanbanProjectColor?) {
-        let options = document.activeProjects.map {
-            KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path)
+        let target: KanbanMachineTarget
+        let doc: KanbanBoardDocument
+        if let connID = project.connectionID, connID == kanbanTarget.connectionID {
+            target = kanbanTarget
+            doc = remoteKanbanDocument
+        } else {
+            target = .local
+            doc = kanbanDocument
         }
+        let options = kanbanProjectOptions(for: target)
         let resolver = KanbanProjectPaletteResolver(
             projects: options,
-            tickets: kanbanDocument.tickets,
-            overrides: kanbanDocument.projectColors
+            tickets: doc.tickets,
+            overrides: doc.projectColors
         )
         let key = KanbanProjectPaletteResolver.projectKey(forPath: project.path)
         return (resolver.color(forKey: key), resolver.customColor(forKey: key))
     }
 
-    func setKanbanProjectColor(_ color: KanbanProjectColor?, projectKey: String) {
+    func setKanbanProjectColor(_ color: KanbanProjectColor?, for project: WorkspaceProject) {
+        let key = KanbanProjectPaletteResolver.projectKey(forPath: project.path)
+        let target: KanbanMachineTarget
+        if let connID = project.connectionID, let conn = document.connections.first(where: { $0.id == connID }) {
+            target = .remote(conn)
+        } else {
+            target = .local
+        }
+        setKanbanProjectColor(color, projectKey: key, target: target)
+    }
+
+    func setKanbanProjectColor(_ color: KanbanProjectColor?, projectKey: String, target explicitTarget: KanbanMachineTarget? = nil) {
+        let activeTarget = explicitTarget ?? kanbanTarget
         guard let normalizedKey = KanbanProjectPaletteResolver.normalizeStorageKey(projectKey) else { return }
+        var removeKeys: [String] = []
+        if let match = kanbanProjectOptions(for: activeTarget).first(where: { KanbanProjectPaletteResolver.projectKey(forPath: $0.path) == normalizedKey }) {
+            removeKeys.append("name:\(match.name.lowercased())")
+        } else if normalizedKey.hasPrefix("/") {
+            let fallbackName = URL(fileURLWithPath: normalizedKey).lastPathComponent.lowercased()
+            if !fallbackName.isEmpty {
+                removeKeys.append("name:\(fallbackName)")
+            }
+        }
+        if case .remote(let connection) = activeTarget {
+            let keysToRemove = removeKeys
+            if activeTarget == kanbanTarget {
+                runRemoteKanbanMutation(errorTitle: "Couldn’t update project card color") { conn, bridge in
+                    try bridge.setProjectColor(conn, color: color, projectKey: normalizedKey, removeKeys: keysToRemove)
+                }
+            } else {
+                let bridge = remoteKanbanBridge
+                remoteQueue.async { [weak self] in
+                    do {
+                        _ = try bridge.setProjectColor(connection, color: color, projectKey: normalizedKey, removeKeys: keysToRemove)
+                    } catch {
+                        DispatchQueue.main.async {
+                            self?.showError("Couldn’t update project card color", error)
+                        }
+                    }
+                }
+            }
+            return
+        }
         do {
             try applyKanbanMutation { doc in
                 var colors = doc.projectColors
-                if let match = document.projects.first(where: { KanbanProjectPaletteResolver.projectKey(forPath: $0.path) == normalizedKey }) {
-                    colors.removeValue(forKey: "name:\(match.name.lowercased())")
-                } else if normalizedKey.hasPrefix("/") {
-                    let fallbackName = URL(fileURLWithPath: normalizedKey).lastPathComponent.lowercased()
-                    if !fallbackName.isEmpty {
-                        colors.removeValue(forKey: "name:\(fallbackName)")
-                    }
+                for rk in removeKeys {
+                    colors.removeValue(forKey: rk)
                 }
                 if let color {
                     colors[normalizedKey] = color

@@ -45,6 +45,16 @@ final class WorkspaceController: NSSplitViewController {
     var kanbanDocument = KanbanBoardDocument()
     var kanbanLastRawData: Data?
     var kanbanRetryWork: DispatchWorkItem?
+    var remoteKanbanBridge = RemoteKanbanBridge.shared
+    var kanbanTarget: KanbanMachineTarget = .local
+    var remoteKanbanDocument = KanbanBoardDocument()
+    var remoteKanbanProjects: [RemoteKanbanProject] = []
+    var remoteKanbanFingerprint: String?
+    var remoteKanbanPollTimer: Timer?
+    var remoteKanbanGeneration = 0
+    var remoteKanbanInFlight = false
+    var remoteKanbanPendingPoll = false
+    var kanbanViewVisible = false
     var openFolderInFinder: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var openExternalURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
@@ -112,6 +122,7 @@ final class WorkspaceController: NSSplitViewController {
             try store.save(updated)
             document = updated
             for run in Array(runs.values) where run.connection?.id == connection.id { discardSession(run.record) }
+            syncKanbanConnections()
             updateSidebar(selecting: sidebar.selection as AnyObject?)
         }
         detail.settingsPanel.connectionsView.onRemove = { [weak self] id in
@@ -125,6 +136,7 @@ final class WorkspaceController: NSSplitViewController {
             var updated = document
             updated.connections.removeAll { $0.id == id }
             try store.save(updated); document = updated
+            syncKanbanConnections()
             updateSidebar(selecting: sidebar.selection as AnyObject?)
         }
 
@@ -139,7 +151,7 @@ final class WorkspaceController: NSSplitViewController {
             self?.kanbanProjectColorInfo(for: project) ?? (.cobalt, nil)
         }
         sidebar.onSelectProjectColor = { [weak self] project, color in
-            self?.setKanbanProjectColor(color, projectKey: KanbanProjectPaletteResolver.projectKey(forPath: project.path))
+            self?.setKanbanProjectColor(color, for: project)
         }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
         sidebar.onArchiveProject = { [weak self] project in self?.setProjectArchived(project, archived: true) }
@@ -327,6 +339,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func showSoftwareFactorySettings(projectName: String? = nil) {
+        detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
         showTab(.settings)
         detail.settingsPanel.showSoftwareFactory(projectName: projectName)
     }
@@ -340,6 +353,7 @@ final class WorkspaceController: NSSplitViewController {
         detail.showTab(tab)
         if tab == .agents { refreshAgentOverview() }
         if tab == .archivedProjects { detail.archivedProjects.update(document) }
+        reconcileRemoteKanbanPolling()
     }
 
     func showProjects() {
@@ -357,6 +371,7 @@ final class WorkspaceController: NSSplitViewController {
         self.activeTab = nil
         sidebar.leaveTab(restoreSelection: restoreSelection)
         detail.hideTab(activeTab)
+        reconcileRemoteKanbanPolling()
     }
 
     func refresh(_ record: SessionRecord, focus: Bool = false) {

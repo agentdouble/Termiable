@@ -1,7 +1,7 @@
 import Foundation
 
 /// Connection metadata only. Keys and agent credentials stay on their own machine.
-struct SSHConnection: Codable, Equatable, Identifiable {
+struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendable {
     var id = UUID()
     var name: String
     var host: String

@@ -47,12 +47,14 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         jobID: String,
         prURLs: [String] = [],
         sfHomeURL: URL? = nil,
+        target: KanbanMachineTarget = .local,
+        remoteBridge: RemoteKanbanBridge = .shared,
         loadSnapshot: ((String, [String]) -> KanbanTaskActivitySnapshot)? = nil,
         loadSourceContent: ((KanbanActivitySource, KanbanTaskActivitySnapshot) -> KanbanParsedLog)? = nil
     ) {
         self.jobID = jobID
         self.prURLs = prURLs
-        self.store = KanbanAgentActivityStore(sfHomeURL: sfHomeURL)
+        self.store = KanbanAgentActivityStore(sfHomeURL: sfHomeURL, target: target, remoteBridge: remoteBridge)
         self.loadSnapshot = loadSnapshot
         self.loadSourceContent = loadSourceContent
         super.init(frame: .zero)
@@ -306,7 +308,8 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
     private func reconcilePollTimer() {
         if shouldRunPollTimer {
             guard pollTimer == nil else { return }
-            let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            let interval: TimeInterval = store.target.isRemote ? 2.5 : 1.0
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
                 self?.reloadAsync()
             }
             RunLoop.main.add(timer, forMode: .common)

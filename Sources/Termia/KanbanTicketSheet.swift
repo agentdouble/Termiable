@@ -36,6 +36,8 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     let focusReply: Bool
     let initialTab: KanbanSheetTab
     private let sfHomeURL: URL?
+    private let machineTarget: KanbanMachineTarget
+    private let remoteBridge: RemoteKanbanBridge
     private let hostWindowSize: NSSize?
     private let colorResolver: KanbanProjectPaletteResolver?
 
@@ -89,6 +91,8 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         focusReply: Bool = false,
         initialTab: KanbanSheetTab = .task,
         sfHomeURL: URL? = nil,
+        machineTarget: KanbanMachineTarget = .local,
+        remoteBridge: RemoteKanbanBridge = .shared,
         hostWindowSize: NSSize? = nil,
         colorResolver: KanbanProjectPaletteResolver? = nil
     ) {
@@ -101,6 +105,8 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         self.initialTab = hasJob ? initialTab : .task
         self.selectedTab = self.initialTab
         self.sfHomeURL = sfHomeURL
+        self.machineTarget = machineTarget
+        self.remoteBridge = remoteBridge
         self.hostWindowSize = hostWindowSize
         self.colorResolver = colorResolver
         self.isEditingRequest = (existing == nil)
@@ -368,7 +374,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             let activity = KanbanAgentActivityView(
                 jobID: jobID,
                 prURLs: existing?.effectivePRURLs ?? [],
-                sfHomeURL: sfHomeURL
+                sfHomeURL: sfHomeURL,
+                target: machineTarget,
+                remoteBridge: remoteBridge
             )
             activity.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
             heroContainer.addSubview(activity)

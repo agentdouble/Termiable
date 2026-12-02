@@ -72,8 +72,16 @@ struct KanbanParsedLog: Equatable, Sendable {
 
 final class KanbanAgentActivityStore {
     let sfHomeURL: URL
+    let target: KanbanMachineTarget
+    let remoteBridge: RemoteKanbanBridge
 
-    init(sfHomeURL: URL? = nil) {
+    init(
+        sfHomeURL: URL? = nil,
+        target: KanbanMachineTarget = .local,
+        remoteBridge: RemoteKanbanBridge = .shared
+    ) {
+        self.target = target
+        self.remoteBridge = remoteBridge
         if let sfHomeURL {
             self.sfHomeURL = sfHomeURL.standardizedFileURL
         } else if let env = ProcessInfo.processInfo.environment["SFACTORY_HOME"],
@@ -87,6 +95,36 @@ final class KanbanAgentActivityStore {
     }
 
     func loadSnapshot(jobID: String, prURLs: [String] = []) -> KanbanTaskActivitySnapshot {
+        if case .remote(let connection) = target {
+            do {
+                return try remoteBridge.loadActivitySnapshot(connection, jobID: jobID, prURLs: prURLs)
+            } catch {
+                let errMsg = "Connexion SSH (\(connection.name)) impossible : \(error.localizedDescription)"
+                let timeline = KanbanActivitySource(
+                    id: "timeline",
+                    title: "Journal",
+                    subtitle: "Hors ligne",
+                    kind: .timeline,
+                    fileURL: nil,
+                    messageURL: nil,
+                    modifiedAt: Date.distantPast,
+                    isLive: false
+                )
+                return KanbanTaskActivitySnapshot(
+                    jobID: jobID,
+                    state: "offline",
+                    attempt: 0,
+                    isControllerLive: false,
+                    feedback: errMsg,
+                    planTasks: [],
+                    planCriteria: [],
+                    timeline: [],
+                    unblockRuns: [],
+                    sources: [timeline],
+                    fingerprint: "ssh-error|\(connection.id.uuidString)|\(errMsg)"
+                )
+            }
+        }
         let dbURL = sfHomeURL.appendingPathComponent("factory.sqlite3")
         let runDir = sfHomeURL.appendingPathComponent("runs/\(jobID)", isDirectory: true)
         let isControllerLive = Self.isLockHeld(at: runDir.appendingPathComponent("lock"))
@@ -408,7 +446,17 @@ final class KanbanAgentActivityStore {
         guard let url = source.fileURL else {
             return KanbanParsedLog(model: nil, statusBadge: nil, isFinished: true, markdown: "_Aucune sortie disponible._", rawText: "")
         }
-        let raw = Self.readTailUTF8(url, maxBytes: 262_144)
+        let raw: String
+        if case .remote(let connection) = target {
+            do {
+                raw = try remoteBridge.readActivityLogTail(connection, remotePath: url.path, maxBytes: 262_144)
+            } catch {
+                let msg = "_Impossible de lire le journal sur \(connection.name) : \(error.localizedDescription)_"
+                return KanbanParsedLog(model: nil, statusBadge: "Erreur SSH", isFinished: true, markdown: msg, rawText: "")
+            }
+        } else {
+            raw = Self.readTailUTF8(url, maxBytes: 262_144)
+        }
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let emptyMsg = source.isLive ? "_Démarrage de l’agent…_" : "_Journal vide._"
             return KanbanParsedLog(model: nil, statusBadge: source.isLive ? "En cours" : nil, isFinished: !source.isLive, markdown: emptyMsg, rawText: "")
@@ -598,7 +646,7 @@ final class KanbanAgentActivityStore {
         (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
     }
 
-    private static func shortTime(_ date: Date) -> String {
+    static func shortTime(_ date: Date) -> String {
         guard date > Date.distantPast else { return "" }
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
@@ -642,7 +690,7 @@ final class KanbanAgentActivityStore {
         }
     }
 
-    private static func formatEventSummary(kind: String, detail: String) -> String? {
+    static func formatEventSummary(kind: String, detail: String) -> String? {
         switch kind {
         case "duration", "agent_spawned", "agent_exited":
             return nil
