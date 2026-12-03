@@ -143,8 +143,8 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
                 let badge = WorkspaceTheme.label(
                     passed ? "OK" : run.state.uppercased(),
                     size: 10.5,
-                    weight: .semibold,
-                    color: passed ? .systemGreen : WorkspaceTheme.attention
+                    color: passed ? .systemGreen : WorkspaceTheme.attention,
+                    weight: .semibold
                 )
                 let headerText = "\(run.project) · \(run.rev) (\(String(run.sha.prefix(8))))"
                 let title = WorkspaceTheme.label(headerText, size: 12.5, weight: .semibold)
@@ -230,7 +230,7 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
         case "critical", "high": sevColor = WorkspaceTheme.attention
         default: sevColor = WorkspaceTheme.muted
         }
-        let badge = WorkspaceTheme.label(bug.severity.uppercased(), size: 10.5, weight: .semibold, color: sevColor)
+        let badge = WorkspaceTheme.label(bug.severity.uppercased(), size: 10.5, color: sevColor, weight: .semibold)
         let title = WorkspaceTheme.label(bug.title, size: 13, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
 

@@ -134,7 +134,7 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
         default: stateColor = WorkspaceTheme.muted
         }
 
-        let badge = WorkspaceTheme.label(run.state.uppercased(), size: 10.5, weight: .semibold, color: stateColor)
+        let badge = WorkspaceTheme.label(run.state.uppercased(), size: 10.5, color: stateColor, weight: .semibold)
         var titleParts = [run.project.isEmpty ? "SF" : run.project, String(run.jobID.prefix(8))]
         if !run.action.isEmpty { titleParts.append(run.action) }
         if !run.category.isEmpty { titleParts.append(run.category) }

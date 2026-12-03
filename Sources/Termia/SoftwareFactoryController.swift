@@ -770,10 +770,15 @@ final class SoftwareFactoryController: NSViewController {
 
     private func presentJobLogsSheet(_ job: SFJobSummary) {
         guard let window = view.window else { return }
-        let store = KanbanAgentActivityStore(target: machineTarget, remoteBridge: remoteBridge)
-        let activityPanel = KanbanAgentActivityView(jobID: job.id, prURLs: job.prURLs, store: store)
+        let activityPanel = KanbanAgentActivityView(
+            jobID: job.id,
+            prURLs: job.prURLs,
+            target: machineTarget,
+            remoteBridge: remoteBridge
+        )
+        activityPanel.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
 
-        let sheet = NSViewController()
+        let sheet = SFSheetController()
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 540))
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
 
@@ -781,7 +786,7 @@ final class SoftwareFactoryController: NSViewController {
         title.lineBreakMode = .byTruncatingTail
         let closeBtn = WorkspaceButton("Fermer", emphasized: true)
         closeBtn.target = sheet
-        closeBtn.action = #selector(NSViewController.dismiss(_:))
+        closeBtn.action = #selector(SFSheetController.closeSheet)
 
         let bar = NSStackView(views: [title, NSView(), closeBtn])
         bar.orientation = .horizontal
@@ -811,14 +816,14 @@ final class SoftwareFactoryController: NSViewController {
 
     private func presentJSONReport(title: String, method: String, params: [String: Any]) {
         guard view.window != nil else { return }
-        let sheet = NSViewController()
+        let sheet = SFSheetController()
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 720, height: 500))
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
 
         let header = WorkspaceTheme.label(title, size: 13.5, weight: .semibold)
         let closeBtn = WorkspaceButton("Fermer", emphasized: true)
         closeBtn.target = sheet
-        closeBtn.action = #selector(NSViewController.dismiss(_:))
+        closeBtn.action = #selector(SFSheetController.closeSheet)
 
         let bar = NSStackView(views: [header, NSView(), closeBtn])
         bar.orientation = .horizontal
@@ -862,6 +867,12 @@ final class SoftwareFactoryController: NSViewController {
     private func notifyVisibilityChanged() {
         let visible = view.window != nil && !view.isHiddenOrHasHiddenAncestor && visibilityObserver.isVisible
         onVisibilityChanged?(visible)
+    }
+}
+
+private final class SFSheetController: NSViewController {
+    @objc func closeSheet() {
+        dismiss(nil)
     }
 }
 

@@ -233,12 +233,12 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         guard !activeEntries.isEmpty else { return }
 
         let rows: [NSView] = activeEntries.map { entry in
-            let header = WorkspaceTheme.label(
-                "#\(entry.number) · \(entry.project) · \(entry.state.uppercased())",
-                size: 12.5,
-                weight: .semibold,
-                color: entry.state == "blocked" ? WorkspaceTheme.attention : WorkspaceTheme.text
-            )
+        let header = WorkspaceTheme.label(
+            "#\(entry.number) · \(entry.project) · \(entry.state.uppercased())",
+            size: 12.5,
+            color: entry.state == "blocked" ? WorkspaceTheme.attention : WorkspaceTheme.text,
+            weight: .semibold
+        )
             let subtitleText = entry.detail.isEmpty ? entry.title : "\(entry.title) — \(entry.detail)"
             let sub = WorkspaceTheme.label(subtitleText, size: 11.5, color: WorkspaceTheme.muted)
             sub.lineBreakMode = .byTruncatingTail
@@ -296,7 +296,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
     private func buildJobRow(_ job: SFJobSummary) -> NSView {
         let stateColor = Self.color(forState: job.state, isLive: job.isLive, paused: job.paused)
         let stateTag = job.paused ? "PAUSE" : (job.isLive ? "EN COURS" : job.state.uppercased())
-        let badge = WorkspaceTheme.label(stateTag, size: 10.5, weight: .semibold, color: stateColor)
+        let badge = WorkspaceTheme.label(stateTag, size: 10.5, color: stateColor, weight: .semibold)
 
         let title = WorkspaceTheme.label(job.title.isEmpty ? job.id : job.title, size: 13, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
