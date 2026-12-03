@@ -4,6 +4,7 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
     var onLoadProjectArtifacts: ((String) -> Void)?
 
     private let kpiContainer = NSStackView()
+    let roleChartsView = SoftwareFactoryRoleChartsView()
     private let usageContainer = NSStackView()
     private let memoryContainer = NSStackView()
 
@@ -34,8 +35,11 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
             container.alignment = .leading
             container.spacing = 8
             container.translatesAutoresizingMaskIntoConstraints = false
-            addArrangedSubview(container)
-            container.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        }
+        roleChartsView.translatesAutoresizingMaskIntoConstraints = false
+        for section in [kpiContainer, roleChartsView, usageContainer, memoryContainer] as [NSView] {
+            addArrangedSubview(section)
+            section.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
     }
 
@@ -45,8 +49,17 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
         self.currentSnapshot = snapshot
         self.selectedProject = selectedProject
         rebuildKPISection(snapshot.metrics)
+        roleChartsView.updateSelectedProject(selectedProject)
         rebuildUsageSection(snapshot.metrics.usage)
         rebuildMemorySection(snapshot, selectedProject: selectedProject)
+    }
+
+    func setUsageHistoryLoading(_ loading: Bool) {
+        roleChartsView.setLoading(loading)
+    }
+
+    func updateUsageHistory(_ points: [SFUsagePoint]) {
+        roleChartsView.update(points: points, selectedProject: selectedProject)
     }
 
     func updateProjectArtifacts(memory: SFMemoryResponse?, design: SFDesignResponse?) {

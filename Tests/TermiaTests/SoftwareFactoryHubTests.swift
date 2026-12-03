@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SQLite3
 import XCTest
 @testable import MimpliControlCore
 @testable import Termia
@@ -426,6 +427,105 @@ final class SoftwareFactoryHubTests: XCTestCase {
                         XCTAssertLessThanOrEqual(rect.maxX, width - 24, "Summary label overflowed right edge at width \(width)")
                     }
                 }
+            }
+        }
+    }
+
+    @MainActor
+    func testRoleTokenSeriesBuilderAndSQLiteHistoryReader() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sf-usage-test-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbURL = dir.appendingPathComponent("factory.sqlite3")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        let ddl = """
+        CREATE TABLE agent_usage(
+            seq INTEGER PRIMARY KEY,
+            created_at TEXT,
+            scope TEXT DEFAULT 'job',
+            job_id TEXT DEFAULT '',
+            project TEXT DEFAULT '',
+            role TEXT NOT NULL,
+            task TEXT DEFAULT '',
+            provider TEXT DEFAULT '',
+            model TEXT DEFAULT '',
+            effort TEXT DEFAULT '',
+            status TEXT DEFAULT 'ok',
+            turns INTEGER DEFAULT 0,
+            input_tokens INTEGER DEFAULT 0,
+            output_tokens INTEGER DEFAULT 0,
+            thinking_tokens INTEGER DEFAULT 0,
+            cache_read_tokens INTEGER DEFAULT 0,
+            cache_creation_tokens INTEGER DEFAULT 0,
+            duration_seconds REAL DEFAULT 0,
+            cost_usd REAL DEFAULT 0
+        );
+        INSERT INTO agent_usage(created_at, project, role, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_creation_tokens, cost_usd) VALUES
+          ('2026-12-01T10:05:00.000Z', 'ProjA', 'worker', 100000, 12000, 4000, 500000, 0, 0.4),
+          ('2026-12-01T11:15:00.000Z', 'ProjA', 'worker', 150000, 18000, 6000, 900000, 0, 0.7),
+          ('2026-12-01T13:20:00.000Z', 'ProjA', 'worker', 220000, 24000, 9000, 1200000, 0, 1.1),
+          ('2026-12-01T10:30:00.000Z', 'ProjA', 'reviewer', 20000, 5000, 1200, 250000, 30000, 0.35),
+          ('2026-12-01T12:45:00.000Z', 'ProjA', 'reviewer', 35000, 7000, 2100, 400000, 45000, 0.55),
+          ('2026-12-01T11:40:00.000Z', 'ProjB', 'coordinator', 80000, 10000, 5000, 300000, 0, 0.25);
+        """
+        XCTAssertEqual(sqlite3_exec(db, ddl, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        let points = try SoftwareFactoryClient.readUsageHistorySQLite(at: dbURL)
+        XCTAssertEqual(points.count, 6)
+
+        let perBucket = RoleTokenSeriesBuilder.build(from: points, project: nil, mode: .perBucket)
+        XCTAssertEqual(perBucket.map(\.role), ["worker", "reviewer", "coordinator"])
+        XCTAssertEqual(perBucket[0].totalCalls, 3)
+        XCTAssertEqual(perBucket[0].totalTokens, 100000 + 12000 + 500000 + 150000 + 18000 + 900000 + 220000 + 24000 + 1200000)
+
+        let cumulative = RoleTokenSeriesBuilder.build(from: points, project: nil, mode: .cumulative)
+        XCTAssertEqual(cumulative[0].samples.last?.tokens, perBucket[0].totalTokens)
+        for i in 1..<cumulative[0].samples.count {
+            XCTAssertGreaterThanOrEqual(cumulative[0].samples[i].tokens, cumulative[0].samples[i - 1].tokens)
+        }
+
+        let projB = RoleTokenSeriesBuilder.build(from: points, project: "ProjB", mode: .perBucket)
+        XCTAssertEqual(projB.map(\.role), ["coordinator"])
+        XCTAssertEqual(projB[0].samples.count, 1)
+
+        // Render the charts view inside a real window and verify clean layout.
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 820, height: 420))
+        WorkspaceTheme.fill(container, color: WorkspaceTheme.canvas)
+        let chartsView = SoftwareFactoryRoleChartsView()
+        chartsView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(chartsView)
+        NSLayoutConstraint.activate([
+            chartsView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            chartsView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+            chartsView.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+        ])
+        chartsView.update(points: points, selectedProject: nil)
+        XCTAssertEqual(chartsView.renderedSeries.count, 3)
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 420),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        defer { window.close() }
+        window.layoutIfNeeded()
+        XCTAssertFalse(chartsView.hasAmbiguousLayout)
+
+        if let outDir = ProcessInfo.processInfo.environment["TERMISH_SF_PREVIEW_DIR"] {
+            let previous = NSApp.appearance
+            defer { NSApp.appearance = previous; WorkspaceTheme.refresh() }
+            for (name, appearance) in [("sf-role-charts-day.png", NSAppearance.Name.aqua),
+                                       ("sf-role-charts-night.png", NSAppearance.Name.darkAqua)] {
+                NSApp.appearance = NSAppearance(named: appearance)
+                WorkspaceTheme.refresh()
+                container.layoutSubtreeIfNeeded()
+                container.displayIfNeeded()
+                let bitmap = try XCTUnwrap(container.bitmapImageRepForCachingDisplay(in: container.bounds))
+                container.cacheDisplay(in: container.bounds, to: bitmap)
+                let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: outDir).appendingPathComponent(name))
             }
         }
     }

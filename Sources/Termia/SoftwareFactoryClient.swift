@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 // MARK: - Typed SoftwareFactory RPC v1 Models
 
@@ -619,6 +620,26 @@ struct SFUsageBucket: Decodable, Equatable, Sendable {
     }
 }
 
+struct SFUsagePoint: Equatable, Sendable {
+    let timestamp: Date
+    let project: String
+    let role: String
+    let inputTokens: Int
+    let outputTokens: Int
+    let thinkingTokens: Int
+    let cacheReadTokens: Int
+    let cacheCreationTokens: Int
+    let costUSD: Double
+
+    var totalTokens: Int {
+        inputTokens + outputTokens + cacheReadTokens + cacheCreationTokens
+    }
+
+    var uncachedTokens: Int {
+        inputTokens + outputTokens
+    }
+}
+
 struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
     struct JobsStats: Decodable, Equatable, Sendable {
         let total: Int
@@ -964,16 +985,19 @@ enum SoftwareFactoryClientError: LocalizedError, Equatable {
 
 final class SoftwareFactoryClient: @unchecked Sendable {
     typealias Transport = @Sendable (_ target: KanbanMachineTarget, _ method: String, _ payload: Data, _ timeout: TimeInterval) throws -> Data
+    typealias UsageHistoryLoader = @Sendable (_ target: KanbanMachineTarget, _ sfHome: String) throws -> [SFUsagePoint]
 
     private let sfHomeURL: URL
     private let explicitBinaryPath: String?
     private let transport: Transport
+    private let usageHistoryLoader: UsageHistoryLoader
     private let queue = DispatchQueue(label: "com.agentdouble.termia.sf-client", qos: .userInitiated)
 
     init(
         sfHomeURL: URL? = nil,
         binaryPath: String? = nil,
-        transport: Transport? = nil
+        transport: Transport? = nil,
+        usageHistoryLoader: UsageHistoryLoader? = nil
     ) {
         if let sfHomeURL {
             self.sfHomeURL = sfHomeURL.standardizedFileURL
@@ -997,6 +1021,9 @@ final class SoftwareFactoryClient: @unchecked Sendable {
                 sfHomeURL: resolvedHome,
                 explicitBinaryPath: resolvedBinary
             )
+        }
+        self.usageHistoryLoader = usageHistoryLoader ?? { target, sfHome in
+            try Self.defaultLoadUsageHistory(target: target, sfHome: sfHome, defaultLocalHome: resolvedHome)
         }
     }
 
@@ -1417,5 +1444,131 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         completion: @escaping @MainActor (Result<SFDesignResponse, Error>) -> Void
     ) {
         call(target: target, method: "design.show", params: ["project": project], as: SFDesignResponse.self, completion: completion)
+    }
+
+    func fetchUsageHistory(
+        target: KanbanMachineTarget,
+        sfHome: String = "",
+        completion: @escaping @MainActor (Result<[SFUsagePoint], Error>) -> Void
+    ) {
+        let loader = usageHistoryLoader
+        queue.async {
+            let result: Result<[SFUsagePoint], Error>
+            do {
+                result = .success(try loader(target, sfHome))
+            } catch {
+                result = .failure(error)
+            }
+            Task { @MainActor in completion(result) }
+        }
+    }
+
+    static func defaultLoadUsageHistory(
+        target: KanbanMachineTarget,
+        sfHome: String,
+        defaultLocalHome: URL
+    ) throws -> [SFUsagePoint] {
+        switch target {
+        case .local:
+            let base = sfHome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? defaultLocalHome
+                : URL(fileURLWithPath: (sfHome as NSString).expandingTildeInPath, isDirectory: true)
+            let dbURL = base.appendingPathComponent("factory.sqlite3")
+            guard FileManager.default.fileExists(atPath: dbURL.path) else { return [] }
+            return try readUsageHistorySQLite(at: dbURL)
+        case .remote(let connection):
+            let script = """
+            import json, os, sqlite3, sys
+            home = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else os.environ.get('SFACTORY_HOME') or os.path.expanduser('~/.local/state/softwarefactory')
+            path = os.path.join(home, 'factory.sqlite3')
+            if not os.path.exists(path):
+                print('[]')
+                raise SystemExit(0)
+            con = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+            cur = con.execute("SELECT created_at, project, role, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_creation_tokens, cost_usd FROM agent_usage ORDER BY seq ASC")
+            print(json.dumps(cur.fetchall()))
+            """
+            let cmd = ShellQuote.command(["python3", "-c", script, sfHome])
+            let data = try RemoteExecution.run(connection, command: cmd, timeout: 20)
+            return decodeRemoteUsageRows(data)
+        }
+    }
+
+    static func readUsageHistorySQLite(at url: URL) throws -> [SFUsagePoint] {
+        var db: OpaquePointer?
+        let rc = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil)
+        guard rc == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return []
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 1500)
+
+        let sql = """
+        SELECT created_at, project, role, input_tokens, output_tokens, thinking_tokens,
+               cache_read_tokens, cache_creation_tokens, cost_usd
+        FROM agent_usage
+        ORDER BY seq ASC
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        defer { sqlite3_finalize(stmt) }
+
+        var points: [SFUsagePoint] = []
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let rawDate = sqlite3_column_text(stmt, 0).map({ String(cString: $0) }),
+                  let date = fractional.date(from: rawDate) ?? standard.date(from: rawDate) else { continue }
+            let project = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
+            let role = sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? ""
+            guard !role.isEmpty else { continue }
+            points.append(SFUsagePoint(
+                timestamp: date,
+                project: project,
+                role: role,
+                inputTokens: Int(sqlite3_column_int64(stmt, 3)),
+                outputTokens: Int(sqlite3_column_int64(stmt, 4)),
+                thinkingTokens: Int(sqlite3_column_int64(stmt, 5)),
+                cacheReadTokens: Int(sqlite3_column_int64(stmt, 6)),
+                cacheCreationTokens: Int(sqlite3_column_int64(stmt, 7)),
+                costUSD: sqlite3_column_double(stmt, 8)
+            ))
+        }
+        return points
+    }
+
+    private static func decodeRemoteUsageRows(_ data: Data) -> [SFUsagePoint] {
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[Any]] else { return [] }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+
+        var points: [SFUsagePoint] = []
+        points.reserveCapacity(rows.count)
+        for row in rows where row.count >= 9 {
+            guard let rawDate = row[0] as? String,
+                  let date = fractional.date(from: rawDate) ?? standard.date(from: rawDate),
+                  let role = row[2] as? String, !role.isEmpty else { continue }
+            let project = row[1] as? String ?? ""
+            let intVal: (Any) -> Int = { ($0 as? NSNumber)?.intValue ?? 0 }
+            let dblVal: (Any) -> Double = { ($0 as? NSNumber)?.doubleValue ?? 0 }
+            points.append(SFUsagePoint(
+                timestamp: date,
+                project: project,
+                role: role,
+                inputTokens: intVal(row[3]),
+                outputTokens: intVal(row[4]),
+                thinkingTokens: intVal(row[5]),
+                cacheReadTokens: intVal(row[6]),
+                cacheCreationTokens: intVal(row[7]),
+                costUSD: dblVal(row[8])
+            ))
+        }
+        return points
     }
 }

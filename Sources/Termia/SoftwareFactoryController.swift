@@ -67,6 +67,8 @@ final class SoftwareFactoryController: NSViewController {
     private var loadGeneration = 0
     private var isInFlight = false
     private var pendingReload = false
+    private var usageHistoryInFlight = false
+    private var usageHistoryLoaded = false
     private var isPopulatingPopups = false
     private let visibilityObserver = WindowVisibilityObserver()
 
@@ -281,8 +283,11 @@ final class SoftwareFactoryController: NSViewController {
             loadGeneration += 1
             isInFlight = false
             pendingReload = false
+            usageHistoryInFlight = false
+            usageHistoryLoaded = false
             snapshot = nil
             selectedProject = nil
+            metricsView.updateUsageHistory([])
             rebuildProjectPopup()
             if view.window != nil && !view.isHiddenOrHasHiddenAncestor {
                 refresh(force: true)
@@ -306,6 +311,8 @@ final class SoftwareFactoryController: NSViewController {
             settingsViewLoaded = true
             settingsView.updateMachines(connections, selected: machineTarget)
             settingsView.refresh(preferredProject: selectedProject)
+        } else if section == .metrics, !usageHistoryLoaded {
+            loadUsageHistory(sfHome: snapshot?.sfHome ?? "")
         }
     }
 
@@ -335,6 +342,9 @@ final class SoftwareFactoryController: NSViewController {
                 self.snapshot = overview
                 self.applySnapshot(overview)
                 self.clearStatus()
+                if self.selectedSection == .metrics || !self.usageHistoryLoaded {
+                    self.loadUsageHistory(sfHome: overview.sfHome)
+                }
             case .failure(let error):
                 self.setStatus(error.localizedDescription, isError: true)
             }
@@ -576,6 +586,27 @@ final class SoftwareFactoryController: NSViewController {
         statusBanner.isHidden = true
         scrollTopToStatusBanner?.isActive = false
         scrollTopToPillBar?.isActive = true
+    }
+
+    private func loadUsageHistory(sfHome: String) {
+        guard !usageHistoryInFlight else { return }
+        usageHistoryInFlight = true
+        let generation = loadGeneration
+        let target = machineTarget
+        if !usageHistoryLoaded {
+            metricsView.setUsageHistoryLoading(true)
+        }
+        client.fetchUsageHistory(target: target, sfHome: sfHome) { [weak self] result in
+            guard let self, self.loadGeneration == generation else { return }
+            self.usageHistoryInFlight = false
+            self.usageHistoryLoaded = true
+            switch result {
+            case .success(let points):
+                self.metricsView.updateUsageHistory(points)
+            case .failure:
+                self.metricsView.setUsageHistoryLoading(false)
+            }
+        }
     }
 
     private func loadProjectArtifacts(_ project: String) {
