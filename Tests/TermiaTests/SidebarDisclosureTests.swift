@@ -88,7 +88,7 @@ final class SidebarDisclosureTests: XCTestCase {
         _ = controller.view
         controller.loadProjects()
         defer { controller.stopAll() }
-        let sidebar = try XCTUnwrap(controller.splitViewItems.first?.viewController as? ProjectSidebar)
+        let sidebar = try XCTUnwrap(controller.sidebarSplitItem?.viewController as? ProjectSidebar)
         let loadedSpace = try XCTUnwrap(sidebar.document.spaces.first)
         let run = try XCTUnwrap(controller.runs[record.id])
         let pane = try XCTUnwrap(run.focusedPane)

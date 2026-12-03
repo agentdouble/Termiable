@@ -4,8 +4,10 @@ import TerminalCore
 import ChromiumBrowser
 
 final class WorkspaceController: NSSplitViewController {
+    let rail = WorkspaceRail()
     let sidebar = ProjectSidebar()
     let detail: WorkspaceDetail
+    var sidebarSplitItem: NSSplitViewItem? { splitViewItem(for: sidebar) }
     /// Sidebar toggle and New, fixed after the traffic lights above both panes.
     let header = WorkspaceHeader()
     private var headerLeading: NSLayoutConstraint?
@@ -82,16 +84,22 @@ final class WorkspaceController: NSSplitViewController {
         split.isVertical = true
         split.dividerStyle = .thin
         splitView = split
-        // A plain item: the sidebar paints its own sky instead of the system sidebar material.
+        // Fixed left dock rail stays visible even when the project sidebar collapses.
+        let railItem = NSSplitViewItem(viewController: rail)
+        railItem.minimumThickness = WorkspaceRail.width
+        railItem.maximumThickness = WorkspaceRail.width
+        railItem.canCollapse = false
+        railItem.holdingPriority = .required
+        addSplitViewItem(railItem)
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
-        sidebarItem.minimumThickness = 220
+        sidebarItem.minimumThickness = 190
         sidebarItem.maximumThickness = 380
-        sidebarItem.preferredThicknessFraction = 0.27
+        sidebarItem.preferredThicknessFraction = 0.24
         sidebarItem.canCollapse = true
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
         addSplitViewItem(sidebarItem)
         let detailItem = NSSplitViewItem(viewController: detail)
-        detailItem.minimumThickness = 400
+        detailItem.minimumThickness = 390
         addSplitViewItem(detailItem)
         sidebarItem.isCollapsed = settings.sidebarCollapsed
         settings.onProjectsRootChanged = { [weak self] in
@@ -197,6 +205,12 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAgents = { [weak self] in self?.showAgents() }
         sidebar.onKanban = { [weak self] in self?.showKanban() }
         sidebar.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
+        rail.onProjects = { [weak self] in self?.showProjects() }
+        rail.onAgents = { [weak self] in self?.showAgents() }
+        rail.onKanban = { [weak self] in self?.showKanban() }
+        rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
+        rail.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
+        rail.onSettings = { [weak self] in self?.showSettings() }
         detail.agentOverview.onOpenPane = { [weak self] sessionID, paneID in
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
@@ -290,7 +304,7 @@ final class WorkspaceController: NSSplitViewController {
         header.sidebarToggle.target = self
         header.sidebarToggle.action = #selector(toggleSidebar(_:))
         // Also follows a collapse made by dragging the divider, and keeps the choice per channel.
-        sidebarCollapse = splitViewItems.first?.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
+        sidebarCollapse = sidebarSplitItem?.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
             guard let self else { return }
             header.update(sidebarCollapsed: item.isCollapsed)
             detail.setSidebarCollapsed(item.isCollapsed)
@@ -310,13 +324,23 @@ final class WorkspaceController: NSSplitViewController {
         if abs((headerCenterY?.constant ?? 0) - placement.centerFromTop) > 0.5 {
             headerCenterY?.constant = placement.centerFromTop
         }
-        let collapsed = splitViewItems.first?.isCollapsed == true
-        let inset = collapsed ? placement.leading + WorkspaceHeader.buttonHeight + 10 : 0
+        let collapsed = sidebarSplitItem?.isCollapsed == true
+        let detailOriginX = detail.view.convert(detail.view.bounds, to: view).minX
+        let inset = collapsed ? max(0, placement.leading + WorkspaceHeader.buttonHeight + 10 - detailOriginX) : 0
         detail.setHeaderInset(inset)
     }
 
+    override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect,
+                            forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
+        dividerIndex == 0 ? .zero : proposedEffectiveRect
+    }
+
+    override func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
+        dividerIndex == 1 && sidebarSplitItem?.isCollapsed == true
+    }
+
     override func toggleSidebar(_ sender: Any?) {
-        guard let item = splitViewItems.first else { return }
+        guard let item = sidebarSplitItem else { return }
         item.isCollapsed.toggle()
     }
 
@@ -378,6 +402,7 @@ final class WorkspaceController: NSSplitViewController {
         if let activeTab { detail.hideTab(activeTab) }
         activeTab = tab
         composer = nil
+        rail.setActiveTab(tab)
         sidebar.selectTab(tab)
         detail.showTab(tab)
         if tab == .agents { refreshAgentOverview() }
@@ -399,6 +424,7 @@ final class WorkspaceController: NSSplitViewController {
     func leaveTab(restoreSelection: Bool = true) {
         guard let activeTab else { return }
         self.activeTab = nil
+        rail.setActiveTab(nil)
         sidebar.leaveTab(restoreSelection: restoreSelection)
         detail.hideTab(activeTab)
         reconcileRemoteKanbanPolling()

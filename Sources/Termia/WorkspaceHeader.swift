@@ -37,7 +37,7 @@ final class WorkspaceHeader: NSView {
     /// auto-hidden title bar whose coordinates fall outside the content: the toggle then sits
     /// vertically centered in the 36pt top bar on the sidebar gutter.
     static func placement(in container: NSView) -> (leading: CGFloat, centerFromTop: CGFloat) {
-        let fallback = (leading: SidebarLayout.gutter - SidebarLayout.symbolInset, centerFromTop: bandHeight / 2)
+        let fallback = (leading: ((WorkspaceRail.width - buttonHeight) / 2).rounded(), centerFromTop: bandHeight / 2)
         guard let window = container.window, !window.styleMask.contains(.fullScreen) else { return fallback }
         let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
             .compactMap { window.standardWindowButton($0) }

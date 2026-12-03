@@ -37,15 +37,6 @@ private final class SidebarOutlineView: NSOutlineView {
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline: NSOutlineView = SidebarOutlineView()
     let createButton: NSButton = SidebarCreateButton()
-    private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
-    private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
-    private let kanban = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Kanban")
-    private let factory = WorkspaceButton(symbol: "cpu", help: "SoftwareFactory")
-    private let archives = WorkspaceButton(symbol: "archivebox", help: "Archived Projects", title: "Archived Projects")
-    private let usageMonitor = AgentUsageMonitor()
-    private let codexUsage = AgentUsageButton(agent: .codex)
-    private let claudeUsage = AgentUsageButton(agent: .claude)
-    private let agyUsage = AgentUsageButton(agent: .agy)
     private var selectionBeforeTab: AnyObject?
     private(set) var document = WorkspaceDocument()
     private var hasLoaded = false
@@ -109,18 +100,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
         createButton.target = self
         createButton.action = #selector(openCreateMenu)
-        settings.target = self
-        settings.action = #selector(showSettings)
-        agents.target = self
-        agents.action = #selector(showAgents)
-        kanban.target = self
-        kanban.action = #selector(showKanban)
-        factory.target = self
-        factory.action = #selector(showSoftwareFactory)
-        factory.setAccessibilityIdentifier("sidebar.softwareFactory")
-        archives.target = self
-        archives.action = #selector(showArchivedProjects)
-        archives.outlined = false
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("project"))
         column.resizingMask = .autoresizingMask
@@ -149,22 +128,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        usageMonitor.onUpdate = { [weak self] agent, state in
-            switch agent {
-            case .codex: self?.codexUsage.update(state)
-            case .claude: self?.claudeUsage.update(state)
-            case .agy: self?.agyUsage.update(state)
-            }
-        }
-        codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
-        claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }
-        agyUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.agy) }
         let topDivider = NSView()
         WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
-        let footerDivider = NSView()
-        WorkspaceTheme.fill(footerDivider, color: WorkspaceTheme.border)
 
-        for child in [topDivider, createButton, scroll, footerDivider, archives, settings, agents, kanban, factory, codexUsage, claudeUsage, agyUsage] as [NSView] {
+        for child in [topDivider, createButton, scroll] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -181,46 +148,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             scroll.topAnchor.constraint(equalTo: createButton.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: footerDivider.topAnchor, constant: -4),
-            footerDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            footerDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            footerDivider.heightAnchor.constraint(equalToConstant: 1),
-            footerDivider.bottomAnchor.constraint(equalTo: archives.topAnchor, constant: -6),
-            archives.leadingAnchor.constraint(equalTo: settings.leadingAnchor),
-            archives.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -4),
-            settings.leadingAnchor.constraint(equalTo: view.leadingAnchor,
-                                              constant: SidebarLayout.gutter - SidebarLayout.symbolInset),
-            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
-            agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: 3),
-            agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            kanban.leadingAnchor.constraint(equalTo: agents.trailingAnchor, constant: 3),
-            kanban.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            factory.leadingAnchor.constraint(equalTo: kanban.trailingAnchor, constant: 3),
-            factory.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            codexUsage.leadingAnchor.constraint(equalTo: factory.trailingAnchor, constant: 4),
-            codexUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            claudeUsage.leadingAnchor.constraint(equalTo: codexUsage.trailingAnchor, constant: 2),
-            claudeUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            agyUsage.leadingAnchor.constraint(equalTo: claudeUsage.trailingAnchor, constant: 2),
-            agyUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            agyUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -4),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
         ])
-        for button in [settings, agents, kanban, factory] {
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
-                button.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
-            ])
-        }
-    }
-
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        usageMonitor.start()
-    }
-
-    override func viewDidDisappear() {
-        super.viewDidDisappear()
-        usageMonitor.stop()
     }
 
     func update(_ document: WorkspaceDocument, selecting item: AnyObject? = nil,
@@ -367,22 +296,12 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     func selectTab(_ tab: WorkspaceTab) {
         if let selection { selectionBeforeTab = selection as AnyObject }
-        settings.emphasized = tab == .settings
-        agents.emphasized = tab == .agents
-        kanban.emphasized = tab == .kanban
-        factory.emphasized = tab == .factory
-        archives.emphasized = tab == .archivedProjects
         isUpdating = true
         defer { isUpdating = false }
         outline.deselectAll(nil)
     }
 
     func leaveTab(restoreSelection: Bool) {
-        settings.emphasized = false
-        agents.emphasized = false
-        kanban.emphasized = false
-        factory.emphasized = false
-        archives.emphasized = false
         defer { selectionBeforeTab = nil }
         guard restoreSelection else { return }
         isUpdating = true

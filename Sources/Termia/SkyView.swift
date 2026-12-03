@@ -177,15 +177,33 @@ final class SkyView: NSView {
     }
 }
 
-/// Sidebar and workspace share an architectural 1px hairline divider while remaining draggable.
+/// Rail, sidebar and workspace share crisp 1px architectural hairlines while keeping
+/// the top 36pt title band unbroken behind the window traffic lights.
 final class SkySplitView: NSSplitView {
     override var dividerColor: NSColor { .clear }
 
     override func drawDivider(in rect: NSRect) {
         let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!
         appearance.performAsCurrentDrawingAppearance {
-            WorkspaceTheme.border.setFill()
-            rect.fill()
+            // Divider immediately after the 48pt rail starts below the 36pt top bar
+            // so no vertical line slices through the macOS traffic lights.
+            if rect.minX <= WorkspaceRail.width + 4 {
+                let topBandHeight = WorkspaceHeader.bandHeight
+                let topBand = isFlipped
+                    ? NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(topBandHeight, rect.height))
+                    : NSRect(x: rect.minX, y: max(rect.minY, rect.maxY - topBandHeight),
+                             width: rect.width, height: min(topBandHeight, rect.height))
+                let belowBand = isFlipped
+                    ? NSRect(x: rect.minX, y: topBand.maxY, width: rect.width, height: max(0, rect.maxY - topBand.maxY))
+                    : NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(0, topBand.minY - rect.minY))
+                WorkspaceTheme.sidebar.setFill()
+                topBand.fill()
+                WorkspaceTheme.border.setFill()
+                belowBand.fill()
+            } else {
+                WorkspaceTheme.border.setFill()
+                rect.fill()
+            }
         }
     }
 }

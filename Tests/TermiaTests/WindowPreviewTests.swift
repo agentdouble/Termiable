@@ -56,9 +56,10 @@ final class WindowPreviewTests: XCTestCase {
         split.splitView = SkySplitView()
         split.splitView.isVertical = true
         split.splitView.dividerStyle = .thin
-        let sidebar = ProjectSidebar()
-        _ = sidebar.view
-        for button in sidebar.view.subviews.compactMap({ $0 as? AgentUsageButton }) {
+        let rail = WorkspaceRail()
+        _ = rail.view
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        for button in descendants(rail.view).compactMap({ $0 as? AgentUsageButton }) {
             let used: Double
             switch button.agent {
             case .codex: used = 11
@@ -70,6 +71,8 @@ final class WindowPreviewTests: XCTestCase {
                                  resetsAt: Date().addingTimeInterval(3600)),
             ], capturedAt: Date())))
         }
+        let sidebar = ProjectSidebar()
+        _ = sidebar.view
         sidebar.presentation = { record in
             if record === refonte {
                 return .init(label: "Claude is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
@@ -79,9 +82,15 @@ final class WindowPreviewTests: XCTestCase {
             }
             return nil
         }
+        let railItem = NSSplitViewItem(viewController: rail)
+        railItem.minimumThickness = WorkspaceRail.width
+        railItem.maximumThickness = WorkspaceRail.width
+        railItem.canCollapse = false
+        railItem.holdingPriority = .required
+        split.addSplitViewItem(railItem)
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
-        sidebarItem.minimumThickness = 220
-        sidebarItem.preferredThicknessFraction = 0.27
+        sidebarItem.minimumThickness = 190
+        sidebarItem.preferredThicknessFraction = 0.24
         split.addSplitViewItem(sidebarItem)
         let detail = WorkspaceDetail(settings: settings)
         let detailItem = NSSplitViewItem(viewController: detail)
@@ -89,7 +98,8 @@ final class WindowPreviewTests: XCTestCase {
         window.contentViewController = split
         split.view.wantsLayer = true
         window.setContentSize(NSSize(width: 1040, height: 640))
-        split.splitView.setPosition(270, ofDividerAt: 0)
+        split.splitView.setPosition(WorkspaceRail.width, ofDividerAt: 0)
+        split.splitView.setPosition(WorkspaceRail.width + 240, ofDividerAt: 1)
         let header = WorkspaceHeader()
         header.translatesAutoresizingMaskIntoConstraints = false
         split.view.addSubview(header, positioned: .above, relativeTo: split.splitView)
@@ -100,9 +110,11 @@ final class WindowPreviewTests: XCTestCase {
             header.centerYAnchor.constraint(equalTo: split.view.topAnchor, constant: placement.centerFromTop),
         ])
         if scene == "collapsed" { sidebarItem.isCollapsed = true }
+        window.layoutIfNeeded()
         header.update(sidebarCollapsed: sidebarItem.isCollapsed)
         detail.setSidebarCollapsed(sidebarItem.isCollapsed)
-        detail.setHeaderInset(sidebarItem.isCollapsed ? placement.leading + WorkspaceHeader.buttonHeight + 10 : 0)
+        let detailOriginX = detail.view.convert(detail.view.bounds, to: split.view).minX
+        detail.setHeaderInset(sidebarItem.isCollapsed ? max(0, placement.leading + WorkspaceHeader.buttonHeight + 10 - detailOriginX) : 0)
 
         switch scene {
         case "session", "collapsed":
@@ -119,11 +131,13 @@ final class WindowPreviewTests: XCTestCase {
             detail.show(placeholder: "No sessions yet", button: "New Session")
         case "agents":
             sidebar.update(document)
+            rail.setActiveTab(.agents)
             sidebar.selectTab(.agents)
             detail.showTab(.agents)
             detail.agentOverview.update([])
         case "kanban":
             sidebar.update(document)
+            rail.setActiveTab(.kanban)
             sidebar.selectTab(.kanban)
             detail.showTab(.kanban)
             detail.kanban.update(
@@ -144,6 +158,7 @@ final class WindowPreviewTests: XCTestCase {
             )
         case "settings":
             sidebar.update(document)
+            rail.setActiveTab(.settings)
             sidebar.selectTab(.settings)
             detail.showTab(.settings)
             if mode == .day { detail.settingsPanel.select(.personalization) }
