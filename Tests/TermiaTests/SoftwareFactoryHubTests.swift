@@ -1,0 +1,341 @@
+import AppKit
+import Foundation
+import XCTest
+@testable import MimpliControlCore
+@testable import Termia
+
+final class SoftwareFactoryHubTests: XCTestCase {
+    private static let sampleOverviewEnvelopeJSON = """
+    {
+      "ok": true,
+      "schema_version": 1,
+      "method": "overview",
+      "data": {
+        "schema_version": 1,
+        "version": {"commit": "8310267", "branch": "feat/agent-settings", "repo": "/Users/radis/Projets/SoftwareFactory"},
+        "sf_home": "/Users/radis/.local/state/softwarefactory",
+        "bug_severities": ["critical", "high", "medium", "low"],
+        "bug_categories": ["logic", "ui-runtime", "security"],
+        "service": {
+          "enabled": true,
+          "loaded": true,
+          "plist_installed": true,
+          "plist": "/Users/radis/Library/LaunchAgents/com.agentdouble.softwarefactory-kanban.plist",
+          "kanban_file": "/Users/radis/.local/state/mimpli/kanban.json",
+          "linked_jobs": 4,
+          "tickets": 7,
+          "paused_all": false,
+          "paused_projects": [],
+          "auto_merge_all": false,
+          "auto_merge_projects": ["mimpli"],
+          "error_log_tail": ""
+        },
+        "allocation": {
+          "tasks": 3,
+          "tasks_per_project": 2,
+          "workers": 2,
+          "unblockers": 1,
+          "tasks_running": 1,
+          "unblockers_running": 0
+        },
+        "unblock_policy": {
+          "enabled": true,
+          "auto_fix_sf": true,
+          "max_attempts_per_job": 2,
+          "cooldown_seconds": 120,
+          "max_parallel": 1,
+          "sf_repo": "/Users/radis/Projets/SoftwareFactory"
+        },
+        "projects": [
+          {
+            "name": "mimpli",
+            "repo": "/Users/radis/Projets/mimpli",
+            "ideas": {"enabled": true, "max_ideas": 4, "guidance": "UX et fiabilité"},
+            "bug_hunt": true,
+            "web_health": false,
+            "auto_merge": true,
+            "auto_merge_explicit": true,
+            "paused": false,
+            "paused_explicit": false,
+            "design_configured": false,
+            "jobs_total": 12,
+            "jobs_active": 1,
+            "bugs_open": 1,
+            "memory_journeys": 3
+          },
+          {
+            "name": "formable",
+            "repo": "/Users/radis/Projets/formable",
+            "ideas": {"enabled": false, "max_ideas": 4, "guidance": ""},
+            "bug_hunt": false,
+            "web_health": true,
+            "auto_merge": false,
+            "auto_merge_explicit": false,
+            "paused": true,
+            "paused_explicit": true,
+            "design_configured": true,
+            "jobs_total": 5,
+            "jobs_active": 0,
+            "bugs_open": 0,
+            "memory_journeys": 2
+          }
+        ],
+        "jobs": [
+          {
+            "id": "job-running-1",
+            "project": "mimpli",
+            "source": "mimpli:abc",
+            "state": "running",
+            "attempt": 1,
+            "title": "Centraliser SF dans Mimpli",
+            "request_preview": "Centraliser SF dans Mimpli",
+            "candidate": "",
+            "feedback": "",
+            "is_live": true,
+            "paused": false,
+            "pr_urls": ["https://github.com/agentdouble/termia/pull/42"],
+            "last_event_kind": "worker_started",
+            "last_event_time": "2026-12-03T10:00:00Z",
+            "cost_usd": 0.42,
+            "total_tokens": 125000
+          },
+          {
+            "id": "job-failed-2",
+            "project": "formable",
+            "source": "manual:xyz",
+            "state": "failed",
+            "attempt": 2,
+            "title": "Export vidéo rapide",
+            "request_preview": "Export vidéo rapide",
+            "candidate": "abc123",
+            "feedback": "Test timeout sur ffmpeg",
+            "is_live": false,
+            "paused": false,
+            "pr_urls": [],
+            "last_event_kind": "failed",
+            "last_event_time": "2026-12-03T09:15:00Z",
+            "cost_usd": 0.15,
+            "total_tokens": 42000
+          }
+        ],
+        "merge_queue": [
+          {
+            "seq": 10,
+            "slug": "agentdouble/termia",
+            "number": 42,
+            "title": "Centraliser SF",
+            "head": "deadbeef",
+            "mode": "agent",
+            "provider": "claude",
+            "project": "mimpli",
+            "state": "queued",
+            "detail": ""
+          }
+        ],
+        "unblock_runs": [
+          {
+            "id": "ub-1",
+            "job_id": "job-failed-2",
+            "project": "formable",
+            "state": "applied",
+            "category": "sf_bug",
+            "action": "fix_sf",
+            "summary": "Cache npm COW ajouté",
+            "sf_commit": "16a6098abcdef",
+            "sf_branch": "feat/agent-settings",
+            "error": "",
+            "created_at": "2026-12-02T22:00:00Z"
+          }
+        ],
+        "qa_runs": [
+          {
+            "id": "qa-1",
+            "project": "mimpli",
+            "rev": "dev",
+            "sha": "214edc9abcdef",
+            "state": "passed",
+            "summary": "Aucun bug détecté sur 214edc9",
+            "created_at": "2026-12-03T08:00:00Z",
+            "report_path": "/tmp/qa-1/report.json"
+          }
+        ],
+        "bugs": [
+          {
+            "id": "bug-1",
+            "project": "mimpli",
+            "source": "human",
+            "severity": "high",
+            "category": "ui-runtime",
+            "title": "Bouton de synchro décalé",
+            "observed": "Décalage à 220pt",
+            "expected": "Aligné sans conflit",
+            "file": "ProjectSidebar.swift",
+            "escaped": true,
+            "status": "open",
+            "job_id": "",
+            "guardrail": "Vérifier la largeur 220pt dans XCTest",
+            "created_at": "2026-12-03T08:30:00Z"
+          }
+        ],
+        "metrics": {
+          "project": "all",
+          "jobs": {"total": 17, "verified": 14, "verified_first_try": 10, "repaired_then_verified": 4, "failed": 2, "clarify": 0, "active": 1},
+          "proofs": {"total": 30, "passed": 28, "failed": 1, "inconclusive": 1, "inconclusive_rate": 3.3, "regression_runs": 12, "regressions_caught": 2},
+          "bugs": {"total": 10, "caught_by_sf": 8, "escaped_to_human": 2, "detection_rate": 80.0, "open": 1, "fixed": 9, "guardrails_count": 6},
+          "project_memory_journeys": 5,
+          "usage": {
+            "totals": {"calls": 42, "input_tokens": 200000, "output_tokens": 50000, "cache_read_tokens": 100000, "cache_creation_tokens": 10000, "total_tokens": 360000, "cost_usd": 4.25, "duration_seconds": 612.0},
+            "by_provider": {
+              "agy": {"calls": 30, "input_tokens": 150000, "output_tokens": 40000, "cache_read_tokens": 80000, "cache_creation_tokens": 0, "total_tokens": 270000, "cost_usd": 1.25, "duration_seconds": 400.0},
+              "claude": {"calls": 12, "input_tokens": 50000, "output_tokens": 10000, "cache_read_tokens": 20000, "cache_creation_tokens": 10000, "total_tokens": 90000, "cost_usd": 3.00, "duration_seconds": 212.0}
+            },
+            "by_role": {
+              "worker": {"calls": 20, "input_tokens": 120000, "output_tokens": 30000, "cache_read_tokens": 60000, "cache_creation_tokens": 5000, "total_tokens": 215000, "cost_usd": 2.50, "duration_seconds": 350.0}
+            }
+          }
+        }
+      }
+    }
+    """
+
+    private final class RecordedCalls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [(target: KanbanMachineTarget, method: String, params: [String: Any])] = []
+
+        func append(target: KanbanMachineTarget, method: String, payload: Data) {
+            let obj = (try? JSONSerialization.jsonObject(with: payload) as? [String: Any]) ?? [:]
+            lock.lock()
+            entries.append((target, method, obj))
+            lock.unlock()
+        }
+
+        func all() -> [(target: KanbanMachineTarget, method: String, params: [String: Any])] {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries
+        }
+    }
+
+    func testClientDecodesOverviewAndRoutesMutations() throws {
+        let recorded = RecordedCalls()
+        let conn = SSHConnection(name: "radis", host: "radis.local", user: "radis")
+        let client = SoftwareFactoryClient(transport: { target, method, payload, _ in
+            recorded.append(target: target, method: method, payload: payload)
+            if method == "overview" {
+                return Data(Self.sampleOverviewEnvelopeJSON.utf8)
+            }
+            if method == "policy.unblock.set" {
+                return Data(#"{"ok":true,"schema_version":1,"method":"policy.unblock.set","data":{"enabled":true,"auto_fix_sf":false,"max_attempts_per_job":3,"cooldown_seconds":90,"max_parallel":2,"sf_repo":""}}"#.utf8)
+            }
+            return Data(#"{"ok":true,"schema_version":1,"method":"ack","data":{"id":"ok-1","launched":true,"state":"queued"}}"#.utf8)
+        })
+
+        let overview = try client.callSync(target: .remote(conn), method: "overview", as: SFOverviewSnapshot.self)
+        XCTAssertEqual(overview.version.commit, "8310267")
+        XCTAssertTrue(overview.service.loaded)
+        XCTAssertEqual(overview.projects.count, 2)
+        XCTAssertEqual(overview.jobs.count, 2)
+        XCTAssertEqual(overview.mergeQueue.count, 1)
+        XCTAssertEqual(overview.unblockRuns.count, 1)
+        XCTAssertEqual(overview.qaRuns.count, 1)
+        XCTAssertEqual(overview.bugs.count, 1)
+        XCTAssertEqual(overview.metrics.bugs.detectionRate, 80.0)
+        XCTAssertEqual(overview.metrics.usage.totals.calls, 42)
+
+        let expSubmit = expectation(description: "submit")
+        client.submitJob(target: .remote(conn), project: "mimpli", request: "Ajouter tests") { res in
+            XCTAssertEqual((try? res.get())?.launched, true)
+            expSubmit.fulfill()
+        }
+
+        let expUnblock = expectation(description: "unblock-policy")
+        client.saveUnblockPolicy(
+            target: .local,
+            policy: SFUnblockPolicy(enabled: true, autoFixSF: false, maxAttemptsPerJob: 3, cooldownSeconds: 90, maxParallel: 2)
+        ) { res in
+            let saved = try? res.get()
+            XCTAssertEqual(saved?.maxAttemptsPerJob, 3)
+            XCTAssertEqual(saved?.autoFixSF, false)
+            expUnblock.fulfill()
+        }
+
+        let expQA = expectation(description: "qa-run")
+        client.runQA(target: .remote(conn), project: "mimpli", staticOnly: true, createKanban: true, createJobs: true) { res in
+            XCTAssertEqual((try? res.get())?.launched, true)
+            expQA.fulfill()
+        }
+
+        wait(for: [expSubmit, expUnblock, expQA], timeout: 5)
+
+        let calls = recorded.all()
+        XCTAssertTrue(calls.contains { $0.method == "job.submit" && $0.target == .remote(conn) && ($0.params["project"] as? String) == "mimpli" })
+        XCTAssertTrue(calls.contains { $0.method == "policy.unblock.set" && $0.target == .local && ($0.params["max_attempts_per_job"] as? Int) == 3 })
+        XCTAssertTrue(calls.contains { $0.method == "qa.run" && $0.target == .remote(conn) && ($0.params["static_only"] as? Bool) == true })
+    }
+
+    @MainActor
+    func testControllerRendersAllSectionsWithoutAmbiguousLayout() throws {
+        let envelope = try JSONDecoder().decode(
+            SFRPCEnvelope<SFOverviewSnapshot>.self,
+            from: Data(Self.sampleOverviewEnvelopeJSON.utf8)
+        )
+        let overview = try XCTUnwrap(envelope.data)
+        let client = SoftwareFactoryClient(transport: { _, _, _, _ in
+            Data(Self.sampleOverviewEnvelopeJSON.utf8)
+        })
+        let settingsStore = SoftwareFactorySettingsStore(binaryPath: "")
+        let controller = SoftwareFactoryController(client: client, settingsStore: settingsStore)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 680),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = controller
+        controller.applySnapshotForTesting(overview)
+
+        for section in SoftwareFactoryController.Section.allCases {
+            controller.selectSection(section)
+            window.layoutIfNeeded()
+            XCTAssertFalse(controller.view.hasAmbiguousLayout, "Ambiguous layout in section \(section)")
+        }
+
+        XCTAssertEqual(controller.projectFilter.numberOfItems, 3) // Tous + mimpli + formable
+        XCTAssertFalse(controller.pauseAllButton.emphasized)
+        XCTAssertTrue(controller.newJobButton.isEnabled)
+    }
+
+    @MainActor
+    func testControlToolAcceptsFactoryViewAndSwitchesWorkspaceTab() async throws {
+        try ControlTools.validate("mimpli_view", arguments: ["view": "factory"])
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sf-hub-workspace-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settings = TermiaSettings(defaults: UserDefaults(suiteName: "sf-hub-\(UUID().uuidString)")!)
+        let store = WorkspaceStore(url: tempDir.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: tempDir.appendingPathComponent("kanban.json"))
+        let workspace = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = workspace
+        workspace.loadProjects()
+
+        let result = try await workspace.performControl("mimpli_view", arguments: ["view": "factory"])
+        XCTAssertEqual(result["view"] as? String, "factory")
+        XCTAssertEqual(workspace.activeTab, .factory)
+
+        // Verify sidebar + detail layout at minimum width has no ambiguity
+        window.layoutIfNeeded()
+        XCTAssertFalse(workspace.sidebar.view.hasAmbiguousLayout)
+        workspace.stopAll()
+    }
+}

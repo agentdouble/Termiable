@@ -55,6 +55,8 @@ final class WorkspaceController: NSSplitViewController {
     var remoteKanbanInFlight = false
     var remoteKanbanPendingPoll = false
     var kanbanViewVisible = false
+    var sfPollTimer: Timer?
+    var sfViewVisible = false
     var openFolderInFinder: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var openExternalURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
@@ -97,6 +99,7 @@ final class WorkspaceController: NSSplitViewController {
         configureWorktreeArchives()
         configureChromeTabs()
         configureKanban()
+        configureSoftwareFactory()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
         detail.terminalTabs.onGitDiff = { [weak self] in self?.showGitDiff() }
         configureDock()
@@ -174,6 +177,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onSettings = { [weak self] in self?.showSettings() }
         sidebar.onAgents = { [weak self] in self?.showAgents() }
         sidebar.onKanban = { [weak self] in self?.showKanban() }
+        sidebar.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         detail.agentOverview.onOpenPane = { [weak self] sessionID, paneID in
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
@@ -223,6 +227,7 @@ final class WorkspaceController: NSSplitViewController {
         guard !isShuttingDown else { return }
         isShuttingDown = true
         stopKanban()
+        stopSoftwareFactory()
         explorerCheckpoint?.cancel(); explorerCheckpoint = nil
         for explorer in fileExplorers.values { explorer.checkpoint() }
         gitDiffCheckpoint?.cancel(); gitDiffCheckpoint = nil
@@ -354,6 +359,7 @@ final class WorkspaceController: NSSplitViewController {
         if tab == .agents { refreshAgentOverview() }
         if tab == .archivedProjects { detail.archivedProjects.update(document) }
         reconcileRemoteKanbanPolling()
+        reconcileSoftwareFactoryPolling()
     }
 
     func showProjects() {
@@ -372,6 +378,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.leaveTab(restoreSelection: restoreSelection)
         detail.hideTab(activeTab)
         reconcileRemoteKanbanPolling()
+        reconcileSoftwareFactoryPolling()
     }
 
     func refresh(_ record: SessionRecord, focus: Bool = false) {

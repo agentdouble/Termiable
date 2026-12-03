@@ -73,6 +73,10 @@ struct History {
     private var oldest = 0
     let capacity: Int
 
+    init(capacity: Int) {
+        self.capacity = capacity
+    }
+
     var count: Int { lines.count }
 
     subscript(index: Int) -> HistoryLine {

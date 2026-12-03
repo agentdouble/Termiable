@@ -64,6 +64,7 @@ extension WorkspaceController {
             switch args["view"] as! String {
             case "agents": showAgents()
             case "kanban": showKanban()
+            case "factory": showSoftwareFactory()
             case "settings": showSettings()
             default: controlRefresh(selecting: sidebar.selection as AnyObject?)
             }

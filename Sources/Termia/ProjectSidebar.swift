@@ -39,6 +39,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
     private let kanban = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Kanban")
+    private let factory = WorkspaceButton(symbol: "cpu", help: "SoftwareFactory")
     private let archives = WorkspaceButton(symbol: "archivebox", help: "Archived Projects", title: "Archived Projects")
     private let usageMonitor = AgentUsageMonitor()
     private let codexUsage = AgentUsageButton(agent: .codex)
@@ -72,6 +73,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onSettings: (() -> Void)?
     var onAgents: (() -> Void)?
     var onKanban: (() -> Void)?
+    var onSoftwareFactory: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
     var onNewIsolatedSession: ((WorkspaceProject) -> Void)?
     var onRefreshRemoteSessions: ((WorkspaceProject) -> Void)?
@@ -112,6 +114,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         agents.action = #selector(showAgents)
         kanban.target = self
         kanban.action = #selector(showKanban)
+        factory.target = self
+        factory.action = #selector(showSoftwareFactory)
+        factory.setAccessibilityIdentifier("sidebar.softwareFactory")
         archives.target = self
         archives.action = #selector(showArchivedProjects)
         archives.outlined = false
@@ -153,7 +158,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
         claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }
         agyUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.agy) }
-        for child in [scroll, archives, settings, agents, kanban, codexUsage, claudeUsage, agyUsage] as [NSView] {
+        for child in [scroll, archives, settings, agents, kanban, factory, codexUsage, claudeUsage, agyUsage] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -172,19 +177,21 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor,
                                               constant: SidebarLayout.gutter - SidebarLayout.symbolInset),
             settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
-            agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: SidebarLayout.buttonGap),
+            agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: 3),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            kanban.leadingAnchor.constraint(equalTo: agents.trailingAnchor, constant: SidebarLayout.buttonGap),
+            kanban.leadingAnchor.constraint(equalTo: agents.trailingAnchor, constant: 3),
             kanban.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            codexUsage.leadingAnchor.constraint(equalTo: kanban.trailingAnchor, constant: 10),
+            factory.leadingAnchor.constraint(equalTo: kanban.trailingAnchor, constant: 3),
+            factory.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
+            codexUsage.leadingAnchor.constraint(equalTo: factory.trailingAnchor, constant: 4),
             codexUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            claudeUsage.leadingAnchor.constraint(equalTo: codexUsage.trailingAnchor, constant: 4),
+            claudeUsage.leadingAnchor.constraint(equalTo: codexUsage.trailingAnchor, constant: 2),
             claudeUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            agyUsage.leadingAnchor.constraint(equalTo: claudeUsage.trailingAnchor, constant: 4),
+            agyUsage.leadingAnchor.constraint(equalTo: claudeUsage.trailingAnchor, constant: 2),
             agyUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
-            agyUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
+            agyUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -4),
         ])
-        for button in [settings, agents, kanban] {
+        for button in [settings, agents, kanban, factory] {
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
                 button.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
@@ -349,6 +356,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         settings.emphasized = tab == .settings
         agents.emphasized = tab == .agents
         kanban.emphasized = tab == .kanban
+        factory.emphasized = tab == .factory
         archives.emphasized = tab == .archivedProjects
         isUpdating = true
         defer { isUpdating = false }
@@ -359,6 +367,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         settings.emphasized = false
         agents.emphasized = false
         kanban.emphasized = false
+        factory.emphasized = false
         archives.emphasized = false
         defer { selectionBeforeTab = nil }
         guard restoreSelection else { return }
@@ -406,6 +415,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     @objc private func showSettings() { onSettings?() }
     @objc private func showAgents() { onAgents?() }
     @objc private func showKanban() { onKanban?() }
+    @objc private func showSoftwareFactory() { onSoftwareFactory?() }
     @objc private func showArchivedProjects() { onShowArchivedProjects?() }
 
     private func addExistingFolderItem(to menu: NSMenu, in space: WorkspaceSpace? = nil, on machine: WorkspaceMachine? = nil) {

@@ -1,0 +1,890 @@
+import AppKit
+
+final class SoftwareFactoryController: NSViewController {
+    enum Section: Int, CaseIterable {
+        case activity = 0
+        case qaBugs = 1
+        case unblocker = 2
+        case metrics = 3
+        case settings = 4
+    }
+
+    let client: SoftwareFactoryClient
+    let settingsStore: SoftwareFactorySettingsStore
+    var remoteBridge: RemoteKanbanBridge = .shared
+
+    var onSelectMachine: ((UUID?) -> Void)?
+    var onOpenURL: ((URL) -> Void)?
+    var onVisibilityChanged: ((Bool) -> Void)?
+
+    private(set) var connections: [SSHConnection] = []
+    private(set) var machineTarget: KanbanMachineTarget = .local
+    private(set) var selectedProject: String?
+    private(set) var selectedSection: Section = .activity
+    private(set) var snapshot: SFOverviewSnapshot?
+
+    let topBar = NSView()
+    let machineSelector = NSPopUpButton(frame: .zero, pullsDown: false)
+    let projectFilter = NSPopUpButton(frame: .zero, pullsDown: false)
+    let sectionTabs = SegmentedPill(
+        [
+            ("Activité", "bolt.horizontal"),
+            ("QA & Bugs", "checkmark.shield"),
+            ("Débloqueur", "wrench.and.screwdriver"),
+            ("Métriques", "chart.bar"),
+            ("Réglages", "slider.horizontal.3"),
+        ],
+        selected: 0,
+        label: "Sections SoftwareFactory"
+    )
+    let pauseAllButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre SoftwareFactory en pause", title: "Pause")
+    let newJobButton = WorkspaceButton(symbol: "plus", help: "Soumettre une demande à SoftwareFactory", title: "Demande", emphasized: true)
+    let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser SoftwareFactory", title: "")
+
+    let statusBanner = NSView()
+    private let statusLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted)
+    private let scroll = NSScrollView()
+    private let documentContainer = SFFlippedDocumentView()
+
+    let activityView = SoftwareFactoryActivitySectionView()
+    let qaBugsView = SoftwareFactoryQABugsSectionView()
+    let unblockerView = SoftwareFactoryUnblockerSectionView()
+    let metricsView = SoftwareFactoryMetricsSectionView()
+    lazy var settingsView: SoftwareFactorySettingsView = {
+        let view = SoftwareFactorySettingsView(store: settingsStore)
+        view.onSelectMachine = { [weak self] id in
+            self?.onSelectMachine?(id)
+        }
+        view.updateMachines(connections, selected: machineTarget)
+        return view
+    }()
+
+    private var settingsViewLoaded = false
+    private var loadGeneration = 0
+    private var isInFlight = false
+    private var pendingReload = false
+    private var isPopulatingPopups = false
+    private let visibilityObserver = WindowVisibilityObserver()
+
+    init(
+        client: SoftwareFactoryClient = SoftwareFactoryClient(),
+        settingsStore: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()
+    ) {
+        self.client = client
+        self.settingsStore = settingsStore
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        visibilityObserver.detach()
+    }
+
+    override func loadView() {
+        let root = SFHubRootView()
+        root.onWindowChanged = { [weak self] window in
+            self?.visibilityObserver.attach(to: window)
+            self?.notifyVisibilityChanged()
+        }
+        root.onVisibilityFlagChanged = { [weak self] in
+            self?.notifyVisibilityChanged()
+        }
+        visibilityObserver.onVisibilityChanged = { [weak self] _ in
+            self?.notifyVisibilityChanged()
+        }
+        root.setAccessibilityRole(.group)
+        root.setAccessibilityLabel("SoftwareFactory")
+        root.setAccessibilityIdentifier("sf.hub")
+        WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
+
+        // Top bar
+        WorkspaceTheme.fill(topBar, color: WorkspaceTheme.canvas)
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(topBar)
+
+        let topDivider = NSView()
+        WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
+        topDivider.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(topDivider)
+
+        machineSelector.toolTip = "Machine SoftwareFactory (Ce Mac ou SSH)"
+        machineSelector.setAccessibilityIdentifier("sf.machineSelector")
+        machineSelector.target = self
+        machineSelector.action = #selector(machineSelectorChanged)
+        machineSelector.setContentHuggingPriority(.required, for: .horizontal)
+        machineSelector.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        projectFilter.toolTip = "Filtrer par projet SoftwareFactory"
+        projectFilter.setAccessibilityIdentifier("sf.projectFilter")
+        projectFilter.target = self
+        projectFilter.action = #selector(projectFilterChanged)
+        projectFilter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        pauseAllButton.setAccessibilityIdentifier("sf.pauseAllButton")
+        pauseAllButton.target = self
+        pauseAllButton.action = #selector(pauseAllTapped)
+
+        newJobButton.setAccessibilityIdentifier("sf.newJobButton")
+        newJobButton.target = self
+        newJobButton.action = #selector(newJobTapped)
+
+        refreshButton.setAccessibilityIdentifier("sf.refreshButton")
+        refreshButton.target = self
+        refreshButton.action = #selector(refreshTapped)
+
+        let leftCluster = NSStackView(views: [machineSelector, projectFilter])
+        leftCluster.orientation = .horizontal
+        leftCluster.alignment = .centerY
+        leftCluster.spacing = 8
+        leftCluster.detachesHiddenViews = true
+        leftCluster.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(leftCluster)
+
+        let rightCluster = NSStackView(views: [pauseAllButton, refreshButton, newJobButton])
+        rightCluster.orientation = .horizontal
+        rightCluster.alignment = .centerY
+        rightCluster.spacing = 8
+        rightCluster.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(rightCluster)
+
+        // Section segmented pill bar
+        let pillBar = NSView()
+        WorkspaceTheme.fill(pillBar, color: WorkspaceTheme.canvas)
+        pillBar.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(pillBar)
+
+        sectionTabs.translatesAutoresizingMaskIntoConstraints = false
+        sectionTabs.setAccessibilityIdentifier("sf.sectionTabs")
+        sectionTabs.onChange = { [weak self] idx in
+            self?.selectSection(Section(rawValue: idx) ?? .activity)
+        }
+        pillBar.addSubview(sectionTabs)
+
+        // Status banner (hidden when empty)
+        WorkspaceTheme.fill(statusBanner, color: WorkspaceTheme.sidebar)
+        statusBanner.translatesAutoresizingMaskIntoConstraints = false
+        statusBanner.isHidden = true
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusBanner.addSubview(statusLabel)
+        root.addSubview(statusBanner)
+
+        // Scrollable content area
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = documentContainer
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        documentContainer.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(scroll)
+
+        let clip = scroll.contentView
+
+        let preferredMachineWidth = machineSelector.widthAnchor.constraint(greaterThanOrEqualToConstant: 96)
+        preferredMachineWidth.priority = NSLayoutConstraint.Priority(450)
+        let preferredProjectWidth = projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 140)
+        preferredProjectWidth.priority = NSLayoutConstraint.Priority(450)
+
+        NSLayoutConstraint.activate([
+            topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            topBar.topAnchor.constraint(equalTo: root.topAnchor),
+            topBar.heightAnchor.constraint(equalToConstant: 44),
+
+            topDivider.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
+            topDivider.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            topDivider.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
+            topDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            leftCluster.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 14),
+            leftCluster.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            leftCluster.trailingAnchor.constraint(lessThanOrEqualTo: rightCluster.leadingAnchor, constant: -10),
+
+            rightCluster.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
+            rightCluster.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+
+            preferredMachineWidth,
+            machineSelector.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
+            preferredProjectWidth,
+            projectFilter.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
+
+            pillBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            pillBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            pillBar.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            pillBar.heightAnchor.constraint(equalToConstant: 46),
+
+            sectionTabs.centerXAnchor.constraint(equalTo: pillBar.centerXAnchor),
+            sectionTabs.centerYAnchor.constraint(equalTo: pillBar.centerYAnchor),
+
+            statusBanner.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            statusBanner.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            statusBanner.topAnchor.constraint(equalTo: pillBar.bottomAnchor, constant: 2),
+
+            statusLabel.leadingAnchor.constraint(equalTo: statusBanner.leadingAnchor, constant: 12),
+            statusLabel.trailingAnchor.constraint(equalTo: statusBanner.trailingAnchor, constant: -12),
+            statusLabel.topAnchor.constraint(equalTo: statusBanner.topAnchor, constant: 6),
+            statusLabel.bottomAnchor.constraint(equalTo: statusBanner.bottomAnchor, constant: -6),
+
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: pillBar.bottomAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+            documentContainer.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            documentContainer.topAnchor.constraint(equalTo: clip.topAnchor),
+            documentContainer.widthAnchor.constraint(equalTo: clip.widthAnchor),
+        ])
+
+        statusBanner.layer?.cornerRadius = 6
+        statusBanner.layer?.borderWidth = 1
+        WorkspaceTheme.setBorder(statusBanner, color: WorkspaceTheme.border)
+
+        view = root
+        wireSectionCallbacks()
+        rebuildMachinePopup()
+        rebuildProjectPopup()
+        displayActiveSection()
+    }
+
+    // MARK: - Public API
+
+    func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
+        let changed = self.machineTarget != selected
+        self.connections = connections
+        self.machineTarget = selected
+        settingsStore.target = selected
+        settingsStore.remoteBridge = remoteBridge
+        if settingsViewLoaded {
+            settingsView.updateMachines(connections, selected: selected)
+        }
+        rebuildMachinePopup()
+        if changed {
+            loadGeneration += 1
+            isInFlight = false
+            pendingReload = false
+            snapshot = nil
+            selectedProject = nil
+            rebuildProjectPopup()
+            if view.window != nil && !view.isHiddenOrHasHiddenAncestor {
+                refresh(force: true)
+            }
+        }
+    }
+
+    func prepareToShow(section: Section? = nil, project: String? = nil) {
+        _ = view
+        if let project { selectedProject = project }
+        if let section { selectSection(section) }
+        refresh(force: snapshot == nil)
+    }
+
+    func selectSection(_ section: Section) {
+        _ = view
+        selectedSection = section
+        sectionTabs.selectedIndex = section.rawValue
+        displayActiveSection()
+        if section == .settings {
+            settingsViewLoaded = true
+            settingsView.updateMachines(connections, selected: machineTarget)
+            settingsView.refresh(preferredProject: selectedProject)
+        }
+    }
+
+    func applySnapshotForTesting(_ overview: SFOverviewSnapshot) {
+        _ = view
+        self.snapshot = overview
+        applySnapshot(overview)
+    }
+
+    func refresh(force: Bool = false) {
+        _ = view
+        if isInFlight {
+            pendingReload = true
+            return
+        }
+        isInFlight = true
+        let generation = loadGeneration
+        let target = machineTarget
+        if force || snapshot == nil {
+            setStatus("Chargement de SoftwareFactory (\(target.displayName))…", isError: false)
+        }
+        client.fetchOverview(target: target, project: nil) { [weak self] result in
+            guard let self, self.loadGeneration == generation else { return }
+            self.isInFlight = false
+            switch result {
+            case .success(let overview):
+                self.snapshot = overview
+                self.applySnapshot(overview)
+                self.clearStatus()
+            case .failure(let error):
+                self.setStatus(error.localizedDescription, isError: true)
+            }
+            if self.pendingReload {
+                self.pendingReload = false
+                self.refresh(force: false)
+            }
+        }
+    }
+
+    // MARK: - Section Wiring
+
+    private func wireSectionCallbacks() {
+        activityView.onServiceSync = { [weak self] in
+            guard let self else { return }
+            self.setStatus("Synchronisation en cours…", isError: false)
+            self.client.syncKanban(target: self.machineTarget) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Synchronisation effectuée.")
+            }
+        }
+        activityView.onServiceRestart = { [weak self] in
+            guard let self else { return }
+            self.setStatus("Relance du service…", isError: false)
+            self.client.serviceAction(target: self.machineTarget, action: "restart") { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Service SoftwareFactory relancé.")
+            }
+        }
+        activityView.onServiceInstallToggle = { [weak self] shouldInstall in
+            guard let self else { return }
+            let action = shouldInstall ? "install" : "uninstall"
+            self.setStatus(shouldInstall ? "Installation du LaunchAgent…" : "Désinstallation du LaunchAgent…", isError: false)
+            self.client.serviceAction(target: self.machineTarget, action: action) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: shouldInstall ? "LaunchAgent installé." : "LaunchAgent désinstallé.")
+            }
+        }
+        activityView.onToggleAutoMergeAll = { [weak self] enabled in
+            guard let self else { return }
+            self.client.setAutoMerge(target: self.machineTarget, all: true, enabled: enabled) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: enabled ? "Auto-merge global activé." : "Auto-merge global désactivé.")
+            }
+        }
+        activityView.onToggleProjectAutoMerge = { [weak self] project, enabled in
+            guard let self else { return }
+            self.client.setAutoMerge(target: self.machineTarget, project: project, enabled: enabled) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: enabled ? "Auto-merge activé pour \(project)." : "Auto-merge désactivé pour \(project).")
+            }
+        }
+        activityView.onToggleProjectPause = { [weak self] project, paused in
+            guard let self else { return }
+            self.client.setPause(target: self.machineTarget, project: project, paused: paused) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: paused ? "\(project) mis en pause." : "\(project) repris.")
+            }
+        }
+        activityView.onInspectJobLogs = { [weak self] job in
+            self?.presentJobLogsSheet(job)
+        }
+        activityView.onResumeJob = { [weak self] job in
+            guard let self else { return }
+            self.client.resumeJob(target: self.machineTarget, jobID: job.id) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Reprise lancée pour \(String(job.id.prefix(8))).")
+            }
+        }
+        activityView.onReviseOrAnswerJob = { [weak self] job in
+            self?.presentJobReplyAlert(job)
+        }
+        activityView.onUnblockJob = { [weak self] job in
+            guard let self else { return }
+            self.client.runUnblock(target: self.machineTarget, jobID: job.id, force: true) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Débloqueur lancé pour \(String(job.id.prefix(8))).")
+            }
+        }
+        activityView.onToggleJobPause = { [weak self] job, paused in
+            guard let self else { return }
+            self.client.setPause(target: self.machineTarget, jobID: job.id, paused: paused) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: paused ? "Tâche mise en pause." : "Tâche reprise.")
+            }
+        }
+        activityView.onOpenURL = { [weak self] url in
+            self?.onOpenURL?(url)
+        }
+        activityView.onCancelMergeEntry = { [weak self] entry in
+            guard let self else { return }
+            self.client.cancelMergeQueue(target: self.machineTarget, slug: entry.slug, number: entry.number) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "PR #\(entry.number) retirée de la file.")
+            }
+        }
+
+        qaBugsView.onSaveQAPolicy = { [weak self] project, bugHunt, webHealth in
+            guard let self else { return }
+            self.client.saveQAPolicy(target: self.machineTarget, project: project, bugHunt: bugHunt, webHealth: webHealth) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Politique QA enregistrée pour \(project).")
+            }
+        }
+        qaBugsView.onRunQA = { [weak self] project, staticOnly, createKanban, createJobs in
+            guard let self else { return }
+            self.client.runQA(target: self.machineTarget, project: project, staticOnly: staticOnly, createKanban: createKanban, createJobs: createJobs) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Audit QA lancé en arrière-plan pour \(project).")
+            }
+        }
+        qaBugsView.onInspectQARun = { [weak self] run in
+            self?.presentJSONReport(title: "Rapport QA · \(run.project)", method: "qa.show", params: ["run_id": run.id])
+        }
+        qaBugsView.onRequestReportBug = { [weak self] project in
+            self?.presentReportBugAlert(defaultProject: project)
+        }
+        qaBugsView.onResolveBug = { [weak self] bug in
+            self?.presentResolveBugAlert(bug)
+        }
+
+        unblockerView.onSavePolicy = { [weak self] policy in
+            guard let self else { return }
+            self.client.saveUnblockPolicy(target: self.machineTarget, policy: policy) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Politique du Débloqueur enregistrée.")
+            }
+        }
+        unblockerView.onRunNow = { [weak self] jobID, force in
+            guard let self else { return }
+            self.client.runUnblock(target: self.machineTarget, jobID: jobID, force: force) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Débloqueur lancé en arrière-plan.")
+            }
+        }
+        unblockerView.onInspectRun = { [weak self] run in
+            self?.presentJSONReport(title: "Intervention Débloqueur · \(String(run.jobID.prefix(8)))", method: "unblock.show", params: ["run_id": run.id])
+        }
+
+        metricsView.onLoadProjectArtifacts = { [weak self] project in
+            self?.loadProjectArtifacts(project)
+        }
+    }
+
+    private func handleMutationResult<T>(_ result: Result<T, Error>, successMessage: String) {
+        switch result {
+        case .success:
+            setStatus(successMessage, isError: false)
+            refresh(force: false)
+        case .failure(let error):
+            setStatus(error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Rendering & Layout
+
+    private func applySnapshot(_ overview: SFOverviewSnapshot) {
+        rebuildProjectPopup()
+        let pausedAll = overview.service.pausedAll
+        pauseAllButton.title = pausedAll ? "Reprendre" : "Pause"
+        pauseAllButton.emphasized = pausedAll
+        newJobButton.isEnabled = !overview.projects.isEmpty
+
+        activityView.update(snapshot: overview, selectedProject: selectedProject)
+        qaBugsView.update(snapshot: overview, selectedProject: selectedProject)
+        unblockerView.update(snapshot: overview, selectedProject: selectedProject)
+        metricsView.update(snapshot: overview, selectedProject: selectedProject)
+    }
+
+    private func displayActiveSection() {
+        documentContainer.subviews.forEach { $0.removeFromSuperview() }
+        let sectionView: NSView
+        switch selectedSection {
+        case .activity: sectionView = activityView
+        case .qaBugs: sectionView = qaBugsView
+        case .unblocker: sectionView = unblockerView
+        case .metrics: sectionView = metricsView
+        case .settings:
+            settingsViewLoaded = true
+            sectionView = settingsView
+        }
+        sectionView.translatesAutoresizingMaskIntoConstraints = false
+        documentContainer.addSubview(sectionView)
+
+        let maxWidth: CGFloat = selectedSection == .settings ? SettingsLayout.maximumWidth : 820
+        let preferred = sectionView.widthAnchor.constraint(equalToConstant: maxWidth)
+        preferred.priority = NSLayoutConstraint.Priority(450)
+        NSLayoutConstraint.activate([
+            preferred,
+            sectionView.centerXAnchor.constraint(equalTo: documentContainer.centerXAnchor),
+            sectionView.leadingAnchor.constraint(greaterThanOrEqualTo: documentContainer.leadingAnchor, constant: 24),
+            sectionView.trailingAnchor.constraint(lessThanOrEqualTo: documentContainer.trailingAnchor, constant: -24),
+            sectionView.topAnchor.constraint(equalTo: documentContainer.topAnchor, constant: 8),
+            sectionView.bottomAnchor.constraint(equalTo: documentContainer.bottomAnchor),
+        ])
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    private func rebuildMachinePopup() {
+        isPopulatingPopups = true
+        defer { isPopulatingPopups = false }
+        machineSelector.removeAllItems()
+        machineSelector.addItem(withTitle: "Ce Mac")
+        machineSelector.lastItem?.representedObject = nil
+        for conn in connections {
+            machineSelector.addItem(withTitle: conn.name)
+            machineSelector.lastItem?.representedObject = conn.id
+        }
+        machineSelector.isHidden = connections.isEmpty
+        if let targetID = machineTarget.connectionID,
+           let idx = connections.firstIndex(where: { $0.id == targetID }) {
+            machineSelector.selectItem(at: idx + 1)
+        } else {
+            machineSelector.selectItem(at: 0)
+        }
+    }
+
+    private func rebuildProjectPopup() {
+        isPopulatingPopups = true
+        defer { isPopulatingPopups = false }
+        let names = snapshot?.projects.map(\.name) ?? []
+        projectFilter.removeAllItems()
+        projectFilter.addItem(withTitle: "Tous les projets")
+        projectFilter.lastItem?.representedObject = nil
+        for name in names {
+            projectFilter.addItem(withTitle: name)
+            projectFilter.lastItem?.representedObject = name
+        }
+        if let selectedProject,
+           let idx = names.firstIndex(where: { $0.lowercased() == selectedProject.lowercased() }) {
+            projectFilter.selectItem(at: idx + 1)
+        } else {
+            self.selectedProject = nil
+            projectFilter.selectItem(at: 0)
+        }
+    }
+
+    private func setStatus(_ text: String, isError: Bool) {
+        statusLabel.stringValue = text
+        statusLabel.textColor = isError ? WorkspaceTheme.attention : WorkspaceTheme.muted
+        statusBanner.isHidden = text.isEmpty
+    }
+
+    private func clearStatus() {
+        statusLabel.stringValue = ""
+        statusBanner.isHidden = true
+    }
+
+    private func loadProjectArtifacts(_ project: String) {
+        let target = machineTarget
+        setStatus("Chargement de la mémoire et du profil design pour \(project)…", isError: false)
+        var memResult: SFMemoryResponse?
+        var designResult: SFDesignResponse?
+        var remaining = 2
+        let finish: @MainActor () -> Void = { [weak self] in
+            remaining -= 1
+            guard remaining == 0, let self else { return }
+            self.metricsView.updateProjectArtifacts(memory: memResult, design: designResult)
+            self.clearStatus()
+        }
+        client.fetchMemory(target: target, project: project) { res in
+            if case .success(let mem) = res { memResult = mem }
+            finish()
+        }
+        client.fetchDesign(target: target, project: project) { res in
+            if case .success(let des) = res { designResult = des }
+            finish()
+        }
+    }
+
+    // MARK: - Top Bar Actions
+
+    @objc private func machineSelectorChanged() {
+        guard !isPopulatingPopups else { return }
+        let connID = machineSelector.selectedItem?.representedObject as? UUID
+        onSelectMachine?(connID)
+    }
+
+    @objc private func projectFilterChanged() {
+        guard !isPopulatingPopups else { return }
+        selectedProject = projectFilter.selectedItem?.representedObject as? String
+        if let snapshot { applySnapshot(snapshot) }
+    }
+
+    @objc private func pauseAllTapped() {
+        let currentlyPaused = snapshot?.service.pausedAll ?? false
+        client.setPause(target: machineTarget, all: true, paused: !currentlyPaused) { [weak self] res in
+            self?.handleMutationResult(res, successMessage: !currentlyPaused ? "SoftwareFactory mis en pause." : "SoftwareFactory repris.")
+        }
+    }
+
+    @objc private func refreshTapped() {
+        refresh(force: true)
+        if selectedSection == .settings {
+            settingsView.refresh(preferredProject: selectedProject, announceSync: true)
+        }
+    }
+
+    @objc private func newJobTapped() {
+        guard let projects = snapshot?.projects, !projects.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = "Nouvelle demande SoftwareFactory"
+        alert.informativeText = "La demande est soumise au coordinateur et lancée automatiquement."
+        alert.addButton(withTitle: "Soumettre")
+        alert.addButton(withTitle: "Annuler")
+
+        let container = NSStackView()
+        container.orientation = .vertical
+        container.alignment = .leading
+        container.spacing = 8
+        container.frame = NSRect(x: 0, y: 0, width: 420, height: 150)
+
+        let projPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for p in projects { projPopup.addItem(withTitle: p.name) }
+        if let selectedProject, let idx = projects.firstIndex(where: { $0.name.lowercased() == selectedProject.lowercased() }) {
+            projPopup.selectItem(at: idx)
+        }
+
+        let scrollField = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 110))
+        scrollField.hasVerticalScroller = true
+        scrollField.borderType = .bezelBorder
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 110))
+        textView.font = WorkspaceTheme.ui(13)
+        textView.isRichText = false
+        scrollField.documentView = textView
+
+        container.addArrangedSubview(projPopup)
+        container.addArrangedSubview(scrollField)
+        scrollField.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        scrollField.heightAnchor.constraint(equalToConstant: 110).isActive = true
+        alert.accessoryView = container
+
+        let response = alert.runModal()
+        guard response == .alertFirstButtonReturn,
+              let project = projPopup.selectedItem?.title else { return }
+        let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        client.submitJob(target: machineTarget, project: project, request: text, runNow: true) { [weak self] res in
+            self?.handleMutationResult(res, successMessage: "Demande soumise pour \(project).")
+        }
+    }
+
+    // MARK: - Sheets & Alerts
+
+    private func presentJobReplyAlert(_ job: SFJobSummary) {
+        let isClarify = job.state == "clarify"
+        let alert = NSAlert()
+        alert.messageText = isClarify ? "Répondre au coordinateur" : "Demander une révision sur la PR"
+        alert.informativeText = job.feedback.isEmpty ? job.title : job.feedback
+        alert.addButton(withTitle: isClarify ? "Envoyer" : "Réviser")
+        alert.addButton(withTitle: "Annuler")
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 64))
+        field.placeholderString = isClarify ? "Précision pour le coordinateur…" : "Modification souhaitée…"
+        field.usesSingleLineMode = false
+        alert.accessoryView = field
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if isClarify {
+            client.answerJob(target: machineTarget, jobID: job.id, text: text) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Réponse envoyée.")
+            }
+        } else {
+            client.reviseJob(target: machineTarget, jobID: job.id, feedback: text) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Révision lancée.")
+            }
+        }
+    }
+
+    private func presentReportBugAlert(defaultProject: String?) {
+        guard let snapshot, !snapshot.projects.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = "Signaler un bug"
+        alert.addButton(withTitle: "Enregistrer")
+        alert.addButton(withTitle: "Annuler")
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.frame = NSRect(x: 0, y: 0, width: 440, height: 270)
+
+        let projPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for p in snapshot.projects { projPopup.addItem(withTitle: p.name) }
+        if let defaultProject, let idx = snapshot.projects.firstIndex(where: { $0.name.lowercased() == defaultProject.lowercased() }) {
+            projPopup.selectItem(at: idx)
+        }
+
+        let sevPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for s in snapshot.bugSeverities { sevPopup.addItem(withTitle: s) }
+        sevPopup.selectItem(withTitle: "high")
+
+        let catPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for c in snapshot.bugCategories { catPopup.addItem(withTitle: c) }
+        catPopup.selectItem(withTitle: "logic")
+
+        let pickers = NSStackView(views: [projPopup, sevPopup, catPopup])
+        pickers.orientation = .horizontal
+        pickers.spacing = 8
+
+        let titleField = NSTextField(frame: NSRect(x: 0, y: 0, width: 440, height: 24))
+        titleField.placeholderString = "Titre du bug"
+        let observedField = NSTextField(frame: NSRect(x: 0, y: 0, width: 440, height: 48))
+        observedField.placeholderString = "Comportement observé"
+        observedField.usesSingleLineMode = false
+        let expectedField = NSTextField(frame: NSRect(x: 0, y: 0, width: 440, height: 48))
+        expectedField.placeholderString = "Comportement attendu"
+        expectedField.usesSingleLineMode = false
+        let guardrailField = NSTextField(frame: NSRect(x: 0, y: 0, width: 440, height: 24))
+        guardrailField.placeholderString = "Garde-fou durable pour les prochaines tâches (optionnel)"
+        let submitCheck = NSButton(checkboxWithTitle: "Créer et lancer la demande de correction", target: nil, action: nil)
+        submitCheck.state = .on
+
+        for item in [pickers, titleField, observedField, expectedField, guardrailField, submitCheck] as [NSView] {
+            stack.addArrangedSubview(item)
+            if item !== pickers && item !== submitCheck {
+                item.widthAnchor.constraint(equalToConstant: 440).isActive = true
+            }
+        }
+        alert.accessoryView = stack
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let title = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let project = projPopup.selectedItem?.title else { return }
+        let draft = SFBugReportDraft(
+            project: project,
+            title: title,
+            observed: observedField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            expected: expectedField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            severity: sevPopup.selectedItem?.title ?? "high",
+            category: catPopup.selectedItem?.title ?? "logic",
+            file: "",
+            guardrail: guardrailField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            submitJob: submitCheck.state == .on
+        )
+        client.reportBug(target: machineTarget, draft: draft) { [weak self] res in
+            self?.handleMutationResult(res, successMessage: "Bug enregistré pour \(project).")
+        }
+    }
+
+    private func presentResolveBugAlert(_ bug: SFBugItem) {
+        let alert = NSAlert()
+        alert.messageText = "Clore le bug"
+        alert.informativeText = bug.title
+        alert.addButton(withTitle: "Marquer corrigé")
+        alert.addButton(withTitle: "Ne pas corriger")
+        alert.addButton(withTitle: "Annuler")
+
+        let guardrailField = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
+        guardrailField.placeholderString = "Garde-fou durable mémorisé pour ce projet"
+        guardrailField.stringValue = bug.guardrail
+        alert.accessoryView = guardrailField
+
+        let resp = alert.runModal()
+        guard resp == .alertFirstButtonReturn || resp == .alertSecondButtonReturn else { return }
+        let status = resp == .alertFirstButtonReturn ? "fixed" : "wontfix"
+        let guardrail = guardrailField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        client.resolveBug(target: machineTarget, bugID: bug.id, status: status, guardrail: guardrail.isEmpty ? nil : guardrail) { [weak self] res in
+            self?.handleMutationResult(res, successMessage: "Bug mis à jour (\(status)).")
+        }
+    }
+
+    private func presentJobLogsSheet(_ job: SFJobSummary) {
+        guard let window = view.window else { return }
+        let store = KanbanAgentActivityStore(target: machineTarget, remoteBridge: remoteBridge)
+        let activityPanel = KanbanAgentActivityView(jobID: job.id, prURLs: job.prURLs, store: store)
+
+        let sheet = NSViewController()
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 540))
+        WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
+
+        let title = WorkspaceTheme.label("\(job.project) · \(job.title)", size: 13.5, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
+        let closeBtn = WorkspaceButton("Fermer", emphasized: true)
+        closeBtn.target = sheet
+        closeBtn.action = #selector(NSViewController.dismiss(_:))
+
+        let bar = NSStackView(views: [title, NSView(), closeBtn])
+        bar.orientation = .horizontal
+        bar.alignment = .centerY
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        activityPanel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(bar)
+        root.addSubview(activityPanel)
+
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            bar.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            activityPanel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            activityPanel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            activityPanel.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 10),
+            activityPanel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+        ])
+        sheet.view = root
+        presentAsSheet(sheet)
+        activityPanel.startPolling()
+        let observer = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { _ in
+            activityPanel.stopPolling()
+        }
+        objc_setAssociatedObject(sheet, "sfSheetEndObserver", observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    private func presentJSONReport(title: String, method: String, params: [String: Any]) {
+        guard view.window != nil else { return }
+        let sheet = NSViewController()
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 720, height: 500))
+        WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
+
+        let header = WorkspaceTheme.label(title, size: 13.5, weight: .semibold)
+        let closeBtn = WorkspaceButton("Fermer", emphasized: true)
+        closeBtn.target = sheet
+        closeBtn.action = #selector(NSViewController.dismiss(_:))
+
+        let bar = NSStackView(views: [header, NSView(), closeBtn])
+        bar.orientation = .horizontal
+        bar.alignment = .centerY
+        bar.translatesAutoresizingMaskIntoConstraints = false
+
+        let textScroll = NSScrollView()
+        textScroll.hasVerticalScroller = true
+        textScroll.borderType = .bezelBorder
+        textScroll.translatesAutoresizingMaskIntoConstraints = false
+        let textView = NSTextView()
+        textView.isEditable = false
+        textView.font = WorkspaceTheme.mono(11.5)
+        textView.textColor = WorkspaceTheme.text
+        textView.backgroundColor = WorkspaceTheme.sidebar
+        textView.string = "Chargement du rapport…"
+        textScroll.documentView = textView
+
+        root.addSubview(bar)
+        root.addSubview(textScroll)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            bar.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            textScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            textScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            textScroll.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 10),
+            textScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
+        ])
+        sheet.view = root
+        presentAsSheet(sheet)
+
+        client.callRawJSON(target: machineTarget, method: method, params: params) { result in
+            switch result {
+            case .success(let text): textView.string = text
+            case .failure(let error): textView.string = "Erreur : \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func notifyVisibilityChanged() {
+        let visible = view.window != nil && !view.isHiddenOrHasHiddenAncestor && visibilityObserver.isVisible
+        onVisibilityChanged?(visible)
+    }
+}
+
+private final class SFFlippedDocumentView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+private final class SFHubRootView: NSView {
+    var onWindowChanged: ((NSWindow?) -> Void)?
+    var onVisibilityFlagChanged: (() -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onWindowChanged?(window)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        onVisibilityFlagChanged?()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        onVisibilityFlagChanged?()
+    }
+}

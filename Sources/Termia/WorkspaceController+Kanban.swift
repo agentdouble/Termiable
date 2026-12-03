@@ -116,8 +116,10 @@ extension WorkspaceController {
             }
         }
         detail.kanban.remoteBridge = remoteKanbanBridge
+        detail.softwareFactory.remoteBridge = remoteKanbanBridge
         detail.settingsPanel.sfSettingsStore.remoteBridge = remoteKanbanBridge
         detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
+        detail.softwareFactory.updateMachines(document.connections, selected: kanbanTarget)
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
     }
 
@@ -140,6 +142,7 @@ extension WorkspaceController {
         remoteKanbanProjects = []
 
         detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
+        detail.softwareFactory.updateMachines(document.connections, selected: kanbanTarget)
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
 
         switch kanbanTarget {
