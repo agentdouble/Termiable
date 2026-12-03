@@ -184,7 +184,7 @@ final class SoftwareFactoryHubTests: XCTestCase {
           "bugs": {"total": 10, "caught_by_sf": 8, "escaped_to_human": 2, "detection_rate": 80.0, "open": 1, "fixed": 9, "guardrails_count": 6},
           "project_memory_journeys": 5,
           "usage": {
-            "totals": {"calls": 42, "input_tokens": 200000, "output_tokens": 50000, "cache_read_tokens": 100000, "cache_creation_tokens": 10000, "total_tokens": 360000, "cost_usd": 4.25, "duration_seconds": 612.0},
+            "calls": 42, "input_tokens": 200000, "output_tokens": 50000, "cache_read_tokens": 100000, "cache_creation_tokens": 10000, "cost_usd": 4.25, "duration_seconds": 612.0,
             "by_provider": {
               "agy": {"calls": 30, "input_tokens": 150000, "output_tokens": 40000, "cache_read_tokens": 80000, "cache_creation_tokens": 0, "total_tokens": 270000, "cost_usd": 1.25, "duration_seconds": 400.0},
               "claude": {"calls": 12, "input_tokens": 50000, "output_tokens": 10000, "cache_read_tokens": 20000, "cache_creation_tokens": 10000, "total_tokens": 90000, "cost_usd": 3.00, "duration_seconds": 212.0}

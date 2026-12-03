@@ -697,7 +697,11 @@ struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            totals = (try? c.decode(SFUsageBucket.self, forKey: .totals)) ?? .init()
+            if let nested = try? c.decode(SFUsageBucket.self, forKey: .totals) {
+                totals = nested
+            } else {
+                totals = (try? SFUsageBucket(from: decoder)) ?? .init()
+            }
             byProvider = (try? c.decode([String: SFUsageBucket].self, forKey: .byProvider)) ?? [:]
             byRole = (try? c.decode([String: SFUsageBucket].self, forKey: .byRole)) ?? [:]
         }
