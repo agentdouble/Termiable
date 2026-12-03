@@ -24,6 +24,8 @@ final class SoftwareFactoryController: NSViewController {
     private(set) var snapshot: SFOverviewSnapshot?
 
     let topBar = NSView()
+    private var leftClusterLeading: NSLayoutConstraint?
+    private var headerInset: CGFloat = 0
     let machineSelector = NSPopUpButton(frame: .zero, pullsDown: false)
     let projectFilter = NSPopUpButton(frame: .zero, pullsDown: false)
     let sectionTabs = SegmentedPill(
@@ -191,6 +193,12 @@ final class SoftwareFactoryController: NSViewController {
         scrollTopToPillBar = topToPillBar
         scrollTopToStatusBanner = topToBanner
 
+        let leftLeading = leftCluster.leadingAnchor.constraint(
+            equalTo: topBar.leadingAnchor,
+            constant: max(14, headerInset > 0 ? headerInset + 10 : 14)
+        )
+        leftClusterLeading = leftLeading
+
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -202,7 +210,7 @@ final class SoftwareFactoryController: NSViewController {
             topDivider.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
             topDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            leftCluster.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 14),
+            leftLeading,
             leftCluster.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             leftCluster.trailingAnchor.constraint(lessThanOrEqualTo: rightCluster.leadingAnchor, constant: -10),
 
@@ -253,6 +261,11 @@ final class SoftwareFactoryController: NSViewController {
     }
 
     // MARK: - Public API
+
+    func setHeaderInset(_ inset: CGFloat) {
+        headerInset = max(0, inset.rounded())
+        leftClusterLeading?.constant = max(14, headerInset > 0 ? headerInset + 10 : 14)
+    }
 
     func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
         let changed = self.machineTarget != selected

@@ -289,33 +289,35 @@ final class WorkspaceController: NSSplitViewController {
         NSLayoutConstraint.activate([leading, centerY])
         header.sidebarToggle.target = self
         header.sidebarToggle.action = #selector(toggleSidebar(_:))
-        header.new.target = self
-        header.new.action = #selector(showNewMenu)
         // Also follows a collapse made by dragging the divider, and keeps the choice per channel.
         sidebarCollapse = splitViewItems.first?.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
             guard let self else { return }
             header.update(sidebarCollapsed: item.isCollapsed)
             detail.setSidebarCollapsed(item.isCollapsed)
+            updateHeaderPlacement()
             if settings.sidebarCollapsed != item.isCollapsed { settings.sidebarCollapsed = item.isCollapsed }
         }
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        updateHeaderPlacement()
+    }
+
+    private func updateHeaderPlacement() {
         let placement = WorkspaceHeader.placement(in: view)
         if abs((headerLeading?.constant ?? 0) - placement.leading) > 0.5 { headerLeading?.constant = placement.leading }
         if abs((headerCenterY?.constant ?? 0) - placement.centerFromTop) > 0.5 {
             headerCenterY?.constant = placement.centerFromTop
         }
+        let collapsed = splitViewItems.first?.isCollapsed == true
+        let inset = collapsed ? placement.leading + WorkspaceHeader.buttonHeight + 10 : 0
+        detail.setHeaderInset(inset)
     }
 
     override func toggleSidebar(_ sender: Any?) {
         guard let item = splitViewItems.first else { return }
         item.isCollapsed.toggle()
-    }
-
-    @objc private func showNewMenu() {
-        sidebar.showAddMenu(below: header.new)
     }
 
     func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {

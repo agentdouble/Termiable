@@ -36,6 +36,7 @@ private final class SidebarOutlineView: NSOutlineView {
 
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline: NSOutlineView = SidebarOutlineView()
+    let createButton: NSButton = SidebarCreateButton()
     private let settings = WorkspaceButton(symbol: "gearshape", help: "Settings")
     private let agents = WorkspaceButton(symbol: "square.grid.2x2", help: "Agents")
     private let kanban = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Kanban")
@@ -106,6 +107,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         sky.autoresizingMask = [.width, .height]
         view.addSubview(sky)
 
+        createButton.target = self
+        createButton.action = #selector(openCreateMenu)
         settings.target = self
         settings.action = #selector(showSettings)
         agents.target = self
@@ -161,7 +164,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let footerDivider = NSView()
         WorkspaceTheme.fill(footerDivider, color: WorkspaceTheme.border)
 
-        for child in [topDivider, scroll, footerDivider, archives, settings, agents, kanban, factory, codexUsage, claudeUsage, agyUsage] as [NSView] {
+        for child in [topDivider, createButton, scroll, footerDivider, archives, settings, agents, kanban, factory, codexUsage, claudeUsage, agyUsage] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -171,7 +174,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             topDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topDivider.heightAnchor.constraint(equalToConstant: 1),
-            scroll.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 6),
+            createButton.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 10),
+            createButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
+            createButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SidebarLayout.gutter),
+            createButton.heightAnchor.constraint(equalToConstant: 32),
+            scroll.topAnchor.constraint(equalTo: createButton.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: footerDivider.topAnchor, constant: -4),
@@ -393,9 +400,15 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         cell?.setStatus(presentation?(record), workspace: record.workspace, agents: record.agentKinds)
     }
 
-    /// The creation menu behind the window header's New button.
+    /// The creation menu behind the full-width sidebar New button.
     func showAddMenu(below anchor: NSView) {
         let menu = NSMenu()
+        menu.minimumWidth = anchor.bounds.width
+
+        let terminal = menu.addItem(withTitle: "Terminal", action: #selector(newTerminal), keyEquivalent: "")
+        terminal.target = self
+        terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+
         let space = menu.addItem(withTitle: "Space", action: #selector(newSpace), keyEquivalent: "")
         space.target = self
         space.image = NSImage(systemSymbolName: "square.stack", accessibilityDescription: nil)
@@ -407,14 +420,13 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         addExistingFolderItem(to: projectMenu)
         project.submenu = projectMenu
 
-        let terminal = menu.addItem(withTitle: "Terminal", action: #selector(newTerminal), keyEquivalent: "")
-        terminal.target = self
-        terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-        menu.appearance = NSApp.effectiveAppearance  // menus follow Day / Night, not the sidebar's sky
+        menu.appearance = NSApp.effectiveAppearance
 
         let y = anchor.isFlipped ? anchor.bounds.maxY + 4 : anchor.bounds.minY - 4
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: anchor)
     }
+
+    @objc private func openCreateMenu() { showAddMenu(below: createButton) }
 
     @objc private func addProject() { onAddProject?(nil, nil) }
     @objc private func newSpace() { onNewSpace?(nil) }
@@ -976,5 +988,78 @@ private final class ProjectColorSelectionPayload: NSObject {
     init(project: WorkspaceProject, color: KanbanProjectColor?) {
         self.project = project
         self.color = color
+    }
+}
+
+/// Full-width creation button at the top of the sidebar (Terminal / Space / Project).
+private final class SidebarCreateButton: NSButton {
+    private var hover = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        title = "New"
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        toolTip = "New Terminal, Space or Project"
+        setAccessibilityLabel("New")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow],
+                                  owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        hover = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        let active = isEnabled && (hover || isHighlighted)
+        (active ? WorkspaceTheme.selected : WorkspaceTheme.canvas).setFill()
+        path.fill()
+        (active ? WorkspaceTheme.accent : WorkspaceTheme.border).setStroke()
+        path.stroke()
+
+        let plusColor = active ? WorkspaceTheme.accent : WorkspaceTheme.accent
+        let textColor = isEnabled ? WorkspaceTheme.text : WorkspaceTheme.muted
+        let chevronColor = active ? WorkspaceTheme.accent : WorkspaceTheme.muted
+
+        let inset: CGFloat = 10
+        var x = inset
+        if let plus = WorkspaceTheme.symbol("plus", size: 12, weight: .semibold, color: plusColor) {
+            plus.draw(in: NSRect(x: x, y: ((bounds.height - plus.size.height) / 2).rounded(),
+                                 width: plus.size.width, height: plus.size.height))
+            x += plus.size.width + 7
+        }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: WorkspaceTheme.ui(12.5, weight: .medium),
+            .foregroundColor: textColor,
+        ]
+        let label = title as NSString
+        let size = label.size(withAttributes: attrs)
+        label.draw(at: NSPoint(x: x, y: ((bounds.height - size.height) / 2).rounded()), withAttributes: attrs)
+
+        if let chevron = WorkspaceTheme.symbol("chevron.down", size: 10, weight: .medium, color: chevronColor) {
+            chevron.draw(in: NSRect(x: bounds.width - inset - chevron.size.width,
+                                    y: ((bounds.height - chevron.size.height) / 2).rounded(),
+                                    width: chevron.size.width, height: chevron.size.height))
+        }
     }
 }

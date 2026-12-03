@@ -39,25 +39,26 @@ final class WorkspaceWindowTests: XCTestCase {
         let sidebar = try XCTUnwrap(controller.workspace.splitViewItems.first?.viewController.view)
         XCTAssertNil(sidebar.appearance, "sidebar follows the app's Day / Night appearance")
 
-        // The sidebar toggle, then New, follow the traffic lights on their axis.
+        // The sidebar toggle follows the traffic lights on their axis; the full-width New button lives in the sidebar.
         let header = controller.workspace.header
         let toggle = header.sidebarToggle.convert(header.sidebarToggle.bounds, to: nil)
-        let new = header.new.convert(header.new.bounds, to: nil)
         let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
         let zoom = try XCTUnwrap(window.standardWindowButton(.zoomButton))
         let closeFrame = close.convert(close.bounds, to: nil)
         let zoomFrame = zoom.convert(zoom.bounds, to: nil)
-        XCTAssertEqual(header.new.accessibilityLabel(), "New")
-        XCTAssertEqual(new.size, toggle.size, "New matches the sidebar toggle")
         XCTAssertEqual(toggle.midY, closeFrame.midY, accuracy: 1)
-        XCTAssertEqual(new.midY, closeFrame.midY, accuracy: 1)
         XCTAssertGreaterThan(toggle.minX, zoomFrame.maxX + 4)
         XCTAssertLessThan(toggle.minX, zoomFrame.maxX + 20)
-        XCTAssertEqual(new.minX - toggle.maxX, 6, accuracy: 1)
-        XCTAssertLessThan(new.maxX, sidebar.convert(sidebar.bounds, to: nil).maxX)
+        XCTAssertLessThan(toggle.maxX, sidebar.convert(sidebar.bounds, to: nil).maxX)
         XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Hide Sidebar")
 
-        // Collapsing the sidebar leaves both controls where they were, above the panel, while keeping bottom/sides flush.
+        let createButton = controller.workspace.sidebar.createButton
+        let createFrame = createButton.convert(createButton.bounds, to: nil)
+        let sidebarFrame = sidebar.convert(sidebar.bounds, to: nil)
+        XCTAssertEqual(createButton.accessibilityLabel(), "New")
+        XCTAssertEqual(createFrame.width, sidebarFrame.width - SidebarLayout.gutter * 2, accuracy: 1)
+
+        // Collapsing the sidebar keeps the panel full height and shifts the top bar inline past the toggle.
         header.sidebarToggle.performClick(nil)
         window.layoutIfNeeded()
         XCTAssertEqual(controller.workspace.splitViewItems.first?.isCollapsed, true)
@@ -65,19 +66,20 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Show Sidebar")
         XCTAssertFalse(header.isHiddenOrHasHiddenAncestor)
         XCTAssertEqual(header.sidebarToggle.convert(header.sidebarToggle.bounds, to: nil), toggle)
-        XCTAssertEqual(header.new.convert(header.new.bounds, to: nil), new)
         let collapsedPanel = panel.convert(panel.bounds, to: nil)
         XCTAssertEqual(collapsedPanel.minX, 0, accuracy: 1)
         XCTAssertEqual(collapsedPanel.maxX, contentBounds.width, accuracy: 1)
         XCTAssertEqual(collapsedPanel.minY, 0, accuracy: 1)
-        XCTAssertLessThan(collapsedPanel.minX, toggle.minX, "the panel widened under the header")
-        XCTAssertLessThanOrEqual(collapsedPanel.maxY, min(toggle.minY, new.minY))
+        XCTAssertEqual(collapsedPanel.maxY, contentBounds.height, accuracy: 1, "collapsed panel stays full height")
+        XCTAssertGreaterThan(controller.workspace.detail.headerInset, toggle.maxX,
+                             "top bars reserve space inline past the sidebar toggle")
 
         header.sidebarToggle.performClick(nil)
         window.layoutIfNeeded()
         XCTAssertEqual(controller.workspace.splitViewItems.first?.isCollapsed, false)
         XCTAssertFalse(controller.workspace.settings.sidebarCollapsed)
         XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Hide Sidebar")
+        XCTAssertEqual(controller.workspace.detail.headerInset, 0, accuracy: 1)
         let restoredPanel = panel.convert(panel.bounds, to: nil)
         XCTAssertEqual(restoredPanel.maxY, contentBounds.height, accuracy: 1)
     }
@@ -102,16 +104,13 @@ final class WorkspaceWindowTests: XCTestCase {
 
         let header = workspace.header
         let toggle = header.sidebarToggle.convert(header.sidebarToggle.bounds, to: nil)
-        let new = header.new.convert(header.new.bounds, to: nil)
         let top = try XCTUnwrap(window.contentView).bounds.height
         XCTAssertEqual(top - toggle.midY, WorkspaceHeader.bandHeight / 2, accuracy: 1)
-        XCTAssertEqual(new.midY, toggle.midY, accuracy: 1)
         XCTAssertEqual(toggle.minX, 7, accuracy: 1, "the toggle glyph sits on the sidebar gutter")
-        XCTAssertGreaterThan(new.minX, toggle.maxX)
 
         let scroll = try XCTUnwrap(workspace.sidebar.outline.enclosingScrollView)
         let list = scroll.convert(scroll.bounds, to: nil)
-        XCTAssertGreaterThanOrEqual(min(toggle.minY, new.minY) - list.maxY, 2, "the list stays under the header")
+        XCTAssertGreaterThanOrEqual(toggle.minY - list.maxY, 2, "the list stays under the header")
         let panel = try XCTUnwrap(workspace.detail.view.subviews.first { $0 is FloatingPanel })
         let openPanel = panel.convert(panel.bounds, to: nil)
         XCTAssertEqual(openPanel.maxY, top, accuracy: 1, "open sidebar lets the workspace fill the full height")
@@ -125,9 +124,9 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(collapsedPanel.minX, 0, accuracy: 1)
         XCTAssertEqual(collapsedPanel.minY, 0, accuracy: 1)
         XCTAssertEqual(collapsedPanel.maxX, try XCTUnwrap(window.contentView).bounds.width, accuracy: 1)
-        XCTAssertLessThan(collapsedPanel.minX, toggle.minX)
-        XCTAssertLessThanOrEqual(collapsedPanel.maxY, min(toggle.minY, new.minY),
-                                 "collapsed, the panel still leaves the band to the header")
+        XCTAssertEqual(collapsedPanel.maxY, top, accuracy: 1, "collapsed panel stays full height")
+        XCTAssertGreaterThan(workspace.detail.headerInset, toggle.maxX,
+                             "collapsed top bar reserves inline space for the sidebar toggle")
     }
 
     /// Opening Kanban (including cards with PR pills, expanded rejected column, and long pause

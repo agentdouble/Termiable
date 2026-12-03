@@ -5,6 +5,8 @@ final class ArchivedProjectsController: NSViewController {
     private let content = ArchiveDocumentView()
     private var projects: [WorkspaceProject] = []
     private var section: NSStackView?
+    private var sectionTop: NSLayoutConstraint?
+    private var headerInset: CGFloat = 0
 
     override func loadView() {
         let scroll = NSScrollView()
@@ -39,14 +41,21 @@ final class ArchivedProjectsController: NSViewController {
         self.section = section
         let width = section.widthAnchor.constraint(equalToConstant: SettingsLayout.maximumWidth)
         width.priority = NSLayoutConstraint.Priority(450)
+        let top = section.topAnchor.constraint(equalTo: content.topAnchor, constant: headerInset > 0 ? 44 : 18)
+        sectionTop = top
         NSLayoutConstraint.activate([
             width,
             section.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             section.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 18),
             section.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -18),
-            section.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            top,
             section.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
         ])
+    }
+
+    func setHeaderInset(_ inset: CGFloat) {
+        headerInset = max(0, inset.rounded())
+        sectionTop?.constant = headerInset > 0 ? 44 : 18
     }
 
     private func row(for project: WorkspaceProject, location: String) -> NSView {

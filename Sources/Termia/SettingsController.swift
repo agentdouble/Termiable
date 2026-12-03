@@ -8,6 +8,8 @@ final class SettingsController: NSViewController {
     private let settings: TermiaSettings
     let sfSettingsStore: SoftwareFactorySettingsStore
     private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network"), ("Agents", "sparkles"), ("SoftwareFactory", "cpu")], label: "Settings")
+    private var tabsTop: NSLayoutConstraint?
+    private var headerInset: CGFloat = 0
     let connectionsView = ConnectionsSettingsView()
     let archivesView = WorktreeArchivesView()
     private let scroll = NSScrollView()
@@ -76,8 +78,10 @@ final class SettingsController: NSViewController {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
+        let top = tabs.topAnchor.constraint(equalTo: view.topAnchor, constant: headerInset > 0 ? 44 : 18)
+        tabsTop = top
         NSLayoutConstraint.activate([
-            tabs.topAnchor.constraint(equalTo: view.topAnchor, constant: 18),
+            top,
             tabs.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             scroll.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 18),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -90,6 +94,11 @@ final class SettingsController: NSViewController {
         makeKeyboardPane()
         makePersonalizationPane()
         select(.shortcuts)
+    }
+
+    func setHeaderInset(_ inset: CGFloat) {
+        headerInset = max(0, inset.rounded())
+        tabsTop?.constant = headerInset > 0 ? 44 : 18
     }
 
     func prepareToShow() {

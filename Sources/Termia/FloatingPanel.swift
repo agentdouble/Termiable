@@ -1,14 +1,11 @@
 import AppKit
 
 /// The main workspace panel fills the detail pane edge-to-edge, separated from the
-/// sky sidebar (or collapsed title band) by a crisp hairline along the inner seam.
+/// sidebar by a crisp 1px hairline along the leading seam when the sidebar is open.
 final class FloatingPanel: NSView {
     /// Hosts terminals, settings, agents or the empty state.
     let body = NSView()
     private let leadingEdge = CALayer()
-    private let topEdge = CALayer()
-    private var showsLeadingEdge = true
-    private var showsTopEdge = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -28,11 +25,8 @@ final class FloatingPanel: NSView {
             body.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        for edge in [leadingEdge, topEdge] {
-            edge.zPosition = 100
-            layer?.addSublayer(edge)
-        }
-        topEdge.isHidden = true
+        leadingEdge.zPosition = 100
+        layer?.addSublayer(leadingEdge)
         updateEdgeColors()
     }
 
@@ -41,12 +35,9 @@ final class FloatingPanel: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     func setSidebarCollapsed(_ collapsed: Bool) {
-        showsLeadingEdge = !collapsed
-        showsTopEdge = collapsed
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        leadingEdge.isHidden = !showsLeadingEdge
-        topEdge.isHidden = !showsTopEdge
+        leadingEdge.isHidden = collapsed
         CATransaction.commit()
     }
 
@@ -76,18 +67,15 @@ final class FloatingPanel: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         leadingEdge.frame = CGRect(x: 0, y: 0, width: 1, height: bounds.height)
-        topEdge.frame = CGRect(x: 0, y: max(0, bounds.height - 1), width: bounds.width, height: 1)
         CATransaction.commit()
     }
 
     private func updateEdgeColors() {
         let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!
         appearance.performAsCurrentDrawingAppearance {
-            let color = WorkspaceTheme.border.cgColor
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            leadingEdge.backgroundColor = color
-            topEdge.backgroundColor = color
+            leadingEdge.backgroundColor = WorkspaceTheme.border.cgColor
             CATransaction.commit()
         }
     }

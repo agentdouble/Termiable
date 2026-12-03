@@ -26,6 +26,7 @@ final class SessionDockView: NSView {
     private var mouseMonitor: Any?
     private let preview = DockPreview()
     private var destination: (UUID, DockEdge, Int?)?
+    private var topLeftHeaderInset: CGFloat = 0
     override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
@@ -53,9 +54,11 @@ final class SessionDockView: NSView {
         model = layout
         let valid = Set(layout.root.groups.map(\.id))
         for id in Array(groups.keys) where !valid.contains(id) { groups.removeValue(forKey: id)?.removeFromSuperview() }
+        let topLeftID = topLeftGroupID(in: layout.root)
         for group in layout.root.groups {
             let pane = groups[group.id] ?? DockGroupView()
             groups[group.id] = pane
+            pane.bar.setLeadingInset(group.id == topLeftID ? topLeftHeaderInset : 0)
             pane.bar.dragSessionID = session
             pane.bar.allowsSingleTabClose = true
             pane.bar.browserAvailable = browserAvailable
@@ -83,6 +86,22 @@ final class SessionDockView: NSView {
             structure = layout.root.structure
         }
         needsLayout = true
+    }
+
+    func setTopLeftHeaderInset(_ inset: CGFloat) {
+        topLeftHeaderInset = max(0, inset.rounded())
+        guard let root = model?.root else { return }
+        let topLeftID = topLeftGroupID(in: root)
+        for (id, pane) in groups {
+            pane.bar.setLeadingInset(id == topLeftID ? topLeftHeaderInset : 0)
+        }
+    }
+
+    private func topLeftGroupID(in node: DockNode) -> UUID {
+        switch node {
+        case .group(let group): return group.id
+        case .split(_, _, _, let first, _): return topLeftGroupID(in: first)
+        }
     }
 
     func updateTitle(_ title: String, for tab: UUID) {

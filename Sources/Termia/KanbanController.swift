@@ -37,6 +37,8 @@ final class KanbanController: NSViewController {
 
     private let topBar = NSView()
     private let leftControls = NSStackView()
+    private var leftControlsLeading: NSLayoutConstraint?
+    private var headerInset: CGFloat = 0
     let machineSelector = NSPopUpButton()
     private let projectFilter = NSPopUpButton()
     let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
@@ -227,6 +229,12 @@ final class KanbanController: NSViewController {
         rightCluster.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(rightCluster)
 
+        let leadingConstraint = leftControls.leadingAnchor.constraint(
+            equalTo: topBar.leadingAnchor,
+            constant: max(14, headerInset > 0 ? headerInset + 10 : 14)
+        )
+        leftControlsLeading = leadingConstraint
+
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -238,7 +246,7 @@ final class KanbanController: NSViewController {
             divider.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
             divider.heightAnchor.constraint(equalToConstant: 1),
 
-            leftControls.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 14),
+            leadingConstraint,
             leftControls.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             leftControls.trailingAnchor.constraint(lessThanOrEqualTo: rightCluster.leadingAnchor, constant: -10),
 
@@ -470,6 +478,11 @@ final class KanbanController: NSViewController {
 
     func columnBodyView(for status: KanbanStatus) -> NSView? {
         columnViews[status]?.bodyDocumentView
+    }
+
+    func setHeaderInset(_ inset: CGFloat) {
+        headerInset = max(0, inset.rounded())
+        leftControlsLeading?.constant = max(14, headerInset > 0 ? headerInset + 10 : 14)
     }
 
     func setRejectedColumnCollapsed(_ collapsed: Bool) {

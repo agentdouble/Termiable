@@ -14,6 +14,7 @@ final class AgentOverviewController: NSViewController {
     private let scroll = NSScrollView()
     private let grid = NSStackView()
     private var scrollTop: NSLayoutConstraint?
+    private var headerInset: CGFloat = 0
     private let showHidden = WorkspaceButton(symbol: "eye", help: "Show Hidden", title: "0")
     private let empty = WorkspaceTheme.label("", size: 17, color: WorkspaceTheme.text)
     private lazy var emptyState: NSStackView = {
@@ -77,6 +78,14 @@ final class AgentOverviewController: NSViewController {
         ])
     }
 
+    func setHeaderInset(_ inset: CGFloat) {
+        headerInset = max(0, inset.rounded())
+        if isViewLoaded {
+            let hiddenCount = entries.count - entries.filter { !hidden.contains($0.id) }.count
+            scrollTop?.constant = (hiddenCount > 0 || headerInset > 0) ? 44 : 14
+        }
+    }
+
     func update(_ entries: [AgentOverviewEntry]) {
         self.entries = entries
         render()
@@ -108,7 +117,7 @@ final class AgentOverviewController: NSViewController {
         showHidden.toolTip = "Show Hidden (\(hiddenCount))"
         showHidden.setAccessibilityLabel(showHidden.toolTip)
         showHidden.isHidden = hiddenCount == 0
-        scrollTop?.constant = hiddenCount == 0 ? 14 : 44
+        scrollTop?.constant = (hiddenCount > 0 || headerInset > 0) ? 44 : 14
         empty.stringValue = hiddenCount == 0 ? "No open agents" : "All agents hidden"
         emptyState.isHidden = !next.isEmpty
         scroll.isHidden = next.isEmpty

@@ -35,10 +35,8 @@ final class WorkspaceDetail: NSViewController {
     private var onMachine: ((SSHConnection?) -> Void)?
     private static let defaultFieldWidth: CGFloat = 270
     private var fieldWidth: NSLayoutConstraint?
-    private var panelFlushTop: NSLayoutConstraint?
-    private var panelHeaderSafeTop: NSLayoutConstraint?
-    private var panelHeaderMinTop: NSLayoutConstraint?
     private var sidebarCollapsed = false
+    private(set) var headerInset: CGFloat = 0
     private let placeholder = NSStackView()
     private weak var terminals: TerminalSplitView?
     private weak var browser: NSView?
@@ -60,23 +58,16 @@ final class WorkspaceDetail: NSViewController {
         view.addSubview(sky)
         panel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panel)
-        // With the sidebar open, the workspace fills the full height and width to the
-        // right edge; when collapsed, a top title band stays free for the traffic lights
-        // and window header (including in full screen where the safe area disappears).
-        let flushTop = panel.topAnchor.constraint(equalTo: view.topAnchor)
-        let headerSafeTop = panel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2)
-        headerSafeTop.priority = .defaultHigh
-        let headerMinTop = panel.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor,
-                                                      constant: WorkspaceHeader.bandHeight + 2)
-        panelFlushTop = flushTop
-        panelHeaderSafeTop = headerSafeTop
-        panelHeaderMinTop = headerMinTop
+        // The workspace panel always fills the full height and width edge-to-edge;
+        // when the sidebar is collapsed, top bars reserve `headerInset` on the left
+        // so traffic lights and the sidebar toggle sit inline with tabs and controls.
         NSLayoutConstraint.activate([
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: view.topAnchor),
             panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        applySidebarCollapsed()
+        panel.setSidebarCollapsed(sidebarCollapsed)
         panel.embed(terminalContainer)
         terminalContainer.isHidden = true
         terminalTabs.translatesAutoresizingMaskIntoConstraints = false
@@ -164,20 +155,20 @@ final class WorkspaceDetail: NSViewController {
 
     func setSidebarCollapsed(_ collapsed: Bool) {
         sidebarCollapsed = collapsed
-        if isViewLoaded { applySidebarCollapsed() }
+        if isViewLoaded { panel.setSidebarCollapsed(collapsed) }
     }
 
-    private func applySidebarCollapsed() {
-        if sidebarCollapsed {
-            panelFlushTop?.isActive = false
-            panelHeaderSafeTop?.isActive = true
-            panelHeaderMinTop?.isActive = true
-        } else {
-            panelHeaderSafeTop?.isActive = false
-            panelHeaderMinTop?.isActive = false
-            panelFlushTop?.isActive = true
-        }
-        panel.setSidebarCollapsed(sidebarCollapsed)
+    func setHeaderInset(_ inset: CGFloat) {
+        let clamped = max(0, inset.rounded())
+        guard abs(headerInset - clamped) > 0.5 || !isViewLoaded else { return }
+        headerInset = clamped
+        terminalTabs.setLeadingInset(clamped)
+        dock.setTopLeftHeaderInset(clamped)
+        kanban.setHeaderInset(clamped)
+        softwareFactory.setHeaderInset(clamped)
+        settingsPanel.setHeaderInset(clamped)
+        agentOverview.setHeaderInset(clamped)
+        archivedProjects.setHeaderInset(clamped)
     }
 
     func show(title: String = "", terminals: TerminalSplitView? = nil, browser: NSView? = nil,

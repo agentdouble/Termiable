@@ -25,6 +25,9 @@ final class SessionTabBar: NSView {
     private var browserObserver: NSObjectProtocol?
     private let scroll = TabBarScrollView()
     private let tabs = NSStackView()
+    private let leadingDivider = NSView()
+    private var scrollLeading: NSLayoutConstraint?
+    private(set) var leadingInset: CGFloat = 0
     let addButton = WorkspaceButton(symbol: "plus", help: "New Tab")
     private var items: [Item] = []
     private var selectedID: UUID?
@@ -56,13 +59,23 @@ final class SessionTabBar: NSView {
         WorkspaceTheme.fill(bottomDivider, color: WorkspaceTheme.border)
         bottomDivider.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bottomDivider)
+        WorkspaceTheme.fill(leadingDivider, color: WorkspaceTheme.border)
+        leadingDivider.translatesAutoresizingMaskIntoConstraints = false
+        leadingDivider.isHidden = true
+        addSubview(leadingDivider)
         refreshBrowserButton()
         browserObserver = NotificationCenter.default.addObserver(forName: AgentBrowserCoordinator.changed, object: nil, queue: .main) { [weak self] _ in self?.refreshBrowserButton() }
+        let leading = scroll.leadingAnchor.constraint(equalTo: leadingAnchor)
+        scrollLeading = leading
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            leading,
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
             scroll.trailingAnchor.constraint(equalTo: browserButton.leadingAnchor, constant: -4),
+            leadingDivider.trailingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            leadingDivider.topAnchor.constraint(equalTo: topAnchor),
+            leadingDivider.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
+            leadingDivider.widthAnchor.constraint(equalToConstant: 1),
             tabs.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             tabs.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             tabs.heightAnchor.constraint(equalTo: scroll.contentView.heightAnchor),
@@ -99,6 +112,13 @@ final class SessionTabBar: NSView {
         guard let content = window?.contentView else { return false }
         let frameInWindow = convert(bounds, to: nil)
         return frameInWindow.maxY >= content.bounds.height - 2
+    }
+
+    func setLeadingInset(_ inset: CGFloat) {
+        let clamped = max(0, inset.rounded())
+        leadingInset = clamped
+        scrollLeading?.constant = clamped
+        leadingDivider.isHidden = clamped <= 0
     }
 
     private func refreshBrowserButton() { browserButton.isHidden = !browserAvailable || !UserDefaults.standard.bool(forKey: "agentBrowserEnabled") }
