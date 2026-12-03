@@ -26,7 +26,6 @@ final class WorkspaceDetail: NSViewController {
     let dock = SessionDockView()
     private let terminalContainer = NSView()
     private let terminalBody = NSView()
-    private let vignette = HalftoneVignette()
     private let placeholderAction = WorkspaceButton(emphasized: true)
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
@@ -121,8 +120,6 @@ final class WorkspaceDetail: NSViewController {
         placeholder.orientation = .vertical
         placeholder.alignment = .centerX
         placeholder.spacing = 14
-        placeholder.addArrangedSubview(vignette)
-        placeholder.setCustomSpacing(20, after: vignette)
         placeholder.addArrangedSubview(placeholderTitle)
         placeholder.addArrangedSubview(heading)
         machine.setAccessibilityLabel("Project machine")

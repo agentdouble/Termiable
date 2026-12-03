@@ -21,8 +21,6 @@ enum WorkspaceTheme {
     static let selected = color(0xfafaf4, 0.075, day: 0x18181b, 0.055)
     /// Agent questions and errors.
     static let attention = color(0xff5229, day: 0xe10500)
-    /// Mistral five-band solar flame spectrum (gold -> amber -> orange -> vermilion -> crimson).
-    static let mistralSpectrum: [UInt32] = [0xffaf01, 0xff8204, 0xfa500f, 0xe51300, 0xc4001d]
     private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let borders = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let windows = NSMapTable<NSWindow, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)

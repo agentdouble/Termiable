@@ -160,9 +160,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
         let footerDivider = NSView()
         WorkspaceTheme.fill(footerDivider, color: WorkspaceTheme.border)
-        let spectrumBar = MistralSpectrumBar()
 
-        for child in [topDivider, scroll, footerDivider, archives, settings, agents, kanban, factory, codexUsage, claudeUsage, agyUsage, spectrumBar] as [NSView] {
+        for child in [topDivider, scroll, footerDivider, archives, settings, agents, kanban, factory, codexUsage, claudeUsage, agyUsage] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -184,7 +183,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             archives.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -4),
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor,
                                               constant: SidebarLayout.gutter - SidebarLayout.symbolInset),
-            settings.bottomAnchor.constraint(equalTo: spectrumBar.topAnchor, constant: -8),
+            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
             agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: 3),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
             kanban.leadingAnchor.constraint(equalTo: agents.trailingAnchor, constant: 3),
@@ -198,10 +197,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             agyUsage.leadingAnchor.constraint(equalTo: claudeUsage.trailingAnchor, constant: 2),
             agyUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
             agyUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -4),
-            spectrumBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            spectrumBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            spectrumBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            spectrumBar.heightAnchor.constraint(equalToConstant: 2),
         ])
         for button in [settings, agents, kanban, factory] {
             NSLayoutConstraint.activate([
@@ -965,27 +960,13 @@ private final class WorkspaceSelectionRow: NSTableRowView {
             .insetBy(dx: 6, dy: 1.5)
         WorkspaceTheme.selected.setFill()
         NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
-        // Crisp Mistral flame-orange vertical indicator on the active row.
+        // Crisp orange vertical indicator on the active row.
         WorkspaceTheme.spark.setFill()
         NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.midY - 7, width: 2.5, height: 14),
                      xRadius: 1, yRadius: 1).fill()
     }
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
-}
-
-/// Razor-thin 5-band Mistral solar spectrum stripe anchored to the bottom edge of the sidebar.
-private final class MistralSpectrumBar: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        let colors = WorkspaceTheme.mistralSpectrum
-        let segmentWidth = bounds.width / CGFloat(colors.count)
-        for (index, hex) in colors.enumerated() {
-            let x = (CGFloat(index) * segmentWidth).rounded()
-            let nextX = index == colors.count - 1 ? bounds.width : (CGFloat(index + 1) * segmentWidth).rounded()
-            NSColor(cgColor: HalftoneArt.color(hex))?.setFill()
-            NSRect(x: x, y: 0, width: max(1, nextX - x), height: bounds.height).fill()
-        }
-    }
 }
 
 private final class ProjectColorSelectionPayload: NSObject {
