@@ -58,7 +58,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
         translatesAutoresizingMaskIntoConstraints = false
         let cardFill = projectColor.map { ticket.paused ? $0.pausedCardFill : $0.cardFill } ?? WorkspaceTheme.sidebar
         WorkspaceTheme.fill(self, color: cardFill)
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 6
         layer?.masksToBounds = true
         updateBorder()
 

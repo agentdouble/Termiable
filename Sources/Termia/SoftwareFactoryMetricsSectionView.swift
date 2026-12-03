@@ -8,7 +8,7 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
     private let usageContainer = NSStackView()
     private let memoryContainer = NSStackView()
 
-    private let artifactProjectPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let artifactProjectPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let loadArtifactsButton = WorkspaceButton(symbol: "arrow.down.circle", help: "Charger les parcours vérifiés et le profil design", title: "Charger")
 
     private var currentSnapshot: SFOverviewSnapshot?

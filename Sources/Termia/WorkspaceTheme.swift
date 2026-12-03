@@ -303,3 +303,172 @@ final class WorkspaceButton: NSButton {
         }
     }
 }
+
+/// Custom-drawn drop-in replacement for `NSPopUpButton` matching the workspace's crisp
+/// architectural palette and 6px radius (eliminating the default aqua blue bezel/chevron).
+final class WorkspacePopUpButton: NSPopUpButton {
+    private var hover = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    override init(frame buttonFrame: NSRect, pullsDown flag: Bool) {
+        super.init(frame: buttonFrame, pullsDown: flag)
+        configure()
+    }
+
+    convenience init() {
+        self.init(frame: .zero, pullsDown: false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func configure() {
+        isBordered = false
+        font = WorkspaceTheme.ui(12, weight: .medium)
+        focusRingType = .none
+    }
+
+    private var preferredHeight: CGFloat {
+        controlSize == .small ? 26 : 28
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let activeFont = font ?? WorkspaceTheme.ui(controlSize == .small ? 11.5 : 12, weight: .medium)
+        let titleText = selectedItem?.title ?? title
+        let titleWidth = (titleText as NSString).size(withAttributes: [.font: activeFont]).width
+        let hasImage = selectedItem?.image != nil
+        let imageWidth: CGFloat = hasImage ? 15 + 6 : 0
+        let chevronSpace: CGFloat = 20
+        return NSSize(width: ceil(imageWidth + titleWidth + chevronSpace) + 18, height: preferredHeight)
+    }
+
+    override func addItem(withTitle title: String) {
+        super.addItem(withTitle: title)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func addItems(withTitles itemTitles: [String]) {
+        super.addItems(withTitles: itemTitles)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func removeAllItems() {
+        super.removeAllItems()
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func select(_ item: NSMenuItem?) {
+        super.select(item)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func selectItem(at index: Int) {
+        super.selectItem(at: index)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func selectItem(withTitle title: String) {
+        super.selectItem(withTitle: title)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func selectItem(withTag tag: Int) -> Bool {
+        let ok = super.selectItem(withTag: tag)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+        return ok
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow],
+                                  owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
+
+    override func mouseDown(with event: NSEvent) {
+        menu?.appearance = NSApp.effectiveAppearance
+        super.mouseDown(with: event)
+        hover = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        let active = isEnabled && (hover || isHighlighted)
+        (active ? WorkspaceTheme.selected : WorkspaceTheme.canvas).setFill()
+        path.fill()
+        (active ? WorkspaceTheme.accent : WorkspaceTheme.border).setStroke()
+        path.stroke()
+
+        let textColor = isEnabled ? WorkspaceTheme.text : WorkspaceTheme.muted
+        let iconColor = isEnabled ? (active ? WorkspaceTheme.accent : WorkspaceTheme.muted) : WorkspaceTheme.muted
+        let horizontalInset: CGFloat = 9
+        let chevronWidth: CGFloat = 10
+        let trailingSpace = horizontalInset + chevronWidth + 6
+
+        var x = horizontalInset
+        if let itemImage = selectedItem?.image {
+            let iconSize: CGFloat = controlSize == .small ? 12 : 13
+            let rect = NSRect(x: x, y: ((bounds.height - iconSize) / 2).rounded(), width: iconSize, height: iconSize)
+            let tinted = NSImage(size: rect.size, flipped: false) { drawRect in
+                itemImage.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
+                iconColor.setFill()
+                drawRect.fill(using: .sourceIn)
+                return true
+            }
+            tinted.draw(in: rect)
+            x += iconSize + 6
+        }
+
+        let activeFont = font ?? WorkspaceTheme.ui(controlSize == .small ? 11.5 : 12, weight: .medium)
+        let label = (selectedItem?.title ?? title) as NSString
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: activeFont,
+            .foregroundColor: textColor,
+            .paragraphStyle: paragraph,
+        ]
+        let textHeight = label.size(withAttributes: [.font: activeFont]).height
+        let textWidth = max(0, bounds.width - trailingSpace - x)
+        if textWidth > 2 {
+            label.draw(
+                in: NSRect(x: x, y: ((bounds.height - textHeight) / 2).rounded(), width: textWidth, height: textHeight),
+                withAttributes: attrs
+            )
+        }
+
+        if let chevron = WorkspaceTheme.symbol("chevron.up.chevron.down", size: controlSize == .small ? 9 : 10,
+                                               weight: .medium, color: iconColor) {
+            chevron.draw(in: NSRect(
+                x: bounds.width - horizontalInset - chevron.size.width,
+                y: ((bounds.height - chevron.size.height) / 2).rounded(),
+                width: chevron.size.width,
+                height: chevron.size.height
+            ))
+        }
+    }
+}

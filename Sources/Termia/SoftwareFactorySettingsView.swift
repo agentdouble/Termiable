@@ -26,7 +26,7 @@ final class SoftwareFactorySettingsView: NSStackView {
     private var isPopulating = false
     private var selectedProjectName: String?
 
-    let machinePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let machinePopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private var roleControls: [SFRoleID: RoleRowControls] = [:]
     private var allocTasksControl: NumericStepperRow!
     private var allocPerProjectControl: NumericStepperRow!
@@ -35,7 +35,7 @@ final class SoftwareFactorySettingsView: NSStackView {
     private let allocationUsageLabel = SFLayout.singleLineLabel("", size: 11.5, color: WorkspaceTheme.muted)
     let saveAllocationButton = WorkspaceButton("Enregistrer", emphasized: true)
 
-    let ideasProjectPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let ideasProjectPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let ideasEnabledSwitch = NSSwitch()
     private var ideasMaxControl: NumericStepperRow!
     let ideasGuidanceView = NSTextView()
@@ -265,7 +265,7 @@ final class SoftwareFactorySettingsView: NSStackView {
     }
 
     private func makeRoleRow(for role: SFRoleID) -> NSView {
-        let providerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let providerPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
         providerPopup.controlSize = .small
         providerPopup.font = WorkspaceTheme.ui(11.5)
         providerPopup.setAccessibilityLabel("\(role.label) · moteur")
@@ -278,7 +278,7 @@ final class SoftwareFactorySettingsView: NSStackView {
         providerPopup.action = #selector(roleProviderChanged(_:))
         providerPopup.widthAnchor.constraint(equalToConstant: 96).isActive = true
 
-        let modelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let modelPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
         modelPopup.controlSize = .small
         modelPopup.font = WorkspaceTheme.ui(11.5)
         modelPopup.setAccessibilityLabel("\(role.label) · modèle")
@@ -287,7 +287,7 @@ final class SoftwareFactorySettingsView: NSStackView {
         modelPopup.action = #selector(roleModelOrEffortChanged(_:))
         modelPopup.widthAnchor.constraint(equalToConstant: 190).isActive = true
 
-        let effortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let effortPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
         effortPopup.controlSize = .small
         effortPopup.font = WorkspaceTheme.ui(11.5)
         effortPopup.setAccessibilityLabel("\(role.label) · effort")

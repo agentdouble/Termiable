@@ -65,7 +65,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private let branchIcon = NSImageView()
     private let branchLabel = WorkspaceTheme.label("Git Diff", size: 12.5, weight: .semibold)
     private let syncLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
-    private let repoPopup = NSPopUpButton()
+    private let repoPopup: NSPopUpButton = WorkspacePopUpButton()
     private var scopeButtons: [GitDiffScope: WorkspaceButton] = [:]
     private let totalAdditionsLabel = WorkspaceTheme.label("", size: 11.5, color: GitDiffColors.additionText, weight: .medium)
     private let totalDeletionsLabel = WorkspaceTheme.label("", size: 11.5, color: GitDiffColors.deletionText, weight: .medium)

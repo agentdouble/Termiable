@@ -11,7 +11,7 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
     private let qaRunsContainer = NSStackView()
     private let bugsContainer = NSStackView()
 
-    private let projectPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let projectPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let bugHuntSwitch = NSSwitch()
     private let webHealthSwitch = NSSwitch()
     private let staticOnlyCheckbox = NSButton(checkboxWithTitle: "Statique uniquement", target: nil, action: nil)

@@ -30,7 +30,7 @@ final class WorkspaceDetail: NSViewController {
     private let cancel = WorkspaceButton("Cancel")
     private let browse = WorkspaceButton("Browse…")
     private let nameField = NSTextField()
-    private let machine = NSPopUpButton()
+    private let machine: NSPopUpButton = WorkspacePopUpButton()
     private var machines: [SSHConnection] = []
     private var onMachine: ((SSHConnection?) -> Void)?
     private static let defaultFieldWidth: CGFloat = 270

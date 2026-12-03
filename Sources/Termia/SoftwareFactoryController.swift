@@ -26,8 +26,8 @@ final class SoftwareFactoryController: NSViewController {
     let topBar = NSView()
     private var leftClusterLeading: NSLayoutConstraint?
     private var headerInset: CGFloat = 0
-    let machineSelector = NSPopUpButton(frame: .zero, pullsDown: false)
-    let projectFilter = NSPopUpButton(frame: .zero, pullsDown: false)
+    let machineSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    let projectFilter: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let sectionTabs = SegmentedPill(
         [
             ("Activité", "bolt.horizontal"),
@@ -673,7 +673,7 @@ final class SoftwareFactoryController: NSViewController {
         container.spacing = 8
         container.frame = NSRect(x: 0, y: 0, width: 420, height: 150)
 
-        let projPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let projPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
         for p in projects { projPopup.addItem(withTitle: p.name) }
         if let selectedProject, let idx = projects.firstIndex(where: { $0.name.lowercased() == selectedProject.lowercased() }) {
             projPopup.selectItem(at: idx)
@@ -745,17 +745,17 @@ final class SoftwareFactoryController: NSViewController {
         stack.spacing = 8
         stack.frame = NSRect(x: 0, y: 0, width: 440, height: 270)
 
-        let projPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let projPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
         for p in snapshot.projects { projPopup.addItem(withTitle: p.name) }
         if let defaultProject, let idx = snapshot.projects.firstIndex(where: { $0.name.lowercased() == defaultProject.lowercased() }) {
             projPopup.selectItem(at: idx)
         }
 
-        let sevPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let sevPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
         for s in snapshot.bugSeverities { sevPopup.addItem(withTitle: s) }
         sevPopup.selectItem(withTitle: "high")
 
-        let catPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let catPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
         for c in snapshot.bugCategories { catPopup.addItem(withTitle: c) }
         catPopup.selectItem(withTitle: "logic")
 

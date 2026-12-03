@@ -196,7 +196,7 @@ private final class AgentTerminalCard: NSView {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
         layer?.borderWidth = 1
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 6
         layer?.masksToBounds = true
         terminal.removeFromSuperview()
         terminal.setAccessibilityLabel(entry.title)

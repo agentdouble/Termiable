@@ -67,7 +67,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     let feedbackView = KanbanRequestTextView()
     private let feedbackFrame = NSView()
     let sendFeedbackButton = WorkspaceButton("Send", emphasized: true)
-    let projectPopup = NSPopUpButton()
+    let projectPopup: NSPopUpButton = WorkspacePopUpButton()
     let statusPicker: SegmentedPill
     private let progressField = NSTextField()
     private let prURLField = NSTextField()

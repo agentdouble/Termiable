@@ -39,8 +39,8 @@ final class KanbanController: NSViewController {
     private let leftControls = NSStackView()
     private var leftControlsLeading: NSLayoutConstraint?
     private var headerInset: CGFloat = 0
-    let machineSelector = NSPopUpButton()
-    private let projectFilter = NSPopUpButton()
+    let machineSelector: NSPopUpButton = WorkspacePopUpButton()
+    private let projectFilter: NSPopUpButton = WorkspacePopUpButton()
     let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
     let columnsButton = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Afficher ou replier des colonnes", title: "Colonnes")
     let remoteStatusButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser le Kanban distant", title: "")
@@ -1274,7 +1274,7 @@ private final class KanbanColumnView: NSView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 6
         updateBorder()
 
         setAccessibilityElement(false)
