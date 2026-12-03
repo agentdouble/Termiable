@@ -295,6 +295,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebarCollapse = splitViewItems.first?.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
             guard let self else { return }
             header.update(sidebarCollapsed: item.isCollapsed)
+            detail.setSidebarCollapsed(item.isCollapsed)
             if settings.sidebarCollapsed != item.isCollapsed { settings.sidebarCollapsed = item.isCollapsed }
         }
     }

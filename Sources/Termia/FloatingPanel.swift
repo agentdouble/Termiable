@@ -1,26 +1,22 @@
 import AppKit
 
-/// The main panel floats in the sky like a sheet laid on the print: barely rounded,
-/// lifted by a soft ink shadow, showing nothing but its content.
+/// The main workspace panel fills the detail pane edge-to-edge, separated from the
+/// sky sidebar (or collapsed title band) by a crisp hairline along the inner seam.
 final class FloatingPanel: NSView {
-    static let cornerRadius: CGFloat = 8
-
     /// Hosts terminals, settings, agents or the empty state.
     let body = NSView()
+    private let leadingEdge = CALayer()
+    private let topEdge = CALayer()
+    private var showsLeadingEdge = true
+    private var showsTopEdge = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.shadowColor = HalftoneArt.color(HalftoneArt.Palette.ink[0])
-        layer?.shadowOpacity = 0.45
-        layer?.shadowRadius = 14
-        layer?.shadowOffset = CGSize(width: 0, height: -6)
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
 
         body.wantsLayer = true
-        body.layer?.cornerRadius = Self.cornerRadius
         body.layer?.masksToBounds = true
-        body.layer?.borderWidth = 1
-        WorkspaceTheme.setBorder(body, color: WorkspaceTheme.panelEdge)
         WorkspaceTheme.fill(body, color: WorkspaceTheme.canvas)
         if #available(macOS 14, *) { body.clipsToBounds = true }
         body.translatesAutoresizingMaskIntoConstraints = false
@@ -31,11 +27,30 @@ final class FloatingPanel: NSView {
             body.topAnchor.constraint(equalTo: topAnchor),
             body.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+
+        for edge in [leadingEdge, topEdge] {
+            edge.zPosition = 100
+            layer?.addSublayer(edge)
+        }
+        topEdge.isHidden = true
+        updateEdgeColors()
     }
 
     required init?(coder: NSCoder) { nil }
 
-    /// Pins content to the panel's edges; the rounded corners clip it.
+    override var wantsUpdateLayer: Bool { true }
+
+    func setSidebarCollapsed(_ collapsed: Bool) {
+        showsLeadingEdge = !collapsed
+        showsTopEdge = collapsed
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        leadingEdge.isHidden = !showsLeadingEdge
+        topEdge.isHidden = !showsTopEdge
+        CATransaction.commit()
+    }
+
+    /// Pins content to the panel's edges.
     func embed(_ content: NSView) {
         content.translatesAutoresizingMaskIntoConstraints = false
         body.addSubview(content)
@@ -47,9 +62,33 @@ final class FloatingPanel: NSView {
         ])
     }
 
+    override func updateLayer() {
+        updateEdgeColors()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func layout() {
         super.layout()
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.cornerRadius,
-                                   cornerHeight: Self.cornerRadius, transform: nil)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        leadingEdge.frame = CGRect(x: 0, y: 0, width: 1, height: bounds.height)
+        topEdge.frame = CGRect(x: 0, y: max(0, bounds.height - 1), width: bounds.width, height: 1)
+        CATransaction.commit()
+    }
+
+    private func updateEdgeColors() {
+        let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!
+        appearance.performAsCurrentDrawingAppearance {
+            let color = WorkspaceTheme.border.cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            leadingEdge.backgroundColor = color
+            topEdge.backgroundColor = color
+            CATransaction.commit()
+        }
     }
 }

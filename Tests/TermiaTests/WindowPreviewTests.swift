@@ -101,6 +101,7 @@ final class WindowPreviewTests: XCTestCase {
         ])
         if scene == "collapsed" { sidebarItem.isCollapsed = true }
         header.update(sidebarCollapsed: sidebarItem.isCollapsed)
+        detail.setSidebarCollapsed(sidebarItem.isCollapsed)
 
         switch scene {
         case "session", "collapsed":

@@ -23,7 +23,7 @@ final class SessionTabBar: NSView {
     var browserAvailable = true { didSet { refreshBrowserButton() } }
     private let browserButton = WorkspaceButton(symbol: "globe", help: "Show Agent Browser")
     private var browserObserver: NSObjectProtocol?
-    private let scroll = NSScrollView()
+    private let scroll = TabBarScrollView()
     private let tabs = NSStackView()
     let addButton = WorkspaceButton(symbol: "plus", help: "New Tab")
     private var items: [Item] = []
@@ -75,6 +75,23 @@ final class SessionTabBar: NSView {
 
     required init?(coder: NSCoder) { nil }
     deinit { if let browserObserver { NotificationCenter.default.removeObserver(browserObserver) } }
+
+    override var mouseDownCanMoveWindow: Bool { isAtWindowTop }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isAtWindowTop else { super.mouseDown(with: event); return }
+        if event.clickCount == 2 {
+            window?.performZoom(nil)
+        } else {
+            window?.performDrag(with: event)
+        }
+    }
+
+    fileprivate var isAtWindowTop: Bool {
+        guard let content = window?.contentView else { return false }
+        let frameInWindow = convert(bounds, to: nil)
+        return frameInWindow.maxY >= content.bounds.height - 2
+    }
 
     private func refreshBrowserButton() { browserButton.isHidden = !browserAvailable || !UserDefaults.standard.bool(forKey: "agentBrowserEnabled") }
     @objc private func showBrowser() { onBrowser?() }
@@ -237,4 +254,21 @@ private final class SessionTabControl: NSView {
     @objc private func selectTab() { onSelect?() }
     @objc private func closeTab() { onClose?() }
     @objc private func openInFinder() { onOpenInFinder?() }
+}
+
+private final class TabBarScrollView: NSScrollView {
+    private var isAtWindowTop: Bool {
+        (superview as? SessionTabBar)?.isAtWindowTop == true
+    }
+
+    override var mouseDownCanMoveWindow: Bool { isAtWindowTop }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isAtWindowTop else { super.mouseDown(with: event); return }
+        if event.clickCount == 2 {
+            window?.performZoom(nil)
+        } else {
+            window?.performDrag(with: event)
+        }
+    }
 }

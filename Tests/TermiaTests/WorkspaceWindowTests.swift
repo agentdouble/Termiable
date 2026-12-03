@@ -28,11 +28,14 @@ final class WorkspaceWindowTests: XCTestCase {
         let views = descendants(try XCTUnwrap(window.contentView))
         XCTAssertEqual(views.filter { $0 is SkyView }.count, 2, "sidebar and detail share the sky")
         let panel = try XCTUnwrap(views.first { $0 is FloatingPanel })
+        let contentBounds = try XCTUnwrap(window.contentView).bounds
+        let detailRect = controller.workspace.detail.view.convert(controller.workspace.detail.view.bounds, to: nil)
         let frame = panel.convert(panel.bounds, to: nil)
-        // Only the terminal floats in the sky: the title band above it stays free for moving the window.
-        XCTAssertLessThanOrEqual(frame.maxY, window.contentLayoutRect.maxY)
-        XCTAssertGreaterThan(frame.minY, 8)
-        XCTAssertLessThan(frame.maxX, window.contentLayoutRect.maxX - 8)
+        // With the sidebar open, the workspace panel fills the detail pane edge-to-edge in height and to the right edge.
+        XCTAssertEqual(frame.minY, 0, accuracy: 1)
+        XCTAssertEqual(frame.maxY, contentBounds.height, accuracy: 1)
+        XCTAssertEqual(frame.minX, detailRect.minX, accuracy: 1)
+        XCTAssertEqual(frame.maxX, contentBounds.width, accuracy: 1)
         let sidebar = try XCTUnwrap(controller.workspace.splitViewItems.first?.viewController.view)
         XCTAssertEqual(sidebar.appearance?.name, .darkAqua, "light text on the sky in Day and Night")
 
@@ -52,11 +55,9 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertLessThan(toggle.minX, zoomFrame.maxX + 20)
         XCTAssertEqual(new.minX - toggle.maxX, 6, accuracy: 1)
         XCTAssertLessThan(new.maxX, sidebar.convert(sidebar.bounds, to: nil).maxX)
-        XCTAssertGreaterThanOrEqual(frame.minY, 0)
-        XCTAssertLessThanOrEqual(frame.maxY, min(toggle.minY, new.minY), "the panel stays under the header")
         XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Hide Sidebar")
 
-        // Collapsing the sidebar leaves both controls where they were, above the panel.
+        // Collapsing the sidebar leaves both controls where they were, above the panel, while keeping bottom/sides flush.
         header.sidebarToggle.performClick(nil)
         window.layoutIfNeeded()
         XCTAssertEqual(controller.workspace.splitViewItems.first?.isCollapsed, true)
@@ -66,6 +67,9 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(header.sidebarToggle.convert(header.sidebarToggle.bounds, to: nil), toggle)
         XCTAssertEqual(header.new.convert(header.new.bounds, to: nil), new)
         let collapsedPanel = panel.convert(panel.bounds, to: nil)
+        XCTAssertEqual(collapsedPanel.minX, 0, accuracy: 1)
+        XCTAssertEqual(collapsedPanel.maxX, contentBounds.width, accuracy: 1)
+        XCTAssertEqual(collapsedPanel.minY, 0, accuracy: 1)
         XCTAssertLessThan(collapsedPanel.minX, toggle.minX, "the panel widened under the header")
         XCTAssertLessThanOrEqual(collapsedPanel.maxY, min(toggle.minY, new.minY))
 
@@ -74,6 +78,8 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(controller.workspace.splitViewItems.first?.isCollapsed, false)
         XCTAssertFalse(controller.workspace.settings.sidebarCollapsed)
         XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Hide Sidebar")
+        let restoredPanel = panel.convert(panel.bounds, to: nil)
+        XCTAssertEqual(restoredPanel.maxY, contentBounds.height, accuracy: 1)
     }
 
     /// Full screen hides the title bar and its safe area: the header keeps the same band,
@@ -107,12 +113,18 @@ final class WorkspaceWindowTests: XCTestCase {
         let list = scroll.convert(scroll.bounds, to: nil)
         XCTAssertGreaterThanOrEqual(min(toggle.minY, new.minY) - list.maxY, 2, "the list stays under the header")
         let panel = try XCTUnwrap(workspace.detail.view.subviews.first { $0 is FloatingPanel })
-        XCTAssertLessThanOrEqual(panel.convert(panel.bounds, to: nil).maxY, min(toggle.minY, new.minY))
+        let openPanel = panel.convert(panel.bounds, to: nil)
+        XCTAssertEqual(openPanel.maxY, top, accuracy: 1, "open sidebar lets the workspace fill the full height")
+        XCTAssertEqual(openPanel.minY, 0, accuracy: 1)
+        XCTAssertEqual(openPanel.maxX, try XCTUnwrap(window.contentView).bounds.width, accuracy: 1)
 
         header.sidebarToggle.performClick(nil)
         window.layoutIfNeeded()
         XCTAssertEqual(header.sidebarToggle.convert(header.sidebarToggle.bounds, to: nil), toggle)
         let collapsedPanel = panel.convert(panel.bounds, to: nil)
+        XCTAssertEqual(collapsedPanel.minX, 0, accuracy: 1)
+        XCTAssertEqual(collapsedPanel.minY, 0, accuracy: 1)
+        XCTAssertEqual(collapsedPanel.maxX, try XCTUnwrap(window.contentView).bounds.width, accuracy: 1)
         XCTAssertLessThan(collapsedPanel.minX, toggle.minX)
         XCTAssertLessThanOrEqual(collapsedPanel.maxY, min(toggle.minY, new.minY),
                                  "collapsed, the panel still leaves the band to the header")
