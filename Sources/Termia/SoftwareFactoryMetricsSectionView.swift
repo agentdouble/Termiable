@@ -106,7 +106,7 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
         }
 
         if rows.isEmpty {
-            let empty = WorkspaceTheme.label("Aucune consommation enregistrée.", size: 12.5, color: WorkspaceTheme.muted)
+            let empty = SFLayout.singleLineLabel("Aucune consommation enregistrée.", size: 12.5, color: WorkspaceTheme.muted)
             rows = [SettingsLayout.wide(empty, verticalInset: 10)]
         }
 
@@ -136,12 +136,7 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
         artifactProjectPopup.isEnabled = hasProjects
         loadArtifactsButton.isEnabled = hasProjects
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let pickerRow = NSStackView(views: [artifactProjectPopup, spacer, loadArtifactsButton])
-        pickerRow.orientation = .horizontal
-        pickerRow.alignment = .centerY
-        pickerRow.spacing = 8
+        let pickerRow = SFLayout.splitRow(leading: artifactProjectPopup, trailing: loadArtifactsButton, spacing: 8, stretchLeading: false)
 
         var rows: [NSView] = [SettingsLayout.wide(pickerRow, verticalInset: 8)]
 
@@ -158,23 +153,19 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
 
         if let memory = loadedMemory, memory.project == activeArtifactProject {
             if memory.journeys.isEmpty {
-                let empty = WorkspaceTheme.label("Aucun parcours mémoire vérifié pour ce projet.", size: 12, color: WorkspaceTheme.muted)
+                let empty = SFLayout.singleLineLabel("Aucun parcours mémoire vérifié pour ce projet.", size: 12, color: WorkspaceTheme.muted)
                 rows.append(SettingsLayout.wide(empty, verticalInset: 8))
             } else {
                 for journey in memory.journeys.prefix(20) {
-                    let title = WorkspaceTheme.label(journey.criterion.isEmpty ? journey.id : journey.criterion, size: 12.5, weight: .medium)
-                    title.lineBreakMode = .byTruncatingTail
+                    let title = SFLayout.wrappingLabel(journey.criterion.isEmpty ? journey.id : journey.criterion, size: 12.5, color: WorkspaceTheme.text, weight: .medium, maxLines: 2)
                     let cmd = journey.command.joined(separator: " ")
-                    let meta = WorkspaceTheme.label(
+                    let meta = SFLayout.wrappingLabel(
                         "Attendu : \(journey.expected)\(cmd.isEmpty ? "" : " · \(cmd)")",
                         size: 11.5,
-                        color: WorkspaceTheme.muted
+                        color: WorkspaceTheme.muted,
+                        maxLines: 2
                     )
-                    meta.lineBreakMode = .byTruncatingTail
-                    let col = NSStackView(views: [title, meta])
-                    col.orientation = .vertical
-                    col.alignment = .leading
-                    col.spacing = 2
+                    let col = SFLayout.textColumn([title, meta], spacing: 2)
                     rows.append(SettingsLayout.wide(col, verticalInset: 7))
                 }
             }
@@ -186,10 +177,13 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
     }
 
     private func metricValueLabel(_ text: String) -> NSTextField {
-        let label = WorkspaceTheme.label(text, size: 12.5, color: WorkspaceTheme.muted)
+        let label = SFLayout.singleLineLabel(
+            text,
+            size: 12.5,
+            color: WorkspaceTheme.muted,
+            compressionPriority: NSLayoutConstraint.Priority(240)
+        )
         label.alignment = .right
-        label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return label
     }
 

@@ -338,4 +338,104 @@ final class SoftwareFactoryHubTests: XCTestCase {
         XCTAssertFalse(workspace.sidebar.view.hasAmbiguousLayout)
         workspace.stopAll()
     }
+
+    @MainActor
+    func testLongUnblockAndActivityTextsNeverOverflowViewportOrPushControlsOffscreen() throws {
+        let longText = String(
+            repeating: "GitHub Actions backend check failed on TestCourseTemplatesMultiTenantIsolation because TRUNCATE CASCADE in auth_isolation_test.go:559 wipes foreign-key tables — ",
+            count: 3
+        )
+        let longJSON = Self.sampleOverviewEnvelopeJSON
+            .replacingOccurrences(of: "\"Cache npm COW ajouté\"", with: "\"\(longText)\"")
+            .replacingOccurrences(of: "\"Test timeout sur ffmpeg\"", with: "\"\(longText)\"")
+            .replacingOccurrences(of: "\"Aucun bug détecté sur 214edc9\"", with: "\"\(longText)\"")
+            .replacingOccurrences(of: "\"Vérifier la largeur 220pt dans XCTest\"", with: "\"\(longText)\"")
+            .replacingOccurrences(of: "\"error_log_tail\": \"\"", with: "\"error_log_tail\": \"\(longText)\"")
+            .replacingOccurrences(of: "\"detail\": \"\"", with: "\"detail\": \"\(longText)\"")
+
+        let envelope = try JSONDecoder().decode(
+            SFRPCEnvelope<SFOverviewSnapshot>.self,
+            from: Data(longJSON.utf8)
+        )
+        let overview = try XCTUnwrap(envelope.data)
+        let client = SoftwareFactoryClient(transport: { _, _, _, _ in Data(longJSON.utf8) })
+        let settingsStore = SoftwareFactorySettingsStore(binaryPath: "")
+        let controller = SoftwareFactoryController(client: client, settingsStore: settingsStore)
+
+        for width in [CGFloat(1040), CGFloat(680)] {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: width, height: 700),
+                styleMask: [.titled, .closable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.contentViewController = controller
+            controller.applySnapshotForTesting(overview)
+
+            for section in SoftwareFactoryController.Section.allCases {
+                controller.selectSection(section)
+                window.setContentSize(NSSize(width: width, height: 700))
+                window.layoutIfNeeded()
+
+                XCTAssertEqual(controller.view.bounds.width, width, accuracy: 1.0, "Section \(section) stretched root view at width \(width)")
+                XCTAssertFalse(controller.view.hasAmbiguousLayout, "Ambiguous layout in section \(section) at width \(width)")
+
+                let tabsRect = controller.sectionTabs.convert(controller.sectionTabs.bounds, to: controller.view)
+                XCTAssertGreaterThanOrEqual(tabsRect.minX, 0, "Section tabs clipped on left in \(section) at width \(width)")
+                XCTAssertLessThanOrEqual(tabsRect.maxX, width + 1, "Section tabs pushed off-screen on right in \(section) at width \(width)")
+
+                let newJobRect = controller.newJobButton.convert(controller.newJobButton.bounds, to: controller.view)
+                XCTAssertLessThanOrEqual(newJobRect.maxX, width + 1, "Top bar right cluster pushed off-screen in \(section) at width \(width)")
+
+                let activeView: NSView
+                let expectedMaxWidth: CGFloat
+                switch section {
+                case .activity: activeView = controller.activityView; expectedMaxWidth = 820
+                case .qaBugs: activeView = controller.qaBugsView; expectedMaxWidth = 820
+                case .unblocker: activeView = controller.unblockerView; expectedMaxWidth = 820
+                case .metrics: activeView = controller.metricsView; expectedMaxWidth = 820
+                case .settings: activeView = controller.settingsView; expectedMaxWidth = SettingsLayout.maximumWidth
+                }
+
+                XCTAssertLessThanOrEqual(activeView.frame.width, min(expectedMaxWidth, width - 48) + 1, "Section \(section) exceeded max width at window width \(width)")
+                let activeRect = activeView.convert(activeView.bounds, to: controller.view)
+                XCTAssertGreaterThanOrEqual(activeRect.minX, 23, "Section \(section) left margin broken at width \(width)")
+                XCTAssertLessThanOrEqual(activeRect.maxX, width - 23, "Section \(section) overflowed right edge at width \(width)")
+
+                if section == .unblocker {
+                    let switches = findViews(in: controller.unblockerView, matching: { $0 is NSSwitch })
+                    XCTAssertEqual(switches.count, 2)
+                    for sw in switches {
+                        let rect = sw.convert(sw.bounds, to: controller.view)
+                        XCTAssertGreaterThan(rect.width, 10)
+                        XCTAssertLessThanOrEqual(rect.maxX, width - 24, "Unblocker switch pushed off-screen at width \(width)")
+                    }
+                    let reportButtons = findViews(in: controller.unblockerView, matching: { ($0 as? NSButton)?.title == "Rapport" })
+                    XCTAssertEqual(reportButtons.count, 1)
+                    if let btn = reportButtons.first {
+                        let rect = btn.convert(btn.bounds, to: controller.view)
+                        XCTAssertLessThanOrEqual(rect.maxX, width - 24, "Unblocker Rapport button pushed off-screen at width \(width)")
+                    }
+                    let summaryLabels = findViews(in: controller.unblockerView, matching: {
+                        ($0 as? NSTextField)?.stringValue.contains("TestCourseTemplatesMultiTenantIsolation") == true
+                    })
+                    XCTAssertEqual(summaryLabels.count, 1)
+                    if let label = summaryLabels.first {
+                        XCTAssertGreaterThan(label.frame.height, 20, "Long unblocker summary should wrap onto 2 lines at width \(width)")
+                        let rect = label.convert(label.bounds, to: controller.view)
+                        XCTAssertLessThanOrEqual(rect.maxX, width - 24, "Summary label overflowed right edge at width \(width)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func findViews(in root: NSView, matching predicate: (NSView) -> Bool) -> [NSView] {
+        var found: [NSView] = []
+        if predicate(root) { found.append(root) }
+        for child in root.subviews {
+            found.append(contentsOf: findViews(in: child, matching: predicate))
+        }
+        return found
+    }
 }

@@ -32,7 +32,7 @@ final class SoftwareFactorySettingsView: NSStackView {
     private var allocPerProjectControl: NumericStepperRow!
     private var allocWorkersControl: NumericStepperRow!
     private var allocUnblockersControl: NumericStepperRow!
-    private let allocationUsageLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted)
+    private let allocationUsageLabel = SFLayout.singleLineLabel("", size: 11.5, color: WorkspaceTheme.muted)
     let saveAllocationButton = WorkspaceButton("Enregistrer", emphasized: true)
 
     let ideasProjectPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -41,12 +41,12 @@ final class SoftwareFactorySettingsView: NSStackView {
     let ideasGuidanceView = NSTextView()
     let runIdeasButton = WorkspaceButton(symbol: "sparkles", help: "Générer des idées maintenant", title: "Générer")
     let saveIdeasButton = WorkspaceButton("Enregistrer", emphasized: true)
-    private let emptyProjectsLabel = WorkspaceTheme.label("Aucun projet enregistré dans SoftwareFactory.", size: 12, color: WorkspaceTheme.muted)
+    private let emptyProjectsLabel = SFLayout.singleLineLabel("Aucun projet enregistré dans SoftwareFactory.", size: 12, color: WorkspaceTheme.muted)
     private var ideasDetailRows: [NSView] = []
     private var ideasEmptyRow: NSView?
 
     let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser depuis SoftwareFactory", title: "Actualiser")
-    let statusLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted)
+    let statusLabel = SFLayout.wrappingLabel("", size: 11.5, color: WorkspaceTheme.muted, maxLines: 2)
 
     init(store: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()) {
         self.store = store
@@ -164,9 +164,6 @@ final class SoftwareFactorySettingsView: NSStackView {
         machinePopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 104).isActive = true
         machinePopup.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
 
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.maximumNumberOfLines = 2
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         refreshButton.target = self
         refreshButton.action = #selector(refreshTapped)
         refreshButton.setAccessibilityIdentifier("sf.settings.refresh")

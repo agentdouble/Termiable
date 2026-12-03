@@ -93,8 +93,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
             metaParts.append("En pause")
         }
 
-        let infoLabel = WorkspaceTheme.label(metaParts.joined(separator: "  ·  "), size: 12.5, weight: .medium)
-        infoLabel.lineBreakMode = .byTruncatingTail
+        let infoLabel = SFLayout.singleLineLabel(metaParts.joined(separator: "  ·  "), size: 12.5, weight: .medium)
 
         let syncBtn = WorkspaceButton(symbol: "arrow.triangle.2.circlepath", help: "Synchroniser le Kanban", title: "Sync")
         syncBtn.setAccessibilityIdentifier("sf.service.sync")
@@ -117,18 +116,9 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         installBtn.target = self
         installBtn.action = #selector(serviceInstallTapped(_:))
 
-        let leftGroup = NSStackView(views: [dot, infoLabel])
-        leftGroup.orientation = .horizontal
-        leftGroup.alignment = .centerY
-        leftGroup.spacing = 8
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let row = NSStackView(views: [leftGroup, spacer, syncBtn, restartBtn, installBtn])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
+        let leftGroup = SFLayout.badgeTitleRow(badge: dot, title: infoLabel, spacing: 8)
+        let actions = SFLayout.actionCluster([syncBtn, restartBtn, installBtn], spacing: 8)
+        let row = SFLayout.splitRow(leading: leftGroup, trailing: actions, spacing: 12)
 
         let autoMergeSwitch = NSSwitch()
         autoMergeSwitch.state = svc.autoMergeAll ? .on : .off
@@ -142,10 +132,8 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         ]
 
         if !svc.errorLogTail.isEmpty {
-            let errLabel = WorkspaceTheme.label(svc.errorLogTail, size: 11, color: WorkspaceTheme.attention)
+            let errLabel = SFLayout.wrappingLabel(svc.errorLogTail, size: 11, color: WorkspaceTheme.attention, maxLines: 6)
             errLabel.font = WorkspaceTheme.mono(11)
-            errLabel.lineBreakMode = .byWordWrapping
-            errLabel.maximumNumberOfLines = 6
             errLabel.isSelectable = true
             rows.append(SettingsLayout.wide(errLabel, verticalInset: 8))
         }
@@ -166,7 +154,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         guard !filtered.isEmpty else { return }
 
         let rows: [NSView] = filtered.map { proj in
-            let title = WorkspaceTheme.label(proj.name, size: 13, weight: .semibold)
+            let title = SFLayout.singleLineLabel(proj.name, size: 13, weight: .semibold)
             var badges: [String] = []
             if proj.jobsActive > 0 { badges.append("\(proj.jobsActive) actif(s)") }
             badges.append("\(proj.jobsTotal) jobs")
@@ -176,16 +164,8 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
             if proj.bugHunt { badges.append("Bug-hunt") }
             if proj.designConfigured { badges.append("Design") }
 
-            let meta = WorkspaceTheme.label(badges.joined(separator: " · "), size: 11.5, color: WorkspaceTheme.muted)
-            meta.lineBreakMode = .byTruncatingTail
-
-            let left = NSStackView(views: [title, meta])
-            left.orientation = .vertical
-            left.alignment = .leading
-            left.spacing = 2
-
-            let spacer = NSView()
-            spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let meta = SFLayout.singleLineLabel(badges.joined(separator: " · "), size: 11.5, color: WorkspaceTheme.muted)
+            let left = SFLayout.textColumn([title, meta], spacing: 2)
 
             let amBtn = WorkspaceButton(
                 symbol: proj.autoMerge ? "arrow.triangle.merge" : "arrow.triangle.branch",
@@ -209,10 +189,8 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
             pauseBtn.identifier = NSUserInterfaceItemIdentifier(proj.name)
             pauseBtn.tag = proj.paused ? 0 : 1
 
-            let row = NSStackView(views: [left, spacer, amBtn, pauseBtn])
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            row.spacing = 8
+            let actions = SFLayout.actionCluster([amBtn, pauseBtn], spacing: 8)
+            let row = SFLayout.splitRow(leading: left, trailing: actions, spacing: 12)
             return SettingsLayout.wide(row, verticalInset: 8)
         }
 
@@ -233,36 +211,25 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         guard !activeEntries.isEmpty else { return }
 
         let rows: [NSView] = activeEntries.map { entry in
-        let header = WorkspaceTheme.label(
-            "#\(entry.number) · \(entry.project) · \(entry.state.uppercased())",
-            size: 12.5,
-            color: entry.state == "blocked" ? WorkspaceTheme.attention : WorkspaceTheme.text,
-            weight: .semibold
-        )
+            let header = SFLayout.singleLineLabel(
+                "#\(entry.number) · \(entry.project) · \(entry.state.uppercased())",
+                size: 12.5,
+                color: entry.state == "blocked" ? WorkspaceTheme.attention : WorkspaceTheme.text,
+                weight: .semibold
+            )
             let subtitleText = entry.detail.isEmpty ? entry.title : "\(entry.title) — \(entry.detail)"
-            let sub = WorkspaceTheme.label(subtitleText, size: 11.5, color: WorkspaceTheme.muted)
-            sub.lineBreakMode = .byTruncatingTail
+            let sub = SFLayout.wrappingLabel(subtitleText, size: 11.5, color: WorkspaceTheme.muted, maxLines: 2)
+            let left = SFLayout.textColumn([header, sub], spacing: 2)
 
-            let left = NSStackView(views: [header, sub])
-            left.orientation = .vertical
-            left.alignment = .leading
-            left.spacing = 2
-
-            let spacer = NSView()
-            spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-            let row = NSStackView(views: [left, spacer])
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            row.spacing = 8
-
+            var trailing: NSView?
             if entry.state == "queued" || entry.state == "blocked" {
                 let cancelBtn = WorkspaceButton(symbol: "xmark", help: "Retirer de la file de fusion", title: "Retirer")
                 cancelBtn.target = self
                 cancelBtn.action = #selector(cancelMergeTapped(_:))
                 cancelBtn.tag = entry.seq
-                row.addArrangedSubview(cancelBtn)
+                trailing = cancelBtn
             }
+            let row = SFLayout.splitRow(leading: left, trailing: trailing, spacing: 12)
             return SettingsLayout.wide(row, verticalInset: 8)
         }
 
@@ -282,7 +249,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
 
         let rows: [NSView]
         if filtered.isEmpty {
-            let empty = WorkspaceTheme.label("Aucune demande enregistrée.", size: 12.5, color: WorkspaceTheme.muted)
+            let empty = SFLayout.singleLineLabel("Aucune demande enregistrée.", size: 12.5, color: WorkspaceTheme.muted)
             rows = [SettingsLayout.wide(empty, verticalInset: 12)]
         } else {
             rows = filtered.prefix(35).map { buildJobRow($0) }
@@ -296,39 +263,32 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
     private func buildJobRow(_ job: SFJobSummary) -> NSView {
         let stateColor = Self.color(forState: job.state, isLive: job.isLive, paused: job.paused)
         let stateTag = job.paused ? "PAUSE" : (job.isLive ? "EN COURS" : job.state.uppercased())
-        let badge = WorkspaceTheme.label(stateTag, size: 10.5, color: stateColor, weight: .semibold)
+        let badge = SFLayout.badgeLabel(stateTag, color: stateColor)
 
-        let title = WorkspaceTheme.label(job.title.isEmpty ? job.id : job.title, size: 13, weight: .medium)
-        title.lineBreakMode = .byTruncatingTail
+        let title = SFLayout.singleLineLabel(job.title.isEmpty ? job.id : job.title, size: 13, weight: .medium)
 
         var metaParts = [job.project, String(job.id.prefix(8)), "essai \(job.attempt)"]
         if !job.lastEventKind.isEmpty { metaParts.append(job.lastEventKind) }
         if job.costUSD > 0 { metaParts.append(String(format: "$%.3f", job.costUSD)) }
         else if job.totalTokens > 0 { metaParts.append("\(Self.formatCompact(job.totalTokens)) tok") }
-        let meta = WorkspaceTheme.label(metaParts.joined(separator: " · "), size: 11.5, color: WorkspaceTheme.muted)
+        let meta = SFLayout.singleLineLabel(metaParts.joined(separator: " · "), size: 11.5, color: WorkspaceTheme.muted)
 
-        let header = NSStackView(views: [badge, title])
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.spacing = 8
-
-        let textCol = NSStackView(views: [header, meta])
-        textCol.orientation = .vertical
-        textCol.alignment = .leading
-        textCol.spacing = 3
+        let header = SFLayout.badgeTitleRow(badge: badge, title: title)
+        var lines: [NSView] = [header, meta]
 
         if !job.feedback.isEmpty {
-            let fb = WorkspaceTheme.label(job.feedback, size: 11.5, color: job.state == "failed" || job.state == "clarify" ? WorkspaceTheme.attention : WorkspaceTheme.muted)
-            fb.lineBreakMode = .byTruncatingTail
-            fb.maximumNumberOfLines = 2
-            textCol.addArrangedSubview(fb)
+            let fb = SFLayout.wrappingLabel(
+                job.feedback,
+                size: 11.5,
+                color: job.state == "failed" || job.state == "clarify" ? WorkspaceTheme.attention : WorkspaceTheme.muted,
+                maxLines: 2
+            )
+            lines.append(fb)
         }
 
-        let actions = NSStackView()
-        actions.orientation = .horizontal
-        actions.alignment = .centerY
-        actions.spacing = 6
+        let textCol = SFLayout.textColumn(lines, spacing: 3)
 
+        var actionButtons: [NSView] = []
         for prURL in job.prURLs.prefix(2) {
             if let url = URL(string: prURL) {
                 let prNum = prURL.split(separator: "/").last.map { "#\($0)" } ?? "PR"
@@ -337,7 +297,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
                 prBtn.action = #selector(openURLTapped(_:))
                 prBtn.toolTip = prURL
                 prBtn.identifier = NSUserInterfaceItemIdentifier(url.absoluteString)
-                actions.addArrangedSubview(prBtn)
+                actionButtons.append(prBtn)
             }
         }
 
@@ -345,32 +305,32 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         logsBtn.target = self
         logsBtn.action = #selector(jobLogsTapped(_:))
         logsBtn.identifier = NSUserInterfaceItemIdentifier(job.id)
-        actions.addArrangedSubview(logsBtn)
+        actionButtons.append(logsBtn)
 
         if job.state == "failed" || job.state == "interrupted" || (job.state == "running" && !job.isLive) {
             let resumeBtn = WorkspaceButton(symbol: "play.fill", help: "Reprendre la demande", title: "Reprendre")
             resumeBtn.target = self
             resumeBtn.action = #selector(jobResumeTapped(_:))
             resumeBtn.identifier = NSUserInterfaceItemIdentifier(job.id)
-            actions.addArrangedSubview(resumeBtn)
+            actionButtons.append(resumeBtn)
 
             let unblockBtn = WorkspaceButton(symbol: "wrench.and.screwdriver", help: "Lancer le Débloqueur", title: "Débloquer")
             unblockBtn.target = self
             unblockBtn.action = #selector(jobUnblockTapped(_:))
             unblockBtn.identifier = NSUserInterfaceItemIdentifier(job.id)
-            actions.addArrangedSubview(unblockBtn)
+            actionButtons.append(unblockBtn)
         } else if job.state == "clarify" {
             let answerBtn = WorkspaceButton(symbol: "bubble.left", help: "Répondre au coordinateur", title: "Répondre", emphasized: true)
             answerBtn.target = self
             answerBtn.action = #selector(jobReviseOrAnswerTapped(_:))
             answerBtn.identifier = NSUserInterfaceItemIdentifier(job.id)
-            actions.addArrangedSubview(answerBtn)
+            actionButtons.append(answerBtn)
         } else if job.state == "verified" || job.state == "approved" || job.state == "pr_opened" {
             let reviseBtn = WorkspaceButton(symbol: "pencil", help: "Demander une révision sur la PR", title: "Réviser")
             reviseBtn.target = self
             reviseBtn.action = #selector(jobReviseOrAnswerTapped(_:))
             reviseBtn.identifier = NSUserInterfaceItemIdentifier(job.id)
-            actions.addArrangedSubview(reviseBtn)
+            actionButtons.append(reviseBtn)
         }
 
         if job.state == "queued" || job.state == "running" || job.state == "retry" || job.paused {
@@ -383,16 +343,11 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
             pauseBtn.action = #selector(jobPauseTapped(_:))
             pauseBtn.identifier = NSUserInterfaceItemIdentifier(job.id)
             pauseBtn.tag = job.paused ? 0 : 1
-            actions.addArrangedSubview(pauseBtn)
+            actionButtons.append(pauseBtn)
         }
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let row = NSStackView(views: [textCol, spacer, actions])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 10
+        let actions = SFLayout.actionCluster(actionButtons, spacing: 6)
+        let row = SFLayout.splitRow(leading: textCol, trailing: actions, spacing: 10)
         return SettingsLayout.wide(row, verticalInset: 8)
     }
 

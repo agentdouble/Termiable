@@ -84,12 +84,7 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
         let cooldownControl = numericRow(field: cooldownField, stepper: cooldownStepper)
         let parallelControl = numericRow(field: parallelField, stepper: parallelStepper)
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let footerRow = NSStackView(views: [runNowButton, spacer, saveButton])
-        footerRow.orientation = .horizontal
-        footerRow.alignment = .centerY
-        footerRow.spacing = 10
+        let footerRow = SFLayout.splitRow(leading: runNowButton, trailing: saveButton, stretchLeading: false)
 
         let rows: [NSView] = [
             SettingsLayout.row("Débloqueur automatique", enabledSwitch),
@@ -114,7 +109,7 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
 
         let rows: [NSView]
         if runs.isEmpty {
-            let empty = WorkspaceTheme.label("Aucune intervention enregistrée.", size: 12.5, color: WorkspaceTheme.muted)
+            let empty = SFLayout.singleLineLabel("Aucune intervention enregistrée.", size: 12.5, color: WorkspaceTheme.muted)
             rows = [SettingsLayout.wide(empty, verticalInset: 10)]
         } else {
             rows = runs.prefix(25).map { buildRunRow($0) }
@@ -134,51 +129,43 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
         default: stateColor = WorkspaceTheme.muted
         }
 
-        let badge = WorkspaceTheme.label(run.state.uppercased(), size: 10.5, color: stateColor, weight: .semibold)
+        let badge = SFLayout.badgeLabel(run.state.uppercased(), color: stateColor)
         var titleParts = [run.project.isEmpty ? "SF" : run.project, String(run.jobID.prefix(8))]
         if !run.action.isEmpty { titleParts.append(run.action) }
         if !run.category.isEmpty { titleParts.append(run.category) }
-        let title = WorkspaceTheme.label(titleParts.joined(separator: " · "), size: 12.5, weight: .semibold)
+        let title = SFLayout.singleLineLabel(titleParts.joined(separator: " · "), size: 12.5, weight: .semibold)
 
-        let head = NSStackView(views: [badge, title])
-        head.orientation = .horizontal
-        head.alignment = .centerY
-        head.spacing = 8
-
-        let col = NSStackView(views: [head])
-        col.orientation = .vertical
-        col.alignment = .leading
-        col.spacing = 3
+        let head = SFLayout.badgeTitleRow(badge: badge, title: title)
+        var lines: [NSView] = [head]
 
         let detailText = !run.summary.isEmpty ? run.summary : run.error
         if !detailText.isEmpty {
-            let sub = WorkspaceTheme.label(detailText, size: 11.5, color: run.error.isEmpty ? WorkspaceTheme.muted : WorkspaceTheme.attention)
-            sub.lineBreakMode = .byTruncatingTail
-            sub.maximumNumberOfLines = 2
-            col.addArrangedSubview(sub)
+            let sub = SFLayout.wrappingLabel(
+                detailText,
+                size: 11.5,
+                color: run.error.isEmpty ? WorkspaceTheme.muted : WorkspaceTheme.attention,
+                maxLines: 2
+            )
+            lines.append(sub)
         }
 
         if !run.sfCommit.isEmpty {
-            let commitLabel = WorkspaceTheme.label(
+            let commitLabel = SFLayout.singleLineLabel(
                 "Correctif SF : \(run.sfBranch.isEmpty ? "" : "\(run.sfBranch) · ")\(String(run.sfCommit.prefix(10)))",
                 size: 11,
                 color: WorkspaceTheme.accent
             )
-            col.addArrangedSubview(commitLabel)
+            lines.append(commitLabel)
         }
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let col = SFLayout.textColumn(lines, spacing: 3)
 
         let inspectBtn = WorkspaceButton(symbol: "doc.text", help: "Afficher le rapport complet", title: "Rapport")
         inspectBtn.target = self
         inspectBtn.action = #selector(inspectRunTapped(_:))
         inspectBtn.identifier = NSUserInterfaceItemIdentifier(run.id)
 
-        let row = NSStackView(views: [col, spacer, inspectBtn])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
+        let row = SFLayout.splitRow(leading: col, trailing: inspectBtn, spacing: 12)
         return SettingsLayout.wide(row, verticalInset: 8)
     }
 

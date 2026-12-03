@@ -42,9 +42,11 @@ final class SoftwareFactoryController: NSViewController {
     let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser SoftwareFactory", title: "")
 
     let statusBanner = NSView()
-    private let statusLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted)
+    private let statusLabel = SFLayout.wrappingLabel("", size: 11.5, color: WorkspaceTheme.muted, maxLines: 2)
     private let scroll = NSScrollView()
     private let documentContainer = SFFlippedDocumentView()
+    private var scrollTopToPillBar: NSLayoutConstraint?
+    private var scrollTopToStatusBanner: NSLayoutConstraint?
 
     let activityView = SoftwareFactoryActivitySectionView()
     let qaBugsView = SoftwareFactoryQABugsSectionView()
@@ -165,7 +167,6 @@ final class SoftwareFactoryController: NSViewController {
         WorkspaceTheme.fill(statusBanner, color: WorkspaceTheme.sidebar)
         statusBanner.translatesAutoresizingMaskIntoConstraints = false
         statusBanner.isHidden = true
-        statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusBanner.addSubview(statusLabel)
         root.addSubview(statusBanner)
@@ -185,6 +186,10 @@ final class SoftwareFactoryController: NSViewController {
         preferredMachineWidth.priority = NSLayoutConstraint.Priority(450)
         let preferredProjectWidth = projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 140)
         preferredProjectWidth.priority = NSLayoutConstraint.Priority(450)
+        let topToPillBar = scroll.topAnchor.constraint(equalTo: pillBar.bottomAnchor, constant: 8)
+        let topToBanner = scroll.topAnchor.constraint(equalTo: statusBanner.bottomAnchor, constant: 6)
+        scrollTopToPillBar = topToPillBar
+        scrollTopToStatusBanner = topToBanner
 
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -228,7 +233,7 @@ final class SoftwareFactoryController: NSViewController {
 
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: pillBar.bottomAnchor, constant: 8),
+            topToPillBar,
             scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
             documentContainer.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
@@ -490,8 +495,11 @@ final class SoftwareFactoryController: NSViewController {
         let maxWidth: CGFloat = selectedSection == .settings ? SettingsLayout.maximumWidth : 820
         let preferred = sectionView.widthAnchor.constraint(equalToConstant: maxWidth)
         preferred.priority = NSLayoutConstraint.Priority(450)
+        let maxCap = sectionView.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth)
+        maxCap.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
             preferred,
+            maxCap,
             sectionView.centerXAnchor.constraint(equalTo: documentContainer.centerXAnchor),
             sectionView.leadingAnchor.constraint(greaterThanOrEqualTo: documentContainer.leadingAnchor, constant: 24),
             sectionView.trailingAnchor.constraint(lessThanOrEqualTo: documentContainer.trailingAnchor, constant: -24),
@@ -544,12 +552,17 @@ final class SoftwareFactoryController: NSViewController {
     private func setStatus(_ text: String, isError: Bool) {
         statusLabel.stringValue = text
         statusLabel.textColor = isError ? WorkspaceTheme.attention : WorkspaceTheme.muted
-        statusBanner.isHidden = text.isEmpty
+        let hidden = text.isEmpty
+        statusBanner.isHidden = hidden
+        scrollTopToPillBar?.isActive = hidden
+        scrollTopToStatusBanner?.isActive = !hidden
     }
 
     private func clearStatus() {
         statusLabel.stringValue = ""
         statusBanner.isHidden = true
+        scrollTopToStatusBanner?.isActive = false
+        scrollTopToPillBar?.isActive = true
     }
 
     private func loadProjectArtifacts(_ project: String) {
@@ -782,15 +795,12 @@ final class SoftwareFactoryController: NSViewController {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 760, height: 540))
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
 
-        let title = WorkspaceTheme.label("\(job.project) · \(job.title)", size: 13.5, weight: .semibold)
-        title.lineBreakMode = .byTruncatingTail
+        let title = SFLayout.singleLineLabel("\(job.project) · \(job.title)", size: 13.5, weight: .semibold)
         let closeBtn = WorkspaceButton("Fermer", emphasized: true)
         closeBtn.target = sheet
         closeBtn.action = #selector(SFSheetController.closeSheet)
 
-        let bar = NSStackView(views: [title, NSView(), closeBtn])
-        bar.orientation = .horizontal
-        bar.alignment = .centerY
+        let bar = SFLayout.splitRow(leading: title, trailing: closeBtn)
         bar.translatesAutoresizingMaskIntoConstraints = false
         activityPanel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(bar)
@@ -820,14 +830,12 @@ final class SoftwareFactoryController: NSViewController {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 720, height: 500))
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
 
-        let header = WorkspaceTheme.label(title, size: 13.5, weight: .semibold)
+        let header = SFLayout.singleLineLabel(title, size: 13.5, weight: .semibold)
         let closeBtn = WorkspaceButton("Fermer", emphasized: true)
         closeBtn.target = sheet
         closeBtn.action = #selector(SFSheetController.closeSheet)
 
-        let bar = NSStackView(views: [header, NSView(), closeBtn])
-        bar.orientation = .horizontal
-        bar.alignment = .centerY
+        let bar = SFLayout.splitRow(leading: header, trailing: closeBtn)
         bar.translatesAutoresizingMaskIntoConstraints = false
 
         let textScroll = NSScrollView()
@@ -836,6 +844,11 @@ final class SoftwareFactoryController: NSViewController {
         textScroll.translatesAutoresizingMaskIntoConstraints = false
         let textView = NSTextView()
         textView.isEditable = false
+        textView.isHorizontallyResizable = false
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainerInset = NSSize(width: 8, height: 8)
         textView.font = WorkspaceTheme.mono(11.5)
         textView.textColor = WorkspaceTheme.text
         textView.backgroundColor = WorkspaceTheme.sidebar

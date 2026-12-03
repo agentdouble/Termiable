@@ -109,10 +109,11 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
         runQABtn.target = self
         runQABtn.action = #selector(runQATapped)
 
-        let launchRow = NSStackView(views: [staticOnlyCheckbox, createKanbanCheckbox, NSView(), runQABtn])
-        launchRow.orientation = .horizontal
-        launchRow.alignment = .centerY
-        launchRow.spacing = 12
+        let optionsCluster = NSStackView(views: [staticOnlyCheckbox, createKanbanCheckbox])
+        optionsCluster.orientation = .horizontal
+        optionsCluster.alignment = .centerY
+        optionsCluster.spacing = 12
+        let launchRow = SFLayout.splitRow(leading: optionsCluster, trailing: runQABtn, spacing: 12, stretchLeading: false)
 
         let rows: [NSView] = [
             SettingsLayout.row("Projet", projectPopup),
@@ -135,44 +136,28 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
 
         let rows: [NSView]
         if runs.isEmpty {
-            let empty = WorkspaceTheme.label("Aucune campagne QA enregistrée.", size: 12.5, color: WorkspaceTheme.muted)
+            let empty = SFLayout.singleLineLabel("Aucune campagne QA enregistrée.", size: 12.5, color: WorkspaceTheme.muted)
             rows = [SettingsLayout.wide(empty, verticalInset: 10)]
         } else {
             rows = runs.prefix(15).map { run in
                 let passed = run.state == "passed"
-                let badge = WorkspaceTheme.label(
+                let badge = SFLayout.badgeLabel(
                     passed ? "OK" : run.state.uppercased(),
-                    size: 10.5,
-                    color: passed ? .systemGreen : WorkspaceTheme.attention,
-                    weight: .semibold
+                    color: passed ? .systemGreen : WorkspaceTheme.attention
                 )
                 let headerText = "\(run.project) · \(run.rev) (\(String(run.sha.prefix(8))))"
-                let title = WorkspaceTheme.label(headerText, size: 12.5, weight: .semibold)
-                let summary = WorkspaceTheme.label(run.summary.isEmpty ? run.id : run.summary, size: 11.5, color: WorkspaceTheme.muted)
-                summary.lineBreakMode = .byTruncatingTail
+                let title = SFLayout.singleLineLabel(headerText, size: 12.5, weight: .semibold)
+                let summary = SFLayout.wrappingLabel(run.summary.isEmpty ? run.id : run.summary, size: 11.5, color: WorkspaceTheme.muted, maxLines: 2)
 
-                let headRow = NSStackView(views: [badge, title])
-                headRow.orientation = .horizontal
-                headRow.alignment = .centerY
-                headRow.spacing = 8
-
-                let left = NSStackView(views: [headRow, summary])
-                left.orientation = .vertical
-                left.alignment = .leading
-                left.spacing = 2
-
-                let spacer = NSView()
-                spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                let headRow = SFLayout.badgeTitleRow(badge: badge, title: title)
+                let left = SFLayout.textColumn([headRow, summary], spacing: 2)
 
                 let reportBtn = WorkspaceButton(symbol: "doc.text", help: "Voir le rapport QA", title: "Rapport")
                 reportBtn.target = self
                 reportBtn.action = #selector(inspectQARunTapped(_:))
                 reportBtn.identifier = NSUserInterfaceItemIdentifier(run.id)
 
-                let row = NSStackView(views: [left, spacer, reportBtn])
-                row.orientation = .horizontal
-                row.alignment = .centerY
-                row.spacing = 8
+                let row = SFLayout.splitRow(leading: left, trailing: reportBtn, spacing: 12)
                 return SettingsLayout.wide(row, verticalInset: 8)
             }
         }
@@ -202,16 +187,11 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
         reportBtn.target = self
         reportBtn.action = #selector(reportBugTapped)
 
-        let toolbarSpacer = NSView()
-        toolbarSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let toolbar = NSStackView(views: [bugFilter, toolbarSpacer, reportBtn])
-        toolbar.orientation = .horizontal
-        toolbar.alignment = .centerY
-        toolbar.spacing = 10
+        let toolbar = SFLayout.splitRow(leading: bugFilter, trailing: reportBtn, spacing: 10, stretchLeading: false)
 
         var rows: [NSView] = [SettingsLayout.wide(toolbar, verticalInset: 8)]
         if filtered.isEmpty {
-            let empty = WorkspaceTheme.label("Aucun bug dans ce filtre.", size: 12.5, color: WorkspaceTheme.muted)
+            let empty = SFLayout.singleLineLabel("Aucun bug dans ce filtre.", size: 12.5, color: WorkspaceTheme.muted)
             rows.append(SettingsLayout.wide(empty, verticalInset: 10))
         } else {
             for bug in filtered.prefix(30) {
@@ -230,47 +210,33 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
         case "critical", "high": sevColor = WorkspaceTheme.attention
         default: sevColor = WorkspaceTheme.muted
         }
-        let badge = WorkspaceTheme.label(bug.severity.uppercased(), size: 10.5, color: sevColor, weight: .semibold)
-        let title = WorkspaceTheme.label(bug.title, size: 13, weight: .medium)
-        title.lineBreakMode = .byTruncatingTail
+        let badge = SFLayout.badgeLabel(bug.severity.uppercased(), color: sevColor)
+        let title = SFLayout.singleLineLabel(bug.title, size: 13, weight: .medium)
 
         let originLabel = bug.escaped ? "Échappé" : "Attrapé par SF"
         var metaParts = [bug.project, bug.category, bug.status, originLabel]
         if !bug.file.isEmpty { metaParts.append(bug.file) }
-        let meta = WorkspaceTheme.label(metaParts.joined(separator: " · "), size: 11.5, color: WorkspaceTheme.muted)
+        let meta = SFLayout.singleLineLabel(metaParts.joined(separator: " · "), size: 11.5, color: WorkspaceTheme.muted)
 
-        let head = NSStackView(views: [badge, title])
-        head.orientation = .horizontal
-        head.alignment = .centerY
-        head.spacing = 8
-
-        let col = NSStackView(views: [head, meta])
-        col.orientation = .vertical
-        col.alignment = .leading
-        col.spacing = 2
+        let head = SFLayout.badgeTitleRow(badge: badge, title: title)
+        var lines: [NSView] = [head, meta]
 
         if !bug.guardrail.isEmpty {
-            let guardLabel = WorkspaceTheme.label("Garde-fou : \(bug.guardrail)", size: 11.5, color: WorkspaceTheme.accent)
-            guardLabel.lineBreakMode = .byTruncatingTail
-            guardLabel.maximumNumberOfLines = 2
-            col.addArrangedSubview(guardLabel)
+            let guardLabel = SFLayout.wrappingLabel("Garde-fou : \(bug.guardrail)", size: 11.5, color: WorkspaceTheme.accent, maxLines: 2)
+            lines.append(guardLabel)
         }
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let col = SFLayout.textColumn(lines, spacing: 2)
 
-        let row = NSStackView(views: [col, spacer])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-
+        var trailing: NSView?
         if bug.status == "open" || bug.status == "fixing" {
             let resolveBtn = WorkspaceButton(symbol: "checkmark.circle", help: "Clore ce bug et enregistrer un garde-fou", title: "Résoudre")
             resolveBtn.target = self
             resolveBtn.action = #selector(resolveBugTapped(_:))
             resolveBtn.identifier = NSUserInterfaceItemIdentifier(bug.id)
-            row.addArrangedSubview(resolveBtn)
+            trailing = resolveBtn
         }
+        let row = SFLayout.splitRow(leading: col, trailing: trailing, spacing: 12)
         return SettingsLayout.wide(row, verticalInset: 8)
     }
 
