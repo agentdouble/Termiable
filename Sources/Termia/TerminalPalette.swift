@@ -23,21 +23,21 @@ struct TerminalPalette {
         base = ansi.map { $0.map(Self.rgb) } ?? (colors.hasLightBackground ? Self.lightANSI : Self.darkANSI)
     }
 
-    /// Basic colors on night ink: soft print colors, with cream for white and slate for black.
+    /// Basic colors on carbon obsidian: crisp contrast with warm Mistral amber & flame accents.
     static let inkANSI: [UInt32] = [
-        0x1c2a3c, 0xf08a7e, 0x9fd39a, 0xf2dc8c, 0x8ab4e8, 0xc9a8e8, 0x86d0cc, 0xd6d8c6,
-        0x5d7280, 0xff9f94, 0xb6e4ad, 0xfbe9a8, 0xa9c9f2, 0xdcc0f2, 0xa4e2dd, 0xf4f2de,
+        0x27272b, 0xff6542, 0x5fd38d, 0xffaf01, 0x55b3fb, 0xc99cf4, 0x56d3c8, 0xe4e4e7,
+        0x71717a, 0xff825c, 0x86e3ab, 0xffca4b, 0x82c8ff, 0xddb9ff, 0x80e5dc, 0xfafaf4,
     ]
 
-    /// Basic colors on cream paper, inked dark enough to read.
+    /// Basic colors on alabaster paper, crisp carbon inks with solar orange/amber tones.
     static let paperInkANSI: [UInt32] = [
-        0x0e1a33, 0xb23a2c, 0x2f6e3a, 0x8a6200, 0x255a9e, 0x7a3f96, 0x19656f, 0x5d6a6c,
-        0x5a6b72, 0xc8483a, 0x3a8246, 0x9c7200, 0x3270b4, 0x8c52aa, 0x217783, 0x7d8a8a,
+        0x18181b, 0xd93018, 0x1d7a42, 0xb86200, 0x0066c4, 0x7a3eb1, 0x0f717a, 0x6d6d78,
+        0x52525b, 0xfa500f, 0x249250, 0xd47700, 0x0082e6, 0x9152cc, 0x148a94, 0x8c8c96,
     ]
 
-    /// Lit cream on ink; deep slate on paper.
-    static let inkCursor: UInt32 = 0xf5dc78
-    static let paperCursor: UInt32 = 0x1f5160
+    /// Mistral solar orange cursor in both Night and Day modes.
+    static let inkCursor: UInt32 = 0xff8204
+    static let paperCursor: UInt32 = 0xfa500f
 
     private static let darkANSI = [
         0x20252d, 0xe27079, 0x90c78e, 0xe0ba7a, 0x7da9e4, 0xc697dd, 0x79c8ca, 0xc5cdd8,

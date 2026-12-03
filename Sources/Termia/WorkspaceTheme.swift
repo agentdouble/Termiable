@@ -1,27 +1,28 @@
 import AppKit
 
-/// Halftone: the window is a sky printed in dots and crosses, from navy ink to
-/// cream, as on an old screen print. The terminal floats in it on cream paper by
-/// day and on ink by night. The sidebar sits on the sky, so it always uses the
-/// light-on-dark (night) variant of these colors.
+/// Mistral-inspired architectural palette: warm alabaster paper by day, deep carbon
+/// obsidian by night, crisp 1px grid hairlines, and solar flame-orange accents.
 enum WorkspaceTheme {
-    /// Title band behind the native buttons, before the sky is laid out: the sky's paper.
-    static let skyTop = color(HalftoneArt.Palette.ink[0], day: HalftoneArt.Palette.ink[2])
-    /// Raised surfaces inside the panel: fields, agent cards.
-    static let sidebar = color(0x0e1a31, day: 0xebe7d0)
-    /// Terminal and panel body.
-    static let canvas = color(0x070d20, day: 0xf6f3e4)
-    static let border = color(0x23384c, day: 0xd2d0b9)
-    static let panelEdge = color(0xf1eed2, 0.12, day: 0xffffff, 0.5)
-    static let text = color(0xedebd5, day: 0x0e1a33)
-    static let muted = color(0xb3c0ba, day: 0x56676b)
-    /// Lit cream on the sky, deep slate ink on the paper by day.
-    static let accent = color(0xf2e29a, day: 0x1f5160)
-    /// Selection marks, focus rings and the cursor.
-    static let spark = color(0xf5dc78, day: 0x1f5160)
-    static let selected = color(0xf1eed2, 0.14, day: 0x1f5160, 0.1)
+    /// Title band behind the native buttons, matching the sidebar surface.
+    static let skyTop = color(0x16161a, day: 0xf5f4ef)
+    /// Sidebar, tab strip, settings cards and raised surfaces.
+    static let sidebar = color(0x16161a, day: 0xf5f4ef)
+    /// Terminal and main workspace canvas.
+    static let canvas = color(0x101013, day: 0xfbfbf8)
+    /// Crisp 1px architectural hairlines.
+    static let border = color(0x27272b, day: 0xe4e3de)
+    static let panelEdge = color(0x27272b, day: 0xe4e3de)
+    static let text = color(0xfafaf4, day: 0x18181b)
+    static let muted = color(0x9e9ea8, day: 0x6d6d78)
+    /// Signature Mistral solar orange.
+    static let accent = color(0xff8204, day: 0xfa500f)
+    /// Selection bars, active tab markers, focus rings and the cursor.
+    static let spark = color(0xfa500f, day: 0xfa500f)
+    static let selected = color(0xfafaf4, 0.075, day: 0x18181b, 0.055)
     /// Agent questions and errors.
-    static let attention = color(0xf0a070, day: 0xb4461f)
+    static let attention = color(0xff5229, day: 0xe10500)
+    /// Mistral five-band solar flame spectrum (gold -> amber -> orange -> vermilion -> crimson).
+    static let mistralSpectrum: [UInt32] = [0xffaf01, 0xff8204, 0xfa500f, 0xe51300, 0xc4001d]
     private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let borders = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
     private static let windows = NSMapTable<NSWindow, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)
@@ -98,11 +99,11 @@ enum WorkspaceTheme {
         mono(size, weight: weight)
     }
 
-    /// Small tracked capitals for group headings: sidebar spaces and settings sections.
+    /// Crisp tracked monospaced capitals for group headings: sidebar spaces and settings sections.
     static func heading(_ value: String) -> NSTextField {
         let field = NSTextField(labelWithString: value.uppercased())
         field.attributedStringValue = NSAttributedString(string: value.uppercased(), attributes: [
-            .font: ui(10.5, weight: .semibold), .foregroundColor: muted, .kern: 1.1,
+            .font: mono(10, weight: .semibold), .foregroundColor: muted, .kern: 1.2,
         ])
         return field
     }
@@ -219,25 +220,64 @@ final class WorkspaceButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-        if isEnabled && (emphasized || hover || isHighlighted) {
-            (hover || isHighlighted ? WorkspaceTheme.selected.blended(withFraction: 0.15, of: WorkspaceTheme.accent)
-                                    ?? WorkspaceTheme.selected : WorkspaceTheme.selected).setFill()
+        let radius: CGFloat = !compact && !outlined ? 4 : 6
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        let isPrimaryCTA = !compact && outlined && emphasized
+        let isActiveSegment = !compact && !outlined && emphasized
+
+        let textForeground: NSColor
+        let symbolForeground: NSColor
+
+        if isPrimaryCTA && isEnabled {
+            let fill = (hover || isHighlighted) ? WorkspaceTheme.spark : WorkspaceTheme.text
+            fill.setFill()
             path.fill()
-        }
-        if !compact && outlined {
+            let ink = (hover || isHighlighted) ? NSColor.white : WorkspaceTheme.canvas
+            textForeground = ink
+            symbolForeground = ink
+        } else if isActiveSegment && isEnabled {
+            WorkspaceTheme.canvas.setFill()
+            path.fill()
             WorkspaceTheme.border.setStroke()
             path.stroke()
+            textForeground = WorkspaceTheme.text
+            symbolForeground = WorkspaceTheme.accent
+        } else {
+            if isEnabled && (emphasized || hover || isHighlighted) {
+                WorkspaceTheme.selected.setFill()
+                path.fill()
+            } else if !compact && outlined {
+                WorkspaceTheme.canvas.setFill()
+                path.fill()
+            }
+            if !compact && outlined {
+                (isEnabled && (hover || isHighlighted) ? WorkspaceTheme.accent : WorkspaceTheme.border).setStroke()
+                path.stroke()
+            }
+            if compact {
+                let color = isEnabled && emphasized ? WorkspaceTheme.accent
+                    : (isEnabled && (hover || isHighlighted) ? WorkspaceTheme.text : WorkspaceTheme.muted)
+                textForeground = color
+                symbolForeground = color
+            } else if outlined {
+                let color = isEnabled ? ((hover || isHighlighted) ? WorkspaceTheme.accent : WorkspaceTheme.text) : WorkspaceTheme.muted
+                textForeground = color
+                symbolForeground = color
+            } else {
+                let color = isEnabled && (hover || isHighlighted) ? WorkspaceTheme.text : WorkspaceTheme.muted
+                textForeground = color
+                symbolForeground = color
+            }
         }
-        let foreground = isEnabled && (emphasized || hover) ? WorkspaceTheme.accent : WorkspaceTheme.muted
+
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font ?? WorkspaceTheme.ui(12),
-            .foregroundColor: foreground,
+            .foregroundColor: textForeground,
         ]
         let label = title as NSString
         let size = label.size(withAttributes: attributes)
         let horizontalInset: CGFloat = 10
-        let image = symbolName.flatMap { WorkspaceTheme.symbol($0, size: symbolSize, color: foreground) }
+        let image = symbolName.flatMap { WorkspaceTheme.symbol($0, size: symbolSize, color: symbolForeground) }
         let gap: CGFloat = (image != nil && !title.isEmpty) ? 6 : 0
         let imageWidth = image?.size.width ?? 0
         let contentWidth = imageWidth + gap + size.width

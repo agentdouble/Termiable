@@ -18,8 +18,6 @@ final class WorkspaceHeader: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        // Light text on the sky, like the sidebar, by Day and by Night.
-        appearance = NSAppearance(named: .darkAqua)
         for button in [sidebarToggle, new] {
             button.translatesAutoresizingMaskIntoConstraints = false
             addSubview(button)

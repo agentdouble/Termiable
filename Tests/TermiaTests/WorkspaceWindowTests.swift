@@ -37,7 +37,7 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(frame.minX, detailRect.minX, accuracy: 1)
         XCTAssertEqual(frame.maxX, contentBounds.width, accuracy: 1)
         let sidebar = try XCTUnwrap(controller.workspace.splitViewItems.first?.viewController.view)
-        XCTAssertEqual(sidebar.appearance?.name, .darkAqua, "light text on the sky in Day and Night")
+        XCTAssertNil(sidebar.appearance, "sidebar follows the app's Day / Night appearance")
 
         // The sidebar toggle, then New, follow the traffic lights on their axis.
         let header = controller.workspace.header

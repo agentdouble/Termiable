@@ -14,7 +14,7 @@ final class SegmentedPill: NSView {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
         layer?.borderWidth = 1
-        layer?.cornerRadius = 9
+        layer?.cornerRadius = 6
         let stack = NSStackView()
         stack.spacing = 2
         for (index, item) in items.enumerated() {
@@ -98,7 +98,7 @@ enum SettingsLayout {
         WorkspaceTheme.fill(card, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(card, color: WorkspaceTheme.border)
         card.layer?.borderWidth = 1
-        card.layer?.cornerRadius = 10
+        card.layer?.cornerRadius = 6
         for (index, row) in rows.enumerated() {
             if index > 0 {
                 let line = NSView()

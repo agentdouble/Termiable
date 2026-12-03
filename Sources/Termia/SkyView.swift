@@ -46,7 +46,10 @@ final class SkyView: NSView {
             print.minificationFilter = .nearest
             print.contentsGravity = .resize
         }
-        for sublayer in [skyRows, bank, wisp] { layer?.addSublayer(sublayer) }
+        for sublayer in [skyRows, bank, wisp] {
+            sublayer.isHidden = true
+            layer?.addSublayer(sublayer)
+        }
         setAccessibilityElement(false)
     }
 
@@ -120,13 +123,16 @@ final class SkyView: NSView {
     override func updateLayer() {
         let night = Self.isNight
         let art = Self.art(night: night)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer?.backgroundColor = HalftoneArt.color(Self.palette(night: night).ramp[0])
-        skyTile.contents = art?.sky
-        bank.contents = art?.bank
-        wisp.contents = art?.wisp
-        CATransaction.commit()
+        let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!
+        appearance.performAsCurrentDrawingAppearance {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.backgroundColor = WorkspaceTheme.sidebar.cgColor
+            skyTile.contents = art?.sky
+            bank.contents = art?.bank
+            wisp.contents = art?.wisp
+            CATransaction.commit()
+        }
     }
 
     override func layout() {
@@ -171,29 +177,21 @@ final class SkyView: NSView {
     }
 }
 
-/// Sidebar and panel share one sky, so the divider is printed on the same grid while remaining draggable.
+/// Sidebar and workspace share an architectural 1px hairline divider while remaining draggable.
 final class SkySplitView: NSSplitView {
     override var dividerColor: NSColor { .clear }
 
     override func drawDivider(in rect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext,
-              let art = SkyView.art(night: SkyView.isNight) else { return }
-        context.saveGState()
-        context.clip(to: rect)
-        if isFlipped {
-            context.translateBy(x: 0, y: bounds.height)
-            context.scaleBy(x: 1, y: -1)
+        let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!
+        appearance.performAsCurrentDrawingAppearance {
+            WorkspaceTheme.border.setFill()
+            rect.fill()
         }
-        context.interpolationQuality = .none
-        let tile = SkyView.tileSize
-        context.draw(art.sky, in: CGRect(x: bounds.minX, y: bounds.minY, width: tile, height: tile), byTiling: true)
-        context.draw(art.bank, in: SkyView.bankFrame(in: bounds))
-        context.draw(art.wisp, in: SkyView.wispFrame(in: bounds))
-        context.restoreGState()
     }
 }
 
-/// A small halftone print of the sky for empty panels: open sky between banks of cloud.
+/// Crisp Mistral-inspired geometric vignette for empty panels: subtle architectural grid
+/// with stepped solar-spectrum blocks.
 final class HalftoneVignette: NSView {
     private static let cells = (columns: 59, rows: 34)
 
@@ -202,7 +200,6 @@ final class HalftoneVignette: NSView {
         wantsLayer = true
         layer?.cornerRadius = 6
         layer?.masksToBounds = true
-        // A hairline keeps cream clouds from dissolving into the paper by day.
         layer?.borderWidth = 1
         WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
         setAccessibilityElement(false)
@@ -216,11 +213,94 @@ final class HalftoneVignette: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let palette = SkyView.palette(night: SkyView.isNight)
-        let (columns, rows) = Self.cells
-        HalftoneArt.draw(context, columns: columns, rows: rows, cellSize: CGFloat(HalftoneArt.pitch), palette: palette,
-                         seed: 0x5ce9e, field: HalftoneArt.scene(columns: columns, rows: rows, palette: palette,
-                                                                  seed: 0x5ce9e))
+        let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .darkAqua)!
+        appearance.performAsCurrentDrawingAppearance {
+            context.setFillColor(WorkspaceTheme.sidebar.cgColor)
+            context.fill(bounds)
+
+            // Architectural grid lines
+            let gridColor = WorkspaceTheme.border.withAlphaComponent(0.75).cgColor
+            context.setStrokeColor(gridColor)
+            context.setLineWidth(1)
+            let cols = 6
+            let rows = 4
+            for i in 1..<cols {
+                let x = (bounds.width * CGFloat(i) / CGFloat(cols)).rounded() + 0.5
+                context.move(to: CGPoint(x: x, y: 0))
+                context.addLine(to: CGPoint(x: x, y: bounds.height))
+            }
+            for j in 1..<rows {
+                let y = (bounds.height * CGFloat(j) / CGFloat(rows)).rounded() + 0.5
+                context.move(to: CGPoint(x: 0, y: y))
+                context.addLine(to: CGPoint(x: bounds.width, y: y))
+            }
+            context.strokePath()
+
+            // Crisp corner registration dots at key grid intersections
+            context.setFillColor(WorkspaceTheme.text.withAlphaComponent(0.45).cgColor)
+            for i in [1, cols - 1] {
+                for j in [1, rows - 1] {
+                    let x = (bounds.width * CGFloat(i) / CGFloat(cols)).rounded()
+                    let y = (bounds.height * CGFloat(j) / CGFloat(rows)).rounded()
+                    context.fill(CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
+                }
+            }
+
+            // Stepped Mistral solar flame spectrum blocks along the base
+            let spectrum = WorkspaceTheme.mistralSpectrum.map { HalftoneArt.color($0) }
+            let unit: CGFloat = 18
+            let leftBlocks: [(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, color: Int)] = [
+                (0, 0, unit * 1.4, unit * 1.4, 1),
+                (0, unit * 1.4, unit * 1.4, unit * 1.2, 0),
+                (unit * 1.4, 0, unit * 1.3, unit * 1.4, 2),
+                (unit * 2.7, 0, unit * 0.75, unit * 0.75, 0),
+            ]
+            for block in leftBlocks {
+                context.setFillColor(spectrum[block.color])
+                context.fill(CGRect(x: block.x, y: block.y, width: block.w, height: block.h))
+            }
+
+            // Right-side stepped blocks + signature rotated solar diamond
+            let rightX = bounds.width
+            let rightBlocks: [(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, color: Int)] = [
+                (rightX - unit * 1.4, 0, unit * 1.4, unit * 1.4, 1),
+                (rightX - unit * 1.4, unit * 1.4, unit * 1.4, unit * 1.2, 0),
+                (rightX - unit * 3.1, 0, unit * 1.3, unit * 1.3, 3),
+            ]
+            for block in rightBlocks {
+                context.setFillColor(spectrum[block.color])
+                context.fill(CGRect(x: block.x, y: block.y, width: block.w, height: block.h))
+            }
+
+            // Rotated Mistral flame diamond
+            context.saveGState()
+            context.translateBy(x: rightX - unit * 1.4, y: unit * 2.9)
+            context.rotate(by: .pi / 4)
+            context.setFillColor(spectrum[2])
+            let d = unit * 0.85
+            context.fill(CGRect(x: -d / 2, y: -d / 2, width: d, height: d))
+            context.restoreGState()
+
+            // Centered pixel-stepped M mark in the 5-band spectrum
+            let px: CGFloat = 6
+            let markW = 7 * px
+            let markH = 5 * px
+            let originX = ((bounds.width - markW) / 2).rounded()
+            let originY = ((bounds.height - markH) / 2 + 8).rounded()
+            let rowsMask: [[Int]] = [
+                [1, 0, 0, 0, 0, 0, 1], // bottom row (crimson)
+                [1, 0, 0, 1, 0, 0, 1], // vermilion
+                [1, 0, 1, 1, 1, 0, 1], // flame orange
+                [1, 1, 1, 0, 1, 1, 1], // amber
+                [1, 1, 0, 0, 0, 1, 1], // top row (gold)
+            ]
+            for (r, row) in rowsMask.enumerated() {
+                context.setFillColor(spectrum[spectrum.count - 1 - r])
+                for (c, lit) in row.enumerated() where lit == 1 {
+                    context.fill(CGRect(x: originX + CGFloat(c) * px, y: originY + CGFloat(r) * px, width: px, height: px))
+                }
+            }
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {

@@ -102,8 +102,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
     override func loadView() {
         view = NSView()
-        // The sidebar is open sky: light text on blue, whichever the app's appearance.
-        view.appearance = NSAppearance(named: .darkAqua)
         let sky = SkyView(frame: view.bounds)
         sky.autoresizingMask = [.width, .height]
         view.addSubview(sky)
@@ -158,25 +156,35 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }
         claudeUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.claude) }
         agyUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.agy) }
-        for child in [scroll, archives, settings, agents, kanban, factory, codexUsage, claudeUsage, agyUsage] as [NSView] {
+        let topDivider = NSView()
+        WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
+        let footerDivider = NSView()
+        WorkspaceTheme.fill(footerDivider, color: WorkspaceTheme.border)
+        let spectrumBar = MistralSpectrumBar()
+
+        for child in [topDivider, scroll, footerDivider, archives, settings, agents, kanban, factory, codexUsage, claudeUsage, agyUsage, spectrumBar] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
-        // The list starts under the title band, which the window header (sidebar toggle,
-        // New) keeps even in full screen where the safe area disappears.
-        let scrollTop = scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4)
-        scrollTop.priority = .defaultHigh
+        // Align the sidebar's top hairline at y = 36 with the workspace tab strip's bottom border.
         NSLayoutConstraint.activate([
-            scrollTop,
-            scroll.topAnchor.constraint(greaterThanOrEqualTo: view.topAnchor, constant: WorkspaceHeader.bandHeight + 4),
+            topDivider.topAnchor.constraint(equalTo: view.topAnchor, constant: 35),
+            topDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topDivider.heightAnchor.constraint(equalToConstant: 1),
+            scroll.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: archives.topAnchor, constant: -4),
+            scroll.bottomAnchor.constraint(equalTo: footerDivider.topAnchor, constant: -4),
+            footerDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            footerDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            footerDivider.heightAnchor.constraint(equalToConstant: 1),
+            footerDivider.bottomAnchor.constraint(equalTo: archives.topAnchor, constant: -6),
             archives.leadingAnchor.constraint(equalTo: settings.leadingAnchor),
             archives.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -4),
             settings.leadingAnchor.constraint(equalTo: view.leadingAnchor,
                                               constant: SidebarLayout.gutter - SidebarLayout.symbolInset),
-            settings.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
+            settings.bottomAnchor.constraint(equalTo: spectrumBar.topAnchor, constant: -8),
             agents.leadingAnchor.constraint(equalTo: settings.trailingAnchor, constant: 3),
             agents.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
             kanban.leadingAnchor.constraint(equalTo: agents.trailingAnchor, constant: 3),
@@ -190,6 +198,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             agyUsage.leadingAnchor.constraint(equalTo: claudeUsage.trailingAnchor, constant: 2),
             agyUsage.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
             agyUsage.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -4),
+            spectrumBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            spectrumBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            spectrumBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            spectrumBar.heightAnchor.constraint(equalToConstant: 2),
         ])
         for button in [settings, agents, kanban, factory] {
             NSLayoutConstraint.activate([
@@ -765,7 +777,7 @@ private final class SidebarRow: NSTableCellView {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         if isSpace {
             label.attributedStringValue = NSAttributedString(string: title, attributes: [
-                .font: WorkspaceTheme.ui(10.5, weight: .semibold), .foregroundColor: labelColor, .kern: 1.1,
+                .font: WorkspaceTheme.mono(10, weight: .semibold), .foregroundColor: labelColor, .kern: 1.2,
             ])
         }
         textField = label
@@ -861,7 +873,7 @@ private final class SidebarRow: NSTableCellView {
         if let symbol {
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
             icon.symbolConfiguration = .init(pointSize: isMachine ? 12 : 14, weight: .medium)
-            icon.contentTintColor = WorkspaceTheme.accent
+            icon.contentTintColor = WorkspaceTheme.muted
             icon.translatesAutoresizingMaskIntoConstraints = false
             addSubview(icon)
             NSLayoutConstraint.activate([
@@ -952,14 +964,28 @@ private final class WorkspaceSelectionRow: NSTableRowView {
         let rect = NSRect(x: bounds.minX, y: bounds.minY, width: visibleWidth, height: bounds.height)
             .insetBy(dx: 6, dy: 1.5)
         WorkspaceTheme.selected.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
-        // A spark of sunlight marks the open row.
+        NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+        // Crisp Mistral flame-orange vertical indicator on the active row.
         WorkspaceTheme.spark.setFill()
-        NSBezierPath(roundedRect: NSRect(x: rect.minX + 1, y: rect.midY - 6, width: 3, height: 12),
-                     xRadius: 1.5, yRadius: 1.5).fill()
+        NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.midY - 7, width: 2.5, height: 14),
+                     xRadius: 1, yRadius: 1).fill()
     }
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+/// Razor-thin 5-band Mistral solar spectrum stripe anchored to the bottom edge of the sidebar.
+private final class MistralSpectrumBar: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let colors = WorkspaceTheme.mistralSpectrum
+        let segmentWidth = bounds.width / CGFloat(colors.count)
+        for (index, hex) in colors.enumerated() {
+            let x = (CGFloat(index) * segmentWidth).rounded()
+            let nextX = index == colors.count - 1 ? bounds.width : (CGFloat(index + 1) * segmentWidth).rounded()
+            NSColor(cgColor: HalftoneArt.color(hex))?.setFill()
+            NSRect(x: x, y: 0, width: max(1, nextX - x), height: bounds.height).fill()
+        }
+    }
 }
 
 private final class ProjectColorSelectionPayload: NSObject {

@@ -52,12 +52,16 @@ final class SessionTabBar: NSView {
         browserButton.action = #selector(showBrowser)
         browserButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(browserButton)
+        let bottomDivider = NSView()
+        WorkspaceTheme.fill(bottomDivider, color: WorkspaceTheme.border)
+        bottomDivider.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bottomDivider)
         refreshBrowserButton()
         browserObserver = NotificationCenter.default.addObserver(forName: AgentBrowserCoordinator.changed, object: nil, queue: .main) { [weak self] _ in self?.refreshBrowserButton() }
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
             scroll.trailingAnchor.constraint(equalTo: browserButton.leadingAnchor, constant: -4),
             tabs.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             tabs.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
@@ -70,6 +74,10 @@ final class SessionTabBar: NSView {
             browserButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             browserButton.widthAnchor.constraint(equalToConstant: 28),
             browserButton.heightAnchor.constraint(equalToConstant: 28),
+            bottomDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bottomDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomDivider.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bottomDivider.heightAnchor.constraint(equalToConstant: 1),
         ])
     }
 
@@ -184,8 +192,23 @@ private final class SessionTabControl: NSView {
         select.makeMenu = { [weak self] in self?.contextMenu() }
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 5
+        layer?.masksToBounds = true
         WorkspaceTheme.fill(self, color: selected ? WorkspaceTheme.canvas : .clear)
+        if selected {
+            layer?.borderWidth = 1
+            WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
+            let indicator = NSView()
+            WorkspaceTheme.fill(indicator, color: WorkspaceTheme.spark)
+            indicator.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(indicator)
+            NSLayoutConstraint.activate([
+                indicator.leadingAnchor.constraint(equalTo: leadingAnchor),
+                indicator.trailingAnchor.constraint(equalTo: trailingAnchor),
+                indicator.bottomAnchor.constraint(equalTo: bottomAnchor),
+                indicator.heightAnchor.constraint(equalToConstant: 2),
+            ])
+        }
         select.isBordered = false
         select.setButtonType(.momentaryPushIn)
         select.font = WorkspaceTheme.ui(12, weight: selected ? .medium : .regular)
