@@ -211,6 +211,7 @@ final class WorkspaceController: NSSplitViewController {
         rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
         rail.onSettings = { [weak self] in self?.showSettings() }
+        rail.onToggleAppearance = { [weak self] in self?.toggleInterfaceAppearance() }
         detail.agentOverview.onOpenPane = { [weak self] sessionID, paneID in
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
@@ -389,6 +390,14 @@ final class WorkspaceController: NSSplitViewController {
 
     func showSettings() {
         showTab(.settings)
+    }
+
+    func toggleInterfaceAppearance() {
+        let current = InterfaceColorScheme(appearance: NSApp?.effectiveAppearance)
+        let next: InterfaceAppearance = current == .day ? .night : .day
+        settings.setInterfaceAppearance(next)
+        rail.updateAppearanceButton(isNight: next == .night)
+        detail.settingsPanel.updateAppearanceChoice()
     }
 
     func showSoftwareFactorySettings(projectName: String? = nil) {

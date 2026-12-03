@@ -11,11 +11,13 @@ final class WorkspaceRail: NSViewController {
     var onSoftwareFactory: (() -> Void)?
     var onShowArchivedProjects: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onToggleAppearance: (() -> Void)?
 
     let projectsButton = RailButton(symbol: "terminal", help: "Projects")
     let agentsButton = RailButton(symbol: "square.grid.2x2", help: "Agents")
     let kanbanButton = RailButton(symbol: "rectangle.split.3x1", help: "Kanban")
     let factoryButton = RailButton(symbol: "cpu", help: "SoftwareFactory")
+    let appearanceButton = RailButton(symbol: "moon", help: "Switch to Night Mode")
     let archivesButton = RailButton(symbol: "archivebox", help: "Archived Projects")
     let settingsButton = RailButton(symbol: "gearshape", help: "Settings")
 
@@ -26,6 +28,11 @@ final class WorkspaceRail: NSViewController {
     private let activeIndicator = NSView()
     private var indicatorCenterY: NSLayoutConstraint?
     private var activeTab: WorkspaceTab?
+    private var appearanceObservation: NSKeyValueObservation?
+
+    deinit {
+        appearanceObservation?.invalidate()
+    }
 
     override func loadView() {
         view = NSView()
@@ -48,6 +55,9 @@ final class WorkspaceRail: NSViewController {
         factoryButton.target = self
         factoryButton.action = #selector(openSoftwareFactory)
         factoryButton.setAccessibilityIdentifier("sidebar.softwareFactory")
+        appearanceButton.target = self
+        appearanceButton.action = #selector(toggleAppearance)
+        appearanceButton.setAccessibilityIdentifier("rail.appearance")
         archivesButton.target = self
         archivesButton.action = #selector(openArchivedProjects)
         settingsButton.target = self
@@ -74,7 +84,7 @@ final class WorkspaceRail: NSViewController {
         usageStack.alignment = .centerX
         usageStack.spacing = 4
 
-        let bottomStack = NSStackView(views: [archivesButton, settingsButton])
+        let bottomStack = NSStackView(views: [appearanceButton, archivesButton, settingsButton])
         bottomStack.orientation = .vertical
         bottomStack.alignment = .centerX
         bottomStack.spacing = 6
@@ -84,7 +94,7 @@ final class WorkspaceRail: NSViewController {
             view.addSubview(child)
         }
 
-        for button in [projectsButton, agentsButton, kanbanButton, factoryButton, archivesButton, settingsButton] {
+        for button in [projectsButton, agentsButton, kanbanButton, factoryButton, appearanceButton, archivesButton, settingsButton] {
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 34),
                 button.heightAnchor.constraint(equalToConstant: 34),
@@ -118,6 +128,18 @@ final class WorkspaceRail: NSViewController {
         ])
 
         setActiveTab(activeTab)
+        appearanceObservation = NSApp?.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self] app, _ in
+            let isNight = InterfaceColorScheme(appearance: app.effectiveAppearance) == .night
+            self?.updateAppearanceButton(isNight: isNight)
+        }
+        updateAppearanceButton(isNight: InterfaceColorScheme(appearance: NSApp?.effectiveAppearance) == .night)
+    }
+
+    func updateAppearanceButton(isNight: Bool) {
+        appearanceButton.symbolName = isNight ? "sun.max" : "moon"
+        let label = isNight ? "Switch to Day Mode" : "Switch to Night Mode"
+        appearanceButton.toolTip = label
+        appearanceButton.setAccessibilityLabel(label)
     }
 
     override func viewDidAppear() {
@@ -157,10 +179,11 @@ final class WorkspaceRail: NSViewController {
     @objc private func openSoftwareFactory() { onSoftwareFactory?() }
     @objc private func openArchivedProjects() { onShowArchivedProjects?() }
     @objc private func openSettings() { onSettings?() }
+    @objc private func toggleAppearance() { onToggleAppearance?() }
 }
 
 final class RailButton: NSButton {
-    let symbolName: String
+    var symbolName: String { didSet { needsDisplay = true } }
     var isActive = false { didSet { needsDisplay = true } }
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?

@@ -87,6 +87,13 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(controller.workspace.detail.headerInset, 0, accuracy: 1)
         let restoredPanel = panel.convert(panel.bounds, to: nil)
         XCTAssertEqual(restoredPanel.maxY, contentBounds.height, accuracy: 1)
+
+        // The left dock rail includes a quick Day / Night appearance toggle.
+        let initialNight = InterfaceColorScheme(appearance: NSApp.effectiveAppearance) == .night
+        XCTAssertEqual(controller.workspace.rail.appearanceButton.symbolName, initialNight ? "sun.max" : "moon")
+        controller.workspace.rail.appearanceButton.performClick(nil)
+        XCTAssertEqual(controller.workspace.settings.interfaceAppearance, initialNight ? .day : .night)
+        XCTAssertEqual(controller.workspace.rail.appearanceButton.symbolName, initialNight ? "moon" : "sun.max")
     }
 
     /// Full screen hides the title bar and its safe area: the header keeps the same band,

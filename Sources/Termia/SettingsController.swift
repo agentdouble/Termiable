@@ -309,7 +309,7 @@ final class SettingsController: NSViewController {
         }
     }
 
-    private func updateAppearanceChoice() {
+    func updateAppearanceChoice() {
         appearanceChoice.selectedIndex = InterfaceAppearance.allCases.firstIndex(of: settings.interfaceAppearance) ?? 0
     }
 }
