@@ -30,6 +30,17 @@ final class WorkspaceController: NSSplitViewController {
     var composerConnection: SSHConnection?
     var remoteFolderPicker: RemoteFolderPicker?
     let remoteQueue = DispatchQueue(label: "Mimpli.SSH", qos: .userInitiated)
+    var remoteReconnectPolicy = RemoteReconnectPolicy()
+    lazy var remotePrepareCoalescer = RemotePrepareCoalescer()
+    var remoteReconnectMonitor: RemoteReconnectMonitor?
+    var launchRemoteTerminal: (WorkspacePane, SSHConnection, String) throws -> Void = { pane, connection, directory in
+        try pane.terminal.launch(
+            shell: "/usr/bin/ssh",
+            directory: NSHomeDirectory(),
+            arguments: connection.arguments(interactive: true)
+                + [RemoteExecution.terminalCommand(directory: directory, paneID: pane.id)]
+        )
+    }
     var endingRemotePanes: Set<UUID> = []
     let archiveQueue = DispatchQueue(label: "Mimpli.WorktreeArchives", qos: .utility)
     var archiveOperations = 0
@@ -91,6 +102,10 @@ final class WorkspaceController: NSSplitViewController {
 
     required init?(coder: NSCoder) { nil }
 
+    deinit {
+        remoteReconnectMonitor?.stop()
+    }
+
     var hasActiveSessions: Bool { runs.values.contains { $0.hasActiveShell } }
 
     override func viewDidLoad() {
@@ -100,6 +115,7 @@ final class WorkspaceController: NSSplitViewController {
         configureChromeTabs()
         configureKanban()
         configureSoftwareFactory()
+        startRemoteReconnectMonitoring()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
         detail.terminalTabs.onGitDiff = { [weak self] in self?.showGitDiff() }
         configureDock()
@@ -173,6 +189,9 @@ final class WorkspaceController: NSSplitViewController {
             leaveTab(restoreSelection: false)
             composer = nil
             render(focus: true)
+            if let record = sidebar.selection as? SessionRecord, let run = runs[record.id], let pane = run.focusedPane {
+                reconnectPausedRemotePaneIfNeeded(pane, in: run)
+            }
         }
         sidebar.onSettings = { [weak self] in self?.showSettings() }
         sidebar.onAgents = { [weak self] in self?.showAgents() }
@@ -226,6 +245,7 @@ final class WorkspaceController: NSSplitViewController {
     func stopAll() {
         guard !isShuttingDown else { return }
         isShuttingDown = true
+        stopRemoteReconnectMonitoring()
         stopKanban()
         stopSoftwareFactory()
         explorerCheckpoint?.cancel(); explorerCheckpoint = nil
@@ -248,6 +268,7 @@ final class WorkspaceController: NSSplitViewController {
         for run in runs.values {
             for pane in run.panes.values {
                 pane.cancelIdentityProbe()
+                pane.cancelRemoteReconnect()
                 if pane.state.isActive { pane.terminal.stop() }
             }
         }

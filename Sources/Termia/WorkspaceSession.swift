@@ -24,6 +24,12 @@ final class WorkspacePane {
     var identityProbeWork: DispatchWorkItem?
     var savedDirectory: String?
     var remoteSplitSourceID: UUID?
+    var remoteReconnectWork: DispatchWorkItem?
+    var remoteReconnectAttempt = 0
+    var remoteConnected = false
+    var remoteLaunchedAt: Date?
+    var remoteReconnectSuppressed = false
+    var isRemoteReconnecting = false
     var resumeConversation: SavedAgentConversation?
     var resumeCodexThreadID: UUID? {
         get { resumeConversation?.agent == .codex ? resumeConversation?.id : nil }
@@ -34,11 +40,18 @@ final class WorkspacePane {
 
     deinit {
         identityProbeWork?.cancel()
+        remoteReconnectWork?.cancel()
     }
 
     func cancelIdentityProbe() {
         identityProbeWork?.cancel()
         identityProbeWork = nil
+    }
+
+    func cancelRemoteReconnect() {
+        remoteReconnectWork?.cancel()
+        remoteReconnectWork = nil
+        isRemoteReconnecting = false
     }
 
     init(id: UUID = UUID(), number: Int, appearance: TerminalAppearance, restartedAfterExit: Bool = false) {
@@ -262,6 +275,7 @@ final class WorkspaceSession {
     }
 
     func replace(_ pane: WorkspacePane, restartedAfterExit: Bool) -> WorkspacePane {
+        pane.cancelRemoteReconnect()
         let replacement = WorkspacePane(id: pane.id, number: pane.number, appearance: appearance,
                                         restartedAfterExit: restartedAfterExit)
         replacement.savedDirectory = connection == nil ? (pane.terminal.workingDirectory ?? pane.savedDirectory) : pane.savedDirectory

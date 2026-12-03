@@ -6,6 +6,10 @@ extension WorkspaceController {
     func updateProgram(_ program: TerminalProgramStatus?, title: String?,
                        for pane: WorkspacePane, in run: WorkspaceSession) {
         guard !isShuttingDown, pane.state == .running, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
+        if run.connection != nil, program != nil {
+            pane.remoteConnected = true
+            pane.remoteReconnectAttempt = 0
+        }
         let wasAgent = pane.showsInAgentOverview
         let statusChanged = pane.program != program
         let previousThreadID = pane.codexThreadID

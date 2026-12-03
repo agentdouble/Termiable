@@ -109,7 +109,7 @@ enum RemoteExecution {
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func prepare(_ connection: SSHConnection) throws {
+    static func prepare(_ connection: SSHConnection, timeout: TimeInterval = 25) throws {
         let files = try RemoteSessionResources.files()
         let payload = try JSONSerialization.data(withJSONObject: files).base64EncodedString()
         let script = """
@@ -126,7 +126,7 @@ enum RemoteExecution {
             os.chmod(temporary, 0o700)
             os.replace(temporary, path)
         """
-        _ = try run(connection, command: "command -v tmux >/dev/null || { echo 'Install tmux on this machine to use persistent sessions.' >&2; exit 1; }; " + ShellQuote.command(["python3", "-c", script, payload]))
+        _ = try run(connection, command: "command -v tmux >/dev/null || { echo 'Install tmux on this machine to use persistent sessions.' >&2; exit 1; }; " + ShellQuote.command(["python3", "-c", script, payload]), timeout: timeout)
     }
 
     static func terminalCommand(directory: String, paneID: UUID) -> String {

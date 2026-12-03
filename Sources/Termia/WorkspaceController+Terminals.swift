@@ -143,6 +143,7 @@ extension WorkspaceController {
         for pane in run.panes.values {
             AgentBrowserCoordinator.shared.revoke(pane.id)
             pane.cancelIdentityProbe()
+            pane.cancelRemoteReconnect()
             pane.terminal.onExit = nil
             pane.terminal.stop()
             if pane.id != record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
@@ -181,6 +182,7 @@ extension WorkspaceController {
         layout.onActivePaneChanged = { [weak self, weak run] id in
             guard let self, let run, let pane = run.panes[id] else { return }
             if pane.state == .saved { launch(pane, in: run) }
+            else { reconnectPausedRemotePaneIfNeeded(pane, in: run) }
             persistTerminalState(run)
         }
         layout.onSplit = { [weak self, weak run] id, direction in
@@ -213,6 +215,7 @@ extension WorkspaceController {
         if selectChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
         render(focus: true)
+        if let pane = run.focusedPane { reconnectPausedRemotePaneIfNeeded(pane, in: run) }
         persistTerminalState(run)
     }
 
@@ -238,6 +241,7 @@ extension WorkspaceController {
         for pane in removed {
             AgentBrowserCoordinator.shared.revoke(pane.id)
             pane.cancelIdentityProbe()
+            pane.cancelRemoteReconnect()
             pane.terminal.onExit = nil
             pane.terminal.stop()
             detail.agentOverview.forgetHiddenPane(pane.id)
@@ -246,10 +250,13 @@ extension WorkspaceController {
         refresh(run.record, focus: true)
     }
 
-    func launch(_ pane: WorkspacePane, in run: WorkspaceSession) {
+    func launch(_ pane: WorkspacePane, in run: WorkspaceSession, prepared: Bool = false) {
         guard !isShuttingDown, !pane.hasLaunched else { return }
         pane.hasLaunched = true
         pane.state = .running
+        pane.remoteReconnectSuppressed = false
+        pane.remoteConnected = false
+        pane.remoteLaunchedAt = nil
         pane.terminal.view.onCreateProject = { [weak self, weak run, weak pane] in
             guard let self, let run, let pane else { return }
             createProject(from: pane, in: run)
@@ -257,6 +264,14 @@ extension WorkspaceController {
         pane.terminal.view.onOpenInFinder = run.connection == nil ? { [weak self, weak run, weak pane] in
             guard let self, let run, let pane else { return }
             openInFinder(pane: pane, in: run)
+        } : nil
+        pane.terminal.onTitle = run.connection != nil ? { [weak self, weak run, weak pane] title in
+            guard let self, let run, let pane, !isShuttingDown,
+                  runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
+            if title == "Mimpli remote ready" {
+                pane.remoteConnected = true
+                pane.remoteReconnectAttempt = 0
+            }
         } : nil
         pane.terminal.onProgramUpdate = { [weak self, weak run, weak pane] program, title in
             guard let self, let run, let pane else { return }
@@ -270,26 +285,34 @@ extension WorkspaceController {
         if let connection = run.connection {
             let startingDirectory = pane.savedDirectory ?? run.workingDirectory
             let sourceID = pane.remoteSplitSourceID
+            if prepared, sourceID == nil {
+                startRemoteSSH(pane, connection: connection, directory: startingDirectory, in: run)
+                return
+            }
             pane.terminal.showMessage("Connecting to \(connection.name)…")
-            remoteQueue.async { [weak self, weak run, weak pane] in
-                let result = Result {
-                    try RemoteExecution.prepare(connection)
-                    guard let sourceID else { return startingDirectory }
-                    return try RemoteExecution.terminalDirectory(connection, paneID: sourceID)
-                }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, let run, let pane, !isShuttingDown,
-                          runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
-                    do {
-                        let directory = try result.get()
-                        try pane.terminal.launch(shell: "/usr/bin/ssh", directory: NSHomeDirectory(), arguments:
-                            connection.arguments(interactive: true) + [RemoteExecution.terminalCommand(directory: directory, paneID: pane.id)])
-                        pane.savedDirectory = directory
-                        pane.remoteSplitSourceID = nil
-                    } catch {
-                        pane.state = .failed
-                        pane.terminal.showMessage(error.localizedDescription + " Choose Reconnect from the session menu to retry.")
-                        refresh(run.record)
+            remotePrepareCoalescer.prepare(connection) { [weak self, weak run, weak pane] prepareResult in
+                guard let self, let run, let pane, !isShuttingDown,
+                      runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
+                switch prepareResult {
+                case .failure(let error):
+                    handleRemoteLaunchFailure(error, for: pane, in: run)
+                case .success:
+                    guard let sourceID else {
+                        startRemoteSSH(pane, connection: connection, directory: startingDirectory, in: run)
+                        return
+                    }
+                    remoteQueue.async { [weak self, weak run, weak pane] in
+                        let dirResult = Result { try RemoteExecution.terminalDirectory(connection, paneID: sourceID) }
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, let run, let pane, !isShuttingDown,
+                                  runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
+                            switch dirResult {
+                            case .success(let directory):
+                                startRemoteSSH(pane, connection: connection, directory: directory, in: run)
+                            case .failure(let error):
+                                handleRemoteLaunchFailure(error, for: pane, in: run)
+                            }
+                        }
                     }
                 }
             }
@@ -345,11 +368,7 @@ extension WorkspaceController {
     func shellExited(_ pane: WorkspacePane, in run: WorkspaceSession, status: Int32) {
         guard !isShuttingDown, runs[run.record.id] === run, run.panes[pane.id] === pane else { return }
         if run.connection != nil {
-            pane.state = .failed
-            pane.program = nil
-            pane.terminal.showMessage("Disconnected. Choose Reconnect from the session menu to return to this remote terminal.")
-            refreshAgentOverview()
-            refresh(run.record)
+            handleRemoteShellExit(pane, in: run, status: status)
             return
         }
         if pane.restartRequested {
@@ -395,6 +414,7 @@ extension WorkspaceController {
         }
         AgentBrowserCoordinator.shared.revoke(pane.id)
         pane.cancelIdentityProbe()
+        pane.cancelRemoteReconnect()
         pane.terminal.onExit = nil
         pane.terminal.stop()
         run.removePane(pane)
@@ -405,7 +425,9 @@ extension WorkspaceController {
 
     func sessionActionLabel(_ record: SessionRecord) -> String? {
         if record.connectionID != nil {
-            return runs[record.id]?.hasActiveShell == true ? "Disconnect" : "Reconnect"
+            guard let run = runs[record.id] else { return "Reconnect" }
+            if isSelected(record), composer == nil, run.focusedPane?.state == .failed { return "Reconnect" }
+            return run.hasActiveShell ? "Disconnect" : "Reconnect"
         }
         guard let run = runs[record.id] else { return "Open Shell" }
         if isSelected(record), composer == nil, let pane = run.focusedPane {
@@ -428,8 +450,17 @@ extension WorkspaceController {
             return
         }
         if run.connection != nil {
-            if run.hasActiveShell { stopPanes(Array(run.panes.values), in: run) }
-            else { for pane in Array(run.panes.values) { restartPane(pane, in: run) } }
+            if isSelected(record), composer == nil, run.focusedPane?.state == .failed {
+                for pane in Array(run.panes.values) where pane.state == .failed {
+                    reconnectRemotePane(pane, in: run)
+                }
+            } else if run.hasActiveShell {
+                stopPanes(Array(run.panes.values), in: run)
+            } else {
+                for pane in Array(run.panes.values) where pane.state != .running {
+                    reconnectRemotePane(pane, in: run)
+                }
+            }
             return
         }
         if isSelected(record), composer == nil, let pane = run.focusedPane {
@@ -450,12 +481,31 @@ extension WorkspaceController {
 
     func stopPanes(_ panes: [WorkspacePane], in run: WorkspaceSession) {
         let hadAgents = panes.contains(where: \.showsInAgentOverview)
+        if run.connection != nil {
+            for pane in panes {
+                pane.cancelRemoteReconnect()
+                pane.remoteReconnectSuppressed = true
+                if pane.state == .running {
+                    AgentBrowserCoordinator.shared.revoke(pane.id)
+                    pane.cancelIdentityProbe()
+                    pane.state = .stopping
+                    pane.terminal.onExit = nil
+                    pane.terminal.stop()
+                    pane.state = .failed
+                    pane.program = nil
+                    pane.terminal.showMessage("Disconnected. Press Return or choose Reconnect from the session menu to return to this remote terminal.")
+                    installManualReconnectTrigger(for: pane, in: run)
+                }
+            }
+            if hadAgents { refreshAgentOverview() }
+            refresh(run.record)
+            return
+        }
         for pane in panes where pane.state == .running {
             AgentBrowserCoordinator.shared.revoke(pane.id)
             pane.cancelIdentityProbe()
             pane.state = .stopping
             pane.terminal.stop()
-            if run.connection != nil { pane.state = .failed }
         }
         if hadAgents { refreshAgentOverview() }
         refresh(run.record)
