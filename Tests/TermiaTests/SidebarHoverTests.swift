@@ -24,13 +24,19 @@ final class SidebarHoverTests: XCTestCase {
             XCTAssertEqual(buttons.count, item is WorkspaceSpace ? 2 : 3)
             XCTAssertTrue(buttons.allSatisfy { $0.alphaValue == 0 })
             XCTAssertTrue(buttons.first?.toolTip?.hasPrefix("Options for") == true)
-            let frame = row.textField?.frame
+            let field = try XCTUnwrap(row.textField)
+            let unhoveredFrame = field.frame
+            XCTAssertEqual(field.alignmentRect(forFrame: unhoveredFrame).maxX, row.bounds.maxX - SidebarLayout.gutter, accuracy: 1)
             row.mouseEntered(with: event)
+            row.layoutSubtreeIfNeeded()
             XCTAssertTrue(buttons.allSatisfy { $0.alphaValue == 1 })
-            XCTAssertEqual(row.textField?.frame, frame)
+            let hoveredFrame = field.frame
+            XCTAssertEqual(hoveredFrame.minX, unhoveredFrame.minX, accuracy: 0.5)
+            XCTAssertLessThanOrEqual(field.alignmentRect(forFrame: hoveredFrame).maxX, buttons.first!.frame.minX - SidebarLayout.titleGap + 0.5)
             row.mouseExited(with: event)
+            row.layoutSubtreeIfNeeded()
             XCTAssertTrue(buttons.allSatisfy { $0.alphaValue == 0 })
-            XCTAssertEqual(row.textField?.frame, frame)
+            XCTAssertEqual(field.frame, unhoveredFrame)
         }
     }
 }

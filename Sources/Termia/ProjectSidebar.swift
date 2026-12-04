@@ -683,9 +683,16 @@ private final class SidebarRow: NSTableCellView {
     private let agentIcons = SessionAgentIcons()
     private let spinner = NSProgressIndicator()
     private var titleTrailing: NSLayoutConstraint?
+    private var statusTrailing: NSLayoutConstraint?
+    private var spinnerTrailing: NSLayoutConstraint?
     private var isolationTrailing: NSLayoutConstraint?
     private var titleLeading: NSLayoutConstraint?
     private var agentIconsWidth: NSLayoutConstraint?
+    private let hoveredActionsInset: CGFloat
+    private let isSessionRow: Bool
+    private var hasStatus = false
+    private var hasIsolation = false
+    private var isHovered = false
     /// Shown only while the pointer is over the row.
     private var hoverActions: [WorkspaceButton] = []
     private var hoverTracking: NSTrackingArea?
@@ -693,6 +700,11 @@ private final class SidebarRow: NSTableCellView {
     init(title: String, symbol: String? = nil, addLabel: String? = nil,
          isolatedLabel: String? = nil, moreLabel: String? = nil,
          preparingIsolation: Bool = false, isSpace: Bool = false, isMachine: Bool = false) {
+        isSessionRow = addLabel == nil
+        let actionCount = 1 + (isolatedLabel != nil ? 1 : 0) + (moreLabel != nil ? 1 : 0)
+        hoveredActionsInset = SidebarLayout.gutter
+            + CGFloat(actionCount) * SidebarLayout.buttonSize
+            + CGFloat(max(0, actionCount - 1)) * 2
         super.init(frame: .zero)
         let labelColor = isMachine ? WorkspaceTheme.text.withAlphaComponent(0.92)
             : (isSpace ? WorkspaceTheme.muted : WorkspaceTheme.text)
@@ -762,15 +774,19 @@ private final class SidebarRow: NSTableCellView {
             ])
             firstAction = more
         }
-        let labelTrailing = label.trailingAnchor.constraint(equalTo: firstAction.leadingAnchor, constant: -SidebarLayout.titleGap)
+        let labelTrailing = label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter)
+        titleTrailing = labelTrailing
         if addLabel == nil {
-            titleTrailing = labelTrailing
             isolationIndicator.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: "Isolated copy")
             isolationIndicator.symbolConfiguration = .init(pointSize: 11, weight: .medium)
             isolationIndicator.contentTintColor = WorkspaceTheme.accent
             isolationIndicator.setAccessibilityLabel("Isolated copy")
-            let trailing = isolationIndicator.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -Self.statusGap)
-            isolationTrailing = trailing
+            let isoTrail = isolationIndicator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter)
+            let indTrail = indicator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter)
+            let spinTrail = spinner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter)
+            isolationTrailing = isoTrail
+            statusTrailing = indTrail
+            spinnerTrailing = spinTrail
             for child in [isolationIndicator, indicator, spinner] as [NSView] {
                 child.isHidden = true
                 child.translatesAutoresizingMaskIntoConstraints = false
@@ -780,11 +796,8 @@ private final class SidebarRow: NSTableCellView {
                     child.widthAnchor.constraint(equalToConstant: Self.statusSize),
                     child.heightAnchor.constraint(equalToConstant: Self.statusSize),
                 ])
-                if child !== isolationIndicator {
-                    child.trailingAnchor.constraint(equalTo: action.leadingAnchor, constant: -Self.statusGap).isActive = true
-                }
             }
-            trailing.isActive = true
+            NSLayoutConstraint.activate([isoTrail, indTrail, spinTrail])
             agentIcons.translatesAutoresizingMaskIntoConstraints = false
             addSubview(agentIcons)
             let width = agentIcons.widthAnchor.constraint(equalToConstant: 0)
@@ -831,10 +844,9 @@ private final class SidebarRow: NSTableCellView {
         agentIconsWidth?.constant = agentIcons.contentWidth
         titleLeading?.constant = SidebarLayout.sessionTitleInset + agentIcons.contentWidth
             + (agents.isEmpty ? 0 : SidebarLayout.titleGap)
-        let statusWidth = status == nil ? 0 : Self.statusSize + Self.statusGap
-        let isolationWidth = workspace == nil ? 0 : Self.statusSize + Self.statusGap
-        titleTrailing?.constant = -SidebarLayout.titleGap - statusWidth - isolationWidth
-        isolationTrailing?.constant = -Self.statusGap - statusWidth
+        hasStatus = status != nil
+        hasIsolation = workspace != nil
+        updateTrailingLayout()
         isolationIndicator.isHidden = workspace == nil
         isolationIndicator.toolTip = workspace.map { "Isolated copy\n\($0.branch)\n\($0.path)" }
         let animates = status?.animates == true
@@ -874,7 +886,28 @@ private final class SidebarRow: NSTableCellView {
     override func mouseExited(with event: NSEvent) { setHovered(false) }
 
     private func setHovered(_ hovered: Bool) {
+        isHovered = hovered
         for action in hoverActions { action.alphaValue = hovered ? (action.isEnabled ? 1 : 0.4) : 0 }
+        updateTrailingLayout()
+    }
+
+    private func updateTrailingLayout() {
+        if isSessionRow {
+            let rightEdge = isHovered ? hoveredActionsInset + Self.statusGap : SidebarLayout.gutter
+            let statusSlot = hasStatus ? Self.statusSize + Self.statusGap : 0
+            let isolationSlot = hasIsolation ? Self.statusSize + Self.statusGap : 0
+            statusTrailing?.constant = -rightEdge
+            spinnerTrailing?.constant = -rightEdge
+            isolationTrailing?.constant = -(rightEdge + statusSlot)
+            if hasStatus || hasIsolation {
+                let extraGap = SidebarLayout.titleGap - Self.statusGap
+                titleTrailing?.constant = -(rightEdge + statusSlot + isolationSlot + extraGap)
+            } else {
+                titleTrailing?.constant = -(isHovered ? hoveredActionsInset + SidebarLayout.titleGap : SidebarLayout.gutter)
+            }
+        } else {
+            titleTrailing?.constant = -(isHovered ? hoveredActionsInset + SidebarLayout.titleGap : SidebarLayout.gutter)
+        }
     }
 
     @objc private func performAdd() { onNew?() }
