@@ -25,10 +25,10 @@ if [[ "$channel" == prod ]]; then
         echo "Build production from a clean checkout of the prod branch." >&2
         exit 1
     fi
-    name=Mimpli
+    name=Termiable
     identifier=com.agentdouble.termia
 else
-    name='Mimpli Dev'
+    name='Termiable Dev'
     identifier=com.agentdouble.termish.dev
 fi
 # A configured stable identity keeps Keychain access valid across rebuilds.
@@ -94,7 +94,7 @@ for provider in codex claude agy; do
 done
 mkdir -p "$staging/icon"
 cp scripts/make-icon.swift "$staging/icon/main.swift"
-swiftc -O "$staging/icon/main.swift" Sources/Termia/HalftoneArt.swift -o "$staging/icon/make-icon" >&2
+swiftc -O "$staging/icon/main.swift" -o "$staging/icon/make-icon" >&2
 "$staging/icon/make-icon" "$channel" "$staging/AppIcon.iconset"
 iconutil -c icns "$staging/AppIcon.iconset" -o "$resources/AppIcon.icns"
 install -m 755 "$binary_dir/Mimpli" "$candidate/Contents/MacOS/Mimpli"
@@ -123,7 +123,7 @@ sign_code "$chromium_helper/Contents/MacOS/MimpliChromiumHelper"
 sign_code "$chromium_helper"
 plist="$candidate/Contents/Info.plist"
 install -m 644 scripts/Info.plist "$plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleName $name" -c "Set :CFBundleIdentifier $identifier" \
+/usr/libexec/PlistBuddy -c "Set :CFBundleName $name" -c "Set :CFBundleDisplayName $name" -c "Set :CFBundleIdentifier $identifier" \
     -c "Add :TermishChannel string $channel" -c "Add :TermishCommit string $revision" "$plist"
 strip -x "$candidate/Contents/MacOS/Mimpli"
 strip -x "$candidate/Contents/MacOS/MimpliBrowser"
@@ -152,11 +152,11 @@ replace_bundle() {
     fi
 }
 if $install_prod; then
-    install_staging="$(mktemp -d /Applications/.mimpli.XXXXXXXX)"
-    ditto "$candidate" "$install_staging/Mimpli.app"
-    codesign --verify --strict "$install_staging/Mimpli.app"
-    replace_bundle "$install_staging/Mimpli.app" /Applications/Mimpli.app "$install_staging/previous.app"
-    app=/Applications/Mimpli.app
+    install_staging="$(mktemp -d /Applications/.termiable.XXXXXXXX)"
+    ditto "$candidate" "$install_staging/Termiable.app"
+    codesign --verify --strict "$install_staging/Termiable.app"
+    replace_bundle "$install_staging/Termiable.app" /Applications/Termiable.app "$install_staging/previous.app"
+    app=/Applications/Termiable.app
 else
     replace_bundle "$candidate" "$app" "$staging/previous.app"
 fi

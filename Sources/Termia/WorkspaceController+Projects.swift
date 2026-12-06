@@ -43,7 +43,7 @@ extension WorkspaceController {
     func confirmSpaceRemoval(_ space: WorkspaceSpace) {
         guard canSave, let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Remove “\(space.name)” from Mimpli?"
+        alert.messageText = "Remove “\(space.name)” from \(AppIdentity.displayName)?"
         if let machine = document.connection(withID: space.connectionID) {
             alert.informativeText = "Its projects and sessions will stay under \(machine.name)."
         } else {
@@ -439,10 +439,10 @@ extension WorkspaceController {
     func confirmProjectRemoval(_ project: WorkspaceProject) {
         guard canSave, let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Remove “\(project.name)” from Mimpli?"
+        alert.messageText = "Remove “\(project.name)” from \(AppIdentity.displayName)?"
         alert.informativeText = project.sessions.isEmpty
             ? "Its folder and files will stay on disk."
-            : "Mimpli will close its sessions and archive their isolated worktrees. The project folder and its files will stay on disk."
+            : "\(AppIdentity.displayName) will close its sessions and archive their isolated worktrees. The project folder and its files will stay on disk."
         let remove = alert.addButton(withTitle: "Remove Project")
         remove.hasDestructiveAction = true
         remove.keyEquivalent = ""

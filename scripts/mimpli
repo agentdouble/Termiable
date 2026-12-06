@@ -1,8 +1,8 @@
 #!/bin/zsh -f
 # The development checkout's helper can explicitly address either app channel.
-helper="${0:A:h:h}/dist/Mimpli Dev.app/Contents/MacOS/MimpliControl"
+helper="${0:A:h:h}/dist/Termiable Dev.app/Contents/MacOS/MimpliControl"
 if [[ ! -x "$helper" ]]; then
-    print -u2 'Build Mimpli Dev first with ./scripts/run-dev.sh.'
+    print -u2 'Build Termiable Dev first with ./scripts/run-dev.sh.'
     exit 1
 fi
 exec "$helper" "$@"

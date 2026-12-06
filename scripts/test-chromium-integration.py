@@ -43,7 +43,7 @@ def pids(pattern):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=Path, default=ROOT / "dist/Mimpli Dev.app")
+    parser.add_argument("--app", type=Path, default=ROOT / "dist/Termiable Dev.app")
     parser.add_argument("--arch", choices=["arm64", "x86_64"], default=os.uname().machine)
     options = parser.parse_args()
     original = options.app.resolve()

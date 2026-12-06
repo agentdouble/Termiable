@@ -114,18 +114,18 @@ final class TerminalCompatibilityTests: XCTestCase {
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = view
 
-        // Initial night theme answers OSC 11 with dark Mimpli ink background.
+        // Initial night theme answers OSC 11 with dark obsidian Termiable background.
         XCTAssertEqual(String(decoding: terminal.feed("\u{1b}]11;?\u{7}".utf8), as: UTF8.self),
-                       "\u{1b}]11;rgb:0707/0d0d/2020\u{7}")
+                       "\u{1b}]11;rgb:1010/1010/1313\u{7}")
 
-        // Switching to Day appearance updates OSC 11 to light paper background and emits Mode 2031 update.
+        // Switching to Day appearance updates OSC 11 to light alabaster paper background and emits Mode 2031 update.
         terminal.feed("\u{1b}[?2031h".utf8)
         var paletteUpdates = 0
         view.onPaletteChanged = { _ in paletteUpdates += 1 }
         appearance.setInterfaceAppearance(.day)
         XCTAssertEqual(paletteUpdates, 1)
         XCTAssertEqual(String(decoding: terminal.feed("\u{1b}]11;?\u{7}".utf8), as: UTF8.self),
-                       "\u{1b}]11;rgb:f6f6/f3f3/e4e4\u{7}")
+                       "\u{1b}]11;rgb:fbfb/fbfb/f8f8\u{7}")
         XCTAssertEqual(String(decoding: terminal.colorSchemeNotification(), as: UTF8.self), "\u{1b}[?997;2n")
 
         // Focus reporting (?1004h) emits CSI O when resigning focus.

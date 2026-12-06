@@ -84,7 +84,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = "http://127.0.0.1:" + str(server.server_port)
     try:
-        original = args.app or repo / "dist/Mimpli Dev.app"
+        original = args.app or repo / "dist/Termiable Dev.app"
         subprocess.run(["cp", "-cR", str(original), str(app)], check=True)
         info_path = app / "Contents/Info.plist"
         info = plistlib.loads(info_path.read_bytes())
