@@ -539,7 +539,7 @@ final class SoftwareFactoryHubTests: XCTestCase {
     func testActivitySectionRendersBranchPopupAndFullAutoToggle() throws {
         let data = try XCTUnwrap(Self.sampleOverviewEnvelopeJSON.data(using: .utf8))
         let envelope = try JSONDecoder().decode(SFRPCEnvelope<SFOverviewSnapshot>.self, from: data)
-        let snapshot = envelope.data
+        let snapshot = try XCTUnwrap(envelope.data)
 
         XCTAssertEqual(snapshot.projects.first?.branch, "sf")
         XCTAssertEqual(snapshot.projects.first?.availableBranches, ["dev", "sf"])
