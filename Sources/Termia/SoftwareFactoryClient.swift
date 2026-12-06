@@ -179,11 +179,14 @@ struct SFProjectIdeasState: Decodable, Equatable, Sendable {
 struct SFProjectSummary: Decodable, Equatable, Sendable {
     let name: String
     let repo: String
+    let branch: String
+    let availableBranches: [String]
     let ideas: SFProjectIdeasState
     let bugHunt: Bool
     let webHealth: Bool
     let autoMerge: Bool
     let autoMergeExplicit: Bool
+    let fullAuto: Bool
     let paused: Bool
     let pausedExplicit: Bool
     let designConfigured: Bool
@@ -195,11 +198,14 @@ struct SFProjectSummary: Decodable, Equatable, Sendable {
     init(
         name: String,
         repo: String = "",
+        branch: String = "dev",
+        availableBranches: [String] = ["dev"],
         ideas: SFProjectIdeasState = .init(),
         bugHunt: Bool = false,
         webHealth: Bool = true,
         autoMerge: Bool = false,
         autoMergeExplicit: Bool = false,
+        fullAuto: Bool = false,
         paused: Bool = false,
         pausedExplicit: Bool = false,
         designConfigured: Bool = false,
@@ -210,11 +216,14 @@ struct SFProjectSummary: Decodable, Equatable, Sendable {
     ) {
         self.name = name
         self.repo = repo
+        self.branch = branch
+        self.availableBranches = availableBranches
         self.ideas = ideas
         self.bugHunt = bugHunt
         self.webHealth = webHealth
         self.autoMerge = autoMerge
         self.autoMergeExplicit = autoMergeExplicit
+        self.fullAuto = fullAuto
         self.paused = paused
         self.pausedExplicit = pausedExplicit
         self.designConfigured = designConfigured
@@ -228,11 +237,16 @@ struct SFProjectSummary: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         repo = (try? c.decode(String.self, forKey: .repo)) ?? ""
+        let decodedBranch = ((try? c.decode(String.self, forKey: .branch)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        branch = decodedBranch.isEmpty ? "dev" : decodedBranch
+        let decodedBranches = (try? c.decode([String].self, forKey: .availableBranches)) ?? []
+        availableBranches = decodedBranches.isEmpty ? [branch] : decodedBranches
         ideas = (try? c.decode(SFProjectIdeasState.self, forKey: .ideas)) ?? .init()
         bugHunt = (try? c.decode(Bool.self, forKey: .bugHunt)) ?? false
         webHealth = (try? c.decode(Bool.self, forKey: .webHealth)) ?? true
         autoMerge = (try? c.decode(Bool.self, forKey: .autoMerge)) ?? false
         autoMergeExplicit = (try? c.decode(Bool.self, forKey: .autoMergeExplicit)) ?? false
+        fullAuto = (try? c.decode(Bool.self, forKey: .fullAuto)) ?? false
         paused = (try? c.decode(Bool.self, forKey: .paused)) ?? false
         pausedExplicit = (try? c.decode(Bool.self, forKey: .pausedExplicit)) ?? false
         designConfigured = (try? c.decode(Bool.self, forKey: .designConfigured)) ?? false
@@ -243,11 +257,13 @@ struct SFProjectSummary: Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, repo, ideas, paused
+        case name, repo, branch, ideas, paused
+        case availableBranches = "available_branches"
         case bugHunt = "bug_hunt"
         case webHealth = "web_health"
         case autoMerge = "auto_merge"
         case autoMergeExplicit = "auto_merge_explicit"
+        case fullAuto = "full_auto"
         case pausedExplicit = "paused_explicit"
         case designConfigured = "design_configured"
         case jobsTotal = "jobs_total"
@@ -1306,6 +1322,33 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         if all { params["all"] = true }
         if let project, !project.isEmpty { params["project"] = project }
         call(target: target, method: "policy.auto_merge.set", params: params, as: SFActionAck.self, completion: completion)
+    }
+
+    func setFullAuto(
+        target: KanbanMachineTarget,
+        project: String,
+        enabled: Bool,
+        branch: String? = nil,
+        completion: @escaping @MainActor (Result<SFActionAck, Error>) -> Void
+    ) {
+        var params: [String: Any] = ["project": project, "enabled": enabled]
+        if let branch, !branch.isEmpty { params["branch"] = branch }
+        call(target: target, method: "policy.full_auto.set", params: params, as: SFActionAck.self, completion: completion)
+    }
+
+    func setProjectBranch(
+        target: KanbanMachineTarget,
+        project: String,
+        branch: String,
+        completion: @escaping @MainActor (Result<SFActionAck, Error>) -> Void
+    ) {
+        call(
+            target: target,
+            method: "policy.branch.set",
+            params: ["project": project, "branch": branch],
+            as: SFActionAck.self,
+            completion: completion
+        )
     }
 
     func saveQAPolicy(

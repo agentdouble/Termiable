@@ -392,6 +392,22 @@ final class SoftwareFactoryController: NSViewController {
                 self?.handleMutationResult(res, successMessage: enabled ? "Auto-merge activé pour \(project)." : "Auto-merge désactivé pour \(project).")
             }
         }
+        activityView.onToggleProjectFullAuto = { [weak self] project, enabled in
+            guard let self else { return }
+            self.client.setFullAuto(target: self.machineTarget, project: project, enabled: enabled) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: enabled ? "Full-auto activé pour \(project)." : "Full-auto désactivé pour \(project).")
+            }
+        }
+        activityView.onSelectProjectBranch = { [weak self] project, branch in
+            guard let self else { return }
+            self.setStatus("Changement de branche cible pour \(project) → \(branch)…", isError: false)
+            self.client.setProjectBranch(target: self.machineTarget, project: project, branch: branch) { [weak self] res in
+                self?.handleMutationResult(res, successMessage: "Branche cible de \(project) : \(branch).")
+            }
+        }
+        activityView.onPromptCustomProjectBranch = { [weak self] proj in
+            self?.presentCustomBranchAlert(for: proj)
+        }
         activityView.onToggleProjectPause = { [weak self] project, paused in
             guard let self else { return }
             self.client.setPause(target: self.machineTarget, project: project, paused: paused) { [weak self] res in
@@ -704,6 +720,27 @@ final class SoftwareFactoryController: NSViewController {
     }
 
     // MARK: - Sheets & Alerts
+
+    private func presentCustomBranchAlert(for proj: SFProjectSummary) {
+        let alert = NSAlert()
+        alert.messageText = "Branche cible pour \(proj.name)"
+        alert.informativeText = "Créée depuis dev si absente. Les branches prod et main restent interdites."
+        alert.addButton(withTitle: "Appliquer")
+        alert.addButton(withTitle: "Annuler")
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.placeholderString = "ex. sf"
+        field.stringValue = proj.branch == "dev" ? "sf" : proj.branch
+        alert.accessoryView = field
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let branch = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !branch.isEmpty else { return }
+        setStatus("Changement de branche cible pour \(proj.name) → \(branch)…", isError: false)
+        client.setProjectBranch(target: machineTarget, project: proj.name, branch: branch) { [weak self] res in
+            self?.handleMutationResult(res, successMessage: "Branche cible de \(proj.name) : \(branch).")
+        }
+    }
 
     private func presentJobReplyAlert(_ job: SFJobSummary) {
         let isClarify = job.state == "clarify"

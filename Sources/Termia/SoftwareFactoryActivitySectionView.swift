@@ -6,6 +6,9 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
     var onServiceInstallToggle: ((Bool) -> Void)?
     var onToggleAutoMergeAll: ((Bool) -> Void)?
     var onToggleProjectAutoMerge: ((String, Bool) -> Void)?
+    var onToggleProjectFullAuto: ((String, Bool) -> Void)?
+    var onSelectProjectBranch: ((String, String) -> Void)?
+    var onPromptCustomProjectBranch: ((SFProjectSummary) -> Void)?
     var onToggleProjectPause: ((String, Bool) -> Void)?
     var onInspectJobLogs: ((SFJobSummary) -> Void)?
     var onResumeJob: ((SFJobSummary) -> Void)?
@@ -167,6 +170,22 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
             let meta = SFLayout.singleLineLabel(badges.joined(separator: " · "), size: 11.5, color: WorkspaceTheme.muted)
             let left = SFLayout.textColumn([title, meta], spacing: 2)
 
+            let branchPopup = Self.makeBranchPopup(for: proj)
+            branchPopup.target = self
+            branchPopup.action = #selector(projectBranchChanged(_:))
+
+            let fullAutoBtn = WorkspaceButton(
+                symbol: proj.fullAuto ? "bolt.fill" : "bolt",
+                help: "Mode full-auto (idées → tâche → PR → merge sur \(proj.branch))",
+                title: "Full-auto"
+            )
+            fullAutoBtn.emphasized = proj.fullAuto
+            fullAutoBtn.target = self
+            fullAutoBtn.action = #selector(projectFullAutoTapped(_:))
+            fullAutoBtn.identifier = NSUserInterfaceItemIdentifier(proj.name)
+            fullAutoBtn.setAccessibilityIdentifier("sf.project.fullAuto.\(proj.name)")
+            fullAutoBtn.tag = proj.fullAuto ? 0 : 1
+
             let amBtn = WorkspaceButton(
                 symbol: proj.autoMerge ? "arrow.triangle.merge" : "arrow.triangle.branch",
                 help: "Basculer l'auto-merge pour \(proj.name)",
@@ -189,7 +208,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
             pauseBtn.identifier = NSUserInterfaceItemIdentifier(proj.name)
             pauseBtn.tag = proj.paused ? 0 : 1
 
-            let actions = SFLayout.actionCluster([amBtn, pauseBtn], spacing: 8)
+            let actions = SFLayout.actionCluster([branchPopup, fullAutoBtn, amBtn, pauseBtn], spacing: 8)
             let row = SFLayout.splitRow(leading: left, trailing: actions, spacing: 12)
             return SettingsLayout.wide(row, verticalInset: 8)
         }
@@ -361,6 +380,69 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
     @objc private func projectAutoMergeTapped(_ sender: NSButton) {
         guard let name = sender.identifier?.rawValue else { return }
         onToggleProjectAutoMerge?(name, sender.tag == 1)
+    }
+
+    @objc private func projectFullAutoTapped(_ sender: NSButton) {
+        guard let name = sender.identifier?.rawValue else { return }
+        onToggleProjectFullAuto?(name, sender.tag == 1)
+    }
+
+    @objc private func projectBranchChanged(_ sender: NSPopUpButton) {
+        guard let projectName = sender.identifier?.rawValue,
+              let proj = currentSnapshot?.projects.first(where: { $0.name == projectName }),
+              let raw = sender.selectedItem?.representedObject as? String else { return }
+        if raw == Self.customBranchToken {
+            Self.selectBranchItem(proj.branch, in: sender)
+            onPromptCustomProjectBranch?(proj)
+            return
+        }
+        guard raw != proj.branch else { return }
+        onSelectProjectBranch?(projectName, raw)
+    }
+
+    private static let customBranchToken = "__custom_branch__"
+
+    private static func makeBranchPopup(for proj: SFProjectSummary) -> NSPopUpButton {
+        let popup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+        popup.controlSize = .small
+        popup.font = WorkspaceTheme.mono(11.5)
+        popup.toolTip = "Branche cible de fusion pour \(proj.name)"
+        popup.identifier = NSUserInterfaceItemIdentifier(proj.name)
+        popup.setAccessibilityIdentifier("sf.project.branch.\(proj.name)")
+        popup.translatesAutoresizingMaskIntoConstraints = false
+        popup.widthAnchor.constraint(greaterThanOrEqualToConstant: 74).isActive = true
+        popup.widthAnchor.constraint(lessThanOrEqualToConstant: 148).isActive = true
+
+        var seen = Set<String>()
+        var options: [(title: String, branch: String)] = []
+        let candidates = proj.availableBranches.isEmpty ? [proj.branch] : proj.availableBranches
+        for b in candidates where seen.insert(b.lowercased()).inserted {
+            options.append((b, b))
+        }
+        if seen.insert(proj.branch.lowercased()).inserted {
+            options.append((proj.branch, proj.branch))
+        }
+        if seen.insert("sf").inserted {
+            options.append(("sf (créer)", "sf"))
+        }
+        for opt in options {
+            let item = NSMenuItem(title: opt.title, action: nil, keyEquivalent: "")
+            item.representedObject = opt.branch
+            popup.menu?.addItem(item)
+        }
+        popup.menu?.addItem(.separator())
+        let customItem = NSMenuItem(title: "Nouvelle branche…", action: nil, keyEquivalent: "")
+        customItem.representedObject = customBranchToken
+        popup.menu?.addItem(customItem)
+
+        selectBranchItem(proj.branch, in: popup)
+        return popup
+    }
+
+    private static func selectBranchItem(_ branch: String, in popup: NSPopUpButton) {
+        if let idx = popup.itemArray.firstIndex(where: { ($0.representedObject as? String) == branch }) {
+            popup.selectItem(at: idx)
+        }
     }
 
     @objc private func projectPauseTapped(_ sender: NSButton) {

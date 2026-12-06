@@ -51,11 +51,14 @@ final class SoftwareFactoryHubTests: XCTestCase {
           {
             "name": "mimpli",
             "repo": "/Users/radis/Projets/mimpli",
+            "branch": "sf",
+            "available_branches": ["dev", "sf"],
             "ideas": {"enabled": true, "max_ideas": 4, "guidance": "UX et fiabilité"},
             "bug_hunt": true,
             "web_health": false,
             "auto_merge": true,
             "auto_merge_explicit": true,
+            "full_auto": true,
             "paused": false,
             "paused_explicit": false,
             "design_configured": false,
@@ -67,11 +70,14 @@ final class SoftwareFactoryHubTests: XCTestCase {
           {
             "name": "formable",
             "repo": "/Users/radis/Projets/formable",
+            "branch": "dev",
+            "available_branches": ["dev"],
             "ideas": {"enabled": false, "max_ideas": 4, "guidance": ""},
             "bug_hunt": false,
             "web_health": true,
             "auto_merge": false,
             "auto_merge_explicit": false,
+            "full_auto": false,
             "paused": true,
             "paused_explicit": true,
             "design_configured": true,
@@ -528,6 +534,43 @@ final class SoftwareFactoryHubTests: XCTestCase {
                 try data.write(to: URL(fileURLWithPath: outDir).appendingPathComponent(name))
             }
         }
+    }
+
+    func testActivitySectionRendersBranchPopupAndFullAutoToggle() throws {
+        let data = try XCTUnwrap(Self.sampleOverviewEnvelopeJSON.data(using: .utf8))
+        let envelope = try JSONDecoder().decode(SFRPCEnvelope<SFOverviewSnapshot>.self, from: data)
+        let snapshot = envelope.data
+
+        XCTAssertEqual(snapshot.projects.first?.branch, "sf")
+        XCTAssertEqual(snapshot.projects.first?.availableBranches, ["dev", "sf"])
+        XCTAssertEqual(snapshot.projects.first?.fullAuto, true)
+        XCTAssertEqual(snapshot.projects.last?.branch, "dev")
+        XCTAssertEqual(snapshot.projects.last?.fullAuto, false)
+
+        let view = SoftwareFactoryActivitySectionView()
+        var toggledFullAuto: (String, Bool)?
+        var selectedBranch: (String, String)?
+        view.onToggleProjectFullAuto = { toggledFullAuto = ($0, $1) }
+        view.onSelectProjectBranch = { selectedBranch = ($0, $1) }
+        view.update(snapshot: snapshot, selectedProject: nil)
+
+        let fullAutoBtn = try XCTUnwrap(
+            findViews(in: view) { $0.accessibilityIdentifier() == "sf.project.fullAuto.formable" }.first as? NSButton
+        )
+        fullAutoBtn.performClick(nil)
+        XCTAssertEqual(toggledFullAuto?.0, "formable")
+        XCTAssertEqual(toggledFullAuto?.1, true)
+
+        let branchPopup = try XCTUnwrap(
+            findViews(in: view) { $0.accessibilityIdentifier() == "sf.project.branch.formable" }.first as? NSPopUpButton
+        )
+        let sfIndex = try XCTUnwrap(
+            branchPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == "sf" })
+        )
+        branchPopup.selectItem(at: sfIndex)
+        _ = branchPopup.target?.perform(branchPopup.action, with: branchPopup)
+        XCTAssertEqual(selectedBranch?.0, "formable")
+        XCTAssertEqual(selectedBranch?.1, "sf")
     }
 
     private func findViews(in root: NSView, matching predicate: (NSView) -> Bool) -> [NSView] {
