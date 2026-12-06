@@ -1,6 +1,6 @@
 import AppKit
 
-// Generates the Termiable app icon (macOS .iconset or iOS 1024x1024 PNG).
+// Generates the Termiable Monolith app icon (macOS .iconset or iOS 1024x1024 PNG).
 // Usage:
 //   make-icon <prod|dev> <output.iconset>
 //   make-icon --ios <prod|dev> <output.png>
@@ -27,7 +27,7 @@ func makeLinearGradient(_ colors: [CGColor], locations: [CGFloat]) -> CGGradient
     CGGradient(colorsSpace: rgb, colors: colors as CFArray, locations: locations)!
 }
 
-func drawArchitecturalIcon(in context: CGContext, size: Int, fullBleed: Bool) {
+func drawMonolithIcon(in context: CGContext, size: Int, fullBleed: Bool) {
     let scale = CGFloat(size) / 1024
     context.scaleBy(x: scale, y: scale)
     context.setAllowsAntialiasing(true)
@@ -39,11 +39,11 @@ func drawArchitecturalIcon(in context: CGContext, size: Int, fullBleed: Bool) {
         ? CGPath(rect: tile, transform: nil)
         : CGPath(roundedRect: tile, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
 
-    // Soft ambient shadow for macOS Dock tile
+    // Soft natural Apple Dock shadow for macOS tile
     if !fullBleed {
         context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -14), blur: 32, color: srgb(0x000000, alpha: 0.36))
-        context.setFillColor(isProd ? srgb(0x101013) : srgb(0xf5f4ef))
+        context.setShadow(offset: CGSize(width: 0, height: -14), blur: 30, color: srgb(0x000000, alpha: 0.28))
+        context.setFillColor(isProd ? srgb(0xfa500f) : srgb(0x111115))
         context.addPath(tilePath)
         context.fillPath()
         context.restoreGState()
@@ -53,182 +53,109 @@ func drawArchitecturalIcon(in context: CGContext, size: Int, fullBleed: Bool) {
     context.addPath(tilePath)
     context.clip()
 
-    // 1. Base architectural surface (Night Carbon Obsidian for Prod, Day Warm Alabaster for Dev)
+    // 1. Tile surface:
+    //    Prod = Vibrant Solar Flame Orange (#FF8C00 -> #FA4606)
+    //    Dev  = Deep Carbon Obsidian (#1B1B21 -> #0E0E12)
     let bgGradient = isProd
-        ? makeLinearGradient([srgb(0x1a1a21), srgb(0x121217), srgb(0x0b0b0e)], locations: [0, 0.55, 1])
-        : makeLinearGradient([srgb(0xfdfcf8), srgb(0xf5f4ef), srgb(0xeae7de)], locations: [0, 0.55, 1])
+        ? makeLinearGradient([srgb(0xff8c00), srgb(0xff6b04), srgb(0xfa4606)], locations: [0, 0.52, 1])
+        : makeLinearGradient([srgb(0x1d1d24), srgb(0x131318), srgb(0x0c0c10)], locations: [0, 0.55, 1])
     context.drawLinearGradient(
         bgGradient,
         start: CGPoint(x: tile.midX, y: tile.maxY),
         end: CGPoint(x: tile.midX, y: tile.minY),
-        options: []
-    )
-
-    // 2. Subtle warm solar glow behind the emblem
-    let glowCenter = CGPoint(x: tile.midX - tile.width * 0.04, y: tile.midY + tile.height * 0.02)
-    let glowColors = isProd
-        ? [srgb(0xfa500f, alpha: 0.24), srgb(0xff8204, alpha: 0.09), srgb(0xfa500f, alpha: 0)]
-        : [srgb(0xfa500f, alpha: 0.14), srgb(0xff8204, alpha: 0.05), srgb(0xfa500f, alpha: 0)]
-    let glow = makeLinearGradient(glowColors, locations: [0, 0.45, 1])
-    context.drawRadialGradient(
-        glow,
-        startCenter: glowCenter,
-        startRadius: 0,
-        endCenter: glowCenter,
-        endRadius: tile.width * 0.54,
         options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
     )
 
-    // 3. Subtle architectural 4x4 grid hairlines + perimeter registration dots (skip center dot behind mark)
-    let gridDivisions = 4
-    let step = tile.width / CGFloat(gridDivisions)
-    context.saveGState()
-    context.setStrokeColor(isProd ? srgb(0xffffff, alpha: 0.045) : srgb(0x18181b, alpha: 0.06))
-    context.setLineWidth(2)
-    for i in 1..<gridDivisions {
-        let offset = CGFloat(i) * step
-        context.move(to: CGPoint(x: tile.minX + offset, y: tile.minY))
-        context.addLine(to: CGPoint(x: tile.minX + offset, y: tile.maxY))
-        context.move(to: CGPoint(x: tile.minX, y: tile.minY + offset))
-        context.addLine(to: CGPoint(x: tile.maxX, y: tile.minY + offset))
-    }
-    context.strokePath()
-
-    context.setFillColor(isProd ? srgb(0xffffff, alpha: 0.13) : srgb(0x18181b, alpha: 0.15))
-    for ix in 1..<gridDivisions {
-        for iy in 1..<gridDivisions {
-            if ix == 2 && iy == 2 { continue }
-            let dot = CGRect(
-                x: tile.minX + CGFloat(ix) * step - 3,
-                y: tile.minY + CGFloat(iy) * step - 3,
-                width: 6,
-                height: 6
-            )
-            context.fill(dot)
-        }
-    }
-    context.restoreGState()
-
-    // 4. Crisp top solar-orange signature accent strip (matches active selection bar)
-    let stripWidth = tile.width * 0.24
-    let stripHeight: CGFloat = 10
-    let stripRect = CGRect(
-        x: tile.midX - stripWidth / 2,
-        y: tile.maxY - (fullBleed ? 96 : 74),
-        width: stripWidth,
-        height: stripHeight
+    // Subtle top ambient sheen for tactile OS surface depth
+    let sheen = makeLinearGradient(
+        [srgb(0xffffff, alpha: isProd ? 0.14 : 0.07), srgb(0xffffff, alpha: 0)],
+        locations: [0, 1]
     )
-    let stripPath = CGPath(roundedRect: stripRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
-    context.saveGState()
-    context.addPath(stripPath)
-    context.clip()
-    let stripGrad = makeLinearGradient([srgb(0xfa500f), srgb(0xff8204), srgb(0xffaf01)], locations: [0, 0.55, 1])
     context.drawLinearGradient(
-        stripGrad,
-        start: CGPoint(x: stripRect.minX, y: stripRect.midY),
-        end: CGPoint(x: stripRect.maxX, y: stripRect.midY),
+        sheen,
+        start: CGPoint(x: tile.midX, y: tile.maxY),
+        end: CGPoint(x: tile.midX, y: tile.maxY - tile.height * 0.38),
         options: []
     )
-    context.restoreGState()
 
-    // 5. Center Hero Mark: Bold Geometric Terminal Prompt (>) + Block Cursor (_)
-    // Scaled cleanly inside the tile so it remains ultra-legible even at 16x16.
-    let markScale = fullBleed ? 1.06 : 0.96
+    // 2. Sculpted Monolith T Emblem (exact two-piece geometric reduction)
+    let markScale = fullBleed ? 1.12 : 1.0
     let centerX = tile.midX
-    let centerY = tile.midY - (isProd ? 4 : -18)
+    let centerY = tile.midY + (isProd ? 6 : 24)
 
     context.saveGState()
     context.translateBy(x: centerX, y: centerY)
     context.scaleBy(x: markScale, y: markScale)
 
-    // Geometric chevron '>' polygon (crisp architectural stroke, exact [-158, +158] cap height)
-    let chevron = CGMutablePath()
-    chevron.move(to: CGPoint(x: -236, y: 158))
-    chevron.addLine(to: CGPoint(x: -162, y: 158))
-    chevron.addLine(to: CGPoint(x: 4, y: 0))
-    chevron.addLine(to: CGPoint(x: -162, y: -158))
-    chevron.addLine(to: CGPoint(x: -236, y: -158))
-    chevron.addLine(to: CGPoint(x: -70, y: 0))
-    chevron.closeSubpath()
+    // Top horizontal beam
+    let barWidth: CGFloat = 508
+    let barHeight: CGFloat = 132
+    let barBottomY: CGFloat = 94
+    let topBar = CGRect(x: -barWidth / 2, y: barBottomY, width: barWidth, height: barHeight)
 
-    // Soft bevel/glow shadow behind chevron
-    context.saveGState()
-    context.setShadow(
-        offset: CGSize(width: 0, height: -10),
-        blur: 28,
-        color: srgb(0xfa500f, alpha: isProd ? 0.42 : 0.24)
-    )
-    context.addPath(chevron)
-    context.setFillColor(srgb(0xfa500f))
-    context.fillPath()
-    context.restoreGState()
+    // Offset beveled vertical monolith parallelogram directly beneath the crossbar
+    // Top-right vertex meets the bottom edge of the top bar cleanly; parallel ~32° bevels top & bottom.
+    let stemLeftX: CGFloat = -74
+    let stemRightX: CGFloat = 74
+    let bevelDrop: CGFloat = 86
+    let stemHeight: CGFloat = 240
 
-    // Solar flame gradient fill on chevron
-    context.saveGState()
-    context.addPath(chevron)
-    context.clip()
-    let chevronGrad = makeLinearGradient(
-        [srgb(0xffaf01), srgb(0xff8204), srgb(0xfa500f)],
-        locations: [0, 0.48, 1]
-    )
-    context.drawLinearGradient(
-        chevronGrad,
-        start: CGPoint(x: -220, y: 165),
-        end: CGPoint(x: 20, y: -165),
-        options: []
-    )
-    context.restoreGState()
+    let monolithPath = CGMutablePath()
+    monolithPath.addRect(topBar)
+    monolithPath.move(to: CGPoint(x: stemRightX, y: barBottomY))
+    monolithPath.addLine(to: CGPoint(x: stemLeftX, y: barBottomY - bevelDrop))
+    monolithPath.addLine(to: CGPoint(x: stemLeftX, y: barBottomY - bevelDrop - stemHeight))
+    monolithPath.addLine(to: CGPoint(x: stemRightX, y: barBottomY - stemHeight))
+    monolithPath.closeSubpath()
 
-    // Warm Alabaster / Carbon Obsidian architectural T monogram matching exact [-158, +158] cap height
-    let cursorTopBar = CGRect(x: 34, y: 92, width: 204, height: 66)
-    let cursorStem = CGRect(x: 103, y: -158, width: 66, height: 266)
-    let cursorPath = CGMutablePath()
-    cursorPath.addRoundedRect(in: cursorTopBar, cornerWidth: 8, cornerHeight: 8)
-    cursorPath.addRoundedRect(in: cursorStem, cornerWidth: 8, cornerHeight: 8)
-
+    // Soft tactile elevation shadow behind emblem
     context.saveGState()
     context.setShadow(
         offset: CGSize(width: 0, height: -8),
-        blur: 22,
-        color: srgb(0x000000, alpha: isProd ? 0.35 : 0.14)
+        blur: 20,
+        color: isProd ? srgb(0x9a2200, alpha: 0.22) : srgb(0xfa500f, alpha: 0.28)
     )
-    context.addPath(cursorPath)
-    context.setFillColor(isProd ? srgb(0xfafaf4) : srgb(0x18181b))
+    context.addPath(monolithPath)
+    context.setFillColor(isProd ? srgb(0xfafaf4) : srgb(0xff7a04))
     context.fillPath()
     context.restoreGState()
 
-    // Crisp subtle top specular sheen on the T-cursor
+    // Crisp fill on emblem (warm alabaster in Prod, solar orange gradient in Dev)
     context.saveGState()
-    context.addPath(cursorPath)
+    context.addPath(monolithPath)
     context.clip()
-    let cursorGrad = isProd
-        ? makeLinearGradient([srgb(0xffffff), srgb(0xf4f3ec)], locations: [0, 1])
-        : makeLinearGradient([srgb(0x27272d), srgb(0x141418)], locations: [0, 1])
+    let markGrad = isProd
+        ? makeLinearGradient([srgb(0xfdfcf8), srgb(0xf6f5ee)], locations: [0, 1])
+        : makeLinearGradient([srgb(0xff9a0e), srgb(0xff7404), srgb(0xfa4d0b)], locations: [0, 0.5, 1])
     context.drawLinearGradient(
-        cursorGrad,
-        start: CGPoint(x: 136, y: 158),
-        end: CGPoint(x: 136, y: -158),
+        markGrad,
+        start: CGPoint(x: 0, y: barBottomY + barHeight),
+        end: CGPoint(x: 0, y: barBottomY - bevelDrop - stemHeight),
         options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
     )
     context.restoreGState()
 
     context.restoreGState()
 
-    // 6. Clean "DEV" architectural pill badge at bottom of Dev icon
+    // 3. Minimal "DEV" pill badge on Dev build only
     if !isProd {
-        let badgeW: CGFloat = 176
-        let badgeH: CGFloat = 54
-        let badgeRect = CGRect(x: tile.midX - badgeW / 2, y: tile.minY + (fullBleed ? 76 : 58), width: badgeW, height: badgeH)
-        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 14, cornerHeight: 14, transform: nil)
+        let badgeW: CGFloat = 156
+        let badgeH: CGFloat = 46
+        let badgeRect = CGRect(x: tile.midX - badgeW / 2, y: tile.minY + (fullBleed ? 70 : 52), width: badgeW, height: badgeH)
+        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
         context.saveGState()
         context.addPath(badgePath)
-        context.setFillColor(srgb(0x18181b))
+        context.setFillColor(srgb(0xffffff, alpha: 0.09))
         context.fillPath()
+        context.addPath(badgePath)
+        context.setStrokeColor(srgb(0xffffff, alpha: 0.16))
+        context.setLineWidth(2)
+        context.strokePath()
 
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 30, weight: .bold),
+            .font: NSFont.monospacedSystemFont(ofSize: 26, weight: .bold),
             .foregroundColor: NSColor(cgColor: srgb(0xfafaf4))!,
-            .kern: 4.5,
+            .kern: 4.0,
         ]
         let text = NSAttributedString(string: "DEV", attributes: attrs)
         let line = CTLineCreateWithAttributedString(text)
@@ -244,14 +171,26 @@ func drawArchitecturalIcon(in context: CGContext, size: Int, fullBleed: Bool) {
 
     context.restoreGState()
 
-    // 7. Crisp outer architectural rim highlight on macOS tile
+    // 4. Crisp Apple-style specular glass rim around macOS squircle
     if !fullBleed {
         let strokeRect = tile.insetBy(dx: 2, dy: 2)
         let strokePath = CGPath(roundedRect: strokeRect, cornerWidth: cornerRadius - 2, cornerHeight: cornerRadius - 2, transform: nil)
+        context.saveGState()
         context.addPath(strokePath)
-        context.setStrokeColor(isProd ? srgb(0xffffff, alpha: 0.14) : srgb(0x18181b, alpha: 0.14))
         context.setLineWidth(4)
-        context.strokePath()
+        context.replacePathWithStrokedPath()
+        context.clip()
+        let rimGrad = makeLinearGradient(
+            [srgb(0xffffff, alpha: isProd ? 0.34 : 0.22), srgb(0xffffff, alpha: 0.06)],
+            locations: [0, 1]
+        )
+        context.drawLinearGradient(
+            rimGrad,
+            start: CGPoint(x: tile.midX, y: tile.maxY),
+            end: CGPoint(x: tile.midX, y: tile.minY),
+            options: []
+        )
+        context.restoreGState()
     }
 }
 
@@ -265,7 +204,7 @@ func renderPNG(size: Int, fullBleed: Bool) -> Data {
         space: rgb,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
     )!
-    drawArchitecturalIcon(in: context, size: size, fullBleed: fullBleed)
+    drawMonolithIcon(in: context, size: size, fullBleed: fullBleed)
     return NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
 }
 
