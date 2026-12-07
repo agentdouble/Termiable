@@ -338,13 +338,15 @@ final class WorkspaceController: NSSplitViewController {
         let collapsed = sidebarSplitItem?.isCollapsed == true
         let detailOriginX = detail.view.convert(detail.view.bounds, to: view).minX
         if collapsed {
-            header.updateBadgeMaxWidth(120)
+            header.updateBadgeMaxWidth(140)
             let headerWidth = max(WorkspaceHeader.buttonHeight, header.fittingSize.width)
             let inset = max(0, placement.leading + headerWidth + 10 - detailOriginX)
             detail.setHeaderInset(inset)
         } else {
-            let available = detailOriginX - (placement.leading + WorkspaceHeader.buttonHeight + 16)
-            header.updateBadgeMaxWidth(available)
+            let minEdge = placement.leading + WorkspaceHeader.buttonHeight + 14
+            if detailOriginX > minEdge {
+                header.updateBadgeMaxWidth(detailOriginX - minEdge)
+            }
             detail.setHeaderInset(0)
         }
     }
