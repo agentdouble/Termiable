@@ -17,6 +17,10 @@ extension WorkspaceController {
             let spaceProjects = projects.filter { $0.spaceID == space.id }
             if spaceProjects.count == 1, let project = spaceProjects.first { newSession(in: project) }
             else if projects.isEmpty { addProject(in: space) }
+        } else if let connID = activeConnectionID, let connection = document.connection(withID: connID) {
+            let machineProjects = projects.filter { $0.connectionID == connID }
+            if machineProjects.count == 1, let project = machineProjects.first { newSession(in: project) }
+            else if machineProjects.isEmpty { addProject(in: nil, on: connection) }
         } else if projects.count == 1, let project = projects.first {
             newSession(in: project)
         } else {

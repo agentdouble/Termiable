@@ -37,12 +37,15 @@ extension WorkspaceController {
             selectionValue = ["kind": "machine", "id": machine.id.uuidString]
         } else if let item = sidebar.selection.flatMap({ WorkspaceDragItem($0) }) {
             selectionValue = ["kind": item.kind.rawValue, "id": item.id.uuidString]
+        } else if let activeConnectionID {
+            selectionValue = ["kind": "machine", "id": activeConnectionID.uuidString]
         } else {
             selectionValue = NSNull()
         }
         return ["app": AppIdentity.displayName, "channel": Bundle.main.object(forInfoDictionaryKey: "TermishChannel") as? String ?? "development",
             "revision": Bundle.main.object(forInfoDictionaryKey: "TermishCommit") as? String ?? "unbundled",
             "view": controlView,
+            "active_connection_id": optional(activeConnectionID),
             "kanban_file": kanbanStore.url.path,
             "kanban_count": kanbanDocument.tickets.count,
             "projects_root": settings.projectsRoot,
@@ -50,7 +53,8 @@ extension WorkspaceController {
             "spaces": document.spaces.map { ["id": $0.id.uuidString, "name": $0.name, "connection_id": optional($0.connectionID), "expanded": sidebar.outline.isItemExpanded($0)] as [String: Any] },
             "connections": document.connections.map {
                 ["id": $0.id.uuidString, "name": $0.name, "projects_root": $0.projectsRoot,
-                 "expanded": sidebar.machineNode(for: $0.id).map { sidebar.outline.isItemExpanded($0) } ?? false] as [String: Any]
+                 "active": $0.id == activeConnectionID,
+                 "expanded": $0.id == activeConnectionID] as [String: Any]
             },
             "projects": document.projects.map { project in
                 ["id": project.id.uuidString, "name": project.name, "path": project.path, "space_id": optional(project.spaceID),

@@ -56,7 +56,19 @@ extension WorkspaceController {
             }
             return controlSnapshot()
         case "mimpli_disclosure":
-            let item = try controlObject(args["kind"] as! String, id: controlID(args, "id")!)
+            let kind = args["kind"] as! String
+            let id = controlID(args, "id")!
+            if kind == "machine" {
+                let machine = try controlObject("machine", id: id) as! WorkspaceMachine
+                let expanded = args["expanded"] as! Bool
+                if expanded {
+                    selectMachine(machine.id)
+                } else if activeConnectionID == machine.id {
+                    selectMachine(nil)
+                }
+                return ["id": args["id"]!, "expanded": activeConnectionID == machine.id]
+            }
+            let item = try controlObject(kind, id: id)
             if args["expanded"] as! Bool { sidebar.outline.expandItem(item) }
             else { sidebar.outline.collapseItem(item) }
             return ["id": args["id"]!, "expanded": sidebar.outline.isItemExpanded(item)]

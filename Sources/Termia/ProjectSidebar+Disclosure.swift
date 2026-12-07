@@ -20,19 +20,29 @@ extension ProjectSidebar {
     }
 
     func outlineViewItemWillCollapse(_ notification: Notification) {
-        if let machine = notification.userInfo?["NSObject"] as? WorkspaceMachine {
-            for space in document.spaces where space.connectionID == machine.id {
-                outline.collapseItem(space, collapseChildren: true)
-            }
-            for project in document.projects where project.connectionID == machine.id {
-                outline.collapseItem(project, collapseChildren: true)
-            }
-            return
-        }
         guard let space = notification.userInfo?["NSObject"] as? WorkspaceSpace else { return }
         // Close every project as well, so reopening a space shows its contents folded.
         for project in document.projects where project.spaceID == space.id {
+            collapsedItemIDs.insert(project.id)
             outline.collapseItem(project, collapseChildren: true)
+        }
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard !isUpdating else { return }
+        if let space = notification.userInfo?["NSObject"] as? WorkspaceSpace {
+            collapsedItemIDs.insert(space.id)
+        } else if let project = notification.userInfo?["NSObject"] as? WorkspaceProject {
+            collapsedItemIDs.insert(project.id)
+        }
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        guard !isUpdating else { return }
+        if let space = notification.userInfo?["NSObject"] as? WorkspaceSpace {
+            collapsedItemIDs.remove(space.id)
+        } else if let project = notification.userInfo?["NSObject"] as? WorkspaceProject {
+            collapsedItemIDs.remove(project.id)
         }
     }
 }

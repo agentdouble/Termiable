@@ -114,7 +114,7 @@ enum WorkspaceTheme {
         return field
     }
 
-    private static func color(_ night: UInt32, day: UInt32) -> NSColor {
+    static func color(_ night: UInt32, day: UInt32) -> NSColor {
         color(night, 1, day: day, 1)
     }
 

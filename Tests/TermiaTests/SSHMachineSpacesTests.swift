@@ -30,7 +30,7 @@ final class SSHMachineSpacesTests: XCTestCase {
         XCTAssertNil(legacy.spaces.first?.connectionID)
     }
 
-    func testSidebarGroupsSpacesUnderSSHMachineAndCollapsesMachineCleanly() throws {
+    func testSidebarScopesToActiveMachineAndPreservesDisclosureAcrossSwitches() throws {
         _ = NSApplication.shared
         let radis = SSHConnection(name: "radis", host: "radis")
         let localSpace = try WorkspaceSpace(name: "En cours")
@@ -59,54 +59,98 @@ final class SSHMachineSpacesTests: XCTestCase {
         let sidebar = ProjectSidebar()
         sidebar.update(document)
 
-        let machineNode = try XCTUnwrap(sidebar.machineNode(for: radis.id))
+        // Ce Mac (local) shows only local spaces/projects/sessions — never remote machines.
+        XCTAssertNil(sidebar.activeConnectionID)
+        XCTAssertTrue(sidebar.outline.row(forItem: localSpace) >= 0)
         XCTAssertTrue(sidebar.outline.parent(forItem: localSpace) == nil)
-        XCTAssertTrue(sidebar.outline.parent(forItem: machineNode) == nil)
-        XCTAssertTrue(sidebar.outline.parent(forItem: radisActive) as? WorkspaceMachine === machineNode)
-        XCTAssertTrue(sidebar.outline.parent(forItem: radisWaiting) as? WorkspaceMachine === machineNode)
-        XCTAssertTrue(sidebar.outline.parent(forItem: remoteDirect) as? WorkspaceMachine === machineNode)
+        XCTAssertEqual(sidebar.outline.row(forItem: radisActive), -1)
+        XCTAssertEqual(sidebar.outline.row(forItem: remoteDirect), -1)
+        XCTAssertEqual(sidebar.visibleSessionIDs, Set([localProject.sessions[0].id]))
+
+        // Switching to radis scopes the sidebar exclusively to radis at root level.
+        sidebar.update(document, activeConnectionID: radis.id)
+        XCTAssertEqual(sidebar.activeConnectionID, radis.id)
+        XCTAssertEqual(sidebar.outline.row(forItem: localSpace), -1)
+        XCTAssertTrue(sidebar.outline.row(forItem: radisActive) >= 0)
+        XCTAssertTrue(sidebar.outline.parent(forItem: radisActive) == nil)
+        XCTAssertTrue(sidebar.outline.parent(forItem: radisWaiting) == nil)
+        XCTAssertTrue(sidebar.outline.parent(forItem: remoteDirect) == nil)
         XCTAssertTrue(sidebar.outline.parent(forItem: remoteInSpace) as? WorkspaceSpace === radisActive)
-
-        XCTAssertTrue(sidebar.outline.isItemExpanded(machineNode))
         XCTAssertTrue(sidebar.outline.isItemExpanded(radisActive))
-        XCTAssertEqual(sidebar.visibleSessionIDs, Set([localProject.sessions[0].id, remoteInSpaceSession.id, remoteDirectSession.id]))
+        XCTAssertEqual(sidebar.visibleSessionIDs, Set([remoteInSpaceSession.id, remoteDirectSession.id]))
 
-        // Collapsing the SSH machine via its menu action folds its spaces and projects, keeping local items open.
-        let toggle = NSMenuItem(title: "Collapse Machine", action: #selector(ProjectSidebar.toggleMachineDisclosure(_:)), keyEquivalent: "")
-        toggle.representedObject = machineNode
+        // Collapsing a space inside radis folds its projects and is preserved across Ce Mac ↔ radis switches.
+        let toggle = NSMenuItem(title: "Collapse Space", action: #selector(ProjectSidebar.toggleSpaceDisclosure(_:)), keyEquivalent: "")
+        toggle.representedObject = radisActive
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(toggle.action), to: sidebar, from: toggle))
-
-        XCTAssertFalse(sidebar.outline.isItemExpanded(machineNode))
         XCTAssertFalse(sidebar.outline.isItemExpanded(radisActive))
-        XCTAssertFalse(sidebar.outline.isItemExpanded(remoteInSpace))
-        XCTAssertFalse(sidebar.outline.isItemExpanded(remoteDirect))
+        XCTAssertEqual(sidebar.visibleSessionIDs, Set([remoteDirectSession.id]))
+
+        sidebar.update(document, activeConnectionID: nil, selecting: localSpace)
         XCTAssertTrue(sidebar.outline.isItemExpanded(localSpace))
         XCTAssertEqual(sidebar.visibleSessionIDs, Set([localProject.sessions[0].id]))
 
-        // Re-updating the sidebar preserves the collapsed state of the SSH machine.
-        sidebar.update(document, selecting: localSpace)
-        XCTAssertFalse(sidebar.outline.isItemExpanded(machineNode))
-        XCTAssertEqual(sidebar.visibleSessionIDs, Set([localProject.sessions[0].id]))
-
-        // Re-expanding the SSH machine via menu action shows its spaces folded.
-        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(toggle.action), to: sidebar, from: toggle))
-        XCTAssertTrue(sidebar.outline.isItemExpanded(machineNode))
+        sidebar.update(document, activeConnectionID: radis.id)
         XCTAssertFalse(sidebar.outline.isItemExpanded(radisActive))
-        XCTAssertFalse(sidebar.outline.isItemExpanded(remoteDirect))
+        XCTAssertEqual(sidebar.visibleSessionIDs, Set([remoteDirectSession.id]))
 
-        // Selecting a session inside a collapsed machine expands the full ancestor chain.
-        sidebar.outline.collapseItem(machineNode)
-        XCTAssertFalse(sidebar.outline.isItemExpanded(machineNode))
+        // Selecting a session inside a collapsed space expands its ancestor chain.
         sidebar.select(remoteInSpaceSession, expanding: remoteInSpace)
-        XCTAssertTrue(sidebar.outline.isItemExpanded(machineNode))
         XCTAssertTrue(sidebar.outline.isItemExpanded(radisActive))
         XCTAssertTrue(sidebar.outline.isItemExpanded(remoteInSpace))
         XCTAssertTrue(sidebar.selection as? SessionRecord === remoteInSpaceSession)
 
-        // Folding never modifies saved workspace data.
+        // Switching and folding never modify saved workspace data.
         let before = try JSONSerialization.jsonObject(with: saved) as? NSDictionary
         let after = try JSONSerialization.jsonObject(with: JSONEncoder().encode(document)) as? NSDictionary
         XCTAssertEqual(before, after)
+    }
+
+    func testWorkspaceRailShowsDistinctColoredMachineButtonsAndSwitchesScope() throws {
+        _ = NSApplication.shared
+        let radis = SSHConnection(name: "radis", host: "radis")
+        let codein = SSHConnection(name: "codein", host: "codein")
+        let rail = WorkspaceRail()
+        _ = rail.view
+
+        var selectedIDs: [UUID?] = []
+        rail.onSelectMachine = { selectedIDs.append($0) }
+        rail.updateMachines([radis, codein], activeConnectionID: nil)
+
+        XCTAssertEqual(rail.machineButtons.count, 2)
+        let radisButton = try XCTUnwrap(rail.machineButton(for: radis.id))
+        let codeinButton = try XCTUnwrap(rail.machineButton(for: codein.id))
+        XCTAssertEqual(radisButton.monogram, "RA")
+        XCTAssertEqual(codeinButton.monogram, "CO")
+        XCTAssertNotEqual(radisButton.accentColor, codeinButton.accentColor)
+        XCTAssertTrue(rail.projectsButton.isActive)
+        XCTAssertFalse(radisButton.isActive)
+        XCTAssertFalse(codeinButton.isActive)
+
+        radisButton.performClick(nil)
+        rail.updateMachines([radis, codein], activeConnectionID: radis.id)
+        XCTAssertEqual(selectedIDs, [radis.id])
+        XCTAssertFalse(rail.projectsButton.isActive)
+        XCTAssertTrue(radisButton.isActive)
+        XCTAssertFalse(codeinButton.isActive)
+
+        rail.projectsButton.performClick(nil)
+        rail.updateMachines([radis, codein], activeConnectionID: nil)
+        XCTAssertEqual(selectedIDs, [radis.id, nil])
+        XCTAssertTrue(rail.projectsButton.isActive)
+        XCTAssertFalse(radisButton.isActive)
+    }
+
+    func testRemoteSessionScriptMatchesLocalScrollSpeed() throws {
+        let files = try RemoteSessionResources.files()
+        let encoded = try XCTUnwrap(files["session.sh"])
+        let data = try XCTUnwrap(Data(base64Encoded: encoded))
+        let script = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(script.contains("set-option -t \"$name\" mouse on"))
+        XCTAssertTrue(script.contains("bind-key -T copy-mode WheelUpPane select-pane \\; send-keys -X -N 1 scroll-up"))
+        XCTAssertTrue(script.contains("bind-key -T copy-mode WheelDownPane select-pane \\; send-keys -X -N 1 scroll-down"))
+        XCTAssertTrue(script.contains("bind-key -T copy-mode-vi WheelUpPane select-pane \\; send-keys -X -N 1 scroll-up"))
+        XCTAssertTrue(script.contains("bind-key -T copy-mode-vi WheelDownPane select-pane \\; send-keys -X -N 1 scroll-down"))
     }
 
     func testWorkspaceMoveOrganizesSpacesAndProjectsWithinAndAcrossMachinesSafely() throws {
@@ -260,14 +304,23 @@ final class SSHMachineSpacesTests: XCTestCase {
         XCTAssertEqual(controller.composerConnection?.id, radis.id)
         controller.cancelComposer()
 
-        // Removing the SSH space keeps its remote project under the SSH machine.
+        // Removing the SSH space keeps its remote project at the root of the SSH machine scope.
         controller.removeSpace(remoteSpace)
         XCTAssertTrue(controller.document.spaces.isEmpty)
         let remainingProject = try XCTUnwrap(controller.document.projects.first)
         XCTAssertNil(remainingProject.spaceID)
         XCTAssertEqual(remainingProject.connectionID, radis.id)
-        let machineNode = try XCTUnwrap(controller.sidebar.machineNode(for: radis.id))
-        XCTAssertTrue(controller.sidebar.outline.parent(forItem: remainingProject) as? WorkspaceMachine === machineNode)
+        XCTAssertEqual(controller.activeConnectionID, radis.id)
+        XCTAssertTrue(controller.sidebar.outline.row(forItem: remainingProject) >= 0)
+        XCTAssertTrue(controller.sidebar.outline.parent(forItem: remainingProject) == nil)
+
+        // Switching back to Ce Mac hides remote projects; switching back to radis restores them.
+        controller.selectMachine(nil)
+        XCTAssertNil(controller.activeConnectionID)
+        XCTAssertEqual(controller.sidebar.outline.row(forItem: remainingProject), -1)
+        controller.selectMachine(radis.id)
+        XCTAssertEqual(controller.activeConnectionID, radis.id)
+        XCTAssertTrue(controller.sidebar.outline.row(forItem: remainingProject) >= 0)
 
         // Creating a space through the UI flow targeting radis persists connectionID.
         controller.newSpace(on: radis)

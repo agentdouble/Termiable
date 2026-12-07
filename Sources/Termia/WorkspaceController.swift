@@ -27,6 +27,9 @@ final class WorkspaceController: NSSplitViewController {
     private(set) var canSave = true
     private(set) var isShuttingDown = false
     private(set) var activeTab: WorkspaceTab?
+    private(set) var activeConnectionID: UUID?
+    private enum MachineSelection { case space(UUID), project(UUID), session(UUID) }
+    private var lastSelectionByMachine: [UUID?: MachineSelection] = [:]
     enum Composer { case newProject, existingFolder, newSpace }
     var composer: Composer?
     var composerConnection: SSHConnection?
@@ -192,6 +195,9 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
         sidebar.onSelection = { [weak self] _ in
             guard let self else { return }
+            if let current = machineSelection(for: sidebar.selection) {
+                lastSelectionByMachine[activeConnectionID] = current
+            }
             document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id
             if canSave { try? store.save(document) }
             leaveTab(restoreSelection: false)
@@ -206,6 +212,10 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onKanban = { [weak self] in self?.showKanban() }
         sidebar.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onProjects = { [weak self] in self?.showProjects() }
+        rail.onSelectMachine = { [weak self] connectionID in self?.selectMachine(connectionID) }
+        rail.onNewSpaceForMachine = { [weak self] connection in self?.newSpace(on: connection) }
+        rail.onAddProjectForMachine = { [weak self] connection in self?.addProject(in: nil, on: connection) }
+        rail.onAttachProjectForMachine = { [weak self] connection in self?.attachProject(in: nil, on: connection) }
         rail.onAgents = { [weak self] in self?.showAgents() }
         rail.onKanban = { [weak self] in self?.showKanban() }
         rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
@@ -345,10 +355,107 @@ final class WorkspaceController: NSSplitViewController {
         item.isCollapsed.toggle()
     }
 
+    private func machineSelection(for object: Any?) -> MachineSelection? {
+        switch object {
+        case let space as WorkspaceSpace: return .space(space.id)
+        case let project as WorkspaceProject: return .project(project.id)
+        case let session as SessionRecord: return .session(session.id)
+        default: return nil
+        }
+    }
+
+    private func resolve(_ selection: MachineSelection, in connectionID: UUID?) -> AnyObject? {
+        switch selection {
+        case .space(let id):
+            guard let space = document.space(withID: id),
+                  effectiveConnectionID(space.connectionID) == connectionID else { return nil }
+            return space
+        case .project(let id):
+            guard let project = document.activeProjects.first(where: { $0.id == id }),
+                  effectiveConnectionID(project.connectionID) == connectionID else { return nil }
+            return project
+        case .session(let id):
+            guard let record = document.activeSessions.first(where: { $0.id == id }),
+                  effectiveConnectionID(sessionIndex[id]?.project?.connectionID ?? record.connectionID) == connectionID else { return nil }
+            return record
+        }
+    }
+
+    private func effectiveConnectionID(_ raw: UUID?) -> UUID? {
+        raw.flatMap { id in document.connections.contains(where: { $0.id == id }) ? id : nil }
+    }
+
+    private func connectionID(for item: AnyObject?) -> UUID? {
+        switch item {
+        case let machine as WorkspaceMachine:
+            return effectiveConnectionID(machine.id)
+        case let space as WorkspaceSpace:
+            return effectiveConnectionID(space.connectionID)
+        case let project as WorkspaceProject:
+            return effectiveConnectionID(project.connectionID)
+        case let record as SessionRecord:
+            return effectiveConnectionID(sessionIndex[record.id]?.project?.connectionID ?? record.connectionID)
+        default:
+            return nil
+        }
+    }
+
+    private func defaultSelection(for connectionID: UUID?) -> AnyObject? {
+        if let saved = lastSelectionByMachine[connectionID], let resolved = resolve(saved, in: connectionID) {
+            return resolved
+        }
+        let scopedProjects = document.activeProjects.filter { effectiveConnectionID($0.connectionID) == connectionID }
+        if let firstProjectSession = scopedProjects.flatMap(\.sessions).first {
+            return firstProjectSession
+        }
+        if let firstRootSession = document.sessions.first(where: { effectiveConnectionID($0.connectionID) == connectionID }) {
+            return firstRootSession
+        }
+        if let firstProject = scopedProjects.first {
+            return firstProject
+        }
+        if let firstSpace = document.spaces.first(where: { effectiveConnectionID($0.connectionID) == connectionID }) {
+            return firstSpace
+        }
+        return nil
+    }
+
+    func selectMachine(_ connectionID: UUID?) {
+        guard view.window?.attachedSheet == nil else { return }
+        let targetConnectionID = effectiveConnectionID(connectionID)
+        if let current = machineSelection(for: sidebar.selection) {
+            lastSelectionByMachine[activeConnectionID] = current
+        }
+        if activeConnectionID == targetConnectionID, activeTab == nil, composer == nil {
+            render(focus: true)
+            return
+        }
+        activeConnectionID = targetConnectionID
+        leaveTab(restoreSelection: false)
+        composer = nil
+        let target = defaultSelection(for: targetConnectionID)
+        document.selectedSessionID = (target as? SessionRecord)?.id
+        if canSave { try? store.save(document) }
+        updateSidebar(selecting: target)
+        render(focus: true)
+        if let record = sidebar.selection as? SessionRecord, let run = runs[record.id], let pane = run.focusedPane {
+            reconnectPausedRemotePaneIfNeeded(pane, in: run)
+        }
+    }
+
     func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
         sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions,
                                              spaces: document.spaces, connections: document.connections)
-        sidebar.update(document, selecting: item, expanding: project)
+        if let item {
+            activeConnectionID = connectionID(for: item)
+        } else {
+            activeConnectionID = effectiveConnectionID(activeConnectionID)
+        }
+        rail.updateMachines(document.connections, activeConnectionID: activeConnectionID)
+        sidebar.update(document, activeConnectionID: activeConnectionID, selecting: item, expanding: project)
+        if let current = machineSelection(for: sidebar.selection) {
+            lastSelectionByMachine[activeConnectionID] = current
+        }
         if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshKanbanUI()
     }
@@ -382,7 +489,14 @@ final class WorkspaceController: NSSplitViewController {
               run.project?.archivedAt == nil, run.panes[paneID] != nil else { return }
         leaveTab(restoreSelection: false)
         composer = nil
-        sidebar.select(run.record, expanding: run.project)
+        if effectiveConnectionID(run.connection?.id) != activeConnectionID {
+            updateSidebar(selecting: run.record, expanding: run.project)
+        } else {
+            sidebar.select(run.record, expanding: run.project)
+            if let current = machineSelection(for: sidebar.selection) {
+                lastSelectionByMachine[activeConnectionID] = current
+            }
+        }
         if let tab = run.tab(containing: paneID) { run.selectTab(tab.id) }
         render()
         run.layout.focus(paneID)
@@ -421,9 +535,7 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func showProjects() {
-        guard activeTab != nil, view.window?.attachedSheet == nil else { return }
-        leaveTab()
-        render(focus: true)
+        selectMachine(nil)
     }
 
     func cancelShortcutRecording() {
@@ -535,6 +647,12 @@ final class WorkspaceController: NSSplitViewController {
                         perform: { [weak self] in self?.addProject(in: space) },
                         secondaryButton: "Existing Folder…",
                         secondaryPerform: { [weak self] in self?.attachProject(in: space) })
+        } else if let connection = activeConnectionID.flatMap({ document.connection(withID: $0) }) {
+            detail.show(title: connection.projectsRoot,
+                        placeholder: connection.name, button: "New Space",
+                        perform: { [weak self] in self?.newSpace(on: connection) },
+                        secondaryButton: "New Project",
+                        secondaryPerform: { [weak self] in self?.addProject(in: nil, on: connection) })
         } else {
             detail.show(placeholder: canSave ? "" : "Projects unavailable",
                         button: canSave ? "New Project" : nil, perform: { [weak self] in self?.addProject() },

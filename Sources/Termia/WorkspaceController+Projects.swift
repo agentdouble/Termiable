@@ -77,7 +77,9 @@ extension WorkspaceController {
         }
         let selected = sidebar.selection as AnyObject?
         let removesSelection = selected === space
-        let fallback: AnyObject? = space.connectionID.flatMap { sidebar.machineNode(for: $0) }
+        let fallback: AnyObject? = document.activeProjects.first(where: { $0.connectionID == space.connectionID }).map { $0 as AnyObject }
+            ?? document.spaces.first(where: { $0.connectionID == space.connectionID })
+            ?? space.connectionID.flatMap { sidebar.machineNode(for: $0) }
             ?? document.activeProjects.first.map { $0 as AnyObject }
             ?? document.spaces.first
         updateSidebar(selecting: removesSelection ? fallback : selected)
@@ -386,6 +388,7 @@ extension WorkspaceController {
             let selected = sidebar.selection as AnyObject?
             let selectionIsArchived = selected === project || project.sessions.contains { $0 === selected }
             let fallback = document.space(withID: project.spaceID) as AnyObject?
+                ?? document.activeProjects.first(where: { $0.connectionID == project.connectionID })
                 ?? project.connectionID.flatMap { sidebar.machineNode(for: $0) }
                 ?? document.activeProjects.first
             if selectionIsArchived { composer = nil }
@@ -474,6 +477,7 @@ extension WorkspaceController {
         let selection: AnyObject?
         if removesSelection {
             selection = updated.space(withID: project.spaceID).map { $0 as AnyObject }
+                ?? updated.activeProjects.first(where: { $0.connectionID == project.connectionID }).map { $0 as AnyObject }
                 ?? project.connectionID.flatMap { sidebar.machineNode(for: $0) }
                 ?? updated.projects.first.map { $0 as AnyObject }
                 ?? updated.spaces.first

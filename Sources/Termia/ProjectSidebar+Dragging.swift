@@ -22,7 +22,7 @@ extension ProjectSidebar {
         let parent: AnyObject?
         switch drop.destination {
         case .root: parent = nil
-        case .machine(let id): parent = machineNode(for: id)
+        case .machine(let id): parent = (id == activeConnectionID) ? nil : machineNode(for: id)
         case .space(let id): parent = document.space(withID: id)
         case .project(let id): parent = document.projects.first { $0.id == id }
         }
@@ -36,6 +36,13 @@ extension ProjectSidebar {
         return onDrop?(drop) == true
     }
 
+    private func container(for parent: Any?) -> WorkspaceContainer? {
+        if parent == nil, let activeConnectionID {
+            return .machine(activeConnectionID)
+        }
+        return WorkspaceContainer(parent)
+    }
+
     private func drop(_ info: NSDraggingInfo, item: Any?, index: Int) -> WorkspaceDrop? {
         guard (info.draggingSource as? NSOutlineView) === outline,
               let data = info.draggingPasteboard.data(forType: Self.dragType),
@@ -44,11 +51,11 @@ extension ProjectSidebar {
         var childIndex = index
         if let session = item as? SessionRecord {
             parent = outline.parent(forItem: session)
-            guard let container = WorkspaceContainer(parent),
+            guard let container = container(for: parent),
                   let position = WorkspaceMove.children(in: container, of: document).firstIndex(where: { $0 === session }) else { return nil }
             childIndex = position + 1
         }
-        guard let container = WorkspaceContainer(parent) else { return nil }
+        guard let container = container(for: parent) else { return nil }
         if childIndex >= 0 {
             // Keep the insertion marker consistent with spaces, projects, then terminals.
             let children = WorkspaceMove.children(in: container, of: document).compactMap(WorkspaceDragItem.init)
