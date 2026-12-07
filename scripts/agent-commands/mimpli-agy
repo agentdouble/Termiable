@@ -10,11 +10,16 @@ if [[ -z "$real_agy" ]]; then
     exit 127
 fi
 
-if [[ ( "$TERM_PROGRAM" != Mimpli && "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
+if [[ ( "$TERM_PROGRAM" != Mimpli && "$TERM_PROGRAM" != Termiable && "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
     exec "$real_agy" "$@"
 fi
 
-"$real_agy" "$@"
+browser_helper="${wrapper_directory:h:h}/MacOS/MimpliBrowser"
+if [[ -n "$TERMISH_BROWSER_CONFIG" && -f "$TERMISH_BROWSER_CONFIG" && -x "$browser_helper" ]]; then
+    "$browser_helper" agent agy "$TERMISH_BROWSER_CONFIG" -- "$real_agy" "$@"
+else
+    "$real_agy" "$@"
+fi
 result=$?
 printf '\033]7501;state=clear:app=antigravity\007'
 exit "$result"

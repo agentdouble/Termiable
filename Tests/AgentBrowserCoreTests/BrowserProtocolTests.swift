@@ -36,6 +36,48 @@ final class BrowserProtocolTests: XCTestCase {
         XCTAssertEqual(claude.last, "--continue")
     }
 
+    func testAgyLaunchGeneratesPerSessionMCPWorkspaceAndPreservesSubcommands() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("agy-launch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessionConfig = root.appendingPathComponent("Sessions/11111111-1111-4111-8111-111111111111.json").path
+
+        let launched = try BrowserAgentLaunch.arguments(
+            provider: "agy",
+            helper: "/Applications/Termiable.app/Contents/MacOS/MimpliBrowser",
+            configuration: sessionConfig,
+            original: ["--resume", "abc"],
+            agyConfig: [
+                "chrome-devtools": ["command": "npx", "args": ["-y", "chrome-devtools-mcp@latest"]],
+                "supabase": ["url": "https://mcp.supabase.com/mcp"],
+            ]
+        )
+        XCTAssertEqual(launched.prefix(1), ["--add-dir"])
+        XCTAssertEqual(Array(launched.suffix(2)), ["--resume", "abc"])
+        let workspaceDir = URL(fileURLWithPath: launched[1])
+        XCTAssertEqual(workspaceDir.deletingLastPathComponent().lastPathComponent, "Agy")
+        let mcpConfigURL = workspaceDir.appendingPathComponent(".agents/mcp_config.json")
+        let data = try Data(contentsOf: mcpConfigURL)
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let servers = try XCTUnwrap(parsed["mcpServers"] as? [String: Any])
+        let mimpli = try XCTUnwrap(servers["mimpli_browser"] as? [String: Any])
+        XCTAssertEqual(mimpli["command"] as? String, "/Applications/Termiable.app/Contents/MacOS/MimpliBrowser")
+        XCTAssertEqual(mimpli["args"] as? [String], ["mcp", "--config", sessionConfig])
+        let disabledChrome = try XCTUnwrap(servers["chrome-devtools"] as? [String: Any])
+        XCTAssertEqual(disabledChrome["disabled"] as? Bool, true)
+        XCTAssertNil(servers["supabase"])
+
+        // Subcommands and help flags pass through without injecting --add-dir.
+        for passthrough in [["models"], ["usage", "--json"], ["mcp", "list"], ["--help"], ["-h"]] {
+            let result = try BrowserAgentLaunch.arguments(
+                provider: "agy",
+                helper: "/helper",
+                configuration: sessionConfig,
+                original: passthrough
+            )
+            XCTAssertEqual(result, passthrough)
+        }
+    }
+
     func testSocketRequiresCurrentSessionCapability() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let service = try BrowserService(profile: root)

@@ -14,8 +14,10 @@ do {
             let codex = (try? String(contentsOf: home.appendingPathComponent(".codex/config.toml"))) ?? ""
             let claudeData = try? Data(contentsOf: home.appendingPathComponent(".claude.json"))
             let claude = claudeData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["mcpServers"] as? [String: Any] ?? [:]
+            let agyData = try? Data(contentsOf: home.appendingPathComponent(".gemini/config/mcp_config.json"))
+            let agy = agyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["mcpServers"] as? [String: Any] ?? [:]
             forwarded = try BrowserAgentLaunch.arguments(provider: provider, helper: URL(fileURLWithPath: CommandLine.arguments[0]).standardized.path,
-                                                         configuration: config, original: forwarded, codexConfig: codex, claudeConfig: claude)
+                                                         configuration: config, original: forwarded, codexConfig: codex, claudeConfig: claude, agyConfig: agy)
         }
         let allocated = ([executable] + forwarded).map { strdup($0) }
         var argv = allocated + [nil]

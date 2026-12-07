@@ -25,11 +25,15 @@ final class AgentBrowserCoordinator {
     }
 
     private func configuration(_ id: UUID) -> URL { root.appendingPathComponent("Sessions/\(id.uuidString).json") }
+    private func agyWorkspace(_ id: UUID) -> URL { BrowserAgentLaunch.agyWorkspaceDirectory(for: configuration(id).path) }
 
     func configure(enabled: Bool) throws {
         if !enabled {
             service?.stop(); service = nil
-            for id in sessions.keys { try? FileManager.default.removeItem(at: configuration(id)) }
+            for id in sessions.keys {
+                try? FileManager.default.removeItem(at: configuration(id))
+                try? FileManager.default.removeItem(at: agyWorkspace(id))
+            }
         } else if service == nil {
             guard Self.helper != nil else { throw BrowserFailure("The browser helper is missing. Reinstall Mimpli.") }
             try FileManager.default.createDirectory(at: root.appendingPathComponent("Sessions"), withIntermediateDirectories: true,
@@ -70,6 +74,7 @@ final class AgentBrowserCoordinator {
         embeddedPanes.remove(id)
         sessions.removeValue(forKey: id); service?.revoke(session: id.uuidString)
         try? FileManager.default.removeItem(at: configuration(id))
+        try? FileManager.default.removeItem(at: agyWorkspace(id))
     }
 
     func show(_ id: UUID, in window: NSWindow?) {
