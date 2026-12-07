@@ -337,8 +337,16 @@ final class WorkspaceController: NSSplitViewController {
         }
         let collapsed = sidebarSplitItem?.isCollapsed == true
         let detailOriginX = detail.view.convert(detail.view.bounds, to: view).minX
-        let inset = collapsed ? max(0, placement.leading + WorkspaceHeader.buttonHeight + 10 - detailOriginX) : 0
-        detail.setHeaderInset(inset)
+        if collapsed {
+            header.updateBadgeMaxWidth(120)
+            let headerWidth = max(WorkspaceHeader.buttonHeight, header.fittingSize.width)
+            let inset = max(0, placement.leading + headerWidth + 10 - detailOriginX)
+            detail.setHeaderInset(inset)
+        } else {
+            let available = detailOriginX - (placement.leading + WorkspaceHeader.buttonHeight + 16)
+            header.updateBadgeMaxWidth(available)
+            detail.setHeaderInset(0)
+        }
     }
 
     override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect,
@@ -452,6 +460,10 @@ final class WorkspaceController: NSSplitViewController {
             activeConnectionID = effectiveConnectionID(activeConnectionID)
         }
         rail.updateMachines(document.connections, activeConnectionID: activeConnectionID)
+        let activeConnection = activeConnectionID.flatMap { document.connection(withID: $0) }
+        let headerAccent = activeConnectionID.map { WorkspaceMachineAccent.color(for: $0, in: document.connections) } ?? WorkspaceTheme.spark
+        header.update(machine: activeConnection, accentColor: headerAccent)
+        updateHeaderPlacement()
         sidebar.update(document, activeConnectionID: activeConnectionID, selecting: item, expanding: project)
         if let current = machineSelection(for: sidebar.selection) {
             lastSelectionByMachine[activeConnectionID] = current

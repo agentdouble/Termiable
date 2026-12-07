@@ -37,9 +37,6 @@ private final class SidebarOutlineView: NSOutlineView {
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline: NSOutlineView = SidebarOutlineView()
     let createButton: NSButton = SidebarCreateButton()
-    private let machineBanner = SidebarMachineBanner()
-    private var machineBannerHeight: NSLayoutConstraint?
-    private var createButtonTop: NSLayoutConstraint?
     private var selectionBeforeTab: AnyObject?
     private(set) var document = WorkspaceDocument()
     private(set) var activeConnectionID: UUID?
@@ -132,27 +129,18 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         scroll.autohidesScrollers = true
         let topDivider = NSView()
         WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
-        machineBanner.isHidden = true
 
-        for child in [topDivider, machineBanner, createButton, scroll] as [NSView] {
+        for child in [topDivider, createButton, scroll] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
-        let bannerHeight = machineBanner.heightAnchor.constraint(equalToConstant: 0)
-        let createTop = createButton.topAnchor.constraint(equalTo: machineBanner.bottomAnchor, constant: 2)
-        machineBannerHeight = bannerHeight
-        createButtonTop = createTop
         // Align the sidebar's top hairline at y = 36 with the workspace tab strip's bottom border.
         NSLayoutConstraint.activate([
             topDivider.topAnchor.constraint(equalTo: view.topAnchor, constant: 35),
             topDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topDivider.heightAnchor.constraint(equalToConstant: 1),
-            machineBanner.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 8),
-            machineBanner.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
-            machineBanner.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SidebarLayout.gutter),
-            bannerHeight,
-            createTop,
+            createButton.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 10),
             createButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
             createButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SidebarLayout.gutter),
             createButton.heightAnchor.constraint(equalToConstant: 32),
@@ -215,15 +203,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let activeConnection = scopedConnectionID.flatMap { document.connection(withID: $0) }
         let accent = activeAccentColor
         if let activeConnection {
-            machineBanner.configure(connection: activeConnection, accentColor: accent)
-            machineBanner.isHidden = false
-            machineBannerHeight?.constant = 26
-            createButtonTop?.constant = 8
             createButton.toolTip = "New Space or Project on \(activeConnection.name)"
         } else {
-            machineBanner.isHidden = true
-            machineBannerHeight?.constant = 0
-            createButtonTop?.constant = 2
             createButton.toolTip = "New Terminal, Space or Project"
         }
         (createButton as? SidebarCreateButton)?.accentColor = activeConnection != nil ? accent : WorkspaceTheme.accent
@@ -973,65 +954,6 @@ private final class WorkspaceSelectionRow: NSTableRowView {
     }
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
-}
-
-/// Compact colored context pill displayed at the top of the sidebar when viewing a remote SSH machine.
-private final class SidebarMachineBanner: NSView {
-    private var accentColor: NSColor = WorkspaceTheme.accent
-    private let nameLabel = NSTextField(labelWithString: "")
-    private let badgeLabel = NSTextField(labelWithString: "SSH")
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        for child in [nameLabel, badgeLabel] as [NSView] {
-            child.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(child)
-        }
-        NSLayoutConstraint.activate([
-            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -6),
-            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            badgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
-            badgeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func configure(connection: SSHConnection, accentColor: NSColor) {
-        self.accentColor = accentColor
-        nameLabel.attributedStringValue = NSAttributedString(string: connection.name.uppercased(), attributes: [
-            .font: WorkspaceTheme.mono(10.5, weight: .bold),
-            .foregroundColor: accentColor,
-            .kern: 1.0,
-        ])
-        badgeLabel.attributedStringValue = NSAttributedString(string: "SSH", attributes: [
-            .font: WorkspaceTheme.mono(9, weight: .semibold),
-            .foregroundColor: accentColor.withAlphaComponent(0.78),
-            .kern: 0.8,
-        ])
-        toolTip = [connection.destination, connection.projectsRoot].joined(separator: " · ")
-        setAccessibilityLabel(connection.name)
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let isNight = InterfaceColorScheme(appearance: effectiveAppearance) == .night
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-        accentColor.withAlphaComponent(isNight ? 0.14 : 0.10).setFill()
-        path.fill()
-        accentColor.withAlphaComponent(isNight ? 0.36 : 0.30).setStroke()
-        path.stroke()
-
-        let dotRect = NSRect(x: 9, y: ((bounds.height - 6) / 2).rounded(), width: 6, height: 6)
-        accentColor.setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
-    }
 }
 
 private final class ProjectColorSelectionPayload: NSObject {
