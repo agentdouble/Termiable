@@ -75,6 +75,7 @@ extension WorkspaceController {
         case "mimpli_view":
             switch args["view"] as! String {
             case "agents": showAgents()
+            case "chat": showChat()
             case "kanban": showKanban()
             case "factory": showSoftwareFactory()
             case "settings": showSettings()

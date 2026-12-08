@@ -47,6 +47,7 @@ final class WorkspaceRail: NSViewController {
     var onAddProjectForMachine: ((SSHConnection) -> Void)?
     var onAttachProjectForMachine: ((SSHConnection) -> Void)?
     var onAgents: (() -> Void)?
+    var onChat: (() -> Void)?
     var onKanban: (() -> Void)?
     var onSoftwareFactory: (() -> Void)?
     var onShowArchivedProjects: (() -> Void)?
@@ -55,6 +56,7 @@ final class WorkspaceRail: NSViewController {
 
     let projectsButton = RailButton(symbol: "terminal", help: "Ce Mac")
     let agentsButton = RailButton(symbol: "square.grid.2x2", help: "Agents")
+    let chatButton = RailButton(symbol: "bubble.left.and.bubble.right", help: "Chat")
     let kanbanButton = RailButton(symbol: "rectangle.split.3x1", help: "Kanban")
     let factoryButton = RailButton(symbol: "cpu", help: "SoftwareFactory")
     let appearanceButton = RailButton(symbol: "moon", help: "Switch to Night Mode")
@@ -96,6 +98,9 @@ final class WorkspaceRail: NSViewController {
         projectsButton.setAccessibilityIdentifier("rail.local")
         agentsButton.target = self
         agentsButton.action = #selector(openAgents)
+        chatButton.target = self
+        chatButton.action = #selector(openChat)
+        chatButton.setAccessibilityIdentifier("rail.chat")
         kanbanButton.target = self
         kanbanButton.action = #selector(openKanban)
         factoryButton.target = self
@@ -128,7 +133,7 @@ final class WorkspaceRail: NSViewController {
         viewsStack.orientation = .vertical
         viewsStack.alignment = .centerX
         viewsStack.spacing = 6
-        for button in [agentsButton, kanbanButton, factoryButton] {
+        for button in [agentsButton, chatButton, kanbanButton, factoryButton] {
             viewsStack.addArrangedSubview(button)
         }
 
@@ -152,7 +157,7 @@ final class WorkspaceRail: NSViewController {
             view.addSubview(child)
         }
 
-        for button in [projectsButton, agentsButton, kanbanButton, factoryButton, appearanceButton, archivesButton, settingsButton] {
+        for button in [projectsButton, agentsButton, chatButton, kanbanButton, factoryButton, appearanceButton, archivesButton, settingsButton] {
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 34),
                 button.heightAnchor.constraint(equalToConstant: 34),
@@ -268,6 +273,7 @@ final class WorkspaceRail: NSViewController {
         if let activeTab {
             switch activeTab {
             case .agents: selectedView = agentsButton
+            case .chat: selectedView = chatButton
             case .kanban: selectedView = kanbanButton
             case .factory: selectedView = factoryButton
             case .archivedProjects: selectedView = archivesButton
@@ -282,7 +288,7 @@ final class WorkspaceRail: NSViewController {
             indicatorColor = WorkspaceTheme.spark
         }
 
-        for button in [projectsButton, agentsButton, kanbanButton, factoryButton, archivesButton, settingsButton] {
+        for button in [projectsButton, agentsButton, chatButton, kanbanButton, factoryButton, archivesButton, settingsButton] {
             button.isActive = (button === selectedView)
         }
         for button in machineButtons {
@@ -309,6 +315,7 @@ final class WorkspaceRail: NSViewController {
     }
 
     @objc private func openAgents() { onAgents?() }
+    @objc private func openChat() { onChat?() }
     @objc private func openKanban() { onKanban?() }
     @objc private func openSoftwareFactory() { onSoftwareFactory?() }
     @objc private func openArchivedProjects() { onShowArchivedProjects?() }

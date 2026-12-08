@@ -637,6 +637,12 @@ final class KanbanController: NSViewController {
         announce("Task created in \(ticket.status.title)")
     }
 
+    func focusTicket(id: UUID) {
+        pendingFocusTicketID = id
+        pendingFallbackFocus = nil
+        if isViewLoaded { restorePendingFocusIfNeeded() }
+    }
+
     func handleTicketUpdated(id: UUID) {
         pendingFocusTicketID = id
         pendingFallbackFocus = nil

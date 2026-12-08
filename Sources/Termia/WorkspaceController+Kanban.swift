@@ -119,6 +119,7 @@ extension WorkspaceController {
         detail.softwareFactory.remoteBridge = remoteKanbanBridge
         detail.settingsPanel.sfSettingsStore.remoteBridge = remoteKanbanBridge
         detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
+        detail.chat.updateMachines(document.connections, selected: kanbanTarget)
         detail.softwareFactory.updateMachines(document.connections, selected: kanbanTarget)
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
     }
@@ -142,6 +143,7 @@ extension WorkspaceController {
         remoteKanbanProjects = []
 
         detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
+        detail.chat.updateMachines(document.connections, selected: kanbanTarget)
         detail.softwareFactory.updateMachines(document.connections, selected: kanbanTarget)
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
 
@@ -151,9 +153,11 @@ extension WorkspaceController {
             detail.kanban.setRemoteSyncState(.idle)
             reloadKanbanFromDisk(allowRetry: false)
             refreshKanbanUI()
+            refreshChatContext()
         case .remote:
             detail.kanban.setRemoteSyncState(.loading)
             refreshKanbanUI()
+            refreshChatContext()
             reloadRemoteKanban(force: true)
             reconcileRemoteKanbanPolling()
         }
@@ -266,6 +270,7 @@ extension WorkspaceController {
             pauseState: activeDoc.effectivePause,
             projectColors: activeDoc.projectColors
         )
+        refreshChatContext()
     }
 
     func reloadKanbanFromDisk(allowRetry: Bool = true) {
@@ -388,6 +393,91 @@ extension WorkspaceController {
             detail.kanban.handleTicketCreated(ticket)
         } catch {
             showError("Couldn’t save Kanban ticket", error)
+        }
+    }
+
+    func createKanbanTickets(from drafts: [KanbanTicketDraft], completion: @escaping ([KanbanTicket]) -> Void) {
+        let now = Date()
+        let tickets: [KanbanTicket] = drafts.compactMap { draft in
+            let content = KanbanTicket.splitRequest(draft.request)
+            guard !content.title.isEmpty else { return nil }
+            return KanbanTicket(
+                title: content.title,
+                description: content.description,
+                status: draft.status,
+                projectID: draft.projectID,
+                projectName: draft.projectName,
+                projectPath: draft.projectPath,
+                progress: draft.progress,
+                prURL: draft.prURL,
+                branch: draft.branch,
+                jobID: draft.jobID,
+                paused: draft.paused,
+                needsAttention: draft.needsAttention,
+                error: draft.error,
+                reviewFeedback: draft.reviewFeedback,
+                replies: draft.addedReply.map { [$0] } ?? [],
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+        guard !tickets.isEmpty else {
+            completion([])
+            return
+        }
+        if case .remote(let connection) = kanbanTarget {
+            let generation = remoteKanbanGeneration
+            let bridge = remoteKanbanBridge
+            detail.kanban.setRemoteSyncState(.loading)
+            remoteQueue.async { [weak self] in
+                var created: [KanbanTicket] = []
+                var lastResult: RemoteKanbanMutateResult?
+                var firstError: Error?
+                for ticket in tickets {
+                    do {
+                        lastResult = try bridge.createTicket(connection, ticket: ticket)
+                        created.append(ticket)
+                    } catch {
+                        if firstError == nil { firstError = error }
+                    }
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else {
+                        completion(created)
+                        return
+                    }
+                    if self.remoteKanbanGeneration == generation {
+                        if let lastResult {
+                            self.remoteKanbanDocument = lastResult.document
+                            self.remoteKanbanFingerprint = lastResult.fingerprint
+                        }
+                        if let firstError {
+                            self.detail.kanban.setRemoteSyncState(.error(firstError.localizedDescription))
+                            self.showError("Couldn’t save Kanban ticket", firstError)
+                        } else {
+                            self.detail.kanban.setRemoteSyncState(.idle)
+                        }
+                        self.refreshKanbanUI()
+                        if let last = created.last {
+                            self.detail.kanban.handleTicketCreated(last)
+                        }
+                    }
+                    completion(created)
+                }
+            }
+            return
+        }
+        do {
+            try applyKanbanMutation { doc in
+                doc.tickets.append(contentsOf: tickets)
+            }
+            if let last = tickets.last {
+                detail.kanban.handleTicketCreated(last)
+            }
+            completion(tickets)
+        } catch {
+            showError("Couldn’t save Kanban ticket", error)
+            completion([])
         }
     }
 

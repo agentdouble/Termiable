@@ -125,6 +125,7 @@ final class WorkspaceController: NSSplitViewController {
         configureWorktreeArchives()
         configureChromeTabs()
         configureKanban()
+        configureChat()
         configureSoftwareFactory()
         startRemoteReconnectMonitoring()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
@@ -217,6 +218,7 @@ final class WorkspaceController: NSSplitViewController {
         rail.onAddProjectForMachine = { [weak self] connection in self?.addProject(in: nil, on: connection) }
         rail.onAttachProjectForMachine = { [weak self] connection in self?.attachProject(in: nil, on: connection) }
         rail.onAgents = { [weak self] in self?.showAgents() }
+        rail.onChat = { [weak self] in self?.showChat() }
         rail.onKanban = { [weak self] in self?.showKanban() }
         rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
@@ -264,6 +266,7 @@ final class WorkspaceController: NSSplitViewController {
             showError("Couldn’t open projects", error)
         }
         loadKanban()
+        loadChat()
         render()
     }
 
@@ -272,6 +275,7 @@ final class WorkspaceController: NSSplitViewController {
         isShuttingDown = true
         stopRemoteReconnectMonitoring()
         stopKanban()
+        stopChat()
         stopSoftwareFactory()
         explorerCheckpoint?.cancel(); explorerCheckpoint = nil
         for explorer in fileExplorers.values { explorer.checkpoint() }
@@ -472,6 +476,7 @@ final class WorkspaceController: NSSplitViewController {
         }
         if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshKanbanUI()
+        refreshChatContext()
     }
 
     func refreshAgentOverview() {
