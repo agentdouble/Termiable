@@ -30,9 +30,9 @@ final class AgentBrowserSettingsView: NSStackView {
         install.isHidden = ChromiumEngine.available || BrowserController.chromeInstalled
         status.textColor = WorkspaceTheme.muted
         status.stringValue = ChromiumEngine.available
-            ? (settings.agentBrowserEnabled ? "Codex and Claude use the Chrome tabs attached to their session." : "")
+            ? (settings.agentBrowserEnabled ? "Codex, Claude, AGY and Pi use the Chrome tabs attached to their session." : "")
             : BrowserController.chromeInstalled
-            ? (settings.agentBrowserEnabled ? "New local Codex and Claude sessions use the shared agent window." : "")
+            ? (settings.agentBrowserEnabled ? "New local Codex, Claude, AGY and Pi sessions use the shared agent window." : "")
             : "Google Chrome is required."
     }
 

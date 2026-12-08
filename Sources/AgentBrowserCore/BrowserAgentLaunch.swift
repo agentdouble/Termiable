@@ -7,6 +7,11 @@ public enum BrowserAgentLaunch {
         "remote-control", "update", "usage",
     ]
 
+    private static let piSubcommands: Set<String> = [
+        "auth", "config", "help", "install", "list", "mcp",
+        "remove", "uninstall", "update",
+    ]
+
     /// Per-invocation overrides leave accounts, global config and other MCPs intact.
     public static func arguments(
         provider: String,
@@ -46,6 +51,21 @@ public enum BrowserAgentLaunch {
             )
             return ["--add-dir", workspaceDir.path] + original
         }
+        if provider == "pi" {
+            if let first = original.first, piSubcommands.contains(first) {
+                return original
+            }
+            if original.contains("--help") || original.contains("-h") || original.contains("--version")
+                || original.contains("--list-models") || original.contains("--no-mcp") {
+                return original
+            }
+            let extensionFile = try writePiExtension(
+                helper: helper,
+                configuration: configuration,
+                args: args
+            )
+            return ["-e", extensionFile.path] + original
+        }
         let transport: [String: Any] = ["type": "stdio", "command": helper, "args": args]
         var servers: [String: Any] = ["mimpli_browser": transport]
         for (name, value) in claudeConfig {
@@ -68,6 +88,48 @@ public enum BrowserAgentLaunch {
         return FileManager.default.temporaryDirectory
             .appendingPathComponent("mimpli-agy-browser-\(getuid())", isDirectory: true)
             .appendingPathComponent(stem, isDirectory: true)
+    }
+
+    public static func piExtensionFile(for configuration: String) -> URL {
+        let configURL = URL(fileURLWithPath: configuration).standardized
+        let stem = configURL.deletingPathExtension().lastPathComponent
+        let parent = configURL.deletingLastPathComponent()
+        if parent.lastPathComponent == "Sessions" {
+            return parent.deletingLastPathComponent()
+                .appendingPathComponent("Pi", isDirectory: true)
+                .appendingPathComponent("\(stem).mjs")
+        }
+        return FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimpli-pi-browser-\(getuid())", isDirectory: true)
+            .appendingPathComponent("\(stem).mjs")
+    }
+
+    private static func writePiExtension(
+        helper: String,
+        configuration: String,
+        args: [String]
+    ) throws -> URL {
+        let fm = FileManager.default
+        let extensionFile = piExtensionFile(for: configuration)
+        let piDir = extensionFile.deletingLastPathComponent()
+        try fm.createDirectory(at: piDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: piDir.path)
+
+        let configObject: [String: Any] = [
+            "command": helper,
+            "args": args,
+            "exposure": "direct",
+            "description": "Control Termiable's integrated browser for this terminal session.",
+        ]
+        let configJSON = try BrowserJSON.string(configObject)
+        let source = """
+        export default function (pi) {
+          pi.registerMcpServer("mimpli_browser", \(configJSON));
+        }
+        """
+        try Data(source.utf8).write(to: extensionFile, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: extensionFile.path)
+        return extensionFile
     }
 
     private static func writeAgyWorkspaceConfig(

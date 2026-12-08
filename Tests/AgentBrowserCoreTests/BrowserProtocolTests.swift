@@ -78,6 +78,40 @@ final class BrowserProtocolTests: XCTestCase {
         }
     }
 
+    func testPiLaunchGeneratesPerSessionMCPExtensionAndPreservesSubcommands() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("pi-launch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sessionConfig = root.appendingPathComponent("Sessions/22222222-2222-4222-8222-222222222222.json").path
+
+        let launched = try BrowserAgentLaunch.arguments(
+            provider: "pi",
+            helper: "/Applications/Termiable.app/Contents/MacOS/MimpliBrowser",
+            configuration: sessionConfig,
+            original: ["--continue"]
+        )
+        XCTAssertEqual(launched.prefix(1), ["-e"])
+        XCTAssertEqual(launched.last, "--continue")
+
+        let extensionFile = URL(fileURLWithPath: launched[1])
+        XCTAssertEqual(extensionFile.deletingLastPathComponent().lastPathComponent, "Pi")
+        XCTAssertEqual(extensionFile.pathExtension, "mjs")
+        let source = try String(contentsOf: extensionFile, encoding: .utf8)
+        XCTAssertTrue(source.contains(#"pi.registerMcpServer("mimpli_browser""#))
+        XCTAssertTrue(source.contains("/Applications/Termiable.app/Contents/MacOS/MimpliBrowser"))
+        XCTAssertTrue(source.contains(sessionConfig))
+        XCTAssertTrue(source.contains(#""exposure":"direct""#))
+
+        for passthrough in [["mcp", "list"], ["install", "foo"], ["update"], ["auth", "login"], ["--help"], ["-h"], ["--version"], ["--no-mcp"], ["--list-models"]] {
+            let result = try BrowserAgentLaunch.arguments(
+                provider: "pi",
+                helper: "/helper",
+                configuration: sessionConfig,
+                original: passthrough
+            )
+            XCTAssertEqual(result, passthrough)
+        }
+    }
+
     func testSocketRequiresCurrentSessionCapability() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let service = try BrowserService(profile: root)

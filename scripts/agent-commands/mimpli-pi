@@ -1,0 +1,25 @@
+#!/bin/zsh -f
+
+wrapper_directory=${0:A:h}
+real_pi=
+for candidate in "${(@f)$(whence -pa pi)}"; do
+    if [[ "${candidate:A:h}" != "$wrapper_directory" ]]; then real_pi=$candidate; break; fi
+done
+if [[ -z "$real_pi" ]]; then
+    print -u2 'Pi is not on PATH.'
+    exit 127
+fi
+
+if [[ ( "$TERM_PROGRAM" != Mimpli && "$TERM_PROGRAM" != Termiable && "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
+    exec "$real_pi" "$@"
+fi
+
+browser_helper="${wrapper_directory:h:h}/MacOS/MimpliBrowser"
+if [[ -n "$TERMISH_BROWSER_CONFIG" && -f "$TERMISH_BROWSER_CONFIG" && -x "$browser_helper" ]]; then
+    "$browser_helper" agent pi "$TERMISH_BROWSER_CONFIG" -- "$real_pi" "$@"
+else
+    "$real_pi" "$@"
+fi
+result=$?
+printf '\033]7501;state=clear:app=pi\007'
+exit "$result"

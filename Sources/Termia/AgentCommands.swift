@@ -63,7 +63,7 @@ enum AgentCommands {
     static func configureShellPath() {
         guard let commands = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands"),
               !commands.path.contains(":"),
-              ["mimpli-claude", "mimpli-codex", "mimpli-agy"].contains(where: {
+              ["mimpli-claude", "mimpli-codex", "mimpli-agy", "mimpli-pi"].contains(where: {
                   FileManager.default.isExecutableFile(atPath: commands.appendingPathComponent($0).path)
               }) else { return }
 
