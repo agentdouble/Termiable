@@ -350,4 +350,73 @@ final class ChatTests: XCTestCase {
         XCTAssertGreaterThan(used.width, 50)
         XCTAssertGreaterThan(used.height, 10)
     }
+
+    @MainActor func testSlashProjectPickerMatchesFiltersAppliesAndStripsLeadingPrefix() throws {
+        _ = NSApplication.shared
+        let pMarcelina = ChatProjectContext(
+            id: UUID(),
+            name: "marcelina",
+            path: "/tmp/marcelina",
+            localPath: nil,
+            spaceName: "En cours",
+            isInProgressSpace: true
+        )
+        let pTermia = ChatProjectContext(
+            id: UUID(),
+            name: "termia",
+            path: "/tmp/termia",
+            localPath: nil,
+            spaceName: "En cours",
+            isInProgressSpace: true
+        )
+        let projects = [pMarcelina, pTermia]
+
+        // Token detection: triggers at start or after whitespace, never inside paths or URLs.
+        XCTAssertEqual(
+            ChatSlashProjectMatcher.activeToken(in: "/", cursorUTF16: 1),
+            ChatSlashProjectMatcher.ActiveToken(range: NSRange(location: 0, length: 1), query: "")
+        )
+        XCTAssertEqual(
+            ChatSlashProjectMatcher.activeToken(in: "ajoute /mar", cursorUTF16: 11),
+            ChatSlashProjectMatcher.ActiveToken(range: NSRange(location: 7, length: 4), query: "mar")
+        )
+        XCTAssertNil(ChatSlashProjectMatcher.activeToken(in: "Sources/Termia", cursorUTF16: 14))
+        XCTAssertNil(ChatSlashProjectMatcher.activeToken(in: "https://example.com", cursorUTF16: 19))
+        XCTAssertNil(ChatSlashProjectMatcher.activeToken(in: "/foo/bar", cursorUTF16: 8))
+
+        // Filtering ranks prefix matches cleanly.
+        let filtered = ChatSlashProjectMatcher.options(for: "mar", projects: projects, allInProgress: true)
+        XCTAssertEqual(filtered.map(\.projectID), [pMarcelina.id])
+        let autoFiltered = ChatSlashProjectMatcher.options(for: "au", projects: projects, allInProgress: true)
+        XCTAssertEqual(autoFiltered.map(\.projectID), [nil])
+
+        // Leading `/project message` extraction works for direct sends too.
+        let extracted = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: "/marcelina Refais le menu", projects: projects)
+        XCTAssertTrue(extracted.matched)
+        XCTAssertEqual(extracted.project?.id, pMarcelina.id)
+        XCTAssertEqual(extracted.remainingText, "Refais le menu")
+
+        let extractedAuto = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: "/auto Fais le point", projects: projects)
+        XCTAssertTrue(extractedAuto.matched)
+        XCTAssertNil(extractedAuto.project)
+        XCTAssertEqual(extractedAuto.remainingText, "Fais le point")
+
+        // Live ChatController integration: typing `/ter` opens slashMenu; accepting selects `termia` & strips `/ter`.
+        let chat = ChatController()
+        _ = chat.view
+        chat.updateContext(projects: projects, tickets: [], projectColors: [:])
+
+        chat.inputView.string = "Corrige le bug /ter"
+        chat.inputView.setSelectedRange(NSRange(location: (chat.inputView.string as NSString).length, length: 0))
+        chat.inputView.didChangeText()
+
+        XCTAssertFalse(chat.slashMenu.isHidden)
+        XCTAssertEqual(chat.slashMenu.options.map(\.projectID), [pTermia.id])
+
+        let chosen = try XCTUnwrap(chat.slashMenu.highlightedOption)
+        chat.applySlashOption(chosen)
+        XCTAssertTrue(chat.slashMenu.isHidden)
+        XCTAssertEqual(chat.selectedProject?.id, pTermia.id)
+        XCTAssertEqual(chat.inputView.string, "Corrige le bug ")
+    }
 }

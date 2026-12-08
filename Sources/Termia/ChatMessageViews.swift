@@ -545,12 +545,15 @@ final class ChatMessageRowView: NSView {
 
 /// Multiline composer input view: Return submits, Shift+Return inserts a newline, placeholder draws cleanly.
 final class ChatInputTextView: NSTextView {
-    var placeholderText = "Décrire une tâche ou poser une question…" {
+    var placeholderText = "Décrire une tâche… (/ pour choisir un projet)" {
         didSet { needsDisplay = true }
     }
     var onSubmit: (() -> Void)?
     var onFocusChanged: ((Bool) -> Void)?
     var onTextChanged: (() -> Void)?
+    var onSelectionChanged: (() -> Void)?
+    /// Optional key interceptor (used by the `/` inline project picker for ↑/↓/Tab/Return/Esc).
+    var onSpecialKey: ((NSEvent) -> Bool)?
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -570,7 +573,17 @@ final class ChatInputTextView: NSTextView {
         onTextChanged?()
     }
 
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        if !stillSelectingFlag {
+            onSelectionChanged?()
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
+        if onSpecialKey?(event) == true {
+            return
+        }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         if isReturn && !flags.contains(.shift) && !flags.contains(.option) && !flags.contains(.control) {
@@ -592,6 +605,193 @@ final class ChatInputTextView: NSTextView {
             y: textContainerInset.height
         )
         (placeholderText as NSString).draw(at: origin, withAttributes: attrs)
+    }
+}
+
+/// Floating inline project autocomplete menu triggered by typing `/` in the Chat input bar.
+final class ChatSlashProjectMenuView: NSView {
+    var onSelect: ((ChatSlashProjectOption) -> Void)?
+
+    private(set) var options: [ChatSlashProjectOption] = []
+    private(set) var highlightedIndex: Int = 0
+    private var rowViews: [ChatSlashOptionRow] = []
+    private let stack = NSStackView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
+        layer?.borderWidth = 1
+        layer?.cornerRadius = 8
+        shadow = {
+            let s = NSShadow()
+            s.shadowBlurRadius = 14
+            s.shadowOffset = NSSize(width: 0, height: -4)
+            s.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            return s
+        }()
+
+        setAccessibilityRole(.menu)
+        setAccessibilityLabel("Choisir un projet")
+        setAccessibilityIdentifier("chat.slashMenu")
+
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var highlightedOption: ChatSlashProjectOption? {
+        guard options.indices.contains(highlightedIndex) else { return nil }
+        return options[highlightedIndex]
+    }
+
+    func update(
+        options: [ChatSlashProjectOption],
+        currentProjectID: UUID?,
+        colorResolver: KanbanProjectPaletteResolver
+    ) {
+        let capped = Array(options.prefix(8))
+        self.options = capped
+        self.highlightedIndex = 0
+
+        for view in stack.arrangedSubviews {
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        rowViews.removeAll(keepingCapacity: true)
+
+        for (index, option) in capped.enumerated() {
+            let color: KanbanProjectColor? = option.project.map { colorResolver.color(for: $0.kanbanOption) }
+            let isCurrent = option.projectID == currentProjectID
+            let row = ChatSlashOptionRow(option: option, color: color, isCurrent: isCurrent)
+            row.isHighlightedRow = (index == 0)
+            row.onHover = { [weak self] in
+                self?.setHighlightedIndex(index)
+            }
+            row.onClick = { [weak self] in
+                self?.onSelect?(option)
+            }
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            rowViews.append(row)
+        }
+    }
+
+    func moveSelection(by delta: Int) {
+        guard !options.isEmpty else { return }
+        let count = options.count
+        let next = ((highlightedIndex + delta) % count + count) % count
+        setHighlightedIndex(next)
+    }
+
+    private func setHighlightedIndex(_ index: Int) {
+        guard options.indices.contains(index) else { return }
+        highlightedIndex = index
+        for (idx, row) in rowViews.enumerated() {
+            row.isHighlightedRow = (idx == index)
+        }
+    }
+}
+
+private final class ChatSlashOptionRow: NSView {
+    let option: ChatSlashProjectOption
+    private let color: KanbanProjectColor?
+    private let isCurrent: Bool
+    var onHover: (() -> Void)?
+    var onClick: (() -> Void)?
+    var isHighlightedRow = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    override var acceptsFirstResponder: Bool { false }
+
+    init(option: ChatSlashProjectOption, color: KanbanProjectColor?, isCurrent: Bool) {
+        self.option = option
+        self.color = color
+        self.isCurrent = isCurrent
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityRole(.menuItem)
+        setAccessibilityLabel(option.title)
+
+        let rowStack = NSStackView()
+        rowStack.orientation = .horizontal
+        rowStack.alignment = .centerY
+        rowStack.spacing = 8
+        rowStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconView: NSImageView
+        if let color {
+            iconView = NSImageView(image: color.swatchImage(size: 8))
+        } else {
+            let sparkle = WorkspaceTheme.symbol("sparkles", size: 11, weight: .medium, color: WorkspaceTheme.muted) ?? NSImage()
+            iconView = NSImageView(image: sparkle)
+        }
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+        rowStack.addArrangedSubview(iconView)
+
+        let titleLabel = WorkspaceTheme.label(option.title, size: 12.5, color: WorkspaceTheme.text, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        rowStack.addArrangedSubview(titleLabel)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        rowStack.addArrangedSubview(spacer)
+
+        if isCurrent, let check = WorkspaceTheme.symbol("checkmark", size: 10.5, weight: .semibold, color: WorkspaceTheme.accent) {
+            let checkView = NSImageView(image: check)
+            checkView.setContentHuggingPriority(.required, for: .horizontal)
+            rowStack.addArrangedSubview(checkView)
+        }
+
+        addSubview(rowStack)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 28),
+            rowStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            rowStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
+            rowStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow],
+            owner: self
+        )
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHover?()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onClick?()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHighlightedRow else { return }
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        WorkspaceTheme.selected.setFill()
+        path.fill()
     }
 }
 

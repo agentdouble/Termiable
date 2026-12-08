@@ -40,6 +40,9 @@ final class ChatController: NSViewController {
     private var inputHeightConstraint: NSLayoutConstraint?
     let projectPicker: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let sendButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", title: "", emphasized: true, symbolSize: 13)
+    let slashMenu = ChatSlashProjectMenuView()
+    private var activeSlashToken: ChatSlashProjectMatcher.ActiveToken?
+    private var suppressedSlashRange: NSRange?
 
     private var activeHandle: ChatAgentTurnHandle?
     private var activeAssistantMessageID: UUID?
@@ -195,10 +198,27 @@ final class ChatController: NSViewController {
         inputView.onFocusChanged = { [weak self] focused in
             guard let self else { return }
             WorkspaceTheme.setBorder(self.composerFrame, color: focused ? WorkspaceTheme.accent : WorkspaceTheme.border)
+            if !focused {
+                self.hideSlashMenu()
+            }
         }
         inputView.onTextChanged = { [weak self] in
+            self?.suppressedSlashRange = nil
             self?.updateComposerMetricsAndButtons()
+            self?.refreshSlashMenu()
         }
+        inputView.onSelectionChanged = { [weak self] in
+            self?.refreshSlashMenu()
+        }
+        inputView.onSpecialKey = { [weak self] event in
+            self?.handleSlashMenuKey(event) ?? false
+        }
+
+        slashMenu.isHidden = true
+        slashMenu.onSelect = { [weak self] option in
+            self?.applySlashOption(option)
+        }
+        root.addSubview(slashMenu)
 
         inputScroll.drawsBackground = false
         inputScroll.hasVerticalScroller = true
@@ -326,6 +346,12 @@ final class ChatController: NSViewController {
             projectPicker.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
             sendButton.widthAnchor.constraint(equalToConstant: 28),
             sendButton.heightAnchor.constraint(equalToConstant: 28),
+
+            slashMenu.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor),
+            slashMenu.bottomAnchor.constraint(equalTo: composerFrame.topAnchor, constant: -6),
+            slashMenu.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
+            slashMenu.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            slashMenu.trailingAnchor.constraint(lessThanOrEqualTo: composerFrame.trailingAnchor),
         ])
 
         view = root
@@ -437,8 +463,16 @@ final class ChatController: NSViewController {
     }
 
     func sendMessage(_ rawText: String? = nil) {
-        let text = (rawText ?? inputView.string).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isRunning else { return }
+        hideSlashMenu()
+        let initialText = (rawText ?? inputView.string).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !initialText.isEmpty, !isRunning else { return }
+
+        let prefix = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: initialText, projects: projects)
+        if prefix.matched {
+            selectProject(id: prefix.project?.id)
+        }
+        let text = prefix.remainingText
+        guard !text.isEmpty else { return }
 
         if rawText == nil {
             inputView.string = ""
@@ -899,6 +933,105 @@ final class ChatController: NSViewController {
 
     private func persistDocument() {
         try? store?.save(document)
+    }
+
+    // MARK: - Slash Project Picker
+
+    func refreshSlashMenu() {
+        guard isViewLoaded, !isRunning else {
+            hideSlashMenu()
+            return
+        }
+        let text = inputView.string
+        let cursor = inputView.selectedRange().location
+        guard let token = ChatSlashProjectMatcher.activeToken(in: text, cursorUTF16: cursor) else {
+            activeSlashToken = nil
+            suppressedSlashRange = nil
+            slashMenu.isHidden = true
+            return
+        }
+        if suppressedSlashRange == token.range {
+            slashMenu.isHidden = true
+            return
+        }
+        let allInProgress = projects.allSatisfy(\.isInProgressSpace)
+        let matches = ChatSlashProjectMatcher.options(
+            for: token.query,
+            projects: projects,
+            allInProgress: allInProgress
+        )
+        guard !matches.isEmpty else {
+            activeSlashToken = nil
+            slashMenu.isHidden = true
+            return
+        }
+        activeSlashToken = token
+        slashMenu.update(
+            options: matches,
+            currentProjectID: document.selectedProjectID,
+            colorResolver: colorResolver
+        )
+        slashMenu.isHidden = false
+    }
+
+    private func hideSlashMenu() {
+        activeSlashToken = nil
+        if isViewLoaded {
+            slashMenu.isHidden = true
+        }
+    }
+
+    private func handleSlashMenuKey(_ event: NSEvent) -> Bool {
+        guard !slashMenu.isHidden else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        switch event.keyCode {
+        case 125: // Down arrow
+            slashMenu.moveSelection(by: 1)
+            return true
+        case 126: // Up arrow
+            slashMenu.moveSelection(by: -1)
+            return true
+        case 48, 36, 76: // Tab, Return, Keypad Enter
+            guard !flags.contains(.shift) else { return false }
+            if let option = slashMenu.highlightedOption {
+                applySlashOption(option)
+                return true
+            }
+            return false
+        case 53: // Escape
+            suppressedSlashRange = activeSlashToken?.range
+            hideSlashMenu()
+            return true
+        default:
+            return false
+        }
+    }
+
+    func applySlashOption(_ option: ChatSlashProjectOption) {
+        selectProject(id: option.projectID)
+        if let token = activeSlashToken {
+            let ns = inputView.string as NSString
+            if NSMaxRange(token.range) <= ns.length {
+                var removeRange = token.range
+                // Remove one trailing space if both sides would otherwise collapse into double spaces.
+                let hasLeadingSpace = removeRange.location > 0
+                    && CharacterSet.whitespaces.contains(UnicodeScalar(ns.character(at: removeRange.location - 1)) ?? " ")
+                let hasTrailingSpace = NSMaxRange(removeRange) < ns.length
+                    && CharacterSet.whitespaces.contains(UnicodeScalar(ns.character(at: NSMaxRange(removeRange))) ?? " ")
+                if hasLeadingSpace && hasTrailingSpace {
+                    removeRange.length += 1
+                } else if removeRange.location == 0 && hasTrailingSpace {
+                    removeRange.length += 1
+                }
+                let updated = ns.replacingCharacters(in: removeRange, with: "")
+                inputView.string = updated
+                let nextCursor = min(removeRange.location, (updated as NSString).length)
+                inputView.setSelectedRange(NSRange(location: nextCursor, length: 0))
+            }
+        }
+        hideSlashMenu()
+        updateComposerMetricsAndButtons()
+        focusInput()
     }
 
     // MARK: - Actions

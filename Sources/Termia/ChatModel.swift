@@ -540,3 +540,144 @@ enum ChatPromptBuilder {
         return sections.joined(separator: "\n\n")
     }
 }
+
+/// Option displayed in the `/` inline project picker above the Chat input bar.
+struct ChatSlashProjectOption: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case auto
+        case project(ChatProjectContext)
+    }
+
+    let kind: Kind
+    let title: String
+
+    var projectID: UUID? {
+        switch kind {
+        case .auto: return nil
+        case .project(let project): return project.id
+        }
+    }
+
+    var project: ChatProjectContext? {
+        switch kind {
+        case .auto: return nil
+        case .project(let project): return project
+        }
+    }
+}
+
+/// Pure detection, filtering, and prefix extraction for `/` project commands in the Chat input bar.
+enum ChatSlashProjectMatcher {
+    struct ActiveToken: Equatable, Sendable {
+        /// UTF-16 range covering `/` and the typed query up to the cursor.
+        let range: NSRange
+        let query: String
+    }
+
+    /// Detects an active `/query` token right before `cursorUTF16` when `/` starts at index 0
+    /// or immediately follows whitespace (ignoring paths like `Sources/Termia` or URLs `https://`).
+    static func activeToken(in text: String, cursorUTF16: Int) -> ActiveToken? {
+        let ns = text as NSString
+        let clampedCursor = max(0, min(cursorUTF16, ns.length))
+        guard clampedCursor > 0 else { return nil }
+
+        var tokenStart = clampedCursor
+        while tokenStart > 0 {
+            let unit = ns.character(at: tokenStart - 1)
+            if let scalar = UnicodeScalar(unit), CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                break
+            }
+            tokenStart -= 1
+        }
+
+        let length = clampedCursor - tokenStart
+        guard length >= 1, ns.character(at: tokenStart) == 0x2F /* '/' */ else {
+            return nil
+        }
+
+        let query = ns.substring(with: NSRange(location: tokenStart + 1, length: length - 1))
+        // Ignore double slashes or nested path segments like `//` or `/foo/bar`.
+        if query.contains("/") { return nil }
+
+        return ActiveToken(range: NSRange(location: tokenStart, length: length), query: query)
+    }
+
+    static func options(
+        for query: String,
+        projects: [ChatProjectContext],
+        allInProgress: Bool
+    ) -> [ChatSlashProjectOption] {
+        let normQuery = normalize(query)
+        let autoTitle = (allInProgress && !projects.isEmpty) ? "Auto · En cours" : "Auto"
+        let autoOption = ChatSlashProjectOption(kind: .auto, title: autoTitle)
+
+        if normQuery.isEmpty {
+            return projects.map { ChatSlashProjectOption(kind: .project($0), title: $0.name) } + [autoOption]
+        }
+
+        var prefixMatches: [ChatSlashProjectOption] = []
+        var substringMatches: [ChatSlashProjectOption] = []
+
+        for project in projects {
+            let nameNorm = normalize(project.name)
+            let baseNorm = normalize(URL(fileURLWithPath: project.path).lastPathComponent)
+            let option = ChatSlashProjectOption(kind: .project(project), title: project.name)
+            if nameNorm.hasPrefix(normQuery) || baseNorm.hasPrefix(normQuery) {
+                prefixMatches.append(option)
+            } else if nameNorm.contains(normQuery) || baseNorm.contains(normQuery) {
+                substringMatches.append(option)
+            }
+        }
+
+        if "auto".hasPrefix(normQuery) || "en cours".hasPrefix(normQuery) {
+            prefixMatches.append(autoOption)
+        } else if "auto en cours".contains(normQuery) {
+            substringMatches.append(autoOption)
+        }
+
+        return prefixMatches + substringMatches
+    }
+
+    /// If the user typed `/<projectName> <message>` (or `/auto <message>`) and hit Return directly,
+    /// extracts the target project and returns the remaining message text.
+    static func extractLeadingProjectPrefix(
+        from text: String,
+        projects: [ChatProjectContext]
+    ) -> (project: ChatProjectContext?, matched: Bool, remainingText: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return (nil, false, trimmed) }
+
+        let withoutSlash = trimmed.dropFirst()
+        guard let splitIndex = withoutSlash.firstIndex(where: { $0.isWhitespace }) else {
+            return (nil, false, trimmed)
+        }
+        let token = String(withoutSlash[..<splitIndex])
+        guard !token.isEmpty, !token.contains("/") else {
+            return (nil, false, trimmed)
+        }
+        let remainder = withoutSlash[splitIndex...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !remainder.isEmpty else {
+            return (nil, false, trimmed)
+        }
+
+        let normToken = normalize(token)
+        if normToken == "auto" {
+            return (nil, true, remainder)
+        }
+
+        if let match = projects.first(where: {
+            normalize($0.name) == normToken
+                || normalize(URL(fileURLWithPath: $0.path).lastPathComponent) == normToken
+        }) {
+            return (match, true, remainder)
+        }
+
+        return (nil, false, trimmed)
+    }
+
+    private static func normalize(_ raw: String) -> String {
+        raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
