@@ -554,4 +554,29 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(tag.target, .remote(radis))
         XCTAssertEqual(tag.remainingText, "ajoute le mode sombre")
     }
+
+    @MainActor func testChatTabAllowsFullscreenWindowWidthWithoutClamping() throws {
+        _ = NSApplication.shared
+        let suite = "Mimpli.ChatFullscreenTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        let windowController = WorkspaceWindow(settings: settings)
+        let window = try XCTUnwrap(windowController.window)
+        let workspace = windowController.workspace
+        defer {
+            workspace.stopAll()
+            window.close()
+        }
+
+        workspace.showChat()
+        window.setContentSize(NSSize(width: 2200, height: 1200))
+        window.layoutIfNeeded()
+        workspace.view.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(window.contentLayoutRect.width, 2200, accuracy: 1.0)
+        XCTAssertGreaterThan(workspace.detail.chat.view.frame.width, 1600)
+        XCTAssertEqual(workspace.detail.chat.topBar.frame.width, workspace.detail.chat.view.frame.width, accuracy: 1.0)
+    }
 }

@@ -298,11 +298,12 @@ final class ChatController: NSViewController {
 
         let transcriptMaxWidth = transcriptStack.widthAnchor.constraint(lessThanOrEqualToConstant: 820)
         let transcriptPreferredWidth = transcriptStack.widthAnchor.constraint(equalTo: documentView.widthAnchor, constant: -48)
-        transcriptPreferredWidth.priority = .init(750)
+        // Must stay strictly below `.windowSizeStayPut` (500) so `<= 820` never caps the NSWindow width in fullscreen.
+        transcriptPreferredWidth.priority = .init(450)
 
         let composerMaxWidth = composerFrame.widthAnchor.constraint(lessThanOrEqualToConstant: 820)
         let composerPreferredWidth = composerFrame.widthAnchor.constraint(equalTo: composerOuter.widthAnchor, constant: -48)
-        composerPreferredWidth.priority = .init(750)
+        composerPreferredWidth.priority = .init(450)
 
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
