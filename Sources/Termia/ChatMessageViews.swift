@@ -86,6 +86,9 @@ final class ChatMarkdownView: NSView, NSTextViewDelegate {
 
     private func recalculateHeight(force: Bool) {
         let width = bounds.width > 20 ? bounds.width : 540
+        if let container = textView.textContainer, abs(container.containerSize.width - width) > 0.5 {
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        }
         guard force || abs(width - lastMeasuredWidth) > 1 else { return }
         lastMeasuredWidth = width
         guard let storage = textView.textStorage, storage.length > 0 else {

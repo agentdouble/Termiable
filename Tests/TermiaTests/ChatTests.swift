@@ -320,4 +320,34 @@ final class ChatTests: XCTestCase {
         XCTAssertNil(chat.document.conversationID)
         XCTAssertTrue(chat.document.messages.isEmpty)
     }
+
+    @MainActor func testChatInputViewHasVisibleWidthAndLaidOutGlyphsInWindow() throws {
+        _ = NSApplication.shared
+        let chat = ChatController()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 640),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = chat
+        window.setContentSize(NSSize(width: 900, height: 640))
+        window.layoutIfNeeded()
+        chat.view.layoutSubtreeIfNeeded()
+
+        chat.inputView.string = "Ajoute une tâche dans Kanban"
+        chat.inputView.didChangeText()
+        window.layoutIfNeeded()
+        chat.view.layoutSubtreeIfNeeded()
+
+        XCTAssertGreaterThan(chat.inputView.frame.width, 600)
+        XCTAssertGreaterThanOrEqual(chat.inputView.frame.height, 34)
+        let container = try XCTUnwrap(chat.inputView.textContainer)
+        let layoutManager = try XCTUnwrap(chat.inputView.layoutManager)
+        XCTAssertGreaterThan(container.containerSize.width, 600)
+        layoutManager.ensureLayout(for: container)
+        let used = layoutManager.usedRect(for: container)
+        XCTAssertGreaterThan(used.width, 50)
+        XCTAssertGreaterThan(used.height, 10)
+    }
 }

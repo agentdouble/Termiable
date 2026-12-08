@@ -163,22 +163,31 @@ final class ChatController: NSViewController {
         composerFrame.layer?.cornerRadius = 10
         composerOuter.addSubview(composerFrame)
 
+        inputView.frame = NSRect(x: 0, y: 0, width: 480, height: 36)
+        inputView.autoresizingMask = [.width]
         inputView.isEditable = true
         inputView.isSelectable = true
         inputView.isRichText = false
         inputView.importsGraphics = false
         inputView.allowsUndo = true
+        inputView.isAutomaticQuoteSubstitutionEnabled = false
+        inputView.isAutomaticDashSubstitutionEnabled = false
         inputView.drawsBackground = false
         inputView.backgroundColor = .clear
         inputView.font = WorkspaceTheme.ui(13.5)
         inputView.textColor = WorkspaceTheme.text
-        inputView.insertionPointColor = WorkspaceTheme.accent
-        inputView.textContainerInset = NSSize(width: 6, height: 6)
+        inputView.typingAttributes = [
+            .font: WorkspaceTheme.ui(13.5),
+            .foregroundColor: WorkspaceTheme.text,
+        ]
+        inputView.insertionPointColor = WorkspaceTheme.spark
+        inputView.textContainerInset = NSSize(width: 6, height: 7)
         inputView.textContainer?.lineFragmentPadding = 4
+        inputView.textContainer?.containerSize = NSSize(width: 480, height: CGFloat.greatestFiniteMagnitude)
         inputView.textContainer?.widthTracksTextView = true
         inputView.isHorizontallyResizable = false
         inputView.isVerticallyResizable = true
-        inputView.minSize = NSSize(width: 0, height: 32)
+        inputView.minSize = NSSize(width: 0, height: 34)
         inputView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         inputView.setAccessibilityLabel("Message pour l’agent")
         inputView.setAccessibilityIdentifier("chat.input")
@@ -322,14 +331,45 @@ final class ChatController: NSViewController {
         view = root
 
         appearanceObservation = NSApp?.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            self?.rebuildProjectPicker()
-            self?.rebuildEmptyChips()
+            guard let self else { return }
+            self.inputView.textColor = WorkspaceTheme.text
+            self.inputView.typingAttributes = [
+                .font: WorkspaceTheme.ui(13.5),
+                .foregroundColor: WorkspaceTheme.text,
+            ]
+            self.inputView.needsDisplay = true
+            self.rebuildProjectPicker()
+            self.rebuildEmptyChips()
         }
 
         rebuildMachineMenu()
         rebuildProjectPicker()
         rebuildTranscript()
         updateComposerMetricsAndButtons()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        syncInputViewGeometry()
+    }
+
+    private func syncInputViewGeometry() {
+        let contentSize = inputScroll.contentSize
+        guard contentSize.width > 10 else { return }
+        let targetMinHeight = max(34, contentSize.height)
+        if abs(inputView.minSize.height - targetMinHeight) > 0.5 {
+            inputView.minSize = NSSize(width: 0, height: targetMinHeight)
+        }
+        if abs(inputView.frame.width - contentSize.width) > 0.5 || inputView.frame.height < targetMinHeight {
+            inputView.setFrameSize(NSSize(width: contentSize.width, height: max(inputView.frame.height, targetMinHeight)))
+        }
+        if let container = inputView.textContainer {
+            let insetWidth = inputView.textContainerInset.width * 2
+            let expectedContainerWidth = max(20, contentSize.width - insetWidth)
+            if abs(container.containerSize.width - expectedContainerWidth) > 0.5 {
+                container.containerSize = NSSize(width: expectedContainerWidth, height: CGFloat.greatestFiniteMagnitude)
+            }
+        }
     }
 
     func setHeaderInset(_ inset: CGFloat) {
@@ -829,6 +869,7 @@ final class ChatController: NSViewController {
         }
         resetButton.isEnabled = !document.messages.isEmpty || document.conversationID != nil || isRunning
 
+        syncInputViewGeometry()
         if let layoutManager = inputView.layoutManager, let textContainer = inputView.textContainer {
             layoutManager.ensureLayout(for: textContainer)
             let used = layoutManager.usedRect(for: textContainer).height + inputView.textContainerInset.height * 2
