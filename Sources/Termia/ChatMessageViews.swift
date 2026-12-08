@@ -374,16 +374,44 @@ final class ChatMessageRowView: NSView {
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        if let projectName = message.selectedProjectName, !projectName.isEmpty {
-            let color = projectColor ?? .cobalt
+        let hasContextPills = (message.targetMachineName?.isEmpty == false)
+            || (message.selectedProjectName?.isEmpty == false)
+            || (message.selectedSpaceName?.isEmpty == false)
+        if hasContextPills {
             let pillRow = NSStackView()
             pillRow.orientation = .horizontal
             pillRow.alignment = .centerY
-            pillRow.spacing = 5
-            let dot = NSImageView(image: color.swatchImage(size: 7))
-            let nameLabel = WorkspaceTheme.label(projectName, size: 11, color: color.label, weight: .semibold)
-            pillRow.addArrangedSubview(dot)
-            pillRow.addArrangedSubview(nameLabel)
+            pillRow.spacing = 8
+
+            if let machineName = message.targetMachineName, !machineName.isEmpty {
+                let machineLabel = WorkspaceTheme.label("@\(machineName)", size: 11, color: WorkspaceTheme.accent, weight: .semibold)
+                pillRow.addArrangedSubview(machineLabel)
+            }
+
+            if let projectName = message.selectedProjectName, !projectName.isEmpty {
+                let color = projectColor ?? .cobalt
+                let projectPair = NSStackView()
+                projectPair.orientation = .horizontal
+                projectPair.alignment = .centerY
+                projectPair.spacing = 5
+                let dot = NSImageView(image: color.swatchImage(size: 7))
+                let nameLabel = WorkspaceTheme.label(projectName, size: 11, color: color.label, weight: .semibold)
+                projectPair.addArrangedSubview(dot)
+                projectPair.addArrangedSubview(nameLabel)
+                pillRow.addArrangedSubview(projectPair)
+            } else if let spaceName = message.selectedSpaceName, !spaceName.isEmpty {
+                let spacePair = NSStackView()
+                spacePair.orientation = .horizontal
+                spacePair.alignment = .centerY
+                spacePair.spacing = 4
+                if let icon = WorkspaceTheme.symbol("square.stack", size: 10, weight: .semibold, color: WorkspaceTheme.muted) {
+                    spacePair.addArrangedSubview(NSImageView(image: icon))
+                }
+                let spaceLabel = WorkspaceTheme.label(spaceName, size: 11, color: WorkspaceTheme.muted, weight: .semibold)
+                spacePair.addArrangedSubview(spaceLabel)
+                pillRow.addArrangedSubview(spacePair)
+            }
+
             stack.addArrangedSubview(pillRow)
         }
 
@@ -545,7 +573,7 @@ final class ChatMessageRowView: NSView {
 
 /// Multiline composer input view: Return submits, Shift+Return inserts a newline, placeholder draws cleanly.
 final class ChatInputTextView: NSTextView {
-    var placeholderText = "Décrire une tâche… (/ pour choisir un projet)" {
+    var placeholderText = "Décrire une tâche… (/ espaces & projets, @ machine)" {
         didSet { needsDisplay = true }
     }
     var onSubmit: (() -> Void)?
@@ -608,13 +636,26 @@ final class ChatInputTextView: NSTextView {
     }
 }
 
-/// Floating inline project autocomplete menu triggered by typing `/` in the Chat input bar.
-final class ChatSlashProjectMenuView: NSView {
-    var onSelect: ((ChatSlashProjectOption) -> Void)?
+/// Unified item for the floating inline autocomplete menu (`/` spaces & projects, `@` machines).
+enum ChatInlinePickerItem: Equatable, Sendable {
+    case slash(ChatSlashProjectOption)
+    case machine(ChatAtMachineOption)
 
-    private(set) var options: [ChatSlashProjectOption] = []
+    var accessibilityTitle: String {
+        switch self {
+        case .slash(let opt): return opt.title
+        case .machine(let opt): return opt.connection == nil ? opt.title : "@\(opt.title)"
+        }
+    }
+}
+
+/// Floating inline autocomplete menu triggered by typing `/` (open spaces & projects) or `@` (machines).
+final class ChatInlinePickerMenuView: NSView {
+    var onSelect: ((ChatInlinePickerItem) -> Void)?
+
+    private(set) var items: [ChatInlinePickerItem] = []
     private(set) var highlightedIndex: Int = 0
-    private var rowViews: [ChatSlashOptionRow] = []
+    private var rowViews: [ChatInlineOptionRow] = []
     private let stack = NSStackView()
 
     override init(frame frameRect: NSRect) {
@@ -634,8 +675,9 @@ final class ChatSlashProjectMenuView: NSView {
         }()
 
         setAccessibilityRole(.menu)
-        setAccessibilityLabel("Choisir un projet")
-        setAccessibilityIdentifier("chat.slashMenu")
+        setAccessibilityLabel("Suggestions du chat")
+        setAccessibilityIdentifier("chat.inlineMenu")
+        isHidden = true
 
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -653,52 +695,106 @@ final class ChatSlashProjectMenuView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    var highlightedOption: ChatSlashProjectOption? {
-        guard options.indices.contains(highlightedIndex) else { return nil }
-        return options[highlightedIndex]
+    var highlightedItem: ChatInlinePickerItem? {
+        guard items.indices.contains(highlightedIndex) else { return nil }
+        return items[highlightedIndex]
     }
 
-    func update(
+    func updateSlash(
         options: [ChatSlashProjectOption],
+        currentSpaceID: UUID?,
         currentProjectID: UUID?,
         colorResolver: KanbanProjectPaletteResolver
     ) {
-        let capped = Array(options.prefix(8))
-        self.options = capped
+        let capped = Array(options.prefix(9))
+        self.items = capped.map(ChatInlinePickerItem.slash)
         self.highlightedIndex = 0
+        clearRows()
 
+        for (index, option) in capped.enumerated() {
+            let icon: NSImage
+            let isCurrent: Bool
+            switch option.kind {
+            case .space(let space):
+                icon = WorkspaceTheme.symbol("square.stack", size: 11.5, weight: .semibold, color: WorkspaceTheme.accent) ?? NSImage()
+                isCurrent = currentProjectID == nil && currentSpaceID == space.id
+            case .project(let project):
+                icon = colorResolver.color(for: project.kanbanOption).swatchImage(size: 8)
+                isCurrent = currentProjectID == project.id
+            case .auto:
+                icon = WorkspaceTheme.symbol("sparkles", size: 11, weight: .medium, color: WorkspaceTheme.muted) ?? NSImage()
+                isCurrent = currentProjectID == nil && currentSpaceID == nil
+            }
+            let row = ChatInlineOptionRow(
+                icon: icon,
+                title: option.title,
+                subtitle: option.subtitle,
+                isCurrent: isCurrent
+            )
+            addRow(row, index: index, item: .slash(option))
+        }
+    }
+
+    func updateMachines(
+        options: [ChatAtMachineOption],
+        connections: [SSHConnection],
+        currentConnectionID: UUID?
+    ) {
+        let capped = Array(options.prefix(8))
+        self.items = capped.map(ChatInlinePickerItem.machine)
+        self.highlightedIndex = 0
+        clearRows()
+
+        for (index, option) in capped.enumerated() {
+            let icon: NSImage
+            if let conn = option.connection {
+                let accent = WorkspaceMachineAccent.color(for: conn.id, in: connections)
+                icon = WorkspaceTheme.symbol("network", size: 11.5, weight: .semibold, color: accent) ?? NSImage()
+            } else {
+                icon = WorkspaceTheme.symbol("desktopcomputer", size: 11.5, weight: .medium, color: WorkspaceTheme.accent) ?? NSImage()
+            }
+            let title = option.connection == nil ? option.title : "@\(option.title)"
+            let isCurrent = option.connectionID == currentConnectionID
+            let row = ChatInlineOptionRow(
+                icon: icon,
+                title: title,
+                subtitle: option.subtitle,
+                isCurrent: isCurrent
+            )
+            addRow(row, index: index, item: .machine(option))
+        }
+    }
+
+    func moveSelection(by delta: Int) {
+        guard !items.isEmpty else { return }
+        let count = items.count
+        let next = ((highlightedIndex + delta) % count + count) % count
+        setHighlightedIndex(next)
+    }
+
+    private func clearRows() {
         for view in stack.arrangedSubviews {
             stack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
         rowViews.removeAll(keepingCapacity: true)
-
-        for (index, option) in capped.enumerated() {
-            let color: KanbanProjectColor? = option.project.map { colorResolver.color(for: $0.kanbanOption) }
-            let isCurrent = option.projectID == currentProjectID
-            let row = ChatSlashOptionRow(option: option, color: color, isCurrent: isCurrent)
-            row.isHighlightedRow = (index == 0)
-            row.onHover = { [weak self] in
-                self?.setHighlightedIndex(index)
-            }
-            row.onClick = { [weak self] in
-                self?.onSelect?(option)
-            }
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            rowViews.append(row)
-        }
     }
 
-    func moveSelection(by delta: Int) {
-        guard !options.isEmpty else { return }
-        let count = options.count
-        let next = ((highlightedIndex + delta) % count + count) % count
-        setHighlightedIndex(next)
+    private func addRow(_ row: ChatInlineOptionRow, index: Int, item: ChatInlinePickerItem) {
+        row.isHighlightedRow = (index == 0)
+        row.onHover = { [weak self] in
+            self?.setHighlightedIndex(index)
+        }
+        row.onClick = { [weak self] in
+            self?.onSelect?(item)
+        }
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        rowViews.append(row)
     }
 
     private func setHighlightedIndex(_ index: Int) {
-        guard options.indices.contains(index) else { return }
+        guard items.indices.contains(index) else { return }
         highlightedIndex = index
         for (idx, row) in rowViews.enumerated() {
             row.isHighlightedRow = (idx == index)
@@ -706,10 +802,7 @@ final class ChatSlashProjectMenuView: NSView {
     }
 }
 
-private final class ChatSlashOptionRow: NSView {
-    let option: ChatSlashProjectOption
-    private let color: KanbanProjectColor?
-    private let isCurrent: Bool
+private final class ChatInlineOptionRow: NSView {
     var onHover: (() -> Void)?
     var onClick: (() -> Void)?
     var isHighlightedRow = false { didSet { needsDisplay = true } }
@@ -717,14 +810,11 @@ private final class ChatSlashOptionRow: NSView {
 
     override var acceptsFirstResponder: Bool { false }
 
-    init(option: ChatSlashProjectOption, color: KanbanProjectColor?, isCurrent: Bool) {
-        self.option = option
-        self.color = color
-        self.isCurrent = isCurrent
+    init(icon: NSImage, title: String, subtitle: String?, isCurrent: Bool) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityRole(.menuItem)
-        setAccessibilityLabel(option.title)
+        setAccessibilityLabel(title)
 
         let rowStack = NSStackView()
         rowStack.orientation = .horizontal
@@ -732,23 +822,24 @@ private final class ChatSlashOptionRow: NSView {
         rowStack.spacing = 8
         rowStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let iconView: NSImageView
-        if let color {
-            iconView = NSImageView(image: color.swatchImage(size: 8))
-        } else {
-            let sparkle = WorkspaceTheme.symbol("sparkles", size: 11, weight: .medium, color: WorkspaceTheme.muted) ?? NSImage()
-            iconView = NSImageView(image: sparkle)
-        }
+        let iconView = NSImageView(image: icon)
         iconView.setContentHuggingPriority(.required, for: .horizontal)
         rowStack.addArrangedSubview(iconView)
 
-        let titleLabel = WorkspaceTheme.label(option.title, size: 12.5, color: WorkspaceTheme.text, weight: .medium)
+        let titleLabel = WorkspaceTheme.label(title, size: 12.5, color: WorkspaceTheme.text, weight: .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
         rowStack.addArrangedSubview(titleLabel)
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         rowStack.addArrangedSubview(spacer)
+
+        if let subtitle, !subtitle.isEmpty {
+            let subLabel = WorkspaceTheme.label(subtitle, size: 11, color: WorkspaceTheme.muted, weight: .regular)
+            subLabel.lineBreakMode = .byTruncatingTail
+            subLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            rowStack.addArrangedSubview(subLabel)
+        }
 
         if isCurrent, let check = WorkspaceTheme.symbol("checkmark", size: 10.5, weight: .semibold, color: WorkspaceTheme.accent) {
             let checkView = NSImageView(image: check)

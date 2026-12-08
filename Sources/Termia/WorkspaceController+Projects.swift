@@ -40,6 +40,21 @@ extension WorkspaceController {
         }
     }
 
+    func toggleSpaceChat(_ space: WorkspaceSpace) {
+        guard canSave else { return }
+        let previous = space.chatEnabled
+        space.chatEnabled = !space.isChatEnabled
+        do {
+            try store.save(document)
+        } catch {
+            space.chatEnabled = previous
+            showError("Couldn’t update space", error)
+            return
+        }
+        updateSidebar(selecting: sidebar.selection as AnyObject?)
+        refreshChatContext()
+    }
+
     func confirmSpaceRemoval(_ space: WorkspaceSpace) {
         guard canSave, let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()

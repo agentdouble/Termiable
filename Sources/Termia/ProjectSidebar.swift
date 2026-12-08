@@ -60,6 +60,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var projectColorInfo: ((WorkspaceProject) -> (effective: KanbanProjectColor, custom: KanbanProjectColor?))?
     var onSelectProjectColor: ((WorkspaceProject, KanbanProjectColor?) -> Void)?
     var onRenameSpace: ((WorkspaceSpace) -> Void)?
+    var onToggleSpaceChat: ((WorkspaceSpace) -> Void)?
     var onDrop: ((WorkspaceDrop) -> Bool)?
     var onSettings: (() -> Void)?
     var onAgents: (() -> Void)?
@@ -487,6 +488,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
                                           action: #selector(toggleSpaceDisclosure(_:)), keyEquivalent: "")
             disclosure.target = self
             disclosure.representedObject = space
+            let chatItem = menu.addItem(withTitle: "Ouvrir au chat", action: #selector(toggleSpaceChat(_:)), keyEquivalent: "")
+            chatItem.target = self
+            chatItem.state = space.isChatEnabled ? .on : .off
+            chatItem.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil)
+            chatItem.representedObject = space
             menu.addItem(.separator())
             addNewProjectItem(to: menu, in: space)
             addExistingFolderItem(to: menu, in: space)
@@ -570,6 +576,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         if let space = sender.representedObject as? WorkspaceSpace { onRenameSpace?(space) }
     }
 
+    @objc private func toggleSpaceChat(_ sender: NSMenuItem) {
+        if let space = sender.representedObject as? WorkspaceSpace { onToggleSpaceChat?(space) }
+    }
+
     @objc private func removeSpace(_ sender: NSMenuItem) {
         if let space = sender.representedObject as? WorkspaceSpace { onRemoveSpace?(space) }
     }
@@ -649,8 +659,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             return row
         }
         if let space = item as? WorkspaceSpace {
-            let row = SidebarRow(title: space.name.uppercased(), addLabel: "Add Project in \(space.name)",
+            let row = SidebarRow(title: space.name.uppercased(),
+                                 symbol: space.isChatEnabled ? "bubble.left.and.bubble.right" : nil,
+                                 addLabel: "Add Project in \(space.name)",
                                  moreLabel: "Options for space \(space.name)", isSpace: true)
+            row.toolTip = space.isChatEnabled ? "\(space.name) · Ouvert au chat" : space.name
             row.onNew = { [weak self, weak space, weak row] in
                 if let space, let row { self?.showProjectMenu(in: space, from: row) }
             }
@@ -830,8 +843,9 @@ private final class SidebarRow: NSTableCellView {
         }
         if let symbol {
             let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-            icon.symbolConfiguration = .init(pointSize: isMachine ? 12 : 14, weight: .medium)
-            icon.contentTintColor = WorkspaceTheme.muted
+            let pointSize: CGFloat = isMachine ? 12 : (isSpace ? 10.5 : 14)
+            icon.symbolConfiguration = .init(pointSize: pointSize, weight: .medium)
+            icon.contentTintColor = (isSpace && !isMachine) ? WorkspaceTheme.accent : WorkspaceTheme.muted
             icon.translatesAutoresizingMaskIntoConstraints = false
             addSubview(icon)
             NSLayoutConstraint.activate([

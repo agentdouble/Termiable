@@ -28,6 +28,9 @@ final class WorkspaceController: NSSplitViewController {
     private(set) var isShuttingDown = false
     private(set) var activeTab: WorkspaceTab?
     private(set) var activeConnectionID: UUID?
+    /// Explicit machine override chosen inside Chat (via `@machine` or the Chat machine selector).
+    /// When `nil`, Chat follows the currently connected/selected machine (`activeConnectionID`).
+    var chatMachineOverride: UUID??
     private enum MachineSelection { case space(UUID), project(UUID), session(UUID) }
     private var lastSelectionByMachine: [UUID?: MachineSelection] = [:]
     enum Composer { case newProject, existingFolder, newSpace }
@@ -185,6 +188,7 @@ final class WorkspaceController: NSSplitViewController {
             self?.setKanbanProjectColor(color, for: project)
         }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
+        sidebar.onToggleSpaceChat = { [weak self] space in self?.toggleSpaceChat(space) }
         sidebar.onArchiveProject = { [weak self] project in self?.setProjectArchived(project, archived: true) }
         sidebar.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
         detail.archivedProjects.onRestore = { [weak self] project in self?.setProjectArchived(project, archived: false) }
@@ -445,6 +449,7 @@ final class WorkspaceController: NSSplitViewController {
             return
         }
         activeConnectionID = targetConnectionID
+        chatMachineOverride = nil
         leaveTab(restoreSelection: false)
         composer = nil
         let target = defaultSelection(for: targetConnectionID)

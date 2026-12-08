@@ -1,5 +1,12 @@
 import Foundation
 
+/// A workspace space explicitly opened to the Chat on the active machine.
+struct ChatSpaceContext: Equatable, Sendable {
+    let id: UUID
+    let name: String
+    let projectCount: Int
+}
+
 /// A project visible to the Chat agent, carrying both its Kanban identity (which may be
 /// local or remote on an SSH machine) and an optional local filesystem checkout path for
 /// direct code inspection by `agy`.
@@ -10,16 +17,23 @@ struct ChatProjectContext: Equatable, Sendable {
     let path: String
     /// Existing local filesystem path on this Mac, if available, so `agy` can read files.
     let localPath: String?
+    let spaceID: UUID?
     let spaceName: String?
-    let isInProgressSpace: Bool
+    let isOpenSpace: Bool
 
     var kanbanOption: KanbanProjectOption {
         KanbanProjectOption(id: id, name: name, path: path)
     }
 }
 
-/// Resolves the set of "En cours" projects exposed to the Chat agent and input selector.
+/// Resolves the spaces opened to Chat (`space.isChatEnabled`) and their projects for a target machine.
 enum ChatProjectResolver {
+    struct ResolvedScope: Equatable, Sendable {
+        let spaces: [ChatSpaceContext]
+        let projects: [ChatProjectContext]
+        let usesOpenSpaces: Bool
+    }
+
     static func isInProgressSpaceName(_ name: String) -> Bool {
         let normalized = name
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
@@ -30,16 +44,16 @@ enum ChatProjectResolver {
         return normalized == "en cours"
     }
 
-    static func resolve(
+    static func resolveScope(
         document: WorkspaceDocument,
         target: KanbanMachineTarget,
         kanbanOptions: [KanbanProjectOption],
         fileManager: FileManager = .default
-    ) -> [ChatProjectContext] {
+    ) -> ResolvedScope {
         let localActiveProjects = document.activeProjects.filter { $0.connectionID == nil }
-        let localInProgressSpaceIDs = Set(
+        let localOpenSpaceIDs = Set(
             document.spaces
-                .filter { $0.connectionID == nil && isInProgressSpaceName($0.name) }
+                .filter { $0.connectionID == nil && $0.isChatEnabled }
                 .map(\.id)
         )
 
@@ -61,11 +75,10 @@ enum ChatProjectResolver {
                     || project.name.caseInsensitiveCompare(remoteLast) == .orderedSame
                     || projectLast.caseInsensitiveCompare(remoteLast) == .orderedSame
             }
-            // Prefer a local project inside "En cours" when multiple local checkouts share a name.
             let prioritized = candidates.sorted { lhs, rhs in
-                let lhsInProgress = lhs.spaceID.map(localInProgressSpaceIDs.contains) ?? false
-                let rhsInProgress = rhs.spaceID.map(localInProgressSpaceIDs.contains) ?? false
-                if lhsInProgress != rhsInProgress { return lhsInProgress }
+                let lhsOpen = lhs.spaceID.map(localOpenSpaceIDs.contains) ?? false
+                let rhsOpen = rhs.spaceID.map(localOpenSpaceIDs.contains) ?? false
+                if lhsOpen != rhsOpen { return lhsOpen }
                 return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             }
             for project in prioritized {
@@ -76,48 +89,84 @@ enum ChatProjectResolver {
             return nil
         }
 
+        let machineConnectionID = target.connectionID
+        let machineSpaces = document.spaces.filter { $0.connectionID == machineConnectionID }
+        let openSpaces = machineSpaces.filter(\.isChatEnabled)
+        let openSpaceIDs = Set(openSpaces.map(\.id))
+        let hasExplicitChatConfig = machineSpaces.contains { $0.chatEnabled != nil }
+
         switch target {
         case .local:
-            let inProgressProjects = localActiveProjects.filter { project in
-                project.spaceID.map(localInProgressSpaceIDs.contains) ?? false
+            if !openSpaces.isEmpty {
+                let projects = localActiveProjects
+                    .filter { project in project.spaceID.map(openSpaceIDs.contains) ?? false }
+                    .map { project in
+                        ChatProjectContext(
+                            id: project.id,
+                            name: project.name,
+                            path: project.path,
+                            localPath: existingLocalPath(project.path),
+                            spaceID: project.spaceID,
+                            spaceName: document.space(withID: project.spaceID)?.name,
+                            isOpenSpace: true
+                        )
+                    }
+                let spaceContexts = openSpaces.map { space in
+                    ChatSpaceContext(
+                        id: space.id,
+                        name: space.name,
+                        projectCount: projects.filter { $0.spaceID == space.id }.count
+                    )
+                }
+                return ResolvedScope(spaces: spaceContexts, projects: projects, usesOpenSpaces: true)
             }
-            let selected = inProgressProjects.isEmpty ? localActiveProjects : inProgressProjects
-            let usingInProgressSpace = !inProgressProjects.isEmpty
-            return selected.map { project in
+            if hasExplicitChatConfig {
+                return ResolvedScope(spaces: [], projects: [], usesOpenSpaces: true)
+            }
+            // Fallback when no space has been opened or configured yet (e.g. fresh workspace).
+            let projects = localActiveProjects.map { project in
                 ChatProjectContext(
                     id: project.id,
                     name: project.name,
                     path: project.path,
                     localPath: existingLocalPath(project.path),
+                    spaceID: project.spaceID,
                     spaceName: document.space(withID: project.spaceID)?.name,
-                    isInProgressSpace: usingInProgressSpace
+                    isOpenSpace: false
                 )
             }
+            return ResolvedScope(spaces: [], projects: projects, usesOpenSpaces: false)
 
         case .remote(let connection):
-            let remoteInProgressSpaceIDs = Set(
-                document.spaces
-                    .filter { $0.connectionID == connection.id && isInProgressSpaceName($0.name) }
-                    .map(\.id)
-            )
             let remoteActive = document.activeProjects.filter { $0.connectionID == connection.id }
-            let remoteInProgress = remoteActive.filter { project in
-                project.spaceID.map(remoteInProgressSpaceIDs.contains) ?? false
-            }
-            if !remoteInProgress.isEmpty {
-                return remoteInProgress.map { project in
-                    ChatProjectContext(
-                        id: project.id,
-                        name: project.name,
-                        path: project.path,
-                        localPath: matchingLocalCheckout(forName: project.name, remotePath: project.path),
-                        spaceName: document.space(withID: project.spaceID)?.name,
-                        isInProgressSpace: true
+            if !openSpaces.isEmpty {
+                let projects = remoteActive
+                    .filter { project in project.spaceID.map(openSpaceIDs.contains) ?? false }
+                    .map { project in
+                        ChatProjectContext(
+                            id: project.id,
+                            name: project.name,
+                            path: project.path,
+                            localPath: matchingLocalCheckout(forName: project.name, remotePath: project.path),
+                            spaceID: project.spaceID,
+                            spaceName: document.space(withID: project.spaceID)?.name,
+                            isOpenSpace: true
+                        )
+                    }
+                let spaceContexts = openSpaces.map { space in
+                    ChatSpaceContext(
+                        id: space.id,
+                        name: space.name,
+                        projectCount: projects.filter { $0.spaceID == space.id }.count
                     )
                 }
+                return ResolvedScope(spaces: spaceContexts, projects: projects, usesOpenSpaces: true)
             }
-            // Remote machine has no dedicated "En cours" space: expose all Kanban projects on that machine.
-            return kanbanOptions.map { option in
+            if hasExplicitChatConfig {
+                return ResolvedScope(spaces: [], projects: [], usesOpenSpaces: true)
+            }
+            // Remote machine has no open/configured spaces: expose all Kanban projects on that machine.
+            let projects = kanbanOptions.map { option in
                 let matchingRemote = remoteActive.first {
                     $0.id == option.id || KanbanTicket.standardizedPath($0.path) == KanbanTicket.standardizedPath(option.path)
                 }
@@ -126,11 +175,27 @@ enum ChatProjectResolver {
                     name: option.name,
                     path: option.path,
                     localPath: matchingLocalCheckout(forName: option.name, remotePath: option.path),
+                    spaceID: matchingRemote?.spaceID,
                     spaceName: matchingRemote.flatMap { document.space(withID: $0.spaceID)?.name },
-                    isInProgressSpace: false
+                    isOpenSpace: false
                 )
             }
+            return ResolvedScope(spaces: [], projects: projects, usesOpenSpaces: false)
         }
+    }
+
+    static func resolve(
+        document: WorkspaceDocument,
+        target: KanbanMachineTarget,
+        kanbanOptions: [KanbanProjectOption],
+        fileManager: FileManager = .default
+    ) -> [ChatProjectContext] {
+        resolveScope(
+            document: document,
+            target: target,
+            kanbanOptions: kanbanOptions,
+            fileManager: fileManager
+        ).projects
     }
 }
 
@@ -182,6 +247,8 @@ struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let role: Role
     var text: String
+    var targetMachineName: String?
+    var selectedSpaceName: String?
     var selectedProjectID: UUID?
     var selectedProjectName: String?
     var selectedProjectPath: String?
@@ -193,6 +260,8 @@ struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         id: UUID = UUID(),
         role: Role,
         text: String,
+        targetMachineName: String? = nil,
+        selectedSpaceName: String? = nil,
         selectedProjectID: UUID? = nil,
         selectedProjectName: String? = nil,
         selectedProjectPath: String? = nil,
@@ -203,6 +272,8 @@ struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
         self.id = id
         self.role = role
         self.text = text
+        self.targetMachineName = targetMachineName
+        self.selectedSpaceName = selectedSpaceName
         self.selectedProjectID = selectedProjectID
         self.selectedProjectName = selectedProjectName
         self.selectedProjectPath = selectedProjectPath
@@ -215,6 +286,7 @@ struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
 struct ChatDocument: Codable, Equatable, Sendable {
     var version: Int = 1
     var conversationID: String?
+    var selectedSpaceID: UUID?
     var selectedProjectID: UUID?
     var messages: [ChatMessage] = []
 }
@@ -450,7 +522,9 @@ enum ChatPromptBuilder {
         userMessage: String,
         isFirstTurn: Bool,
         machineLabel: String,
+        spaces: [ChatSpaceContext] = [],
         projects: [ChatProjectContext],
+        selectedSpace: ChatSpaceContext? = nil,
         selectedProject: ChatProjectContext?,
         openTickets: [KanbanTicket]
     ) -> String {
@@ -458,11 +532,11 @@ enum ChatPromptBuilder {
 
         if isFirstTurn {
             sections.append("""
-            Tu es l’assistant unique de Termiable (agent `agy`) dédié à la coordination des projets « En cours » de Jeremy et à la création de tâches dans le Kanban.
+            Tu es l’assistant unique de Termiable (agent `agy`) dédié à la coordination des projets ouverts au chat de Jeremy et à la création de tâches dans le Kanban.
 
             Règles de fonctionnement :
             - Réponds de façon concise, claire et directe, en français (sauf si l’utilisateur écrit dans une autre langue).
-            - Tu as accès en lecture aux dossiers locaux des projets « En cours » ci-dessous : tu peux lire des fichiers, explorer le code ou consulter la mémoire projet si cela t’aide à rédiger un ticket précis ou répondre à une question.
+            - Tu as accès en lecture aux dossiers locaux des projets listés ci-dessous : tu peux lire des fichiers, explorer le code ou consulter la mémoire projet si cela t’aide à rédiger un ticket précis ou répondre à une question.
             - Ne modifie pas le code source des projets et n’édite pas `kanban.json` directement depuis le shell : ton rôle ici est de discuter, clarifier et créer des tickets Kanban.
             - Pour créer un ou plusieurs tickets dans le Kanban (colonne `todo` par défaut), ajoute à la fin de ta réponse un bloc JSON clôturé avec le langage exact `kanban-todo` :
             ```kanban-todo
@@ -477,14 +551,14 @@ enum ChatPromptBuilder {
             ```
             - Termiable intercepte automatiquement chaque bloc `kanban-todo`, crée immédiatement les cartes dans le Kanban actif (local ou distant) et les affiche sous forme de cartes dans le chat.
             - Si l’utilisateur a sélectionné un projet dans la barre d’input, cible ce projet par défaut sans lui demander de le répéter.
-            - Si aucun projet n’est sélectionné (`Auto`) et que le projet cible est ambigu, pose une question courte plutôt que de deviner au hasard.
+            - Si un espace ou le mode `Auto` est sélectionné et que le projet cible est ambigu, pose une question courte plutôt que de deviner au hasard.
             - Si l’utilisateur pose juste une question ou réfléchit sans demander de créer de tâche, réponds normalement sans émettre de bloc `kanban-todo`.
             """)
         }
 
-        // Always include a fresh compact context block so project selection & open tickets stay up to date.
+        // Always include a fresh compact context block so machine, space/project selection & open tickets stay up to date.
         var contextLines: [String] = []
-        contextLines.append("[Contexte Termiable — Kanban : \(machineLabel)]")
+        contextLines.append("[Contexte Termiable — Machine & Kanban : \(machineLabel)]")
         if let selectedProject {
             var line = "Projet sélectionné dans la barre d’input : \(selectedProject.name) (kanban_path: \(selectedProject.path)"
             if let localPath = selectedProject.localPath, localPath != selectedProject.path {
@@ -492,22 +566,48 @@ enum ChatPromptBuilder {
             }
             line += ")"
             contextLines.append(line)
+        } else if let selectedSpace {
+            contextLines.append("Espace sélectionné dans la barre d’input : \(selectedSpace.name)")
         } else {
-            contextLines.append("Projet sélectionné dans la barre d’input : Auto (déduire parmi les projets « En cours »)")
+            let spaceNames = spaces.map(\.name).joined(separator: ", ")
+            if !spaceNames.isEmpty {
+                contextLines.append("Cible sélectionnée : Auto (espaces ouverts au chat : \(spaceNames))")
+            } else {
+                contextLines.append("Cible sélectionnée : Auto (déduire parmi les projets actifs sur \(machineLabel))")
+            }
         }
 
-        if !projects.isEmpty {
-            let scopeLabel = projects.allSatisfy(\.isInProgressSpace) ? "Projets « En cours »" : "Projets actifs"
+        let scopedProjects: [ChatProjectContext]
+        if let selectedSpace {
+            let inSpace = projects.filter { $0.spaceID == selectedSpace.id }
+            scopedProjects = inSpace.isEmpty ? projects : inSpace
+        } else {
+            scopedProjects = projects
+        }
+
+        if !scopedProjects.isEmpty {
+            let scopeLabel: String
+            if let selectedSpace {
+                scopeLabel = "Projets de l’espace « \(selectedSpace.name) »"
+            } else if !spaces.isEmpty {
+                scopeLabel = "Projets ouverts au chat"
+            } else {
+                scopeLabel = "Projets actifs sur \(machineLabel)"
+            }
             contextLines.append("\(scopeLabel) :")
-            for project in projects {
-                var entry = "- \(project.name) | path: \(project.path)"
+            for project in scopedProjects {
+                var entry = "- \(project.name)"
+                if let spaceName = project.spaceName, !spaceName.isEmpty {
+                    entry += " [\(spaceName)]"
+                }
+                entry += " | path: \(project.path)"
                 if let localPath = project.localPath, localPath != project.path {
                     entry += " | local: \(localPath)"
                 }
                 contextLines.append(entry)
             }
         } else {
-            contextLines.append("Projets « En cours » : aucun projet configuré pour le moment.")
+            contextLines.append("Projets ouverts au chat : aucun projet configuré pour cette machine.")
         }
 
         let activeTickets = openTickets.filter { $0.status != .done && $0.status != .rejected }
@@ -541,32 +641,55 @@ enum ChatPromptBuilder {
     }
 }
 
-/// Option displayed in the `/` inline project picker above the Chat input bar.
+// MARK: - Inline `/` (Spaces & Projects) and `@` (Machines) Pickers
+
+/// Option displayed in the `/` inline picker above the Chat input bar.
 struct ChatSlashProjectOption: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case auto
+        case space(ChatSpaceContext)
         case project(ChatProjectContext)
     }
 
     let kind: Kind
     let title: String
+    let subtitle: String?
 
     var projectID: UUID? {
-        switch kind {
-        case .auto: return nil
-        case .project(let project): return project.id
-        }
+        if case .project(let project) = kind { return project.id }
+        return nil
+    }
+
+    var spaceID: UUID? {
+        if case .space(let space) = kind { return space.id }
+        return nil
     }
 
     var project: ChatProjectContext? {
-        switch kind {
-        case .auto: return nil
-        case .project(let project): return project
-        }
+        if case .project(let project) = kind { return project }
+        return nil
+    }
+
+    var space: ChatSpaceContext? {
+        if case .space(let space) = kind { return space }
+        return nil
     }
 }
 
-/// Pure detection, filtering, and prefix extraction for `/` project commands in the Chat input bar.
+/// Option displayed in the `@` inline machine picker above the Chat input bar.
+struct ChatAtMachineOption: Equatable, Sendable {
+    /// `nil` means "Ce Mac" (local machine); non-nil targets that SSH connection.
+    let connection: SSHConnection?
+    let title: String
+    let subtitle: String?
+
+    var connectionID: UUID? { connection?.id }
+    var target: KanbanMachineTarget {
+        connection.map(KanbanMachineTarget.remote) ?? .local
+    }
+}
+
+/// Pure detection, filtering, and prefix extraction for `/` (open spaces & projects) in the Chat input bar.
 enum ChatSlashProjectMatcher {
     struct ActiveToken: Equatable, Sendable {
         /// UTF-16 range covering `/` and the typed query up to the cursor.
@@ -596,7 +719,6 @@ enum ChatSlashProjectMatcher {
         }
 
         let query = ns.substring(with: NSRange(location: tokenStart + 1, length: length - 1))
-        // Ignore double slashes or nested path segments like `//` or `/foo/bar`.
         if query.contains("/") { return nil }
 
         return ActiveToken(range: NSRange(location: tokenStart, length: length), query: query)
@@ -604,75 +726,126 @@ enum ChatSlashProjectMatcher {
 
     static func options(
         for query: String,
+        spaces: [ChatSpaceContext] = [],
         projects: [ChatProjectContext],
-        allInProgress: Bool
+        usesOpenSpaces: Bool = false
     ) -> [ChatSlashProjectOption] {
         let normQuery = normalize(query)
-        let autoTitle = (allInProgress && !projects.isEmpty) ? "Auto · En cours" : "Auto"
-        let autoOption = ChatSlashProjectOption(kind: .auto, title: autoTitle)
+        let autoTitle: String
+        if spaces.count == 1 {
+            autoTitle = "Auto · \(spaces[0].name)"
+        } else if spaces.count > 1 {
+            autoTitle = "Auto · \(spaces.count) espaces"
+        } else {
+            autoTitle = "Auto"
+        }
+        let autoOption = ChatSlashProjectOption(kind: .auto, title: autoTitle, subtitle: nil)
+
+        func makeSpaceOption(_ space: ChatSpaceContext) -> ChatSlashProjectOption {
+            let countLabel = space.projectCount == 1 ? "1 projet" : "\(space.projectCount) projets"
+            return ChatSlashProjectOption(kind: .space(space), title: space.name, subtitle: countLabel)
+        }
+
+        func makeProjectOption(_ project: ChatProjectContext) -> ChatSlashProjectOption {
+            ChatSlashProjectOption(kind: .project(project), title: project.name, subtitle: project.spaceName)
+        }
 
         if normQuery.isEmpty {
-            return projects.map { ChatSlashProjectOption(kind: .project($0), title: $0.name) } + [autoOption]
+            // Show open spaces first (so `/` directly surfaces every space opened to Chat),
+            // followed by the projects in those spaces, and finally Auto.
+            let spaceOpts = spaces.map(makeSpaceOption)
+            let projectOpts = projects.map(makeProjectOption)
+            return spaceOpts + projectOpts + [autoOption]
         }
 
         var prefixMatches: [ChatSlashProjectOption] = []
         var substringMatches: [ChatSlashProjectOption] = []
 
-        for project in projects {
-            let nameNorm = normalize(project.name)
-            let baseNorm = normalize(URL(fileURLWithPath: project.path).lastPathComponent)
-            let option = ChatSlashProjectOption(kind: .project(project), title: project.name)
-            if nameNorm.hasPrefix(normQuery) || baseNorm.hasPrefix(normQuery) {
-                prefixMatches.append(option)
-            } else if nameNorm.contains(normQuery) || baseNorm.contains(normQuery) {
-                substringMatches.append(option)
+        for space in spaces {
+            let nameNorm = normalize(space.name)
+            let compactNorm = nameNorm.replacingOccurrences(of: " ", with: "")
+            let opt = makeSpaceOption(space)
+            if nameNorm.hasPrefix(normQuery) || compactNorm.hasPrefix(normQuery) {
+                prefixMatches.append(opt)
+            } else if nameNorm.contains(normQuery) || compactNorm.contains(normQuery) {
+                substringMatches.append(opt)
             }
         }
 
-        if "auto".hasPrefix(normQuery) || "en cours".hasPrefix(normQuery) {
+        for project in projects {
+            let nameNorm = normalize(project.name)
+            let baseNorm = normalize(URL(fileURLWithPath: project.path).lastPathComponent)
+            let spaceNorm = project.spaceName.map(normalize) ?? ""
+            let opt = makeProjectOption(project)
+            if nameNorm.hasPrefix(normQuery) || baseNorm.hasPrefix(normQuery) {
+                prefixMatches.append(opt)
+            } else if nameNorm.contains(normQuery) || baseNorm.contains(normQuery) || (!spaceNorm.isEmpty && spaceNorm.contains(normQuery)) {
+                substringMatches.append(opt)
+            }
+        }
+
+        let autoNorm = normalize(autoTitle)
+        if "auto".hasPrefix(normQuery) || autoNorm.hasPrefix(normQuery) {
             prefixMatches.append(autoOption)
-        } else if "auto en cours".contains(normQuery) {
+        } else if autoNorm.contains(normQuery) || (usesOpenSpaces && "espace".hasPrefix(normQuery)) {
             substringMatches.append(autoOption)
         }
 
         return prefixMatches + substringMatches
     }
 
-    /// If the user typed `/<projectName> <message>` (or `/auto <message>`) and hit Return directly,
-    /// extracts the target project and returns the remaining message text.
+    struct ExtractedPrefix: Equatable, Sendable {
+        let space: ChatSpaceContext?
+        let project: ChatProjectContext?
+        let matched: Bool
+        let remainingText: String
+    }
+
+    /// If the user typed `/<projectName> <message>`, `/<spaceName> <message>`, or `/auto <message>`
+    /// and hit Return directly, extracts the target and returns the remaining message text.
     static func extractLeadingProjectPrefix(
         from text: String,
+        spaces: [ChatSpaceContext] = [],
         projects: [ChatProjectContext]
-    ) -> (project: ChatProjectContext?, matched: Bool, remainingText: String) {
+    ) -> ExtractedPrefix {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("/") else { return (nil, false, trimmed) }
+        guard trimmed.hasPrefix("/") else {
+            return ExtractedPrefix(space: nil, project: nil, matched: false, remainingText: trimmed)
+        }
 
         let withoutSlash = trimmed.dropFirst()
         guard let splitIndex = withoutSlash.firstIndex(where: { $0.isWhitespace }) else {
-            return (nil, false, trimmed)
+            return ExtractedPrefix(space: nil, project: nil, matched: false, remainingText: trimmed)
         }
         let token = String(withoutSlash[..<splitIndex])
         guard !token.isEmpty, !token.contains("/") else {
-            return (nil, false, trimmed)
+            return ExtractedPrefix(space: nil, project: nil, matched: false, remainingText: trimmed)
         }
         let remainder = withoutSlash[splitIndex...].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !remainder.isEmpty else {
-            return (nil, false, trimmed)
+            return ExtractedPrefix(space: nil, project: nil, matched: false, remainingText: trimmed)
         }
 
         let normToken = normalize(token)
         if normToken == "auto" {
-            return (nil, true, remainder)
+            return ExtractedPrefix(space: nil, project: nil, matched: true, remainingText: remainder)
         }
 
-        if let match = projects.first(where: {
+        if let projectMatch = projects.first(where: {
             normalize($0.name) == normToken
                 || normalize(URL(fileURLWithPath: $0.path).lastPathComponent) == normToken
         }) {
-            return (match, true, remainder)
+            return ExtractedPrefix(space: nil, project: projectMatch, matched: true, remainingText: remainder)
         }
 
-        return (nil, false, trimmed)
+        if let spaceMatch = spaces.first(where: {
+            let normSpace = normalize($0.name)
+            return normSpace == normToken || normSpace.replacingOccurrences(of: " ", with: "") == normToken
+        }) {
+            return ExtractedPrefix(space: spaceMatch, project: nil, matched: true, remainingText: remainder)
+        }
+
+        return ExtractedPrefix(space: nil, project: nil, matched: false, remainingText: trimmed)
     }
 
     private static func normalize(_ raw: String) -> String {
@@ -681,3 +854,137 @@ enum ChatSlashProjectMatcher {
     }
 }
 
+/// Pure detection, filtering, and inline tag extraction for `@machine` (e.g. `@radis`, `@mac`).
+enum ChatAtMachineMatcher {
+    struct ActiveToken: Equatable, Sendable {
+        /// UTF-16 range covering `@` and the typed query up to the cursor.
+        let range: NSRange
+        let query: String
+    }
+
+    /// Detects an active `@query` token right before `cursorUTF16` when `@` starts at index 0
+    /// or immediately follows whitespace (ignoring email addresses like `user@domain.com`).
+    static func activeToken(in text: String, cursorUTF16: Int) -> ActiveToken? {
+        let ns = text as NSString
+        let clampedCursor = max(0, min(cursorUTF16, ns.length))
+        guard clampedCursor > 0 else { return nil }
+
+        var tokenStart = clampedCursor
+        while tokenStart > 0 {
+            let unit = ns.character(at: tokenStart - 1)
+            if let scalar = UnicodeScalar(unit), CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                break
+            }
+            tokenStart -= 1
+        }
+
+        let length = clampedCursor - tokenStart
+        guard length >= 1, ns.character(at: tokenStart) == 0x40 /* '@' */ else {
+            return nil
+        }
+
+        let query = ns.substring(with: NSRange(location: tokenStart + 1, length: length - 1))
+        if query.contains("@") || query.contains("/") { return nil }
+
+        return ActiveToken(range: NSRange(location: tokenStart, length: length), query: query)
+    }
+
+    static func options(for query: String, connections: [SSHConnection]) -> [ChatAtMachineOption] {
+        let normQuery = normalize(query)
+        let localOption = ChatAtMachineOption(connection: nil, title: "Ce Mac", subtitle: "local")
+        let remoteOptions = connections.map { conn in
+            ChatAtMachineOption(connection: conn, title: conn.name, subtitle: conn.destination)
+        }
+
+        if normQuery.isEmpty {
+            return [localOption] + remoteOptions
+        }
+
+        var prefixMatches: [ChatAtMachineOption] = []
+        var substringMatches: [ChatAtMachineOption] = []
+
+        let localAliases = ["ce mac", "cemac", "mac", "local"]
+        if localAliases.contains(where: { $0.hasPrefix(normQuery) }) {
+            prefixMatches.append(localOption)
+        } else if localAliases.contains(where: { $0.contains(normQuery) }) {
+            substringMatches.append(localOption)
+        }
+
+        for opt in remoteOptions {
+            let nameNorm = normalize(opt.title)
+            let hostNorm = normalize(opt.connection?.host ?? "")
+            if nameNorm.hasPrefix(normQuery) || hostNorm.hasPrefix(normQuery) {
+                prefixMatches.append(opt)
+            } else if nameNorm.contains(normQuery) || hostNorm.contains(normQuery) {
+                substringMatches.append(opt)
+            }
+        }
+
+        return prefixMatches + substringMatches
+    }
+
+    struct ExtractedMachineTag: Equatable, Sendable {
+        let target: KanbanMachineTarget?
+        let matched: Bool
+        let remainingText: String
+    }
+
+    /// Extracts a standalone `@machine` tag (e.g. `@radis`, `@codein`, `@local`, `@mac`) from the message
+    /// so typing `@radis ajoute un ticket` or `ajoute un ticket @radis` routes to `radis` cleanly.
+    static func extractMachineTag(
+        from text: String,
+        connections: [SSHConnection]
+    ) -> ExtractedMachineTag {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("@") else {
+            return ExtractedMachineTag(target: nil, matched: false, remainingText: trimmed)
+        }
+
+        let ns = trimmed as NSString
+        guard let regex = try? NSRegularExpression(pattern: #"(?:^|\s)(@([^\s/@]+))(?=$|\s)"#) else {
+            return ExtractedMachineTag(target: nil, matched: false, remainingText: trimmed)
+        }
+        let matches = regex.matches(in: trimmed, range: NSRange(location: 0, length: ns.length))
+        for match in matches {
+            let tagRange = match.range(at: 1)
+            let nameRange = match.range(at: 2)
+            guard tagRange.location != NSNotFound, nameRange.location != NSNotFound else { continue }
+            let rawName = ns.substring(with: nameRange)
+            let norm = normalize(rawName)
+
+            let resolvedTarget: KanbanMachineTarget?
+            if norm == "local" || norm == "mac" || norm == "cemac" {
+                resolvedTarget = .local
+            } else if let conn = connections.first(where: {
+                normalize($0.name) == norm || normalize($0.host) == norm
+            }) {
+                resolvedTarget = .remote(conn)
+            } else {
+                resolvedTarget = nil
+            }
+
+            if let resolvedTarget {
+                var removeRange = tagRange
+                // Collapse an adjacent space so removing a mid-sentence tag doesn't leave double spaces.
+                if removeRange.location > 0,
+                   let before = UnicodeScalar(ns.character(at: removeRange.location - 1)),
+                   CharacterSet.whitespaces.contains(before),
+                   NSMaxRange(removeRange) < ns.length,
+                   let after = UnicodeScalar(ns.character(at: NSMaxRange(removeRange))),
+                   CharacterSet.whitespaces.contains(after) {
+                    removeRange.length += 1
+                }
+                let remaining = ns.replacingCharacters(in: removeRange, with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return ExtractedMachineTag(target: resolvedTarget, matched: true, remainingText: remaining)
+            }
+        }
+
+        return ExtractedMachineTag(target: nil, matched: false, remainingText: trimmed)
+    }
+
+    private static func normalize(_ raw: String) -> String {
+        raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

@@ -119,7 +119,7 @@ extension WorkspaceController {
         detail.softwareFactory.remoteBridge = remoteKanbanBridge
         detail.settingsPanel.sfSettingsStore.remoteBridge = remoteKanbanBridge
         detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
-        detail.chat.updateMachines(document.connections, selected: kanbanTarget)
+        detail.chat.updateMachines(document.connections, selected: effectiveChatTarget)
         detail.softwareFactory.updateMachines(document.connections, selected: kanbanTarget)
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
     }
@@ -143,7 +143,7 @@ extension WorkspaceController {
         remoteKanbanProjects = []
 
         detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
-        detail.chat.updateMachines(document.connections, selected: kanbanTarget)
+        detail.chat.updateMachines(document.connections, selected: effectiveChatTarget)
         detail.softwareFactory.updateMachines(document.connections, selected: kanbanTarget)
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
 
@@ -396,7 +396,12 @@ extension WorkspaceController {
         }
     }
 
-    func createKanbanTickets(from drafts: [KanbanTicketDraft], completion: @escaping ([KanbanTicket]) -> Void) {
+    func createKanbanTickets(
+        from drafts: [KanbanTicketDraft],
+        target explicitTarget: KanbanMachineTarget? = nil,
+        completion: @escaping ([KanbanTicket]) -> Void
+    ) {
+        let activeTarget = explicitTarget ?? kanbanTarget
         let now = Date()
         let tickets: [KanbanTicket] = drafts.compactMap { draft in
             let content = KanbanTicket.splitRequest(draft.request)
@@ -425,10 +430,13 @@ extension WorkspaceController {
             completion([])
             return
         }
-        if case .remote(let connection) = kanbanTarget {
+        if case .remote(let connection) = activeTarget {
             let generation = remoteKanbanGeneration
+            let matchesCurrentRemote = (kanbanTarget == activeTarget)
             let bridge = remoteKanbanBridge
-            detail.kanban.setRemoteSyncState(.loading)
+            if matchesCurrentRemote {
+                detail.kanban.setRemoteSyncState(.loading)
+            }
             remoteQueue.async { [weak self] in
                 var created: [KanbanTicket] = []
                 var lastResult: RemoteKanbanMutateResult?
@@ -446,7 +454,7 @@ extension WorkspaceController {
                         completion(created)
                         return
                     }
-                    if self.remoteKanbanGeneration == generation {
+                    if matchesCurrentRemote && self.remoteKanbanGeneration == generation {
                         if let lastResult {
                             self.remoteKanbanDocument = lastResult.document
                             self.remoteKanbanFingerprint = lastResult.fingerprint
@@ -461,6 +469,8 @@ extension WorkspaceController {
                         if let last = created.last {
                             self.detail.kanban.handleTicketCreated(last)
                         }
+                    } else if let firstError {
+                        self.showError("Couldn’t save Kanban ticket", firstError)
                     }
                     completion(created)
                 }

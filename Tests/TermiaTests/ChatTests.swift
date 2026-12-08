@@ -81,10 +81,36 @@ final class ChatTests: XCTestCase {
             kanbanOptions: [p1, p2, pWaiting].map { KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path) }
         )
         XCTAssertEqual(resolvedLocal.map(\.name), ["marcelina", "termia"])
-        XCTAssertTrue(resolvedLocal.allSatisfy(\.isInProgressSpace))
+        XCTAssertTrue(resolvedLocal.allSatisfy(\.isOpenSpace))
         XCTAssertEqual(resolvedLocal.first?.localPath, KanbanTicket.standardizedPath(marcelinaDir.path))
 
-        // Remote machine without its own "En cours" space exposes its kanban options and links matching local checkouts.
+        // Opening "En attente" to chat includes both spaces and their projects.
+        enAttente.chatEnabled = true
+        let expandedScope = ChatProjectResolver.resolveScope(
+            document: doc,
+            target: .local,
+            kanbanOptions: [p1, p2, pWaiting].map { KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path) }
+        )
+        XCTAssertEqual(expandedScope.spaces.map(\.name), ["En cours", "En attente"])
+        XCTAssertEqual(expandedScope.projects.map(\.name), ["marcelina", "termia", "waiting-app"])
+
+        // Explicitly closing all spaces on a machine respects the user's choice.
+        enCours.chatEnabled = false
+        enAttente.chatEnabled = false
+        let closedScope = ChatProjectResolver.resolveScope(
+            document: doc,
+            target: .local,
+            kanbanOptions: [p1, p2, pWaiting].map { KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path) }
+        )
+        XCTAssertTrue(closedScope.usesOpenSpaces)
+        XCTAssertTrue(closedScope.spaces.isEmpty)
+        XCTAssertTrue(closedScope.projects.isEmpty)
+
+        // Restore default for remote cross-checkout test.
+        enCours.chatEnabled = nil
+        enAttente.chatEnabled = nil
+
+        // Remote machine without its own open spaces exposes its kanban options and links matching local checkouts.
         let remoteConn = SSHConnection(name: "radis", host: "radis")
         let remoteMarcelina = KanbanProjectOption(id: UUID(), name: "marcelina", path: "/Users/radis/Projets/marcelina")
         let remoteFormable = KanbanProjectOption(id: UUID(), name: "formable", path: "/Users/radis/Projets/formable")
@@ -98,7 +124,7 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(resolvedRemote.first?.localPath, KanbanTicket.standardizedPath(marcelinaDir.path))
         XCTAssertNil(resolvedRemote.last?.localPath)
 
-        // When no "En cours" space exists locally, fall back to all active local projects.
+        // When no space has been opened or configured locally, fall back to all active local projects.
         var noSpaceDoc = WorkspaceDocument()
         noSpaceDoc.projects = [pWaiting]
         let fallback = ChatProjectResolver.resolve(
@@ -107,7 +133,7 @@ final class ChatTests: XCTestCase {
             kanbanOptions: [KanbanProjectOption(id: pWaiting.id, name: pWaiting.name, path: pWaiting.path)]
         )
         XCTAssertEqual(fallback.map(\.name), ["waiting-app"])
-        XCTAssertEqual(fallback.first?.isInProgressSpace, false)
+        XCTAssertEqual(fallback.first?.isOpenSpace, false)
     }
 
     func testKanbanActionParserExtractsSingleAndMultipleBlocks() {
@@ -353,23 +379,28 @@ final class ChatTests: XCTestCase {
 
     @MainActor func testSlashProjectPickerMatchesFiltersAppliesAndStripsLeadingPrefix() throws {
         _ = NSApplication.shared
+        let spaceID = UUID()
+        let spaceEnCours = ChatSpaceContext(id: spaceID, name: "En cours", projectCount: 2)
         let pMarcelina = ChatProjectContext(
             id: UUID(),
             name: "marcelina",
             path: "/tmp/marcelina",
             localPath: nil,
+            spaceID: spaceID,
             spaceName: "En cours",
-            isInProgressSpace: true
+            isOpenSpace: true
         )
         let pTermia = ChatProjectContext(
             id: UUID(),
             name: "termia",
             path: "/tmp/termia",
             localPath: nil,
+            spaceID: spaceID,
             spaceName: "En cours",
-            isInProgressSpace: true
+            isOpenSpace: true
         )
         let projects = [pMarcelina, pTermia]
+        let spaces = [spaceEnCours]
 
         // Token detection: triggers at start or after whitespace, never inside paths or URLs.
         XCTAssertEqual(
@@ -384,39 +415,143 @@ final class ChatTests: XCTestCase {
         XCTAssertNil(ChatSlashProjectMatcher.activeToken(in: "https://example.com", cursorUTF16: 19))
         XCTAssertNil(ChatSlashProjectMatcher.activeToken(in: "/foo/bar", cursorUTF16: 8))
 
+        // `/` with empty query lists open spaces first, then their projects, then Auto.
+        let allSlash = ChatSlashProjectMatcher.options(for: "", spaces: spaces, projects: projects, usesOpenSpaces: true)
+        XCTAssertEqual(allSlash.first?.spaceID, spaceID)
+        XCTAssertEqual(allSlash.compactMap(\.projectID), [pMarcelina.id, pTermia.id])
+
         // Filtering ranks prefix matches cleanly.
-        let filtered = ChatSlashProjectMatcher.options(for: "mar", projects: projects, allInProgress: true)
+        let filtered = ChatSlashProjectMatcher.options(for: "mar", spaces: spaces, projects: projects, usesOpenSpaces: true)
         XCTAssertEqual(filtered.map(\.projectID), [pMarcelina.id])
-        let autoFiltered = ChatSlashProjectMatcher.options(for: "au", projects: projects, allInProgress: true)
+        let spaceFiltered = ChatSlashProjectMatcher.options(for: "enc", spaces: spaces, projects: projects, usesOpenSpaces: true)
+        XCTAssertEqual(spaceFiltered.first?.spaceID, spaceID)
+        let autoFiltered = ChatSlashProjectMatcher.options(for: "au", spaces: spaces, projects: projects, usesOpenSpaces: true)
         XCTAssertEqual(autoFiltered.map(\.projectID), [nil])
 
-        // Leading `/project message` extraction works for direct sends too.
-        let extracted = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: "/marcelina Refais le menu", projects: projects)
+        // Leading `/project message`, `/space message`, and `/auto message` extraction.
+        let extracted = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: "/marcelina Refais le menu", spaces: spaces, projects: projects)
         XCTAssertTrue(extracted.matched)
         XCTAssertEqual(extracted.project?.id, pMarcelina.id)
         XCTAssertEqual(extracted.remainingText, "Refais le menu")
 
-        let extractedAuto = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: "/auto Fais le point", projects: projects)
+        let extractedSpace = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: "/encours Fais le tri", spaces: spaces, projects: projects)
+        XCTAssertTrue(extractedSpace.matched)
+        XCTAssertEqual(extractedSpace.space?.id, spaceID)
+        XCTAssertEqual(extractedSpace.remainingText, "Fais le tri")
+
+        let extractedAuto = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: "/auto Fais le point", spaces: spaces, projects: projects)
         XCTAssertTrue(extractedAuto.matched)
         XCTAssertNil(extractedAuto.project)
+        XCTAssertNil(extractedAuto.space)
         XCTAssertEqual(extractedAuto.remainingText, "Fais le point")
 
-        // Live ChatController integration: typing `/ter` opens slashMenu; accepting selects `termia` & strips `/ter`.
+        // Live ChatController integration: typing `/ter` opens inlineMenu; accepting selects `termia` & strips `/ter`.
         let chat = ChatController()
         _ = chat.view
-        chat.updateContext(projects: projects, tickets: [], projectColors: [:])
+        chat.updateContext(
+            scope: ChatProjectResolver.ResolvedScope(spaces: spaces, projects: projects, usesOpenSpaces: true),
+            tickets: [],
+            projectColors: [:]
+        )
 
         chat.inputView.string = "Corrige le bug /ter"
         chat.inputView.setSelectedRange(NSRange(location: (chat.inputView.string as NSString).length, length: 0))
         chat.inputView.didChangeText()
 
-        XCTAssertFalse(chat.slashMenu.isHidden)
-        XCTAssertEqual(chat.slashMenu.options.map(\.projectID), [pTermia.id])
+        XCTAssertFalse(chat.inlineMenu.isHidden)
+        XCTAssertEqual(chat.inlineMenu.items, [.slash(ChatSlashProjectOption(kind: .project(pTermia), title: "termia", subtitle: "En cours"))])
 
-        let chosen = try XCTUnwrap(chat.slashMenu.highlightedOption)
-        chat.applySlashOption(chosen)
-        XCTAssertTrue(chat.slashMenu.isHidden)
+        let chosen = try XCTUnwrap(chat.inlineMenu.highlightedItem)
+        chat.applyInlineItem(chosen)
+        XCTAssertTrue(chat.inlineMenu.isHidden)
         XCTAssertEqual(chat.selectedProject?.id, pTermia.id)
         XCTAssertEqual(chat.inputView.string, "Corrige le bug ")
+    }
+
+    @MainActor func testChatFollowsConnectedMachineSupportsAtMachineTagAndSpaceChatToggle() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "Mimpli.ChatMachineTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+
+        let localDir = root.appendingPathComponent("termia")
+        let extraDir = root.appendingPathComponent("side-project")
+        try FileManager.default.createDirectory(at: localDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: extraDir, withIntermediateDirectories: true)
+
+        let radis = SSHConnection(name: "radis", host: "radis")
+        let localEnCours = try WorkspaceSpace(name: "En cours")
+        let localExtra = try WorkspaceSpace(name: "Perso")
+        let radisSpace = try WorkspaceSpace(name: "Usine", connectionID: radis.id, chatEnabled: true)
+
+        let localProj = WorkspaceProject(path: localDir.path, spaceID: localEnCours.id)
+        let extraProj = WorkspaceProject(path: extraDir.path, spaceID: localExtra.id)
+        let radisProj = WorkspaceProject(path: "/Users/radis/Projets/formable", spaceID: radisSpace.id, connectionID: radis.id)
+
+        var initialDoc = WorkspaceDocument()
+        initialDoc.connections = [radis]
+        initialDoc.spaces = [localEnCours, localExtra, radisSpace]
+        initialDoc.projects = [localProj, extraProj, radisProj]
+        try workspaceStore.save(initialDoc)
+
+        let controller = WorkspaceController(settings: settings, store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        // 1. Connected to local Mac by default: Chat follows local and sees only "En cours".
+        XCTAssertEqual(controller.effectiveChatTarget, .local)
+        XCTAssertEqual(controller.detail.chat.spaces.map(\.name), ["En cours"])
+        XCTAssertEqual(controller.detail.chat.projects.map(\.name), ["termia"])
+
+        // 2. Toggle "Ouvrir au chat" on "Perso" space -> immediately exposed to Chat and persisted.
+        let persoSpace = try XCTUnwrap(controller.document.spaces.first { $0.id == localExtra.id })
+        XCTAssertFalse(persoSpace.isChatEnabled)
+        controller.toggleSpaceChat(persoSpace)
+        XCTAssertTrue(persoSpace.isChatEnabled)
+        XCTAssertEqual(controller.detail.chat.spaces.map(\.name), ["En cours", "Perso"])
+        XCTAssertEqual(controller.detail.chat.projects.map(\.name), ["termia", "side-project"])
+
+        // 3. Switching active machine to `radis` in the rail makes Chat follow `radis` automatically.
+        controller.selectMachine(radis.id)
+        XCTAssertEqual(controller.effectiveChatTarget, .remote(radis))
+        XCTAssertEqual(controller.detail.chat.spaces.map(\.name), ["Usine"])
+        XCTAssertEqual(controller.detail.chat.projects.map(\.name), ["formable"])
+
+        // 4. Switching back to local Mac resets Chat to local, then `@radis` overrides back to `radis`.
+        controller.selectMachine(nil)
+        controller.showChat()
+        XCTAssertEqual(controller.effectiveChatTarget, .local)
+
+        let chat = controller.detail.chat
+        chat.inputView.string = "@ra"
+        chat.inputView.setSelectedRange(NSRange(location: 3, length: 0))
+        chat.inputView.didChangeText()
+        XCTAssertFalse(chat.inlineMenu.isHidden)
+        if case .machine(let opt) = chat.inlineMenu.highlightedItem {
+            XCTAssertEqual(opt.connection?.id, radis.id)
+            chat.applyInlineItem(.machine(opt))
+        } else {
+            XCTFail("Expected @radis machine suggestion")
+        }
+        XCTAssertEqual(controller.effectiveChatTarget, .remote(radis))
+        XCTAssertEqual(chat.inputView.string, "")
+        XCTAssertEqual(chat.projects.map(\.name), ["formable"])
+
+        // 5. Pure `@` matcher ignores emails and extracts standalone `@radis` tags cleanly.
+        XCTAssertNil(ChatAtMachineMatcher.activeToken(in: "user@radis", cursorUTF16: 10))
+        let tag = ChatAtMachineMatcher.extractMachineTag(from: "@radis ajoute le mode sombre", connections: [radis])
+        XCTAssertTrue(tag.matched)
+        XCTAssertEqual(tag.target, .remote(radis))
+        XCTAssertEqual(tag.remainingText, "ajoute le mode sombre")
     }
 }

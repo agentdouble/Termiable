@@ -1,16 +1,28 @@
 import AppKit
 
+private final class ChatPickerEntry: NSObject {
+    enum Target {
+        case auto
+        case space(UUID)
+        case project(UUID)
+    }
+    let target: Target
+    init(_ target: Target) { self.target = target }
+}
+
 final class ChatController: NSViewController {
     var onSelectMachine: ((UUID?) -> Void)?
-    var onCreateKanbanTickets: (([KanbanTicketDraft], @escaping ([KanbanTicket]) -> Void) -> Void)?
-    var onOpenKanban: ((UUID?) -> Void)?
+    var onCreateKanbanTickets: (([KanbanTicketDraft], KanbanMachineTarget, @escaping ([KanbanTicket]) -> Void) -> Void)?
+    var onOpenKanban: ((UUID?, KanbanMachineTarget) -> Void)?
     var onOpenURL: ((URL) -> Void)?
 
     var agentClient: ChatAgentRunning = AgyChatClient()
     private var store: ChatStore?
 
     private(set) var document = ChatDocument()
+    private(set) var spaces: [ChatSpaceContext] = []
     private(set) var projects: [ChatProjectContext] = []
+    private(set) var usesOpenSpaces = false
     private(set) var openTickets: [KanbanTicket] = []
     private(set) var colorResolver = KanbanProjectPaletteResolver()
     private(set) var connections: [SSHConnection] = []
@@ -40,9 +52,21 @@ final class ChatController: NSViewController {
     private var inputHeightConstraint: NSLayoutConstraint?
     let projectPicker: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let sendButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", title: "", emphasized: true, symbolSize: 13)
-    let slashMenu = ChatSlashProjectMenuView()
-    private var activeSlashToken: ChatSlashProjectMatcher.ActiveToken?
-    private var suppressedSlashRange: NSRange?
+    let inlineMenu = ChatInlinePickerMenuView()
+
+    private enum ActiveInlineTrigger: Equatable {
+        case slash(NSRange)
+        case machine(NSRange)
+
+        var range: NSRange {
+            switch self {
+            case .slash(let r), .machine(let r): return r
+            }
+        }
+    }
+
+    private var activeInlineTrigger: ActiveInlineTrigger?
+    private var suppressedTriggerRange: NSRange?
 
     private var activeHandle: ChatAgentTurnHandle?
     private var activeAssistantMessageID: UUID?
@@ -64,6 +88,11 @@ final class ChatController: NSViewController {
         return projects.first { $0.id == id }
     }
 
+    var selectedSpace: ChatSpaceContext? {
+        guard document.selectedProjectID == nil, let id = document.selectedSpaceID else { return nil }
+        return spaces.first { $0.id == id }
+    }
+
     override func loadView() {
         let root = NSView()
         root.setAccessibilityRole(.group)
@@ -81,8 +110,8 @@ final class ChatController: NSViewController {
         topDivider.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(topDivider)
 
-        machineSelector.toolTip = "Machine Kanban cible (Ce Mac ou SSH)"
-        machineSelector.setAccessibilityLabel("Machine Kanban")
+        machineSelector.toolTip = "Machine cible (suit la machine connectée ou @machine)"
+        machineSelector.setAccessibilityLabel("Machine cible")
         machineSelector.setAccessibilityIdentifier("chat.machineSelector")
         machineSelector.target = self
         machineSelector.action = #selector(changeMachineSelector)
@@ -199,26 +228,26 @@ final class ChatController: NSViewController {
             guard let self else { return }
             WorkspaceTheme.setBorder(self.composerFrame, color: focused ? WorkspaceTheme.accent : WorkspaceTheme.border)
             if !focused {
-                self.hideSlashMenu()
+                self.hideInlineMenu()
             }
         }
         inputView.onTextChanged = { [weak self] in
-            self?.suppressedSlashRange = nil
+            self?.suppressedTriggerRange = nil
             self?.updateComposerMetricsAndButtons()
-            self?.refreshSlashMenu()
+            self?.refreshInlineMenu()
         }
         inputView.onSelectionChanged = { [weak self] in
-            self?.refreshSlashMenu()
+            self?.refreshInlineMenu()
         }
         inputView.onSpecialKey = { [weak self] event in
-            self?.handleSlashMenuKey(event) ?? false
+            self?.handleInlineMenuKey(event) ?? false
         }
 
-        slashMenu.isHidden = true
-        slashMenu.onSelect = { [weak self] option in
-            self?.applySlashOption(option)
+        inlineMenu.isHidden = true
+        inlineMenu.onSelect = { [weak self] item in
+            self?.applyInlineItem(item)
         }
-        root.addSubview(slashMenu)
+        root.addSubview(inlineMenu)
 
         inputScroll.drawsBackground = false
         inputScroll.hasVerticalScroller = true
@@ -231,8 +260,8 @@ final class ChatController: NSViewController {
 
         projectPicker.controlSize = .small
         projectPicker.font = WorkspaceTheme.ui(11.5, weight: .medium)
-        projectPicker.toolTip = "Projet cible pour les tickets Kanban"
-        projectPicker.setAccessibilityLabel("Projet cible")
+        projectPicker.toolTip = "Espace ou projet cible (/ dans le champ)"
+        projectPicker.setAccessibilityLabel("Espace ou projet cible")
         projectPicker.setAccessibilityIdentifier("chat.projectPicker")
         projectPicker.target = self
         projectPicker.action = #selector(changeProjectPicker)
@@ -343,15 +372,15 @@ final class ChatController: NSViewController {
             composerBar.topAnchor.constraint(equalTo: inputScroll.bottomAnchor, constant: 4),
             composerBar.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -8),
 
-            projectPicker.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
+            projectPicker.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
             sendButton.widthAnchor.constraint(equalToConstant: 28),
             sendButton.heightAnchor.constraint(equalToConstant: 28),
 
-            slashMenu.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor),
-            slashMenu.bottomAnchor.constraint(equalTo: composerFrame.topAnchor, constant: -6),
-            slashMenu.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
-            slashMenu.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
-            slashMenu.trailingAnchor.constraint(lessThanOrEqualTo: composerFrame.trailingAnchor),
+            inlineMenu.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor),
+            inlineMenu.bottomAnchor.constraint(equalTo: composerFrame.topAnchor, constant: -6),
+            inlineMenu.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
+            inlineMenu.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+            inlineMenu.trailingAnchor.constraint(lessThanOrEqualTo: composerFrame.trailingAnchor),
         ])
 
         view = root
@@ -426,31 +455,78 @@ final class ChatController: NSViewController {
     }
 
     func updateContext(
-        projects: [ChatProjectContext],
+        scope: ChatProjectResolver.ResolvedScope,
         tickets: [KanbanTicket],
         projectColors: [String: KanbanProjectColor]
     ) {
-        self.projects = projects
+        self.spaces = scope.spaces
+        self.projects = scope.projects
+        self.usesOpenSpaces = scope.usesOpenSpaces
         self.openTickets = tickets
         self.colorResolver = KanbanProjectPaletteResolver(
-            projects: projects.map(\.kanbanOption),
+            projects: scope.projects.map(\.kanbanOption),
             tickets: tickets,
             overrides: projectColors
         )
+        var changed = false
         if let selectedID = document.selectedProjectID,
            !projects.contains(where: { $0.id == selectedID }) {
             document.selectedProjectID = nil
-            persistDocument()
+            changed = true
         }
+        if let selectedSpaceID = document.selectedSpaceID,
+           !spaces.contains(where: { $0.id == selectedSpaceID }) {
+            document.selectedSpaceID = nil
+            changed = true
+        }
+        if changed { persistDocument() }
+
         guard isViewLoaded else { return }
         updateScopeBadge()
         rebuildProjectPicker()
         rebuildEmptyChips()
+        if !inlineMenu.isHidden {
+            refreshInlineMenu()
+        }
+    }
+
+    func updateContext(
+        projects: [ChatProjectContext],
+        tickets: [KanbanTicket],
+        projectColors: [String: KanbanProjectColor]
+    ) {
+        updateContext(
+            scope: ChatProjectResolver.ResolvedScope(spaces: [], projects: projects, usesOpenSpaces: false),
+            tickets: tickets,
+            projectColors: projectColors
+        )
     }
 
     func selectProject(id: UUID?) {
         let validID = id.flatMap { target in projects.contains(where: { $0.id == target }) ? target : nil }
         document.selectedProjectID = validID
+        if validID != nil {
+            document.selectedSpaceID = nil
+        }
+        persistDocument()
+        if isViewLoaded {
+            rebuildProjectPicker()
+        }
+    }
+
+    func selectSpace(id: UUID?) {
+        let validID = id.flatMap { target in spaces.contains(where: { $0.id == target }) ? target : nil }
+        document.selectedSpaceID = validID
+        document.selectedProjectID = nil
+        persistDocument()
+        if isViewLoaded {
+            rebuildProjectPicker()
+        }
+    }
+
+    func selectAuto() {
+        document.selectedProjectID = nil
+        document.selectedSpaceID = nil
         persistDocument()
         if isViewLoaded {
             rebuildProjectPicker()
@@ -463,13 +539,40 @@ final class ChatController: NSViewController {
     }
 
     func sendMessage(_ rawText: String? = nil) {
-        hideSlashMenu()
+        hideInlineMenu()
         let initialText = (rawText ?? inputView.string).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !initialText.isEmpty, !isRunning else { return }
 
-        let prefix = ChatSlashProjectMatcher.extractLeadingProjectPrefix(from: initialText, projects: projects)
+        // 1. Extract an inline `@machine` tag (e.g. `@radis ...`) and switch target before resolving `/` projects.
+        let machineTag = ChatAtMachineMatcher.extractMachineTag(from: initialText, connections: connections)
+        if machineTag.matched, let target = machineTag.target {
+            if target != machineTarget {
+                onSelectMachine?(target.connectionID)
+            }
+        }
+        let afterMachine = machineTag.remainingText
+        guard !afterMachine.isEmpty else {
+            if rawText == nil {
+                inputView.string = ""
+                updateComposerMetricsAndButtons()
+            }
+            return
+        }
+
+        // 2. Extract an optional leading `/<space-or-project> <message>` prefix on the active machine.
+        let prefix = ChatSlashProjectMatcher.extractLeadingProjectPrefix(
+            from: afterMachine,
+            spaces: spaces,
+            projects: projects
+        )
         if prefix.matched {
-            selectProject(id: prefix.project?.id)
+            if let project = prefix.project {
+                selectProject(id: project.id)
+            } else if let space = prefix.space {
+                selectSpace(id: space.id)
+            } else {
+                selectAuto()
+            }
         }
         let text = prefix.remainingText
         guard !text.isEmpty else { return }
@@ -480,13 +583,25 @@ final class ChatController: NSViewController {
         }
 
         lastSubmittedUserMessage = text
-        let chosen = selectedProject
+        let turnTarget = machineTarget
+        let chosenProject = selectedProject
+        let chosenSpace = selectedSpace
+        let turnProjects: [ChatProjectContext]
+        if let chosenSpace {
+            let scoped = projects.filter { $0.spaceID == chosenSpace.id }
+            turnProjects = scoped.isEmpty ? projects : scoped
+        } else {
+            turnProjects = projects
+        }
+
         let userMessage = ChatMessage(
             role: .user,
             text: text,
-            selectedProjectID: chosen?.id,
-            selectedProjectName: chosen?.name,
-            selectedProjectPath: chosen?.path
+            targetMachineName: turnTarget.isRemote ? turnTarget.displayName : nil,
+            selectedSpaceName: chosenProject == nil ? chosenSpace?.name : nil,
+            selectedProjectID: chosenProject?.id,
+            selectedProjectName: chosenProject?.name,
+            selectedProjectPath: chosenProject?.path
         )
         let assistantMessage = ChatMessage(role: .assistant, text: "")
         let isFirstTurn = document.conversationID == nil
@@ -512,22 +627,24 @@ final class ChatController: NSViewController {
         let prompt = ChatPromptBuilder.buildPrompt(
             userMessage: text,
             isFirstTurn: isFirstTurn,
-            machineLabel: machineTarget.displayName,
+            machineLabel: turnTarget.displayName,
+            spaces: spaces,
             projects: projects,
-            selectedProject: chosen,
+            selectedSpace: chosenSpace,
+            selectedProject: chosenProject,
             openTickets: openTickets
         )
 
         let workingDirectory: URL
-        if let local = chosen?.localPath {
+        if let local = chosenProject?.localPath {
             workingDirectory = URL(fileURLWithPath: local, isDirectory: true)
-        } else if let firstLocal = projects.compactMap(\.localPath).first {
+        } else if let firstLocal = turnProjects.compactMap(\.localPath).first {
             workingDirectory = URL(fileURLWithPath: firstLocal, isDirectory: true)
         } else {
             workingDirectory = FileManager.default.homeDirectoryForCurrentUser
         }
 
-        let additionalDirs = projects.compactMap(\.localPath)
+        let additionalDirs = turnProjects.compactMap(\.localPath)
         let request = AgyChatTurnRequest(
             prompt: prompt,
             conversationID: document.conversationID,
@@ -545,7 +662,13 @@ final class ChatController: NSViewController {
             },
             onComplete: { [weak self] outcome in
                 DispatchQueue.main.async { [weak self] in
-                    self?.handleTurnCompletion(outcome, for: assistantID, selectedProject: chosen)
+                    self?.handleTurnCompletion(
+                        outcome,
+                        for: assistantID,
+                        selectedProject: chosenProject,
+                        availableProjects: turnProjects,
+                        target: turnTarget
+                    )
                 }
             }
         )
@@ -643,7 +766,9 @@ final class ChatController: NSViewController {
     private func handleTurnCompletion(
         _ outcome: AgyChatTurnOutcome,
         for assistantID: UUID,
-        selectedProject: ChatProjectContext?
+        selectedProject: ChatProjectContext?,
+        availableProjects: [ChatProjectContext],
+        target: KanbanMachineTarget
     ) {
         guard activeAssistantMessageID == assistantID else { return }
         streamRenderWork?.cancel()
@@ -670,9 +795,9 @@ final class ChatController: NSViewController {
 
             if !parsed.actions.isEmpty, let createTickets = onCreateKanbanTickets {
                 let drafts = parsed.actions.map { action in
-                    action.makeDraft(selectedProject: selectedProject, availableProjects: projects)
+                    action.makeDraft(selectedProject: selectedProject, availableProjects: availableProjects)
                 }
-                createTickets(drafts) { [weak self] created in
+                createTickets(drafts, target) { [weak self] created in
                     guard let self else { return }
                     if let idx = self.document.messages.firstIndex(where: { $0.id == assistantID }) {
                         self.document.messages[idx].createdTickets = created.map(ChatCreatedTicketRef.init(ticket:))
@@ -734,7 +859,7 @@ final class ChatController: NSViewController {
         machineSelector.lastItem?.image = WorkspaceTheme.symbol("desktopcomputer", size: 12, color: WorkspaceTheme.muted)
 
         for connection in connections {
-            machineSelector.addItem(withTitle: connection.name)
+            machineSelector.addItem(withTitle: "@\(connection.name)")
             machineSelector.lastItem?.representedObject = connection.id
             machineSelector.lastItem?.image = WorkspaceTheme.symbol("network", size: 12, color: WorkspaceTheme.muted)
         }
@@ -748,15 +873,31 @@ final class ChatController: NSViewController {
     }
 
     private func updateScopeBadge() {
-        guard !projects.isEmpty else {
+        if usesOpenSpaces && spaces.isEmpty {
+            scopeBadge.stringValue = "Aucun espace ouvert au chat"
+            scopeBadge.toolTip = "Clique sur « … » à côté d’un espace dans la barre latérale puis « Ouvrir au chat »."
+            scopeBadge.isHidden = false
+            return
+        }
+        guard !projects.isEmpty || !spaces.isEmpty else {
             scopeBadge.stringValue = ""
             scopeBadge.isHidden = true
             return
         }
-        let inProgressOnly = projects.allSatisfy(\.isInProgressSpace)
         let countLabel = projects.count == 1 ? "1 projet" : "\(projects.count) projets"
-        scopeBadge.stringValue = inProgressOnly ? "\(countLabel) · En cours" : countLabel
-        scopeBadge.toolTip = projects.map { "\($0.name) (\($0.path))" }.joined(separator: "\n")
+        if spaces.count == 1 {
+            scopeBadge.stringValue = "\(spaces[0].name) · \(countLabel)"
+        } else if spaces.count > 1 {
+            scopeBadge.stringValue = "\(spaces.count) espaces · \(countLabel)"
+        } else {
+            scopeBadge.stringValue = countLabel
+        }
+        var lines: [String] = []
+        if !spaces.isEmpty {
+            lines.append("Espaces ouverts : " + spaces.map(\.name).joined(separator: ", "))
+        }
+        lines.append(contentsOf: projects.map { "\($0.name) (\($0.path))" })
+        scopeBadge.toolTip = lines.joined(separator: "\n")
         scopeBadge.isHidden = false
     }
 
@@ -765,24 +906,47 @@ final class ChatController: NSViewController {
         defer { isPopulatingPopups = false }
 
         projectPicker.removeAllItems()
-        let autoTitle = projects.allSatisfy(\.isInProgressSpace) && !projects.isEmpty
-            ? "Auto · En cours"
-            : "Auto"
+        let autoTitle: String
+        if spaces.count == 1 {
+            autoTitle = "Auto · \(spaces[0].name)"
+        } else if spaces.count > 1 {
+            autoTitle = "Auto · \(spaces.count) espaces"
+        } else {
+            autoTitle = "Auto"
+        }
         projectPicker.addItem(withTitle: autoTitle)
-        projectPicker.lastItem?.representedObject = nil
+        projectPicker.lastItem?.representedObject = ChatPickerEntry(.auto)
         projectPicker.lastItem?.image = WorkspaceTheme.symbol("sparkles", size: 11, color: WorkspaceTheme.muted)
+
+        if !spaces.isEmpty {
+            projectPicker.menu?.addItem(.separator())
+            for space in spaces {
+                projectPicker.addItem(withTitle: space.name)
+                projectPicker.lastItem?.representedObject = ChatPickerEntry(.space(space.id))
+                projectPicker.lastItem?.image = WorkspaceTheme.symbol("square.stack", size: 11, color: WorkspaceTheme.muted)
+            }
+        }
 
         if !projects.isEmpty {
             projectPicker.menu?.addItem(.separator())
             for project in projects {
                 projectPicker.addItem(withTitle: project.name)
-                projectPicker.lastItem?.representedObject = project.id
+                projectPicker.lastItem?.representedObject = ChatPickerEntry(.project(project.id))
                 projectPicker.lastItem?.image = colorResolver.color(for: project.kanbanOption).swatchImage(size: 8)
             }
         }
 
         if let selectedID = document.selectedProjectID,
-           let item = projectPicker.itemArray.first(where: { ($0.representedObject as? UUID) == selectedID }) {
+           let item = projectPicker.itemArray.first(where: {
+               if case .project(let id) = ($0.representedObject as? ChatPickerEntry)?.target { return id == selectedID }
+               return false
+           }) {
+            projectPicker.select(item)
+        } else if let selectedSpaceID = document.selectedSpaceID,
+                  let item = projectPicker.itemArray.first(where: {
+                      if case .space(let id) = ($0.representedObject as? ChatPickerEntry)?.target { return id == selectedSpaceID }
+                      return false
+                  }) {
             projectPicker.select(item)
         } else {
             projectPicker.selectItem(at: 0)
@@ -854,7 +1018,8 @@ final class ChatController: NSViewController {
             canRetry: canRetry
         )
         row.onOpenTicket = { [weak self] ticketID in
-            self?.onOpenKanban?(ticketID)
+            guard let self else { return }
+            self.onOpenKanban?(ticketID, self.machineTarget)
         }
         row.onOpenURL = { [weak self] url in
             self?.onOpenURL?(url)
@@ -935,92 +1100,122 @@ final class ChatController: NSViewController {
         try? store?.save(document)
     }
 
-    // MARK: - Slash Project Picker
+    // MARK: - Inline `/` (Spaces & Projects) and `@` (Machines) Picker
 
-    func refreshSlashMenu() {
+    func refreshInlineMenu() {
         guard isViewLoaded, !isRunning else {
-            hideSlashMenu()
+            hideInlineMenu()
             return
         }
         let text = inputView.string
         let cursor = inputView.selectedRange().location
-        guard let token = ChatSlashProjectMatcher.activeToken(in: text, cursorUTF16: cursor) else {
-            activeSlashToken = nil
-            suppressedSlashRange = nil
-            slashMenu.isHidden = true
+
+        if let atToken = ChatAtMachineMatcher.activeToken(in: text, cursorUTF16: cursor) {
+            if suppressedTriggerRange == atToken.range {
+                inlineMenu.isHidden = true
+                return
+            }
+            let machineOptions = ChatAtMachineMatcher.options(for: atToken.query, connections: connections)
+            guard !machineOptions.isEmpty else {
+                hideInlineMenu()
+                return
+            }
+            activeInlineTrigger = .machine(atToken.range)
+            inlineMenu.updateMachines(
+                options: machineOptions,
+                connections: connections,
+                currentConnectionID: machineTarget.connectionID
+            )
+            inlineMenu.isHidden = false
             return
         }
-        if suppressedSlashRange == token.range {
-            slashMenu.isHidden = true
+
+        if let slashToken = ChatSlashProjectMatcher.activeToken(in: text, cursorUTF16: cursor) {
+            if suppressedTriggerRange == slashToken.range {
+                inlineMenu.isHidden = true
+                return
+            }
+            let slashOptions = ChatSlashProjectMatcher.options(
+                for: slashToken.query,
+                spaces: spaces,
+                projects: projects,
+                usesOpenSpaces: usesOpenSpaces
+            )
+            guard !slashOptions.isEmpty else {
+                hideInlineMenu()
+                return
+            }
+            activeInlineTrigger = .slash(slashToken.range)
+            inlineMenu.updateSlash(
+                options: slashOptions,
+                currentSpaceID: document.selectedSpaceID,
+                currentProjectID: document.selectedProjectID,
+                colorResolver: colorResolver
+            )
+            inlineMenu.isHidden = false
             return
         }
-        let allInProgress = projects.allSatisfy(\.isInProgressSpace)
-        let matches = ChatSlashProjectMatcher.options(
-            for: token.query,
-            projects: projects,
-            allInProgress: allInProgress
-        )
-        guard !matches.isEmpty else {
-            activeSlashToken = nil
-            slashMenu.isHidden = true
-            return
-        }
-        activeSlashToken = token
-        slashMenu.update(
-            options: matches,
-            currentProjectID: document.selectedProjectID,
-            colorResolver: colorResolver
-        )
-        slashMenu.isHidden = false
+
+        activeInlineTrigger = nil
+        suppressedTriggerRange = nil
+        inlineMenu.isHidden = true
     }
 
-    private func hideSlashMenu() {
-        activeSlashToken = nil
+    private func hideInlineMenu() {
+        activeInlineTrigger = nil
         if isViewLoaded {
-            slashMenu.isHidden = true
+            inlineMenu.isHidden = true
         }
     }
 
-    private func handleSlashMenuKey(_ event: NSEvent) -> Bool {
-        guard !slashMenu.isHidden else { return false }
+    private func handleInlineMenuKey(_ event: NSEvent) -> Bool {
+        guard !inlineMenu.isHidden else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         switch event.keyCode {
         case 125: // Down arrow
-            slashMenu.moveSelection(by: 1)
+            inlineMenu.moveSelection(by: 1)
             return true
         case 126: // Up arrow
-            slashMenu.moveSelection(by: -1)
+            inlineMenu.moveSelection(by: -1)
             return true
         case 48, 36, 76: // Tab, Return, Keypad Enter
             guard !flags.contains(.shift) else { return false }
-            if let option = slashMenu.highlightedOption {
-                applySlashOption(option)
+            if let item = inlineMenu.highlightedItem {
+                applyInlineItem(item)
                 return true
             }
             return false
         case 53: // Escape
-            suppressedSlashRange = activeSlashToken?.range
-            hideSlashMenu()
+            suppressedTriggerRange = activeInlineTrigger?.range
+            hideInlineMenu()
             return true
         default:
             return false
         }
     }
 
-    func applySlashOption(_ option: ChatSlashProjectOption) {
-        selectProject(id: option.projectID)
-        if let token = activeSlashToken {
+    func applyInlineItem(_ item: ChatInlinePickerItem) {
+        let tokenRange = activeInlineTrigger?.range
+        switch item {
+        case .slash(let option):
+            switch option.kind {
+            case .auto: selectAuto()
+            case .space(let space): selectSpace(id: space.id)
+            case .project(let project): selectProject(id: project.id)
+            }
+        case .machine(let option):
+            onSelectMachine?(option.connectionID)
+        }
+
+        if let tokenRange {
             let ns = inputView.string as NSString
-            if NSMaxRange(token.range) <= ns.length {
-                var removeRange = token.range
-                // Remove one trailing space if both sides would otherwise collapse into double spaces.
+            if NSMaxRange(tokenRange) <= ns.length {
+                var removeRange = tokenRange
                 let hasLeadingSpace = removeRange.location > 0
                     && CharacterSet.whitespaces.contains(UnicodeScalar(ns.character(at: removeRange.location - 1)) ?? " ")
                 let hasTrailingSpace = NSMaxRange(removeRange) < ns.length
                     && CharacterSet.whitespaces.contains(UnicodeScalar(ns.character(at: NSMaxRange(removeRange))) ?? " ")
-                if hasLeadingSpace && hasTrailingSpace {
-                    removeRange.length += 1
-                } else if removeRange.location == 0 && hasTrailingSpace {
+                if (hasLeadingSpace && hasTrailingSpace) || (removeRange.location == 0 && hasTrailingSpace) {
                     removeRange.length += 1
                 }
                 let updated = ns.replacingCharacters(in: removeRange, with: "")
@@ -1029,7 +1224,7 @@ final class ChatController: NSViewController {
                 inputView.setSelectedRange(NSRange(location: nextCursor, length: 0))
             }
         }
-        hideSlashMenu()
+        hideInlineMenu()
         updateComposerMetricsAndButtons()
         focusInput()
     }
@@ -1057,8 +1252,15 @@ final class ChatController: NSViewController {
 
     @objc private func changeProjectPicker() {
         guard !isPopulatingPopups else { return }
-        let projectID = projectPicker.selectedItem?.representedObject as? UUID
-        selectProject(id: projectID)
+        guard let entry = projectPicker.selectedItem?.representedObject as? ChatPickerEntry else {
+            selectAuto()
+            return
+        }
+        switch entry.target {
+        case .auto: selectAuto()
+        case .space(let id): selectSpace(id: id)
+        case .project(let id): selectProject(id: id)
+        }
     }
 
     @objc private func projectChipTapped(_ sender: ChatProjectChipButton) {
@@ -1067,7 +1269,7 @@ final class ChatController: NSViewController {
     }
 
     @objc private func openKanbanTapped() {
-        onOpenKanban?(nil)
+        onOpenKanban?(nil, machineTarget)
     }
 
     @objc private func resetTapped() {
