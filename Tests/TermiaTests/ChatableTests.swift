@@ -380,6 +380,39 @@ final class ChatableTests: XCTestCase {
         XCTAssertEqual(reloaded.messages.first?.attachments.first?.filename, "capture.png")
     }
 
+    func testPasteboardImageOnlyEnablesPasteAndAttachesScreenshot() throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURL = tempDir.appendingPathComponent("paste.json")
+        let view = ChatableView(
+            state: ChatableTabState(directory: tempDir.path, agent: .agy),
+            connection: nil,
+            transcriptStore: ChatableTranscriptStore(url: storeURL)
+        )
+
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+
+        let img = NSImage(size: NSSize(width: 32, height: 20))
+        img.lockFocus()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: 32, height: 20).fill()
+        img.unlockFocus()
+        let png = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(img.tiffRepresentation))?.representation(using: .png, properties: [:]))
+
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+
+        XCTAssertTrue(ChatInputTextView.pasteboardContainsImage(pb))
+        XCTAssertTrue(view.inputView.handleImagePaste(from: pb))
+        XCTAssertEqual(view.pendingAttachments.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: view.pendingAttachments[0].localPath))
+        XCTAssertTrue(view.sendButton.isEnabled)
+    }
+
     @MainActor
     func testControlOpenChatableCreatesSplittableTabAndSupportsRemove() async throws {
         _ = NSApplication.shared

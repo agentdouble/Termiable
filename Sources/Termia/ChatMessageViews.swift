@@ -626,30 +626,82 @@ final class ChatInputTextView: NSTextView {
         }
     }
 
-    override func paste(_ sender: Any?) {
-        if let onPasteImages {
-            let pb = NSPasteboard.general
-            var urls: [URL] = []
-            if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [
-                .urlReadingFileURLsOnly: true,
-            ]) as? [URL] {
-                urls = fileURLs.filter { ChatableImageAttachment.supportedExtensions.contains($0.pathExtension.lowercased()) }
-            }
-            var images: [NSImage] = []
-            if urls.isEmpty {
-                if let pngData = pb.data(forType: .png), let img = NSImage(data: pngData) {
-                    images = [img]
-                } else if let tiffData = pb.data(forType: .tiff), let img = NSImage(data: tiffData) {
-                    images = [img]
-                } else if let objects = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage], !objects.isEmpty {
-                    images = objects
-                }
-            }
-            if (!urls.isEmpty || !images.isEmpty), onPasteImages(images, urls) {
-                return
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if let onPasteImages,
+           (item.action == #selector(NSText.paste(_:)) || item.action == #selector(NSTextView.pasteAsPlainText(_:))),
+           Self.pasteboardContainsImage(NSPasteboard.general) {
+            _ = onPasteImages
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if onPasteImages != nil,
+           event.type == .keyDown,
+           let chars = event.charactersIgnoringModifiers?.lowercased(),
+           chars == "v" {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if (flags == .command || flags == .control),
+               window?.firstResponder === self,
+               handleImagePaste(from: NSPasteboard.general) {
+                return true
             }
         }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func paste(_ sender: Any?) {
+        if handleImagePaste(from: NSPasteboard.general) {
+            return
+        }
         super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        if handleImagePaste(from: NSPasteboard.general) {
+            return
+        }
+        super.pasteAsPlainText(sender)
+    }
+
+    static func pasteboardContainsImage(_ pb: NSPasteboard) -> Bool {
+        if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true,
+        ]) as? [URL],
+           fileURLs.contains(where: { ChatableImageAttachment.supportedExtensions.contains($0.pathExtension.lowercased()) }) {
+            return true
+        }
+        if pb.data(forType: .png) != nil || pb.data(forType: .tiff) != nil {
+            return true
+        }
+        if NSImage.canInit(with: pb) {
+            return true
+        }
+        return false
+    }
+
+    @discardableResult
+    func handleImagePaste(from pb: NSPasteboard) -> Bool {
+        guard let onPasteImages else { return false }
+        var urls: [URL] = []
+        if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true,
+        ]) as? [URL] {
+            urls = fileURLs.filter { ChatableImageAttachment.supportedExtensions.contains($0.pathExtension.lowercased()) }
+        }
+        var images: [NSImage] = []
+        if urls.isEmpty {
+            if let pngData = pb.data(forType: .png), let img = NSImage(data: pngData) {
+                images = [img]
+            } else if let tiffData = pb.data(forType: .tiff), let img = NSImage(data: tiffData) {
+                images = [img]
+            } else if let img = NSImage(pasteboard: pb) {
+                images = [img]
+            }
+        }
+        guard !urls.isEmpty || !images.isEmpty else { return false }
+        return onPasteImages(images, urls)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -657,6 +709,12 @@ final class ChatInputTextView: NSTextView {
             return
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if onPasteImages != nil,
+           flags == .control,
+           event.charactersIgnoringModifiers?.lowercased() == "v",
+           handleImagePaste(from: NSPasteboard.general) {
+            return
+        }
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         if isReturn && !flags.contains(.shift) && !flags.contains(.option) && !flags.contains(.control) {
             onSubmit?()

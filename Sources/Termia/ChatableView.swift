@@ -931,7 +931,25 @@ final class ChatableView: NSView {
         }
     }
 
-    // MARK: - Drag & Drop Images
+    // MARK: - Paste & Drag & Drop Images
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if !isRunning,
+           !isHiddenOrHasHiddenAncestor,
+           event.type == .keyDown,
+           event.charactersIgnoringModifiers?.lowercased() == "v" {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let responder = window?.firstResponder
+            let targetsChatable = (responder === window) || ((responder as? NSView)?.isDescendant(of: self) == true)
+            if (flags == .command || flags == .control),
+               targetsChatable,
+               inputView.handleImagePaste(from: NSPasteboard.general) {
+                focus()
+                return true
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard !isRunning, hasImageDragPayload(sender.draggingPasteboard) else { return [] }
