@@ -848,6 +848,36 @@ enum KanbanMarkdownRenderer {
 /// Read-only selectable Markdown text view that draws rounded inline code pills, code block cards,
 /// blockquote bars, and horizontal rules using the active Night/Day `WorkspaceTheme`.
 final class KanbanMarkdownTextView: NSTextView {
+    /// Always initialize on TextKit 1 so `drawBackground(in:)` never triggers a mid-draw
+    /// TextKit 2 → TextKit 1 fallback (which drops rendered glyphs on macOS 13+).
+    convenience init() {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 540, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        self.init(frame: .zero, textContainer: container)
+    }
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        if let container {
+            super.init(frame: frameRect, textContainer: container)
+        } else {
+            let storage = NSTextStorage()
+            let layoutManager = NSLayoutManager()
+            let fallback = NSTextContainer(size: NSSize(width: max(frameRect.width, 540), height: CGFloat.greatestFiniteMagnitude))
+            fallback.widthTracksTextView = true
+            layoutManager.addTextContainer(fallback)
+            storage.addLayoutManager(layoutManager)
+            super.init(frame: frameRect, textContainer: fallback)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+    }
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard let storage = textStorage, let layoutManager, let textContainer, storage.length > 0 else { return }

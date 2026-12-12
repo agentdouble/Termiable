@@ -234,6 +234,71 @@ final class ChatableTests: XCTestCase {
         XCTAssertLessThan(docView.frame.height, 300, "Two short messages should stack compactly without stretching to viewport height")
     }
 
+    func testLoadedMarkdownAssistantMessagesRenderVisibleGlyphsInDarkModeWithoutTextKit2Fallback() throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURL = tempDir.appendingPathComponent("loaded.json")
+        let transcriptStore = ChatableTranscriptStore(url: storeURL)
+        try transcriptStore.save(ChatableTranscriptDocument(messages: [
+            ChatableMessage(role: .user, agent: .agy, text: "salut ça va"),
+            ChatableMessage(
+                role: .assistant,
+                agent: .agy,
+                text: "Tu parles de l'affichage Markdown (`agy` et `work-sync`) dans [projet1](file:///tmp/projet1) ?\n\nDis-moi ce qui cloche."
+            ),
+        ]))
+
+        let view = ChatableView(
+            state: ChatableTabState(directory: tempDir.path, agent: .agy),
+            connection: nil,
+            transcriptStore: transcriptStore
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+
+        // Find the assistant's KanbanMarkdownTextView and verify it is on TextKit 1 and actually draws bright glyphs.
+        func findMarkdownTextViews(in root: NSView) -> [KanbanMarkdownTextView] {
+            var found: [KanbanMarkdownTextView] = []
+            if let tv = root as? KanbanMarkdownTextView { found.append(tv) }
+            for sub in root.subviews { found.append(contentsOf: findMarkdownTextViews(in: sub)) }
+            return found
+        }
+
+        let markdownTextViews = findMarkdownTextViews(in: view)
+        XCTAssertEqual(markdownTextViews.count, 1)
+        let tv = try XCTUnwrap(markdownTextViews.first)
+        XCTAssertNil(tv.textLayoutManager, "KanbanMarkdownTextView must stay on TextKit 1 to avoid mid-draw glyph loss")
+        XCTAssertNotNil(tv.layoutManager)
+        XCTAssertGreaterThan(tv.bounds.width, 400)
+        XCTAssertGreaterThan(tv.bounds.height, 30)
+
+        let rep = try XCTUnwrap(tv.bitmapImageRepForCachingDisplay(in: tv.bounds))
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            tv.cacheDisplay(in: tv.bounds, to: rep)
+        }
+        var brightPixels = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                if let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                   color.alphaComponent > 0.5,
+                   (color.redComponent + color.greenComponent + color.blueComponent) / 3.0 > 0.55 {
+                    brightPixels += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(brightPixels, 150, "Assistant Markdown glyphs must render visibly in Dark Mode (got \(brightPixels) bright pixels)")
+    }
+
     @MainActor
     func testControlOpenChatableCreatesSplittableTabAndSupportsRemove() async throws {
         _ = NSApplication.shared

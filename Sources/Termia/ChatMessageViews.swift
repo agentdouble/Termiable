@@ -77,6 +77,13 @@ final class ChatMarkdownView: NSView, NSTextViewDelegate {
         recalculateHeight(force: false)
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        recalculateHeight(force: true)
+        textView.needsDisplay = true
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         let current = rawMarkdown
@@ -95,15 +102,24 @@ final class ChatMarkdownView: NSView, NSTextViewDelegate {
             heightConstraint?.constant = 0
             return
         }
-        let measured = KanbanMarkdownRenderer.measuredHeight(
-            for: storage,
-            width: width,
-            inset: .zero
-        )
-        let target = max(18, ceil(measured) + 2)
+        let target: CGFloat
+        if let layoutManager = textView.layoutManager, let container = textView.textContainer {
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            layoutManager.ensureLayout(for: container)
+            let used = layoutManager.usedRect(for: container)
+            target = max(18, ceil(used.height) + 2)
+        } else {
+            let measured = KanbanMarkdownRenderer.measuredHeight(
+                for: storage,
+                width: width,
+                inset: .zero
+            )
+            target = max(18, ceil(measured) + 2)
+        }
         if abs((heightConstraint?.constant ?? 0) - target) > 0.5 {
             heightConstraint?.constant = target
         }
+        textView.needsDisplay = true
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
