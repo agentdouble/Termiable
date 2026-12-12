@@ -55,8 +55,10 @@ extension WorkspaceController {
             openTerminalFromChatable(currentState, in: run)
         }
         view.onOpenURL = { [weak self] url in
-            guard let self, KanbanTicket.validWebURL(url.absoluteString) != nil else { return }
-            _ = openExternalURL(url)
+            guard let self else { return }
+            if KanbanTicket.validWebURL(url.absoluteString) != nil || url.isFileURL {
+                _ = openExternalURL(url)
+            }
         }
         chatableViews[tab.id] = view
         return view

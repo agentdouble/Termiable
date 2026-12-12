@@ -520,6 +520,70 @@ final class ChatableTests: XCTestCase {
         XCTAssertFalse(visibleTexts.contains { $0.contains("Action : write_file") || $0.contains("Exécution d’une commande") })
     }
 
+    func testCmdClickOpensWebFileAndCodeBlockLinksInMarkdown() throws {
+        _ = NSApplication.shared
+        let markdownView = ChatMarkdownView()
+        var openedURLs: [URL] = []
+        markdownView.onOpenURL = { openedURLs.append($0) }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 300),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = markdownView
+        markdownView.setMarkdown("""
+        Voir [OpenAI](https://openai.com) et [main.py](file:///tmp/projet1/main.py#L10)
+
+        ```
+        http://localhost:3000/dashboard
+        ```
+        """)
+        markdownView.layoutSubtreeIfNeeded()
+
+        let tv = try XCTUnwrap(markdownView.subviews.first { $0 is KanbanMarkdownTextView } as? KanbanMarkdownTextView)
+        let storage = try XCTUnwrap(tv.textStorage)
+        let nsText = storage.string as NSString
+
+        func centerPoint(of substring: String) throws -> NSPoint {
+            let range = nsText.range(of: substring)
+            XCTAssertNotEqual(range.location, NSNotFound, "Missing substring \(substring)")
+            let lm = try XCTUnwrap(tv.layoutManager)
+            let tc = try XCTUnwrap(tv.textContainer)
+            let glyphRange = lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let rect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
+            let local = NSPoint(x: rect.midX + tv.textContainerOrigin.x, y: rect.midY + tv.textContainerOrigin.y)
+            return tv.convert(local, to: nil)
+        }
+
+        func sendCmdClick(on substring: String) throws {
+            let pt = try centerPoint(of: substring)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: pt,
+                modifierFlags: [.command],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            ))
+            tv.mouseDown(with: event)
+        }
+
+        try sendCmdClick(on: "OpenAI")
+        try sendCmdClick(on: "main.py")
+        try sendCmdClick(on: "http://localhost:3000/dashboard")
+
+        XCTAssertEqual(openedURLs, [
+            URL(string: "https://openai.com")!,
+            URL(fileURLWithPath: "/tmp/projet1/main.py"),
+            URL(string: "http://localhost:3000/dashboard")!,
+        ])
+    }
+
     @MainActor
     func testControlOpenChatableCreatesSplittableTabAndSupportsRemove() async throws {
         _ = NSApplication.shared

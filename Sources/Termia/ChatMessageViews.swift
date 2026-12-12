@@ -64,7 +64,8 @@ final class ChatMarkdownView: NSView, NSTextViewDelegate {
         let style = KanbanMarkdownRenderer.Style(
             baseFontSize: fontSize,
             treatFirstLineAsTitle: false,
-            textColor: textColor
+            textColor: textColor,
+            allowFileLinks: true
         )
         let rendered = KanbanMarkdownRenderer.render(trimmed, style: style)
         textView.textStorage?.setAttributedString(rendered)
@@ -137,7 +138,12 @@ final class ChatMarkdownView: NSView, NSTextViewDelegate {
             return true
         }
         if url.isFileURL {
-            NSWorkspace.shared.open(url)
+            let cleanFileURL = URL(fileURLWithPath: url.path)
+            if let onOpenURL {
+                onOpenURL(cleanFileURL)
+            } else {
+                NSWorkspace.shared.open(cleanFileURL)
+            }
             return true
         }
         return false

@@ -27,7 +27,7 @@ extension WorkspaceController {
             self?.openKanbanFromChat(ticketID: ticketID, target: target)
         }
         detail.chat.onOpenURL = { [weak self] url in
-            guard let self, KanbanTicket.validWebURL(url.absoluteString) != nil else { return }
+            guard let self, KanbanTicket.validWebURL(url.absoluteString) != nil || url.isFileURL else { return }
             _ = openExternalURL(url)
         }
     }

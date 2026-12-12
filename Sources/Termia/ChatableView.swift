@@ -1285,6 +1285,7 @@ private final class ChatableMessageRowView: NSView {
         let cleanedText = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanedText.isEmpty {
             let label = ChatableUserMessageLabel(text: cleanedText)
+            label.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
             contentStack.addArrangedSubview(label)
         }
 
@@ -1456,6 +1457,8 @@ private final class ChatableMessageRowView: NSView {
 /// Selectable, naturally wrapping text label for user bubbles that sizes tightly to short messages
 /// and wraps smoothly up to the bubble's maximum width on longer prompts.
 private final class ChatableUserMessageLabel: NSTextField {
+    var onOpenURL: ((URL) -> Void)?
+
     init(text: String) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -1498,6 +1501,50 @@ private final class ChatableUserMessageLabel: NSTextField {
             preferredMaxLayoutWidth = width
             invalidateIntrinsicContentSize()
         }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command),
+           let url = detectedURL(at: convert(event.locationInWindow, from: nil)) {
+            if let onOpenURL {
+                onOpenURL(url)
+            } else {
+                TerminalLinks.open(url)
+            }
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    private func detectedURL(at localPoint: NSPoint) -> URL? {
+        let attributed = attributedStringValue
+        guard attributed.length > 0, bounds.width > 4 else { return nil }
+        let storage = NSTextStorage(attributedString: attributed)
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: bounds.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 2
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        layoutManager.ensureLayout(for: container)
+
+        var fraction: CGFloat = 0
+        let glyphIndex = layoutManager.glyphIndex(
+            for: localPoint,
+            in: container,
+            fractionOfDistanceThroughGlyph: &fraction
+        )
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
+        let glyphRect = layoutManager.boundingRect(
+            forGlyphRange: NSRange(location: glyphIndex, length: 1),
+            in: container
+        )
+        guard glyphRect.insetBy(dx: -4, dy: -4).contains(localPoint) else { return nil }
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex < storage.length else { return nil }
+        let ns = storage.string as NSString
+        let lineRange = ns.lineRange(for: NSRange(location: charIndex, length: 0))
+        let lineText = ns.substring(with: lineRange)
+        return TerminalLinks.detected(in: lineText, at: charIndex - lineRange.location)
     }
 }
 

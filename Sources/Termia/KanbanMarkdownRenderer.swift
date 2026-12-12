@@ -13,6 +13,7 @@ enum KanbanMarkdownRenderer {
         var baseFontSize: CGFloat = 13.5
         var treatFirstLineAsTitle: Bool = true
         var textColor: NSColor = WorkspaceTheme.text
+        var allowFileLinks: Bool = false
     }
 
     static func render(_ raw: String, style: Style = Style()) -> NSAttributedString {
@@ -52,7 +53,8 @@ enum KanbanMarkdownRenderer {
                     weight: .semibold,
                     italic: false,
                     color: style.textColor,
-                    paragraphStyle: paragraph
+                    paragraphStyle: paragraph,
+                    allowFileLinks: style.allowFileLinks
                 )
                 result.append(titleText)
                 index = 1
@@ -177,7 +179,8 @@ enum KanbanMarkdownRenderer {
                     weight: .semibold,
                     italic: false,
                     color: headingColor,
-                    paragraphStyle: paragraph
+                    paragraphStyle: paragraph,
+                    allowFileLinks: style.allowFileLinks
                 ))
                 index += 1
                 continue
@@ -216,7 +219,8 @@ enum KanbanMarkdownRenderer {
                         weight: .regular,
                         italic: false,
                         color: WorkspaceTheme.muted,
-                        paragraphStyle: paragraph
+                        paragraphStyle: paragraph,
+                        allowFileLinks: style.allowFileLinks
                     )
                     result.append(lineAttributed)
                 }
@@ -284,7 +288,8 @@ enum KanbanMarkdownRenderer {
                     weight: .regular,
                     italic: false,
                     color: style.textColor,
-                    paragraphStyle: paragraph
+                    paragraphStyle: paragraph,
+                    allowFileLinks: style.allowFileLinks
                 ))
                 previousListDepth = item.depth
                 index += 1
@@ -326,7 +331,8 @@ enum KanbanMarkdownRenderer {
                 weight: .regular,
                 italic: false,
                 color: style.textColor,
-                paragraphStyle: paragraph
+                paragraphStyle: paragraph,
+                allowFileLinks: style.allowFileLinks
             ))
             index += 1
         }
@@ -477,6 +483,14 @@ enum KanbanMarkdownRenderer {
         return NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
     }
 
+    static func resolveLinkURL(_ raw: String, allowFileLinks: Bool) -> URL? {
+        if let web = KanbanTicket.validWebURL(raw) {
+            return web
+        }
+        guard allowFileLinks else { return nil }
+        return TerminalLinks.target(raw)
+    }
+
     private static func parseInline(
         _ text: String,
         fontSize: CGFloat,
@@ -485,7 +499,8 @@ enum KanbanMarkdownRenderer {
         color: NSColor,
         paragraphStyle: NSParagraphStyle,
         strikethrough: Bool = false,
-        linkURL: URL? = nil
+        linkURL: URL? = nil,
+        allowFileLinks: Bool = false
     ) -> NSAttributedString {
         let output = NSMutableAttributedString()
         let chars = Array(text)
@@ -618,7 +633,7 @@ enum KanbanMarkdownRenderer {
             if ch == "[", linkURL == nil {
                 if let parsed = parseMarkdownLink(chars, from: i) {
                     flushPlain()
-                    let validURL = KanbanTicket.validWebURL(parsed.url)
+                    let validURL = resolveLinkURL(parsed.url, allowFileLinks: allowFileLinks)
                     output.append(parseInline(
                         parsed.label,
                         fontSize: fontSize,
@@ -627,20 +642,23 @@ enum KanbanMarkdownRenderer {
                         color: validURL != nil ? WorkspaceTheme.accent : color,
                         paragraphStyle: paragraphStyle,
                         strikethrough: strikethrough,
-                        linkURL: validURL
+                        linkURL: validURL,
+                        allowFileLinks: allowFileLinks
                     ))
                     i = parsed.nextIndex
                     continue
                 }
             }
 
-            // Autolink: https://... or http://...
-            if linkURL == nil && (matches(Array("https://"), at: i) || matches(Array("http://"), at: i)) {
+            // Autolink: https://..., http://..., or file://... (when allowed)
+            let isBareWeb = matches(Array("https://"), at: i) || matches(Array("http://"), at: i)
+            let isBareFile = allowFileLinks && matches(Array("file://"), at: i)
+            if linkURL == nil && (isBareWeb || isBareFile) {
                 let beforeOK = i == 0 || !isWordChar(chars[i - 1])
                 if beforeOK {
                     let end = scanBareURL(chars, from: i)
                     let rawURL = String(chars[i..<end])
-                    if let validURL = KanbanTicket.validWebURL(rawURL) {
+                    if let validURL = resolveLinkURL(rawURL, allowFileLinks: allowFileLinks) {
                         flushPlain()
                         var linkAttrs = makeAttributes(overrideColor: WorkspaceTheme.accent)
                         linkAttrs[.link] = validURL
@@ -665,7 +683,8 @@ enum KanbanMarkdownRenderer {
                     color: color,
                     paragraphStyle: paragraphStyle,
                     strikethrough: strikethrough,
-                    linkURL: linkURL
+                    linkURL: linkURL,
+                    allowFileLinks: allowFileLinks
                 ))
                 i = close + 3
                 continue
@@ -684,7 +703,8 @@ enum KanbanMarkdownRenderer {
                     color: color,
                     paragraphStyle: paragraphStyle,
                     strikethrough: strikethrough,
-                    linkURL: linkURL
+                    linkURL: linkURL,
+                    allowFileLinks: allowFileLinks
                 ))
                 i = close + 2
                 continue
@@ -703,7 +723,8 @@ enum KanbanMarkdownRenderer {
                     color: color,
                     paragraphStyle: paragraphStyle,
                     strikethrough: strikethrough,
-                    linkURL: linkURL
+                    linkURL: linkURL,
+                    allowFileLinks: allowFileLinks
                 ))
                 i = close + 2
                 continue
@@ -722,7 +743,8 @@ enum KanbanMarkdownRenderer {
                     color: WorkspaceTheme.muted,
                     paragraphStyle: paragraphStyle,
                     strikethrough: true,
-                    linkURL: linkURL
+                    linkURL: linkURL,
+                    allowFileLinks: allowFileLinks
                 ))
                 i = close + 2
                 continue
@@ -741,7 +763,8 @@ enum KanbanMarkdownRenderer {
                     color: color,
                     paragraphStyle: paragraphStyle,
                     strikethrough: strikethrough,
-                    linkURL: linkURL
+                    linkURL: linkURL,
+                    allowFileLinks: allowFileLinks
                 ))
                 i = close + 1
                 continue
@@ -760,7 +783,8 @@ enum KanbanMarkdownRenderer {
                     color: color,
                     paragraphStyle: paragraphStyle,
                     strikethrough: strikethrough,
-                    linkURL: linkURL
+                    linkURL: linkURL,
+                    allowFileLinks: allowFileLinks
                 ))
                 i = close + 1
                 continue
@@ -988,6 +1012,59 @@ final class KanbanMarkdownTextView: NSTextView {
                 path.fill()
             }
         }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command),
+           let hit = linkHit(atWindowPoint: event.locationInWindow) {
+            if delegate?.textView?(self, clickedOnLink: hit.link, at: hit.charIndex) == true {
+                return
+            }
+            if let url = (hit.link as? URL) ?? (hit.link as? String).flatMap(TerminalLinks.target) {
+                TerminalLinks.open(url)
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    func linkHit(atWindowPoint windowPoint: NSPoint) -> (link: Any, charIndex: Int)? {
+        let local = convert(windowPoint, from: nil)
+        return linkHit(atLocalPoint: local)
+    }
+
+    func linkHit(atLocalPoint localPoint: NSPoint) -> (link: Any, charIndex: Int)? {
+        guard let storage = textStorage, let layoutManager, let textContainer, storage.length > 0 else { return nil }
+        let containerPoint = NSPoint(
+            x: localPoint.x - textContainerOrigin.x,
+            y: localPoint.y - textContainerOrigin.y
+        )
+        var fraction: CGFloat = 0
+        let glyphIndex = layoutManager.glyphIndex(
+            for: containerPoint,
+            in: textContainer,
+            fractionOfDistanceThroughGlyph: &fraction
+        )
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
+        let glyphRect = layoutManager.boundingRect(
+            forGlyphRange: NSRange(location: glyphIndex, length: 1),
+            in: textContainer
+        )
+        guard glyphRect.insetBy(dx: -4, dy: -4).contains(containerPoint) else { return nil }
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex < storage.length else { return nil }
+        if let link = storage.attribute(.link, at: charIndex, effectiveRange: nil) {
+            return (link, charIndex)
+        }
+        // Fallback: detect bare URLs (e.g. inside fenced code blocks) just like TerminalView Cmd+Click.
+        let ns = storage.string as NSString
+        let lineRange = ns.lineRange(for: NSRange(location: charIndex, length: 0))
+        let lineText = ns.substring(with: lineRange)
+        let offset = charIndex - lineRange.location
+        if let detected = TerminalLinks.detected(in: lineText, at: offset) {
+            return (detected, charIndex)
+        }
+        return nil
     }
 
     override func setFrameSize(_ newSize: NSSize) {
