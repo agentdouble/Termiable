@@ -120,4 +120,10 @@ extension WorkspaceController {
         for tab in record.chromeTabs ?? [] { chromeViews.removeValue(forKey: tab.id)?.removeFromSuperview() }
         ChromiumEngine.shared.closeSession(record.id)
     }
+    func closeChromeTabs(ownedBy ownerID: UUID, in record: SessionRecord) {
+        for tab in record.chromeTabs ?? [] where tab.ownerID == ownerID {
+            chromeViews.removeValue(forKey: tab.id)?.removeFromSuperview()
+        }
+        ChromiumEngine.shared.closeOwned(by: ownerID)
+    }
 }

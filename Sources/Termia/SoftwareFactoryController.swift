@@ -39,6 +39,7 @@ final class SoftwareFactoryController: NSViewController {
         selected: 0,
         label: "Sections SoftwareFactory"
     )
+    let serviceToggleButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter le service SoftwareFactory et tous les workers actifs", title: "Stop")
     let pauseAllButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre SoftwareFactory en pause", title: "Pause")
     let newJobButton = WorkspaceButton(symbol: "plus", help: "Soumettre une demande à SoftwareFactory", title: "Demande", emphasized: true)
     let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser SoftwareFactory", title: "")
@@ -127,6 +128,10 @@ final class SoftwareFactoryController: NSViewController {
         projectFilter.action = #selector(projectFilterChanged)
         projectFilter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        serviceToggleButton.setAccessibilityIdentifier("sf.serviceToggleButton")
+        serviceToggleButton.target = self
+        serviceToggleButton.action = #selector(serviceToggleTapped)
+
         pauseAllButton.setAccessibilityIdentifier("sf.pauseAllButton")
         pauseAllButton.target = self
         pauseAllButton.action = #selector(pauseAllTapped)
@@ -147,7 +152,7 @@ final class SoftwareFactoryController: NSViewController {
         leftCluster.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(leftCluster)
 
-        let rightCluster = NSStackView(views: [pauseAllButton, refreshButton, newJobButton])
+        let rightCluster = NSStackView(views: [serviceToggleButton, pauseAllButton, refreshButton, newJobButton])
         rightCluster.orientation = .horizontal
         rightCluster.alignment = .centerY
         rightCluster.spacing = 8
@@ -358,6 +363,12 @@ final class SoftwareFactoryController: NSViewController {
     // MARK: - Section Wiring
 
     private func wireSectionCallbacks() {
+        activityView.onServiceStop = { [weak self] in
+            self?.stopService()
+        }
+        activityView.onServiceLaunch = { [weak self] in
+            self?.launchService()
+        }
         activityView.onServiceSync = { [weak self] in
             guard let self else { return }
             self.setStatus("Synchronisation en cours…", isError: false)
@@ -505,8 +516,19 @@ final class SoftwareFactoryController: NSViewController {
 
     private func applySnapshot(_ overview: SFOverviewSnapshot) {
         rebuildProjectPopup()
+        let serviceLoaded = overview.service.loaded
+        serviceToggleButton.title = serviceLoaded ? "Stop" : "Launch"
+        serviceToggleButton.symbolName = serviceLoaded ? "stop.fill" : "play.fill"
+        let serviceHelp = serviceLoaded
+            ? "Arrêter le service SoftwareFactory et tous les workers actifs"
+            : "Lancer le service SoftwareFactory"
+        serviceToggleButton.toolTip = serviceHelp
+        serviceToggleButton.setAccessibilityLabel(serviceHelp)
+        serviceToggleButton.emphasized = !serviceLoaded
+
         let pausedAll = overview.service.pausedAll
         pauseAllButton.title = pausedAll ? "Reprendre" : "Pause"
+        pauseAllButton.symbolName = pausedAll ? "play.fill" : "pause.fill"
         pauseAllButton.emphasized = pausedAll
         newJobButton.isEnabled = !overview.projects.isEmpty
 
@@ -659,6 +681,28 @@ final class SoftwareFactoryController: NSViewController {
         guard !isPopulatingPopups else { return }
         selectedProject = projectFilter.selectedItem?.representedObject as? String
         if let snapshot { applySnapshot(snapshot) }
+    }
+
+    @objc private func serviceToggleTapped() {
+        if snapshot?.service.loaded == true {
+            stopService()
+        } else {
+            launchService()
+        }
+    }
+
+    private func stopService() {
+        setStatus("Arrêt du service SoftwareFactory et des workers…", isError: false)
+        client.serviceAction(target: machineTarget, action: "stop") { [weak self] res in
+            self?.handleMutationResult(res, successMessage: "Service SoftwareFactory arrêté.")
+        }
+    }
+
+    private func launchService() {
+        setStatus("Lancement du service SoftwareFactory…", isError: false)
+        client.serviceAction(target: machineTarget, action: "start") { [weak self] res in
+            self?.handleMutationResult(res, successMessage: "Service SoftwareFactory démarré.")
+        }
     }
 
     @objc private func pauseAllTapped() {

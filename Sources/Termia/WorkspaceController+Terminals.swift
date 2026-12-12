@@ -142,7 +142,7 @@ extension WorkspaceController {
         fileExplorers.removeValue(forKey: record.id)?.checkpoint()
         gitDiffs.removeValue(forKey: record.id)?.stopMonitoring()
         closeChromeTabs(in: record)
-        detail.agentOverview.forgetHiddenPane(record.id)
+        detail.agentOverview.removePane(record.id)
         guard let run = runs.removeValue(forKey: record.id) else { return }
         for pane in run.panes.values {
             AgentBrowserCoordinator.shared.revoke(pane.id)
@@ -150,7 +150,7 @@ extension WorkspaceController {
             pane.cancelRemoteReconnect()
             pane.terminal.onExit = nil
             pane.terminal.stop()
-            if pane.id != record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
+            if pane.id != record.id { detail.agentOverview.removePane(pane.id) }
         }
     }
 
@@ -244,11 +244,12 @@ extension WorkspaceController {
         guard !removed.isEmpty else { return }
         for pane in removed {
             AgentBrowserCoordinator.shared.revoke(pane.id)
+            closeChromeTabs(ownedBy: pane.id, in: run.record)
             pane.cancelIdentityProbe()
             pane.cancelRemoteReconnect()
             pane.terminal.onExit = nil
             pane.terminal.stop()
-            detail.agentOverview.forgetHiddenPane(pane.id)
+            detail.agentOverview.removePane(pane.id)
         }
         refreshAgentOverview()
         refresh(run.record, focus: true)
@@ -417,12 +418,13 @@ extension WorkspaceController {
             return
         }
         AgentBrowserCoordinator.shared.revoke(pane.id)
+        closeChromeTabs(ownedBy: pane.id, in: run.record)
         pane.cancelIdentityProbe()
         pane.cancelRemoteReconnect()
         pane.terminal.onExit = nil
         pane.terminal.stop()
         run.removePane(pane)
-        detail.agentOverview.forgetHiddenPane(pane.id)
+        detail.agentOverview.removePane(pane.id)
         if pane.showsInAgentOverview || (run.panes.count == 1 && run.hasAgents) { refreshAgentOverview() }
         refresh(run.record)
     }

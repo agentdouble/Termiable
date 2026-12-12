@@ -460,6 +460,76 @@ final class PTYSessionTests: XCTestCase {
         session.onExit = nil
     }
 
+    func testStopTerminatesSIGHUPIgnoringForegroundAndDetachedDescendantProcesses() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pidFile = root.appendingPathComponent("pids.txt")
+        let runner = root.appendingPathComponent("spawn_stubborn.py")
+        let pythonCode = """
+        import os, signal, subprocess, sys, time
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        # Spawn a detached child in its own session that ignores both SIGHUP and SIGTERM.
+        detached = subprocess.Popen(
+            [sys.executable, "-c",
+             "import signal, time; signal.signal(signal.SIGHUP, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        with open(sys.argv[1], "w") as fh:
+            fh.write(f"{os.getpid()}\\n{detached.pid}\\n")
+        sys.stdout.write("STUBBORN_READY\\n")
+        sys.stdout.flush()
+        time.sleep(60)
+        """
+        try pythonCode.write(to: runner, atomically: true, encoding: .utf8)
+
+        let session = try PTYSession(shell: "/bin/zsh", directory: root.path, columns: 80, rows: 24, arguments: ["-f"])
+        let ready = expectation(description: "stubborn agent and detached child started")
+        var output = Data()
+        var readyFulfilled = false
+        session.onOutput = { chunk in
+            output.append(chunk)
+            if !readyFulfilled, String(decoding: output, as: UTF8.self).contains("STUBBORN_READY") {
+                readyFulfilled = true
+                ready.fulfill()
+            }
+        }
+        session.send(Data("/usr/bin/python3 '\(runner.path)' '\(pidFile.path)'\n".utf8))
+        wait(for: [ready], timeout: 8)
+        session.onOutput = nil
+
+        let pidLines = try String(contentsOf: pidFile, encoding: .utf8)
+            .split(separator: "\n")
+            .compactMap { pid_t($0.trimmingCharacters(in: .whitespaces)) }
+        XCTAssertEqual(pidLines.count, 2)
+        let fgPID = pidLines[0]
+        let detachedPID = pidLines[1]
+        XCTAssertEqual(kill(fgPID, 0), 0, "Foreground child should be alive before stop()")
+        XCTAssertEqual(kill(detachedPID, 0), 0, "Detached child should be alive before stop()")
+
+        session.stop()
+
+        // Wait up to 4 seconds for grace period (1s) + SIGKILL escalation to reap both survivors.
+        let deadline = Date().addingTimeInterval(4.0)
+        while Date() < deadline {
+            let fgAlive = kill(fgPID, 0) == 0
+            let detachedAlive = kill(detachedPID, 0) == 0
+            if !fgAlive && !detachedAlive { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        let fgStillAlive = kill(fgPID, 0) == 0
+        let detachedStillAlive = kill(detachedPID, 0) == 0
+        if fgStillAlive { _ = kill(fgPID, SIGKILL) }
+        if detachedStillAlive { _ = kill(detachedPID, SIGKILL) }
+        XCTAssertFalse(fgStillAlive, "SIGHUP-ignoring foreground child survived PTYSession.stop()")
+        XCTAssertFalse(detachedStillAlive, "Detached SIGHUP/SIGTERM-ignoring descendant survived PTYSession.stop()")
+    }
+
     private final class WeakSession {
         weak var value: PTYSession?
         init(_ session: PTYSession) { value = session }

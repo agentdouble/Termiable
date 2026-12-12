@@ -1,6 +1,8 @@
 import AppKit
 
 final class SoftwareFactoryActivitySectionView: NSStackView {
+    var onServiceStop: (() -> Void)?
+    var onServiceLaunch: (() -> Void)?
     var onServiceSync: (() -> Void)?
     var onServiceRestart: (() -> Void)?
     var onServiceInstallToggle: ((Bool) -> Void)?
@@ -98,6 +100,17 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
 
         let infoLabel = SFLayout.singleLineLabel(metaParts.joined(separator: "  ·  "), size: 12.5, weight: .medium)
 
+        let stopLaunchBtn = WorkspaceButton(
+            symbol: svc.loaded ? "stop.fill" : "play.fill",
+            help: svc.loaded ? "Arrêter le service SoftwareFactory et tous les workers actifs" : "Lancer le service SoftwareFactory",
+            title: svc.loaded ? "Stop" : "Launch",
+            emphasized: !svc.loaded
+        )
+        stopLaunchBtn.setAccessibilityIdentifier("sf.service.stopLaunch")
+        stopLaunchBtn.tag = svc.loaded ? 0 : 1
+        stopLaunchBtn.target = self
+        stopLaunchBtn.action = #selector(serviceStopLaunchTapped(_:))
+
         let syncBtn = WorkspaceButton(symbol: "arrow.triangle.2.circlepath", help: "Synchroniser le Kanban", title: "Sync")
         syncBtn.setAccessibilityIdentifier("sf.service.sync")
         syncBtn.target = self
@@ -110,7 +123,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         restartBtn.isEnabled = svc.loaded || svc.plistInstalled
 
         let installBtn = WorkspaceButton(
-            symbol: svc.plistInstalled ? "stop.circle" : "play.circle",
+            symbol: svc.plistInstalled ? "trash" : "plus.circle",
             help: svc.plistInstalled ? "Désinstaller le LaunchAgent" : "Installer le LaunchAgent",
             title: svc.plistInstalled ? "Désinstaller" : "Installer"
         )
@@ -120,7 +133,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         installBtn.action = #selector(serviceInstallTapped(_:))
 
         let leftGroup = SFLayout.badgeTitleRow(badge: dot, title: infoLabel, spacing: 8)
-        let actions = SFLayout.actionCluster([syncBtn, restartBtn, installBtn], spacing: 8)
+        let actions = SFLayout.actionCluster([stopLaunchBtn, syncBtn, restartBtn, installBtn], spacing: 8)
         let row = SFLayout.splitRow(leading: leftGroup, trailing: actions, spacing: 12)
 
         let autoMergeSwitch = NSSwitch()
@@ -372,6 +385,10 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
 
     // MARK: - Actions
 
+    @objc private func serviceStopLaunchTapped(_ sender: NSButton) {
+        if sender.tag == 0 { onServiceStop?() }
+        else { onServiceLaunch?() }
+    }
     @objc private func serviceSyncTapped() { onServiceSync?() }
     @objc private func serviceRestartTapped() { onServiceRestart?() }
     @objc private func serviceInstallTapped(_ sender: NSButton) { onServiceInstallToggle?(sender.tag == 1) }

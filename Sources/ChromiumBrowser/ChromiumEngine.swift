@@ -203,6 +203,9 @@ public final class ChromiumEngine {
     public func closeSession(_ session: UUID) {
         for tab in Array(tabs.values) where tab.sessionID == session { close(tab.id) }
     }
+    public func closeOwned(by owner: UUID) {
+        for tab in Array(tabs.values) where tab.ownerID == owner { close(tab.id) }
+    }
     public func show(_ owner: UUID) {
         if let tab = ownedTabs(owner).first { onShow?(tab.id) }
     }

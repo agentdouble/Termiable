@@ -573,6 +573,76 @@ final class SoftwareFactoryHubTests: XCTestCase {
         XCTAssertEqual(selectedBranch?.1, "sf")
     }
 
+    @MainActor
+    func testServiceStopAndLaunchButtonsRouteToServiceRPC() throws {
+        let recorded = RecordedCalls()
+        let activeEnvelope = Self.sampleOverviewEnvelopeJSON
+        let stoppedEnvelope = Self.sampleOverviewEnvelopeJSON.replacingOccurrences(
+            of: "\"loaded\": true",
+            with: "\"loaded\": false"
+        )
+        final class LoadedBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = true
+            func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+            func set(_ next: Bool) { lock.lock(); value = next; lock.unlock() }
+        }
+        let currentlyLoaded = LoadedBox()
+        let client = SoftwareFactoryClient(transport: { target, method, payload, _ in
+            recorded.append(target: target, method: method, payload: payload)
+            if method == "service.stop" {
+                currentlyLoaded.set(false)
+                return Data(#"{"ok":true,"schema_version":1,"method":"service.stop","data":{"enabled":true,"loaded":false,"plist_installed":true,"plist":"/tmp/sf.plist","kanban_file":"/tmp/k.json","linked_jobs":0,"tickets":0,"paused_all":false,"paused_projects":[],"auto_merge_all":false,"auto_merge_projects":[],"error_log_tail":""}}"#.utf8)
+            }
+            if method == "service.start" {
+                currentlyLoaded.set(true)
+                return Data(#"{"ok":true,"schema_version":1,"method":"service.start","data":{"enabled":true,"loaded":true,"plist_installed":true,"plist":"/tmp/sf.plist","kanban_file":"/tmp/k.json","linked_jobs":0,"tickets":0,"paused_all":false,"paused_projects":[],"auto_merge_all":false,"auto_merge_projects":[],"error_log_tail":""}}"#.utf8)
+            }
+            return Data((currentlyLoaded.get() ? activeEnvelope : stoppedEnvelope).utf8)
+        })
+
+        let controller = SoftwareFactoryController(
+            client: client,
+            settingsStore: SoftwareFactorySettingsStore(binaryPath: "")
+        )
+        let activeOverview = try XCTUnwrap(
+            JSONDecoder().decode(SFRPCEnvelope<SFOverviewSnapshot>.self, from: Data(activeEnvelope.utf8)).data
+        )
+        let stoppedOverview = try XCTUnwrap(
+            JSONDecoder().decode(SFRPCEnvelope<SFOverviewSnapshot>.self, from: Data(stoppedEnvelope.utf8)).data
+        )
+
+        controller.applySnapshotForTesting(activeOverview)
+        XCTAssertEqual(controller.serviceToggleButton.title, "Stop")
+        XCTAssertFalse(controller.serviceToggleButton.emphasized)
+        let activityStopBtn = try XCTUnwrap(
+            findViews(in: controller.activityView) { $0.accessibilityIdentifier() == "sf.service.stopLaunch" }.first as? NSButton
+        )
+        XCTAssertEqual(activityStopBtn.title, "Stop")
+
+        controller.serviceToggleButton.performClick(nil)
+        let stopWait = Date().addingTimeInterval(2.0)
+        while Date() < stopWait && !recorded.all().contains(where: { $0.method == "service.stop" }) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(recorded.all().contains { $0.method == "service.stop" })
+
+        controller.applySnapshotForTesting(stoppedOverview)
+        XCTAssertEqual(controller.serviceToggleButton.title, "Launch")
+        XCTAssertTrue(controller.serviceToggleButton.emphasized)
+        let activityLaunchBtn = try XCTUnwrap(
+            findViews(in: controller.activityView) { $0.accessibilityIdentifier() == "sf.service.stopLaunch" }.first as? NSButton
+        )
+        XCTAssertEqual(activityLaunchBtn.title, "Launch")
+
+        activityLaunchBtn.performClick(nil)
+        let startWait = Date().addingTimeInterval(2.0)
+        while Date() < startWait && !recorded.all().contains(where: { $0.method == "service.start" }) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(recorded.all().contains { $0.method == "service.start" })
+    }
+
     private func findViews(in root: NSView, matching predicate: (NSView) -> Bool) -> [NSView] {
         var found: [NSView] = []
         if predicate(root) { found.append(root) }

@@ -91,8 +91,8 @@ public final class PTYSession {
     }
 
     deinit {
+        child.hangUp(masterFD: descriptor)
         disconnect()
-        child.hangUp()
     }
 
     public func resize(columns: Int, rows: Int, pixelWidth: Int = 0, pixelHeight: Int = 0) {
@@ -120,7 +120,7 @@ public final class PTYSession {
     }
 
     public func stop() {
-        child.hangUp()
+        child.hangUp(masterFD: descriptor)
         disconnect()
     }
 
@@ -205,13 +205,14 @@ private final class ChildMonitor {
         source.activate()
     }
 
-    func hangUp() {
+    func hangUp(masterFD: Int32 = -1) {
         guard pid > 0, !hangupRequested else { return }
         hangupRequested = true
-        kill(pid, SIGHUP)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, pid > 0 else { return }
-            kill(pid, SIGKILL)
-        }
+        ProcessTreeTerminator.terminate(
+            rootPID: pid,
+            masterFD: masterFD,
+            initialSignal: SIGHUP,
+            gracePeriod: 1.0
+        )
     }
 }

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import TerminalSession
 
 struct AgyChatTurnRequest: Sendable {
     let prompt: String
@@ -367,12 +368,15 @@ private final class ProcessTurnHandle: ChatAgentTurnHandle, @unchecked Sendable 
         lock.unlock()
 
         guard let running, running.isRunning else { return }
-        running.terminate()
         let pid = running.processIdentifier
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
-            if running.isRunning, pid > 0 {
-                _ = Darwin.kill(pid, SIGKILL)
-            }
+        if pid > 1 {
+            ProcessTreeTerminator.terminate(
+                rootPID: pid,
+                initialSignal: SIGTERM,
+                gracePeriod: 1.0
+            )
+        } else {
+            running.terminate()
         }
     }
 }

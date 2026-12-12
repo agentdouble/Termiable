@@ -101,6 +101,19 @@ final class AgentOverviewController: NSViewController {
         hidden.remove(id)
     }
 
+    func removePane(_ id: UUID) {
+        hidden.remove(id)
+        let hadEntry = entries.contains { $0.id == id }
+        let hadCard = cards.contains { $0.id == id }
+        guard hadEntry || hadCard else { return }
+        entries.removeAll { $0.id == id }
+        if isViewLoaded {
+            render()
+        } else {
+            cards.removeAll { $0.id == id }
+        }
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         let availableColumns = view.bounds.width >= 680 ? 2 : 1
