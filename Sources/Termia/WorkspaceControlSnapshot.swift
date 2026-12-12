@@ -8,7 +8,7 @@ extension WorkspaceController {
             return ["id": record.id.uuidString, "name": record.title, "title": record.displayTitle,
                 "project_id": optional(project?.id), "space_id": optional(record.spaceID),
                 "connection_id": optional(record.connectionID ?? project?.connectionID), "directory": record.workingDirectory(in: project),
-                "open": run != nil, "selected_tab_id": optional(run.flatMap { selectedGitDiffID($0) ?? selectedExplorerID($0) } ?? record.selectedChromeTabID ?? run?.selectedTabID),
+                "open": run != nil, "selected_tab_id": optional(run.flatMap { selectedGitDiffID($0) ?? selectedExplorerID($0) ?? selectedChatableTabID($0) } ?? record.selectedChromeTabID ?? run?.selectedTabID),
                 "dock_groups": (record.dockLayout?.root.groups ?? []).map { group in
                     ["id": group.id.uuidString, "tabs": group.tabs.map(\.uuidString), "selected_tab_id": group.selected.uuidString,
                      "active": record.dockLayout?.activeGroup == group.id] as [String: Any]
@@ -17,12 +17,16 @@ extension WorkspaceController {
                     ["id": tab.id.uuidString, "title": tab.title, "url": tab.url,
                      "owner_id": tab.ownerID.uuidString, "selected": record.selectedChromeTabID == tab.id] as [String: Any]
                 },
+                "chatable_tabs": (record.chatableTabs ?? []).map { tab in
+                    ["id": tab.id.uuidString, "title": tab.tabTitle, "agent": tab.agent.rawValue,
+                     "directory": tab.directory, "selected": record.selectedChatableTabID == tab.id] as [String: Any]
+                },
                 "file_explorer": record.fileExplorer.flatMap { explorer in explorer.isOpen
                     ? ["id": explorer.id.uuidString, "selected": record.fileExplorerSelected == true] as [String: Any] : nil } as Any? ?? NSNull(),
                 "git_diff": record.gitDiff.flatMap { diff in diff.isOpen
                     ? ["id": diff.id.uuidString, "selected": record.gitDiffSelected == true] as [String: Any] : nil } as Any? ?? NSNull(),
                 "tabs": run?.terminalTabs.map { tab in
-                    ["id": tab.id.uuidString, "name": tab.title, "selected": record.gitDiffSelected != true && record.fileExplorerSelected != true && record.selectedChromeTabID == nil && run?.selectedTabID == tab.id,
+                    ["id": tab.id.uuidString, "name": tab.title, "selected": record.gitDiffSelected != true && record.fileExplorerSelected != true && record.selectedChatableTabID == nil && record.selectedChromeTabID == nil && run?.selectedTabID == tab.id,
                      "panes": tab.layout.snapshot.paneIDs.compactMap { id -> [String: Any]? in
                          guard let pane = run?.panes[id] else { return nil }
                          return ["id": id.uuidString, "state": String(describing: pane.state), "running": pane.terminal.isRunning,

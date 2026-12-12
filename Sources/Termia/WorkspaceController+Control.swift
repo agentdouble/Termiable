@@ -38,7 +38,7 @@ extension WorkspaceController {
         case "mimpli_select":
             let id = controlID(args, "id")!
             if args["kind"] as? String == "tab" {
-                guard selectGitDiff(id) || selectFileExplorer(id) || selectChromeTab(id) else { throw ControlFailure("Unknown session tab ID. Refresh mimpli_state.") }
+                guard selectGitDiff(id) || selectFileExplorer(id) || selectChatableTab(id) || selectChromeTab(id) else { throw ControlFailure("Unknown session tab ID. Refresh mimpli_state.") }
             } else if args["kind"] as? String == "pane" {
                 let (run, _) = try controlPane(id)
                 guard run.project?.archivedAt == nil else { throw ControlFailure("Restore this project before selecting its terminals.") }
@@ -88,6 +88,7 @@ extension WorkspaceController {
             guard pane.state == .running, pane.terminal.sendInput(text) else { throw ControlFailure("This terminal is not running. Select its session to open it.") }
             return ["pane_id": pane.id.uuidString, "sent_bytes": text.utf8.count]
         case "mimpli_terminal_split", "mimpli_terminal_tab_create": return try controlAddTerminal(tool, args: args)
+        case "mimpli_chatable_open": return try controlOpenChatable(args)
         case "mimpli_remove": return try await controlRemove(args)
         default: throw ControlFailure("Unsupported Mimpli tool.")
         }

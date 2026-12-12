@@ -192,6 +192,7 @@ enum RemoteSessionResources {
                 files["bin/\(name)"] = wrapper
             }
         }
+        files["bin/cta"] = try Data(contentsOf: directory.appendingPathComponent("bin/cta")).base64EncodedString()
         let plugin = bundled ? directory.appendingPathComponent("ClaudeCode") : source.appendingPathComponent("scripts/claude-code")
         for name in ["hooks/hooks.json", "status.sh"] {
             files["ClaudeCode/" + name] = try Data(contentsOf: plugin.appendingPathComponent(name)).base64EncodedString()

@@ -327,6 +327,10 @@ extension WorkspaceController {
 
     func openInFinder(tabID: UUID, in run: WorkspaceSession) {
         guard run.connection == nil else { return }
+        if let chat = run.record.chatableTabs?.first(where: { $0.id == tabID }) {
+            openInFinder(path: chat.directory)
+            return
+        }
         if let tab = run.terminalTabs.first(where: { $0.id == tabID }),
            let pane = run.panes[tab.layout.activeID],
            let path = liveDirectory(for: pane, in: run) {

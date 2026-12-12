@@ -71,6 +71,7 @@ extension WorkspaceController {
             if !settings.agentBrowserEnabled { try settings.setAgentBrowserEnabled(true) }
             let tab = try ChromiumEngine.shared.create(owner: pane.id, session: run.record.id)
             run.record.selectedChromeTabID = tab.id
+            run.record.selectedChatableTabID = nil
             run.record.fileExplorerSelected = nil
             run.record.gitDiffSelected = nil
             saveChromeTabs()
@@ -92,6 +93,7 @@ extension WorkspaceController {
         let project = document.projects.first { $0.sessions.contains { $0 === record } }
         sidebar.select(record, expanding: project)
         record.selectedChromeTabID = id
+        record.selectedChatableTabID = nil
         record.fileExplorerSelected = nil
         record.gitDiffSelected = nil
         document.selectedSessionID = record.id

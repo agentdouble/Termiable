@@ -1,0 +1,282 @@
+import AppKit
+import XCTest
+import TerminalCore
+import MimpliControlCore
+@testable import Termia
+
+private final class FakeChatableTurnHandle: ChatableTurnHandle {
+    var cancelled = false
+    func cancel() { cancelled = true }
+}
+
+private final class FakeChatableAgentClient: ChatableAgentRunning {
+    var requests: [ChatableTurnRequest] = []
+    var streamedUpdates: [[ChatableStreamUpdate]] = []
+    var outcomes: [ChatableTurnOutcome] = []
+
+    func runTurn(
+        _ request: ChatableTurnRequest,
+        onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
+        onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
+    ) -> ChatableTurnHandle {
+        let index = requests.count
+        requests.append(request)
+        let handle = FakeChatableTurnHandle()
+        let updates = index < streamedUpdates.count ? streamedUpdates[index] : []
+        let outcome = index < outcomes.count
+            ? outcomes[index]
+            : .success(ChatableTurnResult(conversationID: "conv-\(request.agent.rawValue)-\(index)", responseText: "Done"))
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            for update in updates {
+                if handle.cancelled {
+                    onComplete(.cancelled)
+                    return
+                }
+                onUpdate(update)
+            }
+            if handle.cancelled {
+                onComplete(.cancelled)
+                return
+            }
+            onComplete(outcome)
+        }
+        return handle
+    }
+}
+
+final class ChatableTests: XCTestCase {
+    func testClaudeStreamEventParsesSessionDeltasToolsAndResult() {
+        let sysLine = Data(#"{"type":"system","subtype":"init","session_id":"sid-123"}"#.utf8)
+        XCTAssertEqual(ClaudeStreamEvent.parse(line: sysLine), .session("sid-123"))
+
+        let deltaLine = Data(#"{"type":"stream_event","session_id":"sid-123","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Bonjour"}}}"#.utf8)
+        XCTAssertEqual(ClaudeStreamEvent.parse(line: deltaLine), .textDelta("Bonjour", sessionID: "sid-123"))
+
+        let toolLine = Data(#"{"type":"assistant","session_id":"sid-123","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/App.swift"}}]}}"#.utf8)
+        XCTAssertEqual(
+            ClaudeStreamEvent.parse(line: toolLine),
+            .toolActivity("Lecture de App.swift…", log: "Lecture de App.swift…", sessionID: "sid-123")
+        )
+
+        let okLine = Data(#"{"type":"result","is_error":false,"result":"Terminé","session_id":"sid-123"}"#.utf8)
+        XCTAssertEqual(
+            ClaudeStreamEvent.parse(line: okLine),
+            .result(sessionID: "sid-123", isError: false, text: "Terminé", error: nil)
+        )
+
+        let errLine = Data(#"{"type":"result","is_error":true,"result":"Auth requise","session_id":"sid-123"}"#.utf8)
+        XCTAssertEqual(
+            ClaudeStreamEvent.parse(line: errLine),
+            .result(sessionID: "sid-123", isError: true, text: "Auth requise", error: "Auth requise")
+        )
+    }
+
+    func testCodexStreamEventParsesThreadToolsMessagesAndFailures() {
+        let startLine = Data(#"{"type":"thread.started","thread_id":"thr-456"}"#.utf8)
+        XCTAssertEqual(CodexStreamEvent.parse(line: startLine), .threadStarted("thr-456"))
+
+        let cmdStart = Data(#"{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"swift test"}}"#.utf8)
+        XCTAssertEqual(CodexStreamEvent.parse(line: cmdStart), .toolActivity("Commande : swift test", log: nil))
+
+        let cmdDone = Data(#"{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"swift test"}}"#.utf8)
+        XCTAssertEqual(CodexStreamEvent.parse(line: cmdDone), .toolActivity(nil, log: "Commande : swift test"))
+
+        let fileDone = Data(#"{"type":"item.completed","item":{"id":"i2","type":"file_change","changes":[{"path":"/repo/Sources/Foo.swift"}]}}"#.utf8)
+        XCTAssertEqual(CodexStreamEvent.parse(line: fileDone), .toolActivity(nil, log: "Modification de Foo.swift"))
+
+        let msgLine = Data(#"{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"Tout est vert."}}"#.utf8)
+        XCTAssertEqual(CodexStreamEvent.parse(line: msgLine), .text("Tout est vert."))
+
+        let doneLine = Data(#"{"type":"turn.completed"}"#.utf8)
+        XCTAssertEqual(CodexStreamEvent.parse(line: doneLine), .turnCompleted)
+
+        let failLine = Data(#"{"type":"turn.failed","error":{"message":"Quota dépassé"}}"#.utf8)
+        XCTAssertEqual(CodexStreamEvent.parse(line: failLine), .turnFailed("Quota dépassé"))
+    }
+
+    func testCLIClientBuildsLocalAndRemoteArgumentsForAllAgents() {
+        let agyNew = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .agy, prompt: "Salut", conversationID: nil, directory: "/tmp/app", connection: nil
+        ))
+        XCTAssertEqual(agyNew.arguments, ["--output-format", "stream-json", "-p", "Salut"])
+        XCTAssertNil(agyNew.stdinPrompt)
+
+        let agyResume = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .agy, prompt: "Suite", conversationID: "cid-1", directory: "/tmp/app", connection: nil
+        ))
+        XCTAssertEqual(agyResume.arguments, ["--output-format", "stream-json", "--conversation", "cid-1", "-p", "Suite"])
+
+        let claudeResume = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .claude, prompt: "Suite", conversationID: "sid-2", directory: "/tmp/app", connection: nil
+        ))
+        XCTAssertEqual(
+            claudeResume.arguments,
+            ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--resume", "sid-2", "--", "Suite"]
+        )
+
+        let codexNew = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .codex, prompt: "Check", conversationID: nil, directory: "/tmp/app", connection: nil
+        ))
+        XCTAssertEqual(codexNew.arguments, ["exec", "--json", "--skip-git-repo-check", "-C", "/tmp/app", "-"])
+        XCTAssertEqual(codexNew.stdinPrompt, "Check")
+
+        let codexResume = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .codex, prompt: "Again", conversationID: "thr-3", directory: "/tmp/app", connection: nil
+        ))
+        XCTAssertEqual(codexResume.arguments, ["exec", "resume", "thr-3", "--json", "--skip-git-repo-check", "-"])
+        XCTAssertEqual(codexResume.stdinPrompt, "Again")
+
+        let remoteCmd = ChatableCLIClient.remoteCommand(for: ChatableTurnRequest(
+            agent: .agy, prompt: "Hi", conversationID: "cid-remote", directory: "/Users/radis/Projets/mimpli", connection: nil
+        ))
+        XCTAssertTrue(remoteCmd.contains("AGY_CLI_FORCE_FILE_TOKEN_STORAGE"))
+        XCTAssertTrue(remoteCmd.contains("/Users/radis/Projets/mimpli"))
+        XCTAssertTrue(remoteCmd.contains("cid-remote"))
+    }
+
+    func testOSC7503EmitsDecodedChatableCommandPayload() throws {
+        let terminal = Terminal()
+        var received: [String] = []
+        terminal.onChatableOpen = { received.append($0) }
+
+        let json = #"{"cwd":"/Users/radis/Projets/formable","agent":"claude","prompt":"Analyse","split":true}"#
+        let b64 = Data(json.utf8).base64EncodedString()
+        _ = terminal.feed(Array("\u{1b}]7503;\(b64)\u{07}".utf8))
+
+        XCTAssertEqual(received.count, 1)
+        let payload = try XCTUnwrap(ChatableCommandPayload.decode(from: received[0]))
+        XCTAssertEqual(payload.resolvedDirectory, "/Users/radis/Projets/formable")
+        XCTAssertEqual(payload.resolvedAgent, .claude)
+        XCTAssertEqual(payload.resolvedPrompt, "Analyse")
+        XCTAssertEqual(payload.split, true)
+    }
+
+    func testRemoteSessionResourcesBundleCtaCommand() throws {
+        let files = try RemoteSessionResources.files()
+        let encoded = try XCTUnwrap(files["bin/cta"])
+        let decoded = try XCTUnwrap(Data(base64Encoded: encoded))
+        let script = String(decoding: decoded, as: UTF8.self)
+        XCTAssertTrue(script.contains("7503;"))
+        XCTAssertTrue(script.contains("TMUX"))
+    }
+
+    func testChatableViewStreamsUpdatesSwitchesAgentsAndPersistsTranscript() throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURL = tempDir.appendingPathComponent("tab.json")
+        let transcriptStore = ChatableTranscriptStore(url: storeURL)
+        let initialState = ChatableTabState(directory: tempDir.path, agent: .agy)
+        let view = ChatableView(state: initialState, connection: nil, transcriptStore: transcriptStore)
+        let fake = FakeChatableAgentClient()
+        fake.streamedUpdates = [[
+            .conversationID("agy-conv-1"),
+            .activity("Lecture de main.swift…"),
+            .activityLog("Lecture de main.swift…"),
+            .textDelta("Voici "),
+            .textDelta("la réponse."),
+        ]]
+        fake.outcomes = [.success(ChatableTurnResult(conversationID: "agy-conv-1", responseText: "Voici la réponse."))]
+        view.agentClient = fake
+
+        var updatedStates: [ChatableTabState] = []
+        view.onStateChanged = { updatedStates.append($0) }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 520),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.hasAmbiguousLayout)
+
+        let finished = expectation(description: "Chatable turn completes")
+        view.submit(prompt: "Explique ce dossier")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            if !view.isRunning { finished.fulfill() }
+        }
+        wait(for: [finished], timeout: 2.0)
+
+        XCTAssertEqual(fake.requests.count, 1)
+        XCTAssertEqual(fake.requests[0].agent, .agy)
+        XCTAssertEqual(fake.requests[0].directory, tempDir.path)
+        XCTAssertEqual(view.state.conversationID(for: .agy), "agy-conv-1")
+        XCTAssertEqual(view.transcript.messages.count, 2)
+        XCTAssertEqual(view.transcript.messages[1].text, "Voici la réponse.")
+        XCTAssertEqual(view.transcript.messages[1].activities, ["Lecture de main.swift…"])
+        XCTAssertFalse(updatedStates.isEmpty)
+
+        // Switching agent keeps AGY's conversation ID intact and targets Claude on the next turn.
+        view.selectAgent(.claude)
+        XCTAssertEqual(view.state.agent, .claude)
+        XCTAssertEqual(view.state.conversationID(for: .agy), "agy-conv-1")
+        XCTAssertNil(view.state.conversationID(for: .claude))
+
+        // Reloading from disk preserves the transcript.
+        let reloaded = transcriptStore.load()
+        XCTAssertEqual(reloaded.messages.count, 2)
+        XCTAssertEqual(reloaded.messages[1].text, "Voici la réponse.")
+    }
+
+    @MainActor
+    func testControlOpenChatableCreatesSplittableTabAndSupportsRemove() async throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = WorkspaceStore(url: tempDir.appendingPathComponent("workspace.json"))
+        let controller = WorkspaceController(settings: TermiaSettings(), store: store)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 700),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = controller
+        controller.loadProjects()
+
+        let createdSession = try await controller.performControl("mimpli_session_create", arguments: ["name": "Dev"])
+        let sessionID = try XCTUnwrap(createdSession["id"] as? String)
+        let paneID = try XCTUnwrap(createdSession["pane_id"] as? String)
+
+        let opened = try await controller.performControl("mimpli_chatable_open", arguments: [
+            "pane_id": paneID,
+            "directory": tempDir.path,
+            "agent": "claude",
+            "split": true,
+        ])
+        let tabIDString = try XCTUnwrap(opened["tab_id"] as? String)
+        let tabID = try XCTUnwrap(UUID(uuidString: tabIDString))
+        XCTAssertEqual(opened["session_id"] as? String, sessionID)
+        XCTAssertEqual(opened["agent"] as? String, "claude")
+        XCTAssertEqual(opened["directory"] as? String, tempDir.path)
+
+        let run = try XCTUnwrap(controller.runs[try XCTUnwrap(UUID(uuidString: sessionID))])
+        XCTAssertEqual(run.record.chatableTabs?.count, 1)
+        XCTAssertEqual(run.record.selectedChatableTabID, tabID)
+        XCTAssertEqual(run.record.dockLayout?.root.groups.count, 2, "split: true creates a side-by-side split group")
+
+        let state = try await controller.performControl("mimpli_state", arguments: [:])
+        let loose = try XCTUnwrap(state["sessions"] as? [[String: Any]])
+        let sessionSnapshot = try XCTUnwrap(loose.first { ($0["id"] as? String) == sessionID })
+        let chatableTabs = try XCTUnwrap(sessionSnapshot["chatable_tabs"] as? [[String: Any]])
+        XCTAssertEqual(chatableTabs.count, 1)
+        XCTAssertEqual(chatableTabs[0]["id"] as? String, tabIDString)
+
+        _ = try await controller.performControl("mimpli_remove", arguments: [
+            "kind": "tab",
+            "id": tabIDString,
+        ])
+        XCTAssertNil(run.record.chatableTabs)
+        XCTAssertNil(run.record.selectedChatableTabID)
+
+        controller.stopAll()
+    }
+}

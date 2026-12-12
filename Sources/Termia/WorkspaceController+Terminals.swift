@@ -141,6 +141,7 @@ extension WorkspaceController {
     func discardSession(_ record: SessionRecord) {
         fileExplorers.removeValue(forKey: record.id)?.checkpoint()
         gitDiffs.removeValue(forKey: record.id)?.stopMonitoring()
+        closeChatableTabs(in: record)
         closeChromeTabs(in: record)
         detail.agentOverview.removePane(record.id)
         guard let run = runs.removeValue(forKey: record.id) else { return }
@@ -177,7 +178,7 @@ extension WorkspaceController {
         refresh(record, focus: true)
         if connection != nil {
             for pane in run.panes.values { launch(pane, in: run) }
-        } else if selectedExplorerID(run) == nil, selectedGitDiffID(run) == nil, record.selectedChromeTabID == nil, let pane = run.focusedPane {
+        } else if selectedExplorerID(run) == nil, selectedGitDiffID(run) == nil, selectedChatableTabID(run) == nil, record.selectedChromeTabID == nil, let pane = run.focusedPane {
             launch(pane, in: run)
         }
     }
@@ -216,6 +217,7 @@ extension WorkspaceController {
     func selectTerminalTab(_ id: UUID) {
         if selectGitDiff(id) { return }
         if selectFileExplorer(id) { return }
+        if selectChatableTab(id) { return }
         if selectChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun, run.selectTab(id) else { return }
         render(focus: true)
@@ -226,6 +228,7 @@ extension WorkspaceController {
     func closeTerminalTab(_ id: UUID, remoteStopped: Bool = false) {
         if closeGitDiff(id) { return }
         if closeFileExplorer(id) { return }
+        if closeChatableTab(id) { return }
         if closeChromeTab(id) { return }
         guard view.window?.attachedSheet == nil, let run = selectedRun else { return }
         if !remoteStopped, let connection = run.connection,
@@ -281,6 +284,10 @@ extension WorkspaceController {
         pane.terminal.onProgramUpdate = { [weak self, weak run, weak pane] program, title in
             guard let self, let run, let pane else { return }
             updateProgram(program, title: title, for: pane, in: run)
+        }
+        pane.terminal.onChatableOpen = { [weak self, weak run, weak pane] payload in
+            guard let self, let run, let pane else { return }
+            handleChatableOSC(payload, from: pane, in: run)
         }
         pane.terminal.onExit = { [weak self, weak run, weak pane] status in
             guard let self, let run, let pane else { return }

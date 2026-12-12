@@ -1,0 +1,98 @@
+#!/bin/zsh -f
+set -eu
+
+if [[ "${1-}" == "-h" || "${1-}" == "--help" ]]; then
+    cat <<'EOF'
+Usage: cta [--split] [agy|claude|codex] [prompt...]
+
+Open a Chatable agent chat tab in Termiable for the current directory.
+  --split, -s    Split the Chatable tab beside the current terminal
+  agy|claude|codex  Select the initial agent (default: AGY)
+EOF
+    exit 0
+fi
+
+split=0
+agent=""
+while (( $# > 0 )); do
+    case "$1" in
+        --split|-s)
+            split=1
+            shift
+            ;;
+        --tab|-t)
+            split=0
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        agy|claude|codex)
+            if [[ -z "$agent" ]]; then
+                agent="$1"
+                shift
+            else
+                break
+            fi
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+prompt="$*"
+cwd="$(pwd -P 2>/dev/null || pwd)"
+pane_id="${MIMPLI_PANE_ID:-}"
+
+payload="$(/usr/bin/python3 - "$cwd" "$pane_id" "$agent" "$prompt" "$split" <<'PY'
+import json, sys
+cwd, pane_id, agent, prompt, split = sys.argv[1:6]
+obj = {"directory": cwd}
+if pane_id:
+    obj["pane_id"] = pane_id
+if agent:
+    obj["agent"] = agent
+if prompt:
+    obj["prompt"] = prompt
+if split == "1":
+    obj["split"] = True
+print(json.dumps(obj, ensure_ascii=False))
+PY
+)"
+
+helper="${MIMPLI_CONTROL_HELPER:-${0:A:h:h:h}/MacOS/MimpliControl}"
+if [[ -n "${MIMPLI_CONTROL_CONFIG:-}" && -r "${MIMPLI_CONTROL_CONFIG:-}" && -x "$helper" ]]; then
+    if ! output="$("$helper" call chatable_open "$payload" 2>&1)"; then
+        print -u2 -- "$output"
+        exit 1
+    fi
+    exit 0
+fi
+
+if [[ -t 1 || -t 0 ]]; then
+    encoded="$(/usr/bin/python3 - "$cwd" "$agent" "$prompt" "$split" <<'PY'
+import base64, json, sys
+cwd, agent, prompt, split = sys.argv[1:5]
+obj = {"cwd": cwd}
+if agent:
+    obj["agent"] = agent
+if prompt:
+    obj["prompt"] = prompt
+if split == "1":
+    obj["split"] = True
+raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+print(base64.b64encode(raw).decode("ascii"), end="")
+PY
+)"
+    if [[ -n "${TMUX:-}" ]]; then
+        printf '\033Ptmux;\033\033]7503;%s\007\033\\' "$encoded"
+    else
+        printf '\033]7503;%s\007' "$encoded"
+    fi
+    exit 0
+fi
+
+print -u2 "cta must be run inside a Termiable terminal."
+exit 1

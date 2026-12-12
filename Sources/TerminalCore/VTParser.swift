@@ -20,6 +20,7 @@ enum VTEvent {
     case xtgettcap([String])
     case programStatusQuery(terminatedByBell: Bool)
     case programStatus(TerminalProgramStatus.Update)
+    case chatableOpen(String)
 }
 
 struct VTParser {
@@ -264,6 +265,10 @@ struct VTParser {
             guard (1...8).contains(number.utf8.count), number.utf8.allSatisfy({ (48...57).contains($0) })
             else { return }
             emit(.terminalDevice(value))
+        case "7503" where !truncatedString && !value.isEmpty && value.utf8.count <= 16_384:
+            if let decoded = Base64Codec.decodeUTF8(value), !decoded.isEmpty {
+                emit(.chatableOpen(decoded))
+            }
         case "8":
             guard let separator = value.firstIndex(of: ";") else { return }
             let target = value[value.index(after: separator)...]

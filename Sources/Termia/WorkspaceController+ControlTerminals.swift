@@ -36,6 +36,7 @@ extension WorkspaceController {
         let kind = args["kind"] as! String, id = controlID(args, "id")!
         if kind == "tab", closeGitDiff(id) { return ["removed": id.uuidString, "kind": kind] }
         if kind == "tab", closeFileExplorer(id) { return ["removed": id.uuidString, "kind": kind] }
+        if kind == "tab", closeChatableTab(id) { return ["removed": id.uuidString, "kind": kind] }
         if kind == "tab", closeChromeTab(id) { return ["removed": id.uuidString, "kind": kind] }
         if kind == "pane" || kind == "tab" {
             let run: WorkspaceSession, ids: [UUID]

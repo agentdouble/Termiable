@@ -25,6 +25,7 @@ public final class Terminal {
     public var cellPixelWidth = 8
     public var cellPixelHeight = 18
     public var onClipboardCopy: ((String) -> Void)?
+    public var onChatableOpen: ((String) -> Void)?
 
     public var isAlternateScreen: Bool { alternate != nil }
     public var cursorRow: Int { screen.cursor.row }
@@ -226,6 +227,8 @@ public final class Terminal {
                 case .programStatus(.report(let status)): programStatus = status
                 case .programStatus(.clear(let application)):
                     if application == nil || programStatus?.application == application { programStatus = nil }
+                case .chatableOpen(let payload):
+                    onChatableOpen?(payload)
                 }
             }
             next = iterator.next()

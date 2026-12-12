@@ -1,0 +1,63 @@
+#!/bin/sh
+set -eu
+
+if [ "${1-}" = "-h" ] || [ "${1-}" = "--help" ]; then
+    cat <<'EOF'
+Usage: cta [--split] [agy|claude|codex] [prompt...]
+
+Open a Chatable agent chat tab in Termiable for the current remote directory.
+  --split, -s       Split the Chatable tab beside the current terminal
+  agy|claude|codex  Select the initial agent (default: AGY)
+EOF
+    exit 0
+fi
+
+exec python3 - "$@" <<'PY'
+import base64
+import json
+import os
+import sys
+
+args = list(sys.argv[1:])
+split = False
+agent = None
+while args:
+    token = args[0]
+    if token in ("--split", "-s"):
+        split = True
+        args.pop(0)
+    elif token in ("--tab", "-t"):
+        split = False
+        args.pop(0)
+    elif token == "--":
+        args.pop(0)
+        break
+    elif agent is None and token in ("agy", "claude", "codex"):
+        agent = args.pop(0)
+    else:
+        break
+
+prompt = " ".join(args).strip()
+try:
+    cwd = os.path.realpath(os.getcwd())
+except OSError:
+    cwd = os.getcwd()
+
+payload = {"cwd": cwd}
+if agent:
+    payload["agent"] = agent
+if prompt:
+    payload["prompt"] = prompt
+if split:
+    payload["split"] = True
+
+encoded = base64.b64encode(json.dumps(payload, ensure_ascii=False).encode("utf-8")).decode("ascii")
+osc = "\x1b]7503;" + encoded + "\x07"
+if os.environ.get("TMUX"):
+    seq = "\x1bPtmux;" + osc.replace("\x1b", "\x1b\x1b") + "\x1b\\"
+else:
+    seq = osc
+
+sys.stdout.write(seq)
+sys.stdout.flush()
+PY

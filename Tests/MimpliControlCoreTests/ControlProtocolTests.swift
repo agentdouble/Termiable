@@ -55,7 +55,7 @@ final class ControlProtocolTests: XCTestCase {
         XCTAssertEqual((handshake?["result"] as? [String: Any])?["protocolVersion"] as? String, "2025-06-18")
         XCTAssertNil(ControlMCP.handle(["method": "notifications/initialized"], configuration: "/missing"))
         let list = ControlMCP.handle(["id": 2, "method": "tools/list"], configuration: "/missing")
-        XCTAssertEqual(((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count, 20)
+        XCTAssertEqual(((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count, 21)
         let failed = ControlMCP.handle(["id": 3, "method": "tools/call", "params": ["name": "mimpli_state"]], configuration: "/missing")
         XCTAssertEqual((failed?["result"] as? [String: Any])?["isError"] as? Bool, true)
         XCTAssertNil(failed?["error"], "Tool failures belong in the tool result")

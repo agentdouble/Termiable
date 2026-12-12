@@ -82,6 +82,9 @@ final class WorkspaceSession {
         if let selected = record.selectedChromeTabID, record.chromeTabs?.contains(where: { $0.id == selected }) != true {
             record.selectedChromeTabID = nil
         }
+        if let selected = record.selectedChatableTabID, record.chatableTabs?.contains(where: { $0.id == selected }) != true {
+            record.selectedChatableTabID = nil
+        }
         self.project = project
         self.connection = connection
         self.appearance = appearance
@@ -240,6 +243,7 @@ final class WorkspaceSession {
 
     func addTerminalTab() -> WorkspacePane {
         record.selectedChromeTabID = nil
+        record.selectedChatableTabID = nil
         record.fileExplorerSelected = nil
         record.gitDiffSelected = nil
         let pane = WorkspacePane(number: nextNumber, appearance: appearance)
@@ -256,6 +260,7 @@ final class WorkspaceSession {
     func selectTab(_ id: UUID) -> Bool {
         guard terminalTabs.contains(where: { $0.id == id }) else { return false }
         record.selectedChromeTabID = nil
+        record.selectedChatableTabID = nil
         record.fileExplorerSelected = nil
         record.gitDiffSelected = nil
         selectedTabID = id

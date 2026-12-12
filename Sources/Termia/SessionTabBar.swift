@@ -14,6 +14,7 @@ final class SessionTabBar: NSView {
     var onClose: ((UUID) -> Void)?
     var onOpenInFinder: ((UUID) -> Void)?
     var onNewTerminal: (() -> Void)?
+    var onNewChatable: (() -> Void)?
     var onNewChrome: (() -> Void)?
     var onFileExplorer: (() -> Void)?
     var onGitDiff: (() -> Void)?
@@ -169,6 +170,9 @@ final class SessionTabBar: NSView {
         let terminal = menu.addItem(withTitle: "Terminal", action: #selector(newTerminal), keyEquivalent: "")
         terminal.target = self
         terminal.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        let chatable = menu.addItem(withTitle: "Chatable", action: #selector(newChatable), keyEquivalent: "")
+        chatable.target = self
+        chatable.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil)
         let browser = menu.addItem(withTitle: "Chrome", action: #selector(newChrome), keyEquivalent: "")
         browser.target = self
         browser.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
@@ -188,6 +192,7 @@ final class SessionTabBar: NSView {
     }
 
     @objc private func newTerminal() { onNewTerminal?() }
+    @objc private func newChatable() { onNewChatable?() }
     @objc private func newChrome() { onNewChrome?() }
     @objc private func showFileExplorer() { onFileExplorer?() }
     @objc private func showGitDiff() { onGitDiff?() }

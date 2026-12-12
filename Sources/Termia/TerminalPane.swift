@@ -24,6 +24,7 @@ final class TerminalPane {
 
     var onTitle: ((String) -> Void)?
     var onProgramUpdate: ((TerminalProgramStatus?, String?) -> Void)?
+    var onChatableOpen: ((String) -> Void)?
     var onExit: ((Int32) -> Void)?
 
     init(appearance: TerminalAppearance) {
@@ -32,6 +33,9 @@ final class TerminalPane {
         terminal.onClipboardCopy = { text in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
+        }
+        terminal.onChatableOpen = { [weak self] payload in
+            self?.onChatableOpen?(payload)
         }
     }
 

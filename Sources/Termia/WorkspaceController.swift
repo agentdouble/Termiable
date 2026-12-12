@@ -54,6 +54,7 @@ final class WorkspaceController: NSSplitViewController {
     var archiveOperations = 0
     var chromeViews: [UUID: ChromiumPageView] = [:]
     var chromeCheckpoint: DispatchWorkItem?
+    var chatableViews: [UUID: ChatableView] = [:]
     var fileExplorers: [UUID: FileExplorerView] = [:]
     var explorerCheckpoint: DispatchWorkItem?
     var gitDiffs: [UUID: GitDiffView] = [:]
@@ -232,6 +233,7 @@ final class WorkspaceController: NSSplitViewController {
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
         detail.terminalTabs.onNewTerminal = { [weak self] in self?.newTerminalTab() }
+        detail.terminalTabs.onNewChatable = { [weak self] in self?.newChatableTab() }
         detail.terminalTabs.onNewChrome = { [weak self] in self?.newChromeTab() }
         detail.terminalTabs.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
         detail.terminalTabs.onClose = { [weak self] id in self?.closeTerminalTab(id) }
@@ -280,6 +282,7 @@ final class WorkspaceController: NSSplitViewController {
         stopRemoteReconnectMonitoring()
         stopKanban()
         stopChat()
+        stopAllChatableTurns()
         stopSoftwareFactory()
         explorerCheckpoint?.cancel(); explorerCheckpoint = nil
         for explorer in fileExplorers.values { explorer.checkpoint() }

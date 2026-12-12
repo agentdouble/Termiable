@@ -18,6 +18,8 @@ final class SessionRecord: Codable {
     var localTerminalState: LocalTerminalState?
     var chromeTabs: [ChromiumTab]?
     var selectedChromeTabID: UUID?
+    var chatableTabs: [ChatableTabState]?
+    var selectedChatableTabID: UUID?
     var fileExplorer: FileExplorerState?
     var fileExplorerSelected: Bool?
     var gitDiff: GitDiffState?

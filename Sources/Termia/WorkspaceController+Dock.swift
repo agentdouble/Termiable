@@ -9,6 +9,7 @@ extension WorkspaceController {
         let edge = DockEdge(rawValue: arguments["position"] as! String)!
         guard let run = runs.values.first(where: { run in
             run.terminalTabs.contains { $0.id == tab } || run.record.chromeTabs?.contains { $0.id == tab } == true
+                || run.record.chatableTabs?.contains { $0.id == tab } == true
                 || (run.record.fileExplorer?.id == tab && run.record.fileExplorer?.isOpen == true)
                 || (run.record.gitDiff?.id == tab && run.record.gitDiff?.isOpen == true)
         }) else { throw ControlFailure("Open this session before arranging its tabs.") }
@@ -34,6 +35,10 @@ extension WorkspaceController {
         detail.dock.onNewTerminal = { [weak self] group in
             self?.activateDockGroup(group)
             self?.newTerminalTab()
+        }
+        detail.dock.onNewChatable = { [weak self] group in
+            self?.activateDockGroup(group)
+            self?.newChatableTab()
         }
         detail.dock.onNewChrome = { [weak self] group in
             self?.activateDockGroup(group)
@@ -79,8 +84,8 @@ extension WorkspaceController {
     }
 
     func dockLayout(for run: WorkspaceSession) -> SessionDockLayout {
-        let tabs = run.terminalTabs.map(\.id) + (run.record.chromeTabs ?? []).map(\.id) + explorerTabItems(run).map(\.id) + gitDiffTabItems(run).map(\.id)
-        let selected = selectedGitDiffID(run) ?? selectedExplorerID(run) ?? run.record.selectedChromeTabID ?? run.selectedTabID
+        let tabs = run.terminalTabs.map(\.id) + (run.record.chatableTabs ?? []).map(\.id) + (run.record.chromeTabs ?? []).map(\.id) + explorerTabItems(run).map(\.id) + gitDiffTabItems(run).map(\.id)
+        let selected = selectedGitDiffID(run) ?? selectedExplorerID(run) ?? selectedChatableTabID(run) ?? run.record.selectedChromeTabID ?? run.selectedTabID
         var layout = run.record.dockLayout ?? SessionDockLayout(tabs: tabs, selected: selected)
         layout.reconcile(tabs: tabs, selected: selected)
         run.record.dockLayout = layout
@@ -92,12 +97,20 @@ extension WorkspaceController {
             run.record.gitDiffSelected = true
             run.record.fileExplorerSelected = nil
             run.record.selectedChromeTabID = nil
+            run.record.selectedChatableTabID = nil
         } else if run.record.fileExplorer?.id == tab, run.record.fileExplorer?.isOpen == true {
             run.record.fileExplorerSelected = true
             run.record.gitDiffSelected = nil
             run.record.selectedChromeTabID = nil
+            run.record.selectedChatableTabID = nil
+        } else if run.record.chatableTabs?.contains(where: { $0.id == tab }) == true {
+            run.record.selectedChatableTabID = tab
+            run.record.selectedChromeTabID = nil
+            run.record.fileExplorerSelected = nil
+            run.record.gitDiffSelected = nil
         } else if !run.selectTab(tab), run.record.chromeTabs?.contains(where: { $0.id == tab }) == true {
             run.record.selectedChromeTabID = tab
+            run.record.selectedChatableTabID = nil
             run.record.fileExplorerSelected = nil
             run.record.gitDiffSelected = nil
         }
@@ -125,9 +138,10 @@ extension WorkspaceController {
                                needsAttention: ChromiumEngine.shared.needsAttention($0.id))
         }
         detail.show(docked: true)
-        detail.dock.update(session: run.record.id, layout: layout, items: terminals + browsers + explorerTabItems(run) + gitDiffTabItems(run),
+        detail.dock.update(session: run.record.id, layout: layout, items: terminals + chatableTabItems(run) + browsers + explorerTabItems(run) + gitDiffTabItems(run),
                            browserAvailable: run.connection == nil) { id in
             if let tab = run.terminalTabs.first(where: { $0.id == id }) { return tab.layout }
+            if let tab = run.record.chatableTabs?.first(where: { $0.id == id }) { return chatableView(for: tab, in: run) }
             if let tab = run.record.chromeTabs?.first(where: { $0.id == id }) { return chromeView(for: tab) }
             if run.record.fileExplorer?.id == id, run.record.fileExplorer?.isOpen == true { return fileExplorerView(in: run) }
             if run.record.gitDiff?.id == id, run.record.gitDiff?.isOpen == true { return gitDiffView(in: run) }
@@ -136,6 +150,7 @@ extension WorkspaceController {
         if focus {
             if selectedGitDiffID(run) != nil { gitDiffView(in: run).focus() }
             else if selectedExplorerID(run) != nil { fileExplorerView(in: run).focus() }
+            else if let id = selectedChatableTabID(run), let chat = chatableViews[id] { chat.focus() }
             else if let id = run.record.selectedChromeTabID, let page = chromeViews[id] { page.focus() }
             else { run.layout.focus() }
         }

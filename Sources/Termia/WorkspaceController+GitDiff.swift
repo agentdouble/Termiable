@@ -54,6 +54,7 @@ extension WorkspaceController {
         run.record.gitDiffSelected = true
         run.record.fileExplorerSelected = nil
         run.record.selectedChromeTabID = nil
+        run.record.selectedChatableTabID = nil
         saveGitDiffState()
         render(focus: true)
         gitDiffs[run.record.id]?.refreshNow()
@@ -69,6 +70,7 @@ extension WorkspaceController {
         record.gitDiffSelected = true
         record.fileExplorerSelected = nil
         record.selectedChromeTabID = nil
+        record.selectedChatableTabID = nil
         document.selectedSessionID = record.id
         saveGitDiffState()
         render(focus: true)

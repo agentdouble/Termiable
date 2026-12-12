@@ -48,7 +48,8 @@ final class ControlCLITests: XCTestCase {
 
     func testDiscoveryLoadsOnlyOneSchemaAndCallsAcceptShortActionNames() throws {
         let names = try ControlCLI.evaluate(["tools"]) { _, _ in XCTFail("Discovery does not contact the app"); return [:] }
-        XCTAssertEqual((names["tools"] as? [String])?.count, 20)
+        XCTAssertEqual((names["tools"] as? [String])?.count, 21)
+        XCTAssertTrue((names["tools"] as? [String])?.contains("chatable_open") == true)
         XCTAssertTrue((names["tools"] as? [String])?.contains("tab_move") == true)
         XCTAssertTrue((names["tools"] as? [String])?.contains("kanban_update") == true)
         let one = try ControlCLI.evaluate(["tools", "space_create"]) { _, _ in XCTFail(); return [:] }
