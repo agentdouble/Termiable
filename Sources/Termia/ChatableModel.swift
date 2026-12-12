@@ -52,6 +52,42 @@ struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Image attached to a user message in Chatable, persisted locally under App Support.
+struct ChatableImageAttachment: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    var filename: String
+    var localPath: String
+    var mimeType: String
+
+    init(
+        id: UUID = UUID(),
+        filename: String,
+        localPath: String,
+        mimeType: String = "image/png"
+    ) {
+        self.id = id
+        self.filename = filename
+        self.localPath = localPath
+        self.mimeType = mimeType
+    }
+
+    static let supportedExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "webp", "gif", "heic", "tiff", "tif", "bmp",
+    ]
+
+    static func mimeType(forExtension ext: String) -> String {
+        switch ext.lowercased() {
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "heic": return "image/heic"
+        case "tif", "tiff": return "image/tiff"
+        case "bmp": return "image/bmp"
+        default: return "image/png"
+        }
+    }
+}
+
 /// One user or assistant message inside a Chatable tab transcript.
 struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
     enum Role: String, Codable, Equatable, Sendable {
@@ -64,6 +100,7 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
     var agent: SessionAgent?
     var text: String
     var activities: [String]
+    var attachments: [ChatableImageAttachment]
     var error: String?
     let createdAt: Date
 
@@ -73,6 +110,7 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         agent: SessionAgent? = nil,
         text: String,
         activities: [String] = [],
+        attachments: [ChatableImageAttachment] = [],
         error: String? = nil,
         createdAt: Date = Date()
     ) {
@@ -81,8 +119,25 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         self.agent = agent
         self.text = text
         self.activities = activities
+        self.attachments = attachments
         self.error = error
         self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, role, agent, text, activities, attachments, error, createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        role = try container.decode(Role.self, forKey: .role)
+        agent = try container.decodeIfPresent(SessionAgent.self, forKey: .agent)
+        text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+        activities = try container.decodeIfPresent([String].self, forKey: .activities) ?? []
+        attachments = try container.decodeIfPresent([ChatableImageAttachment].self, forKey: .attachments) ?? []
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 }
 
@@ -171,7 +226,37 @@ struct ChatableTranscriptStore {
         try data.write(to: url, options: .atomic)
     }
 
+    var attachmentsDirectoryURL: URL {
+        url.deletingLastPathComponent()
+            .appendingPathComponent("Attachments", isDirectory: true)
+            .appendingPathComponent(url.deletingPathExtension().lastPathComponent, isDirectory: true)
+    }
+
+    func saveAttachmentData(_ data: Data, filename: String, fileExtension: String = "png") throws -> ChatableImageAttachment {
+        let dir = attachmentsDirectoryURL
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let id = UUID()
+        let ext = fileExtension.lowercased().trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        let safeExt = ext.isEmpty ? "png" : ext
+        let destination = dir.appendingPathComponent("\(id.uuidString.lowercased()).\(safeExt)")
+        try data.write(to: destination, options: .atomic)
+        let cleanName = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ChatableImageAttachment(
+            id: id,
+            filename: cleanName.isEmpty ? "image.\(safeExt)" : cleanName,
+            localPath: destination.path,
+            mimeType: ChatableImageAttachment.mimeType(forExtension: safeExt)
+        )
+    }
+
+    func copyAttachmentFile(from sourceURL: URL) throws -> ChatableImageAttachment {
+        let data = try Data(contentsOf: sourceURL)
+        let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
+        return try saveAttachmentData(data, filename: sourceURL.lastPathComponent, fileExtension: ext)
+    }
+
     func remove() {
         try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: attachmentsDirectoryURL)
     }
 }

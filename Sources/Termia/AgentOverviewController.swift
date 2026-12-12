@@ -4,8 +4,26 @@ struct AgentOverviewEntry {
     let id: UUID
     let sessionID: UUID
     var title: String
-    let terminal: TerminalView
+    let contentView: NSView
     var onOpenInFinder: (() -> Void)? = nil
+
+    var terminal: TerminalView? { contentView as? TerminalView }
+
+    init(id: UUID, sessionID: UUID, title: String, terminal: TerminalView, onOpenInFinder: (() -> Void)? = nil) {
+        self.id = id
+        self.sessionID = sessionID
+        self.title = title
+        self.contentView = terminal
+        self.onOpenInFinder = onOpenInFinder
+    }
+
+    init(id: UUID, sessionID: UUID, title: String, contentView: NSView, onOpenInFinder: (() -> Void)? = nil) {
+        self.id = id
+        self.sessionID = sessionID
+        self.title = title
+        self.contentView = contentView
+        self.onOpenInFinder = onOpenInFinder
+    }
 }
 
 final class AgentOverviewController: NSViewController {
@@ -136,7 +154,7 @@ final class AgentOverviewController: NSViewController {
         scroll.isHidden = next.isEmpty
 
         if !reflow, cards.count == next.count, zip(cards, next).allSatisfy({
-            $0.id == $1.id && $0.terminal === $1.terminal
+            $0.id == $1.id && $0.contentView === $1.contentView
         }) {
             for (card, entry) in zip(cards, next) { card.updateTitle(entry.title) }
             return
@@ -145,7 +163,7 @@ final class AgentOverviewController: NSViewController {
         let focusedTerminal = view.window?.firstResponder as? TerminalView
         let previousCards = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let nextCards = next.map { entry in
-            if let card = previousCards[entry.id], card.terminal === entry.terminal {
+            if let card = previousCards[entry.id], card.contentView === entry.contentView {
                 card.updateTitle(entry.title)
                 card.onOpenInFinder = entry.onOpenInFinder
                 return card
@@ -170,7 +188,7 @@ final class AgentOverviewController: NSViewController {
                 row.heightAnchor.constraint(equalToConstant: 360).isActive = true
             }
         }
-        if let focusedTerminal, cards.contains(where: { $0.terminal === focusedTerminal }) {
+        if let focusedTerminal, cards.contains(where: { $0.contentView === focusedTerminal }) {
             view.window?.makeFirstResponder(focusedTerminal)
         }
     }
@@ -193,7 +211,7 @@ private final class AgentDocumentView: NSView {
 private final class AgentTerminalCard: NSView {
     let id: UUID
     private let title: NSTextField
-    let terminal: TerminalView
+    let contentView: NSView
     private let open: () -> Void
     private let hide: () -> Void
     var onOpenInFinder: (() -> Void)?
@@ -201,7 +219,7 @@ private final class AgentTerminalCard: NSView {
     init(entry: AgentOverviewEntry, open: @escaping () -> Void, hide: @escaping () -> Void) {
         id = entry.id
         title = WorkspaceTheme.label(entry.title, weight: .semibold)
-        terminal = entry.terminal
+        contentView = entry.contentView
         self.open = open
         self.hide = hide
         onOpenInFinder = entry.onOpenInFinder
@@ -211,11 +229,13 @@ private final class AgentTerminalCard: NSView {
         layer?.borderWidth = 1
         layer?.cornerRadius = 6
         layer?.masksToBounds = true
-        terminal.removeFromSuperview()
-        terminal.setAccessibilityLabel(entry.title)
-        terminal.onFocusChanged = { [weak self] focused in
-            guard let self else { return }
-            WorkspaceTheme.setBorder(self, color: focused ? WorkspaceTheme.spark : WorkspaceTheme.border)
+        contentView.removeFromSuperview()
+        contentView.setAccessibilityLabel(entry.title)
+        if let terminal = contentView as? TerminalView {
+            terminal.onFocusChanged = { [weak self] focused in
+                guard let self else { return }
+                WorkspaceTheme.setBorder(self, color: focused ? WorkspaceTheme.spark : WorkspaceTheme.border)
+            }
         }
 
         title.lineBreakMode = .byTruncatingTail
@@ -229,7 +249,7 @@ private final class AgentTerminalCard: NSView {
         let actions = NSStackView(views: [openButton, hideButton])
         actions.spacing = 6
 
-        for child in [title, actions, terminal] as [NSView] {
+        for child in [title, actions, contentView] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
         }
@@ -239,10 +259,10 @@ private final class AgentTerminalCard: NSView {
             title.centerYAnchor.constraint(equalTo: actions.centerYAnchor),
             actions.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            terminal.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 6),
-            terminal.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
-            terminal.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
-            terminal.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            contentView.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 6),
+            contentView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            contentView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+            contentView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
         ])
     }
 
@@ -251,7 +271,7 @@ private final class AgentTerminalCard: NSView {
     func updateTitle(_ name: String) {
         guard title.stringValue != name else { return }
         title.stringValue = name
-        terminal.setAccessibilityLabel(name)
+        contentView.setAccessibilityLabel(name)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

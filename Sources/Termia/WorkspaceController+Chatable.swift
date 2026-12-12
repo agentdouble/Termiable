@@ -9,8 +9,14 @@ extension WorkspaceController {
     }
 
     func chatableTabItems(_ run: WorkspaceSession) -> [SessionTabBar.Item] {
-        (run.record.chatableTabs ?? []).map {
-            SessionTabBar.Item(id: $0.id, title: $0.tabTitle, symbol: "bubble.left.and.bubble.right")
+        (run.record.chatableTabs ?? []).map { tab in
+            let needsAttention = chatableViews[tab.id]?.needsAttention ?? false
+            return SessionTabBar.Item(
+                id: tab.id,
+                title: tab.tabTitle,
+                symbol: "bubble.left.and.bubble.right",
+                needsAttention: needsAttention
+            )
         }
     }
 
@@ -20,14 +26,29 @@ extension WorkspaceController {
             url: ChatableTranscriptStore.url(for: tab.id, workspaceStore: store)
         )
         let view = ChatableView(state: tab, connection: run.connection, transcriptStore: transcriptStore)
-        view.onStateChanged = { [weak self, weak record = run.record] updated in
+        view.onStateChanged = { [weak self, weak run, weak record = run.record] updated in
             guard let self, let record, !isShuttingDown,
                   let idx = record.chatableTabs?.firstIndex(where: { $0.id == updated.id }) else { return }
             record.chatableTabs?[idx] = updated
+            if let run, run.refreshAgentMetadata() {
+                sidebar.refresh(record)
+            }
             if isSelected(record) {
                 detail.dock.updateTitle(updated.tabTitle, for: updated.id)
             }
+            if activeTab == .agents {
+                let title = [updated.agent.title, run?.project?.name, updated.tabTitle].compactMap { $0 }.joined(separator: " · ")
+                detail.agentOverview.updateTitle(title, for: updated.id)
+            }
             saveChatableState()
+        }
+        view.onStatusChanged = { [weak self, weak run, weak record = run.record] _ in
+            guard let self, let record, !isShuttingDown else { return }
+            _ = run?.refreshAgentMetadata()
+            sidebar.refresh(record)
+            if isSelected(record), activeTab == nil, composer == nil, let run {
+                showDock(in: run, focus: false)
+            }
         }
         view.onOpenInTerminal = { [weak self, weak run] currentState in
             guard let self, let run else { return }
@@ -94,10 +115,14 @@ extension WorkspaceController {
             sidebar.select(run.record, expanding: run.project)
             document.selectedSessionID = run.record.id
         }
+        _ = run.refreshAgentMetadata()
+        sidebar.refresh(run.record)
         saveChatableState()
         render(focus: true)
+        refreshAgentOverview()
 
         let chatView = chatableView(for: tab, in: run)
+        chatView.acknowledgeStatus()
         chatView.focus()
         if let initialPrompt, !initialPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             chatView.submit(prompt: initialPrompt)
@@ -118,6 +143,8 @@ extension WorkspaceController {
         record.fileExplorerSelected = nil
         record.gitDiffSelected = nil
         document.selectedSessionID = record.id
+        chatableViews[id]?.acknowledgeStatus()
+        sidebar.refresh(record)
         saveChatableState()
         render(focus: true)
         return true
@@ -130,18 +157,25 @@ extension WorkspaceController {
             view.stopCurrentTurn()
             view.removeFromSuperview()
         }
+        detail.agentOverview.removePane(id)
         ChatableTranscriptStore(url: ChatableTranscriptStore.url(for: id, workspaceStore: store)).remove()
         record.chatableTabs?.removeAll { $0.id == id }
         if record.chatableTabs?.isEmpty == true { record.chatableTabs = nil }
         let wasSelected = record.selectedChatableTabID == id
         if wasSelected { record.selectedChatableTabID = nil }
+        if let run = runs[record.id] {
+            _ = run.refreshAgentMetadata()
+        }
+        sidebar.refresh(record)
         saveChatableState()
+        refreshAgentOverview()
         if isSelected(record) { render(focus: wasSelected) }
         return true
     }
 
     func closeChatableTabs(in record: SessionRecord) {
         for tab in record.chatableTabs ?? [] {
+            detail.agentOverview.removePane(tab.id)
             if let view = chatableViews.removeValue(forKey: tab.id) {
                 view.stopCurrentTurn()
                 view.removeFromSuperview()

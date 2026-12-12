@@ -174,6 +174,7 @@ extension WorkspaceController {
         }
         let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance, connection: connection)
         runs[record.id] = run
+        if run.refreshAgentMetadata() { sidebar.refresh(record) }
         for tab in run.terminalTabs { configureLayout(tab.layout, in: run) }
         refresh(record, focus: true)
         if connection != nil {

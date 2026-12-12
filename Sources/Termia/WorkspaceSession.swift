@@ -123,7 +123,10 @@ final class WorkspaceSession {
 
     var focusedPane: WorkspacePane? { panes[layout.activeID] }
     var hasActiveShell: Bool { panes.values.contains { $0.state.isActive } }
-    var hasAgents: Bool { panes.values.contains { $0.showsInAgentOverview } }
+    var hasAgents: Bool {
+        panes.values.contains { $0.showsInAgentOverview }
+            || (record.chatableTabs?.isEmpty == false)
+    }
 
     /// Agent titles and identities describe live panes, never a previous conversation.
     @discardableResult
@@ -138,12 +141,16 @@ final class WorkspaceSession {
             pane.cancelIdentityProbe()
         }
         let active = panes.values.filter(\.showsInAgentOverview).sorted { $0.number < $1.number }
-        let detected = Set(active.compactMap {
+        var detected = Set(active.compactMap {
             $0.program.flatMap { SessionAgent(application: $0.application) }
         })
-        guard !active.isEmpty else { return record.clearAgentMetadata() }
+        let chatableTabs = record.chatableTabs ?? []
+        for tab in chatableTabs {
+            detected.insert(tab.agent)
+        }
+        guard !active.isEmpty || !chatableTabs.isEmpty else { return record.clearAgentMetadata() }
         let applications = SessionAgent.allCases.filter { detected.contains($0) }.map(\.rawValue)
-        let titles = active.compactMap(\.conversationTitle)
+        let titles = active.compactMap(\.conversationTitle) + chatableTabs.compactMap { $0.title }
         let title = record.conversationTitle.flatMap { titles.contains($0) ? $0 : nil } ?? titles.first
         let agents = applications.isEmpty ? nil : applications
         guard record.agentApplications != agents || record.conversationTitle != title else { return false }

@@ -7,6 +7,11 @@ public struct TerminalProgramStatus: Equatable {
     public let application: String
     public let state: State
 
+    public init(application: String, state: State) {
+        self.application = application
+        self.state = state
+    }
+
     enum Update {
         case report(TerminalProgramStatus)
         case clear(String?)

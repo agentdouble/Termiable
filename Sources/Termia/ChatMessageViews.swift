@@ -598,6 +598,8 @@ final class ChatInputTextView: NSTextView {
     var onSelectionChanged: (() -> Void)?
     /// Optional key interceptor (used by the `/` inline project picker for ↑/↓/Tab/Return/Esc).
     var onSpecialKey: ((NSEvent) -> Bool)?
+    /// Optional image paste interceptor (used by Chatable to attach clipboard images on ⌘V).
+    var onPasteImages: (([NSImage], [URL]) -> Bool)?
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -622,6 +624,32 @@ final class ChatInputTextView: NSTextView {
         if !stillSelectingFlag {
             onSelectionChanged?()
         }
+    }
+
+    override func paste(_ sender: Any?) {
+        if let onPasteImages {
+            let pb = NSPasteboard.general
+            var urls: [URL] = []
+            if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [
+                .urlReadingFileURLsOnly: true,
+            ]) as? [URL] {
+                urls = fileURLs.filter { ChatableImageAttachment.supportedExtensions.contains($0.pathExtension.lowercased()) }
+            }
+            var images: [NSImage] = []
+            if urls.isEmpty {
+                if let pngData = pb.data(forType: .png), let img = NSImage(data: pngData) {
+                    images = [img]
+                } else if let tiffData = pb.data(forType: .tiff), let img = NSImage(data: tiffData) {
+                    images = [img]
+                } else if let objects = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage], !objects.isEmpty {
+                    images = objects
+                }
+            }
+            if (!urls.isEmpty || !images.isEmpty), onPasteImages(images, urls) {
+                return
+            }
+        }
+        super.paste(sender)
     }
 
     override func keyDown(with event: NSEvent) {

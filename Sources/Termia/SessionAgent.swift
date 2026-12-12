@@ -20,4 +20,12 @@ enum SessionAgent: String, CaseIterable, Codable {
         case .agy: return "AGY"
         }
     }
+
+    var programApplication: String {
+        switch self {
+        case .codex: return "codex"
+        case .claude: return "claude"
+        case .agy: return "antigravity"
+        }
+    }
 }

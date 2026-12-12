@@ -8,6 +8,23 @@ struct ChatableTurnRequest: Sendable {
     let conversationID: String?
     let directory: String
     let connection: SSHConnection?
+    let imagePaths: [String]
+
+    init(
+        agent: SessionAgent,
+        prompt: String,
+        conversationID: String?,
+        directory: String,
+        connection: SSHConnection?,
+        imagePaths: [String] = []
+    ) {
+        self.agent = agent
+        self.prompt = prompt
+        self.conversationID = conversationID
+        self.directory = directory
+        self.connection = connection
+        self.imagePaths = imagePaths
+    }
 }
 
 struct ChatableTurnResult: Equatable, Sendable {
@@ -311,38 +328,75 @@ final class ChatableCLIClient: ChatableAgentRunning {
         self.baseEnvironment = baseEnvironment
     }
 
+    static func promptWithImageContext(_ prompt: String, imagePaths: [String], agent: SessionAgent) -> String {
+        let valid = imagePaths.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !valid.isEmpty else { return prompt }
+        let base = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectivePrompt = base.isEmpty ? "Analyse l’image jointe." : base
+        if agent == .codex {
+            return effectivePrompt
+        }
+        let list = valid.map { "- \($0)" }.joined(separator: "\n")
+        return """
+        [Image(s) jointe(s) par l’utilisateur — lis/inspecte ces fichiers directement :]
+        \(list)
+
+        \(effectivePrompt)
+        """
+    }
+
     static func localArguments(for request: ChatableTurnRequest) -> (arguments: [String], stdinPrompt: String?) {
         let cid = request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let validCID = (cid?.isEmpty == false) ? cid : nil
+        let validImages = request.imagePaths.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let attachmentDirs = Array(Set(validImages.map {
+            URL(fileURLWithPath: $0).deletingLastPathComponent().path
+        })).sorted()
+        let finalPrompt = promptWithImageContext(request.prompt, imagePaths: validImages, agent: request.agent)
 
         switch request.agent {
         case .agy:
             var args = ["--output-format", "stream-json"]
             if let validCID { args += ["--conversation", validCID] }
-            args += ["-p", request.prompt]
+            for dir in attachmentDirs {
+                args += ["--add-dir", dir]
+            }
+            args += ["-p", finalPrompt]
             return (args, nil)
 
         case .claude:
             var args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
             if let validCID { args += ["--resume", validCID] }
-            args += ["--", request.prompt]
+            for dir in attachmentDirs {
+                args += ["--add-dir", dir]
+            }
+            args += ["--", finalPrompt]
             return (args, nil)
 
         case .codex:
+            var args: [String]
             if let validCID {
-                return (["exec", "resume", validCID, "--json", "--skip-git-repo-check", "-"], request.prompt)
+                args = ["exec", "resume", validCID, "--json", "--skip-git-repo-check"]
+            } else {
+                args = ["exec", "--json", "--skip-git-repo-check", "-C", request.directory]
             }
-            return (["exec", "--json", "--skip-git-repo-check", "-C", request.directory, "-"], request.prompt)
+            for image in validImages {
+                args += ["-i", image]
+            }
+            args.append("-")
+            return (args, finalPrompt)
         }
     }
 
     /// Builds a remote command executed over non-interactive SSH.
     /// The prompt is delivered on `stdin` so arbitrary multiline text never suffers shell quoting issues.
-    static func remoteCommand(for request: ChatableTurnRequest) -> String {
+    static func remoteCommand(for request: ChatableTurnRequest, remoteImagePaths: [String] = []) -> String {
         let cid = request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let imagesJSON = (try? String(data: JSONSerialization.data(withJSONObject: remoteImagePaths), encoding: .utf8)) ?? "[]"
         let pythonLauncher = """
-        import os, shutil, subprocess, sys
-        agent, directory, cid = sys.argv[1], sys.argv[2], sys.argv[3]
+        import json, os, shutil, subprocess, sys
+        agent, directory, cid, images_json = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+        images = [p for p in json.loads(images_json) if p]
         prompt = sys.stdin.read()
         target = os.path.expanduser(directory)
         if not os.path.isdir(target):
@@ -353,10 +407,13 @@ final class ChatableCLIClient: ChatableAgentRunning {
         if not exe:
             sys.stderr.write(f"La commande `{agent}` est introuvable sur cette machine.\\n")
             raise SystemExit(127)
+        add_dirs = sorted({os.path.dirname(p) for p in images if os.path.dirname(p)})
         if agent == "agy":
             argv = [exe, "--output-format", "stream-json"]
             if cid:
                 argv += ["--conversation", cid]
+            for d in add_dirs:
+                argv += ["--add-dir", d]
             argv += ["-p", prompt]
             devnull = os.open(os.devnull, os.O_RDONLY)
             os.dup2(devnull, 0)
@@ -366,6 +423,8 @@ final class ChatableCLIClient: ChatableAgentRunning {
             argv = [exe, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
             if cid:
                 argv += ["--resume", cid]
+            for d in add_dirs:
+                argv += ["--add-dir", d]
             argv += ["--", prompt]
             devnull = os.open(os.devnull, os.O_RDONLY)
             os.dup2(devnull, 0)
@@ -373,9 +432,12 @@ final class ChatableCLIClient: ChatableAgentRunning {
             os.execv(exe, argv)
         elif agent == "codex":
             if cid:
-                argv = [exe, "exec", "resume", cid, "--json", "--skip-git-repo-check", "-"]
+                argv = [exe, "exec", "resume", cid, "--json", "--skip-git-repo-check"]
             else:
-                argv = [exe, "exec", "--json", "--skip-git-repo-check", "-C", target, "-"]
+                argv = [exe, "exec", "--json", "--skip-git-repo-check", "-C", target]
+            for img in images:
+                argv += ["-i", img]
+            argv.append("-")
             p = subprocess.Popen(argv, stdin=subprocess.PIPE)
             assert p.stdin is not None
             p.stdin.write(prompt.encode("utf-8"))
@@ -387,7 +449,37 @@ final class ChatableCLIClient: ChatableAgentRunning {
         """
         let envPrefix = RemoteExecution.pathSetup
             + "export AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=\"${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-1}\"; "
-        return envPrefix + ShellQuote.command(["python3", "-c", pythonLauncher, request.agent.rawValue, request.directory, cid])
+        return envPrefix + ShellQuote.command(["python3", "-c", pythonLauncher, request.agent.rawValue, request.directory, cid, imagesJSON])
+    }
+
+    private static func uploadRemoteImages(_ localPaths: [String], to connection: SSHConnection) throws -> [String] {
+        var uploaded: [String] = []
+        for path in localPaths {
+            let url = URL(fileURLWithPath: path)
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
+            let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased()
+            let remoteFilename = "\(UUID().uuidString.lowercased()).\(ext)"
+            let uploadScript = """
+            import os, sys
+            root = os.path.expanduser("~/.local/state/termish/chatable-attachments")
+            os.makedirs(root, mode=0o700, exist_ok=True)
+            dest = os.path.join(root, sys.argv[1])
+            with open(dest, "wb") as f:
+                f.write(sys.stdin.buffer.read())
+            print(dest)
+            """
+            let out = try RemoteExecution.run(
+                connection,
+                command: ShellQuote.command(["python3", "-c", uploadScript, remoteFilename]),
+                timeout: 30,
+                input: data
+            )
+            let remotePath = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !remotePath.isEmpty {
+                uploaded.append(remotePath)
+            }
+        }
+        return uploaded
     }
 
     func runTurn(
@@ -406,10 +498,19 @@ final class ChatableCLIClient: ChatableAgentRunning {
             if let connection = request.connection {
                 do {
                     let valid = try connection.validated()
+                    let remoteImages: [String]
+                    if !request.imagePaths.isEmpty {
+                        onUpdate(.activity("Envoi de l’image…"))
+                        remoteImages = try Self.uploadRemoteImages(request.imagePaths, to: valid)
+                        onUpdate(.activity(nil))
+                    } else {
+                        remoteImages = []
+                    }
+                    let remotePrompt = Self.promptWithImageContext(request.prompt, imagePaths: remoteImages, agent: request.agent)
                     process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-                    process.arguments = valid.arguments(interactive: false) + [Self.remoteCommand(for: request)]
+                    process.arguments = valid.arguments(interactive: false) + [Self.remoteCommand(for: request, remoteImagePaths: remoteImages)]
                     process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-                    stdinDataToWrite = Data(request.prompt.utf8)
+                    stdinDataToWrite = Data(remotePrompt.utf8)
                 } catch {
                     onComplete(.failure("Connexion SSH invalide : \(error.localizedDescription)"))
                     return

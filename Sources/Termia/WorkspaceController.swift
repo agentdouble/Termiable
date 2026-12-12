@@ -489,13 +489,31 @@ final class WorkspaceController: NSSplitViewController {
 
     func refreshAgentOverview() {
         guard activeTab == .agents else { return }
-        let entries = agentNavigation().targets.map { target in
+        var entries = agentNavigation().targets.map { target in
             AgentOverviewEntry(id: target.pane.id, sessionID: target.session.record.id,
                                title: target.session.agentTitle(for: target.pane), terminal: target.pane.terminal.view,
                                onOpenInFinder: target.session.connection == nil ? { [weak self, weak session = target.session, weak pane = target.pane] in
                                    guard let self, let session, let pane else { return }
                                    openInFinder(pane: pane, in: session)
                                } : nil)
+        }
+        let sortedRuns = runs.values
+            .filter { $0.project?.archivedAt == nil }
+            .sorted { ($0.project?.name ?? $0.record.title) < ($1.project?.name ?? $1.record.title) }
+        for run in sortedRuns {
+            for tab in run.record.chatableTabs ?? [] {
+                let chatView = chatableView(for: tab, in: run)
+                let title = [tab.agent.title, run.project?.name, tab.tabTitle].compactMap { $0 }.joined(separator: " · ")
+                entries.append(AgentOverviewEntry(
+                    id: tab.id,
+                    sessionID: run.record.id,
+                    title: title,
+                    contentView: chatView,
+                    onOpenInFinder: run.connection == nil ? { [weak self] in
+                        self?.openInFinder(path: tab.directory)
+                    } : nil
+                ))
+            }
         }
         detail.agentOverview.update(entries)
     }
@@ -513,7 +531,12 @@ final class WorkspaceController: NSSplitViewController {
 
     func openAgentPane(sessionID: UUID, paneID: UUID) {
         guard view.window?.attachedSheet == nil, let run = runs[sessionID],
-              run.project?.archivedAt == nil, run.panes[paneID] != nil else { return }
+              run.project?.archivedAt == nil else { return }
+        if run.record.chatableTabs?.contains(where: { $0.id == paneID }) == true {
+            _ = selectChatableTab(paneID)
+            return
+        }
+        guard run.panes[paneID] != nil else { return }
         leaveTab(restoreSelection: false)
         composer = nil
         if effectiveConnectionID(run.connection?.id) != activeConnectionID {
@@ -616,6 +639,8 @@ final class WorkspaceController: NSSplitViewController {
             return .init(label: "\(name) is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
         case .blocked:
             return .init(label: "\(name) is waiting for input", symbol: "questionmark", color: WorkspaceTheme.attention)
+        case .error:
+            return .init(label: "\(name) encountered an error", symbol: "exclamationmark.triangle.fill", color: WorkspaceTheme.attention)
         case .done:
             return .init(label: "\(name) finished the response", symbol: "questionmark", color: WorkspaceTheme.attention)
         default:
@@ -631,7 +656,7 @@ final class WorkspaceController: NSSplitViewController {
             guard let program = pane.program else { continue }
             let priority: Int
             switch program.state {
-            case .blocked: priority = 3
+            case .blocked, .error: priority = 3
             case .working: priority = 2
             case .done: priority = 1
             default: continue
@@ -640,6 +665,22 @@ final class WorkspaceController: NSSplitViewController {
                 displayed = program
                 highest = priority
                 earliest = pane.number
+            }
+        }
+        for (offset, tab) in (run.record.chatableTabs ?? []).enumerated() {
+            guard let program = chatableViews[tab.id]?.programStatus else { continue }
+            let priority: Int
+            switch program.state {
+            case .blocked, .error: priority = 3
+            case .working: priority = 2
+            case .done: priority = 1
+            default: continue
+            }
+            let order = 10_000 + offset
+            if priority > highest || (priority == highest && order < earliest) {
+                displayed = program
+                highest = priority
+                earliest = order
             }
         }
         return displayed
@@ -658,7 +699,7 @@ final class WorkspaceController: NSSplitViewController {
                 return
             }
             showDock(in: run, focus: focus)
-            if selectedExplorerID(run) == nil, selectedGitDiffID(run) == nil, run.record.selectedChromeTabID == nil, let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
+            if selectedExplorerID(run) == nil, selectedGitDiffID(run) == nil, selectedChatableTabID(run) == nil, run.record.selectedChromeTabID == nil, let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
         } else if let project = sidebar.selection as? WorkspaceProject {
             detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
                         button: "New Session", perform: { [weak self] in self?.newSession(in: project) })

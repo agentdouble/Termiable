@@ -1,10 +1,13 @@
 import AppKit
+import TerminalCore
+import UniformTypeIdentifiers
 
 /// Native macOS agent chat view embedded inside a dockable/splittable session tab.
 final class ChatableView: NSView {
     private static let maxColumnWidth: CGFloat = 820
 
     var onStateChanged: ((ChatableTabState) -> Void)?
+    var onStatusChanged: ((TerminalProgramStatus?) -> Void)?
     var onOpenInTerminal: ((ChatableTabState) -> Void)?
     var onOpenURL: ((URL) -> Void)?
 
@@ -15,9 +18,23 @@ final class ChatableView: NSView {
     private let transcriptStore: ChatableTranscriptStore
     private(set) var transcript = ChatableTranscriptDocument()
     private(set) var isRunning = false
+    private(set) var agentState: TerminalProgramStatus.State = .idle
+    private(set) var pendingAttachments: [ChatableImageAttachment] = []
+
+    var programStatus: TerminalProgramStatus? {
+        guard agentState != .idle else { return nil }
+        return TerminalProgramStatus(application: state.agent.programApplication, state: agentState)
+    }
+
+    var needsAttention: Bool {
+        agentState == .done || agentState == .error
+    }
 
     private let topBar = NSView()
     let agentSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    private let statusPill = NSStackView()
+    private let statusDot = NSView()
+    private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .medium)
     private let folderBadge = NSStackView()
     private let folderIcon = NSImageView()
     private let folderLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
@@ -34,9 +51,12 @@ final class ChatableView: NSView {
 
     private let composerOuter = NSView()
     private let composerFrame = NSView()
+    private let composerContentStack = NSStackView()
+    private let attachmentsStrip = NSStackView()
     private let inputScroll = NSScrollView()
     let inputView = ChatInputTextView()
     private var inputHeightConstraint: NSLayoutConstraint?
+    let attachButton = WorkspaceButton(symbol: "photo.badge.plus", help: "Joindre une image (ou glisser / ⌘V)", symbolSize: 13)
     let sendButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", title: "", emphasized: true, symbolSize: 13)
 
     private var activeHandle: ChatableTurnHandle?
@@ -47,6 +67,7 @@ final class ChatableView: NSView {
     private var streamingActivities: [String] = []
     private var streamRenderWork: DispatchWorkItem?
     private var lastSubmittedPrompt: String?
+    private var lastSubmittedAttachments: [ChatableImageAttachment] = []
     private var isPopulatingPopup = false
     private var appearanceObservation: NSKeyValueObservation?
 
@@ -62,6 +83,7 @@ final class ChatableView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityLabel("Chatable")
         setAccessibilityIdentifier("chatable.root.\(state.id.uuidString)")
+        registerForDraggedTypes([.fileURL, .png, .tiff])
         buildLayout()
         loadTranscript()
         syncHeader()
@@ -79,7 +101,14 @@ final class ChatableView: NSView {
     }
 
     func focus() {
+        acknowledgeStatus()
         window?.makeFirstResponder(inputView)
+    }
+
+    func acknowledgeStatus() {
+        if agentState == .done {
+            setAgentState(.idle)
+        }
     }
 
     func stopCurrentTurn() {
@@ -89,6 +118,7 @@ final class ChatableView: NSView {
         activeHandle = nil
         if isRunning {
             isRunning = false
+            setAgentState(.idle)
             updateComposerControls()
         }
     }
@@ -97,26 +127,76 @@ final class ChatableView: NSView {
         guard state.agent != agent else { return }
         if isRunning { stopCurrentTurn() }
         state.agent = agent
+        if agentState == .error || agentState == .done {
+            setAgentState(.idle)
+        }
         onStateChanged?(state)
         syncHeader()
         refreshEmptyState()
         updateComposerControls()
     }
 
-    func submit(prompt rawText: String) {
+    @discardableResult
+    func attachImage(from url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        guard ChatableImageAttachment.supportedExtensions.contains(ext),
+              let attachment = try? transcriptStore.copyAttachmentFile(from: url) else { return false }
+        pendingAttachments.append(attachment)
+        rebuildPendingAttachmentsStrip()
+        updateComposerControls()
+        return true
+    }
+
+    @discardableResult
+    func attachImage(_ image: NSImage, filename: String = "image.png") -> Bool {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]),
+              let attachment = try? transcriptStore.saveAttachmentData(png, filename: filename, fileExtension: "png") else {
+            return false
+        }
+        pendingAttachments.append(attachment)
+        rebuildPendingAttachmentsStrip()
+        updateComposerControls()
+        return true
+    }
+
+    func removePendingAttachment(id: UUID) {
+        if let idx = pendingAttachments.firstIndex(where: { $0.id == id }) {
+            let removed = pendingAttachments.remove(at: idx)
+            try? FileManager.default.removeItem(atPath: removed.localPath)
+            rebuildPendingAttachmentsStrip()
+            updateComposerControls()
+        }
+    }
+
+    func submit(prompt rawText: String, attachments explicitAttachments: [ChatableImageAttachment]? = nil) {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isRunning else { return }
+        let attachmentsToSend = explicitAttachments ?? pendingAttachments
+        guard (!trimmed.isEmpty || !attachmentsToSend.isEmpty), !isRunning else { return }
+
+        if explicitAttachments == nil {
+            pendingAttachments = []
+            rebuildPendingAttachmentsStrip()
+        }
 
         lastSubmittedPrompt = trimmed
-        let userMessage = ChatableMessage(role: .user, agent: state.agent, text: trimmed)
+        lastSubmittedAttachments = attachmentsToSend
+        let userMessage = ChatableMessage(
+            role: .user,
+            agent: state.agent,
+            text: trimmed,
+            attachments: attachmentsToSend
+        )
         let assistantMessage = ChatableMessage(role: .assistant, agent: state.agent, text: "")
         transcript.messages.append(userMessage)
         transcript.messages.append(assistantMessage)
 
         if state.title == nil {
             let firstLine = trimmed.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !firstLine.isEmpty {
-                let short = firstLine.count > 24 ? String(firstLine.prefix(24)) + "…" : firstLine
+            let fallbackTitle = !firstLine.isEmpty ? firstLine : (attachmentsToSend.first?.filename ?? "")
+            if !fallbackTitle.isEmpty {
+                let short = fallbackTitle.count > 24 ? String(fallbackTitle.prefix(24)) + "…" : fallbackTitle
                 state.title = short
                 onStateChanged?(state)
             }
@@ -128,6 +208,7 @@ final class ChatableView: NSView {
         streamingActivity = nil
         streamingActivities = []
         isRunning = true
+        setAgentState(.working)
 
         rebuildTranscript(scrollToBottom: true)
         updateComposerControls()
@@ -137,7 +218,8 @@ final class ChatableView: NSView {
             prompt: trimmed,
             conversationID: state.conversationID(for: state.agent),
             directory: state.directory,
-            connection: connection
+            connection: connection,
+            imagePaths: attachmentsToSend.map(\.localPath)
         )
         let targetMessageID = assistantMessage.id
         let requestAgent = state.agent
@@ -199,10 +281,26 @@ final class ChatableView: NSView {
         folderBadge.addArrangedSubview(folderLabel)
         folderBadge.translatesAutoresizingMaskIntoConstraints = false
 
-        let leftStack = NSStackView(views: [agentSelector, folderBadge])
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        statusDot.wantsLayer = true
+        statusDot.layer?.cornerRadius = 3.5
+        NSLayoutConstraint.activate([
+            statusDot.widthAnchor.constraint(equalToConstant: 7),
+            statusDot.heightAnchor.constraint(equalToConstant: 7),
+        ])
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusPill.orientation = .horizontal
+        statusPill.alignment = .centerY
+        statusPill.spacing = 5
+        statusPill.addArrangedSubview(statusDot)
+        statusPill.addArrangedSubview(statusLabel)
+        statusPill.isHidden = true
+
+        let leftStack = NSStackView(views: [agentSelector, folderBadge, statusPill])
         leftStack.orientation = .horizontal
         leftStack.alignment = .centerY
         leftStack.spacing = 10
+        leftStack.detachesHiddenViews = true
         leftStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(leftStack)
 
@@ -306,10 +404,33 @@ final class ChatableView: NSView {
         inputView.onFocusChanged = { [weak self] focused in
             guard let self else { return }
             WorkspaceTheme.setBorder(self.composerFrame, color: focused ? WorkspaceTheme.accent : WorkspaceTheme.border)
+            if focused {
+                self.acknowledgeStatus()
+            }
         }
         inputView.onTextChanged = { [weak self] in
             self?.updateComposerControls()
         }
+        inputView.onPasteImages = { [weak self] images, urls in
+            guard let self else { return false }
+            var attached = false
+            for url in urls where self.attachImage(from: url) {
+                attached = true
+            }
+            for (index, img) in images.enumerated() {
+                let name = images.count == 1 ? "capture.png" : "capture-\(index + 1).png"
+                if self.attachImage(img, filename: name) {
+                    attached = true
+                }
+            }
+            return attached
+        }
+
+        attachmentsStrip.orientation = .horizontal
+        attachmentsStrip.alignment = .centerY
+        attachmentsStrip.spacing = 8
+        attachmentsStrip.isHidden = true
+        attachmentsStrip.translatesAutoresizingMaskIntoConstraints = false
 
         inputScroll.drawsBackground = false
         inputScroll.hasVerticalScroller = true
@@ -318,16 +439,58 @@ final class ChatableView: NSView {
         inputScroll.borderType = .noBorder
         inputScroll.documentView = inputView
         inputScroll.translatesAutoresizingMaskIntoConstraints = false
-        composerFrame.addSubview(inputScroll)
+
+        attachButton.setAccessibilityIdentifier("chatable.attachImage")
+        attachButton.target = self
+        attachButton.action = #selector(attachImageTapped)
+        attachButton.translatesAutoresizingMaskIntoConstraints = false
 
         sendButton.setAccessibilityIdentifier("chatable.send")
         sendButton.target = self
         sendButton.action = #selector(sendOrStopTapped)
         sendButton.translatesAutoresizingMaskIntoConstraints = false
-        composerFrame.addSubview(sendButton)
+
+        let inputRow = NSView()
+        inputRow.translatesAutoresizingMaskIntoConstraints = false
+        inputRow.addSubview(attachButton)
+        inputRow.addSubview(inputScroll)
+        inputRow.addSubview(sendButton)
+
+        composerContentStack.orientation = .vertical
+        composerContentStack.alignment = .leading
+        composerContentStack.spacing = 6
+        composerContentStack.detachesHiddenViews = true
+        composerContentStack.translatesAutoresizingMaskIntoConstraints = false
+        composerContentStack.addArrangedSubview(attachmentsStrip)
+        composerContentStack.addArrangedSubview(inputRow)
+        composerFrame.addSubview(composerContentStack)
 
         let inputHeight = inputScroll.heightAnchor.constraint(equalToConstant: 36)
         inputHeightConstraint = inputHeight
+
+        NSLayoutConstraint.activate([
+            attachButton.leadingAnchor.constraint(equalTo: inputRow.leadingAnchor),
+            attachButton.bottomAnchor.constraint(equalTo: inputRow.bottomAnchor, constant: -2),
+            attachButton.widthAnchor.constraint(equalToConstant: 28),
+            attachButton.heightAnchor.constraint(equalToConstant: 28),
+
+            inputScroll.leadingAnchor.constraint(equalTo: attachButton.trailingAnchor, constant: 6),
+            inputScroll.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
+            inputScroll.topAnchor.constraint(equalTo: inputRow.topAnchor),
+            inputScroll.bottomAnchor.constraint(equalTo: inputRow.bottomAnchor),
+            inputHeight,
+
+            sendButton.trailingAnchor.constraint(equalTo: inputRow.trailingAnchor),
+            sendButton.bottomAnchor.constraint(equalTo: inputRow.bottomAnchor, constant: -2),
+            sendButton.widthAnchor.constraint(equalToConstant: 30),
+            sendButton.heightAnchor.constraint(equalToConstant: 28),
+
+            composerContentStack.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 8),
+            composerContentStack.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -8),
+            composerContentStack.topAnchor.constraint(equalTo: composerFrame.topAnchor, constant: 6),
+            composerContentStack.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -6),
+            inputRow.widthAnchor.constraint(equalTo: composerContentStack.widthAnchor),
+        ])
 
         // Keep preferred column widths strictly below windowSizeStayPut (500) so split panes and fullscreen never fight,
         // while staying above NSStackView's default hugging priority (250) so the chat column fills available space up to 820pt.
@@ -396,17 +559,6 @@ final class ChatableView: NSView {
             composerPreferredWidth,
             composerFrame.topAnchor.constraint(equalTo: composerOuter.topAnchor, constant: 10),
             composerFrame.bottomAnchor.constraint(equalTo: composerOuter.bottomAnchor, constant: -14),
-
-            inputScroll.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 10),
-            inputScroll.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
-            inputScroll.topAnchor.constraint(equalTo: composerFrame.topAnchor, constant: 6),
-            inputScroll.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -6),
-            inputHeight,
-
-            sendButton.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -8),
-            sendButton.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -7),
-            sendButton.widthAnchor.constraint(equalToConstant: 30),
-            sendButton.heightAnchor.constraint(equalToConstant: 28),
         ])
     }
 
@@ -567,6 +719,42 @@ final class ChatableView: NSView {
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
+    private func setAgentState(_ next: TerminalProgramStatus.State) {
+        let changed = (agentState != next)
+        agentState = next
+        refreshStatusIndicator()
+        if changed {
+            onStatusChanged?(programStatus)
+        }
+    }
+
+    private func refreshStatusIndicator() {
+        switch agentState {
+        case .working:
+            WorkspaceTheme.fill(statusDot, color: WorkspaceTheme.accent)
+            statusLabel.stringValue = streamingActivity ?? "En cours…"
+            statusLabel.textColor = WorkspaceTheme.accent
+            statusPill.isHidden = false
+        case .done:
+            WorkspaceTheme.fill(statusDot, color: WorkspaceTheme.attention)
+            statusLabel.stringValue = "Terminé"
+            statusLabel.textColor = WorkspaceTheme.attention
+            statusPill.isHidden = false
+        case .error:
+            WorkspaceTheme.fill(statusDot, color: WorkspaceTheme.attention)
+            statusLabel.stringValue = "Erreur"
+            statusLabel.textColor = WorkspaceTheme.attention
+            statusPill.isHidden = false
+        default:
+            statusPill.isHidden = true
+        }
+    }
+
+    private func isActivelyViewed() -> Bool {
+        guard let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else { return false }
+        return true
+    }
+
     private func handleStreamUpdate(_ update: ChatableStreamUpdate, messageID: UUID, agent: SessionAgent) {
         guard activeAssistantMessageID == messageID else { return }
         switch update {
@@ -580,6 +768,7 @@ final class ChatableView: NSView {
             scheduleStreamRender()
         case .activity(let label):
             streamingActivity = label
+            refreshStatusIndicator()
             scheduleStreamRender()
         case .activityLog(let entry):
             if streamingActivities.last != entry {
@@ -628,12 +817,14 @@ final class ChatableView: NSView {
             transcript.messages[index].activities = streamingActivities
             transcript.messages[index].error = nil
             saveTranscript()
+            setAgentState(isActivelyViewed() ? .idle : .done)
 
         case .failure(let errorMessage):
             transcript.messages[index].text = streamingBuffer
             transcript.messages[index].activities = streamingActivities
             transcript.messages[index].error = errorMessage
             saveTranscript()
+            setAgentState(.error)
 
         case .cancelled:
             if streamingBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -643,6 +834,7 @@ final class ChatableView: NSView {
                 transcript.messages[index].activities = streamingActivities
             }
             saveTranscript()
+            setAgentState(.idle)
         }
 
         streamingBuffer = ""
@@ -656,6 +848,8 @@ final class ChatableView: NSView {
 
     private func updateComposerControls() {
         let hasText = !inputView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasAttachments = !pendingAttachments.isEmpty
+        attachButton.isEnabled = !isRunning
         if isRunning {
             sendButton.image = WorkspaceTheme.symbol("stop.fill", size: 11, weight: .semibold, color: .white)
             sendButton.toolTip = "Arrêter"
@@ -663,7 +857,7 @@ final class ChatableView: NSView {
         } else {
             sendButton.image = WorkspaceTheme.symbol("arrow.up", size: 13, weight: .semibold, color: .white)
             sendButton.toolTip = "Envoyer (↩)"
-            sendButton.isEnabled = hasText
+            sendButton.isEnabled = hasText || hasAttachments
         }
 
         if let layoutManager = inputView.layoutManager, let container = inputView.textContainer {
@@ -676,10 +870,26 @@ final class ChatableView: NSView {
         }
     }
 
+    private func rebuildPendingAttachmentsStrip() {
+        for view in attachmentsStrip.arrangedSubviews {
+            attachmentsStrip.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        attachmentsStrip.isHidden = pendingAttachments.isEmpty
+        for item in pendingAttachments {
+            let chip = ChatableAttachmentThumbView(attachment: item, removable: true)
+            chip.onRemove = { [weak self] in self?.removePendingAttachment(id: item.id) }
+            chip.onOpen = {
+                NSWorkspace.shared.open(URL(fileURLWithPath: item.localPath))
+            }
+            attachmentsStrip.addArrangedSubview(chip)
+        }
+    }
+
     private func submitOrStopFromReturn() {
         guard !isRunning else { return }
         let text = inputView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
         inputView.string = ""
         inputView.needsDisplay = true
         updateComposerControls()
@@ -688,6 +898,7 @@ final class ChatableView: NSView {
 
     private func retryLastPrompt() {
         guard !isRunning, let prompt = lastSubmittedPrompt else { return }
+        let attachments = lastSubmittedAttachments
         if transcript.messages.last?.role == .assistant && transcript.messages.last?.error != nil {
             transcript.messages.removeLast()
             if transcript.messages.last?.role == .user {
@@ -695,7 +906,70 @@ final class ChatableView: NSView {
             }
             saveTranscript()
         }
-        submit(prompt: prompt)
+        submit(prompt: prompt, attachments: attachments)
+    }
+
+    @objc private func attachImageTapped() {
+        guard !isRunning else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "Joindre"
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let self else { return }
+            for url in panel.urls {
+                _ = self.attachImage(from: url)
+            }
+            self.focus()
+        }
+        if let window {
+            panel.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+            handleResponse(panel.runModal())
+        }
+    }
+
+    // MARK: - Drag & Drop Images
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !isRunning, hasImageDragPayload(sender.draggingPasteboard) else { return [] }
+        WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.accent)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
+        guard !isRunning else { return false }
+        let pb = sender.draggingPasteboard
+        var attached = false
+        if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            for url in fileURLs where attachImage(from: url) {
+                attached = true
+            }
+        }
+        if !attached {
+            if let png = pb.data(forType: .png), let img = NSImage(data: png), attachImage(img, filename: "image.png") {
+                attached = true
+            } else if let tiff = pb.data(forType: .tiff), let img = NSImage(data: tiff), attachImage(img, filename: "image.png") {
+                attached = true
+            }
+        }
+        if attached { focus() }
+        return attached
+    }
+
+    private func hasImageDragPayload(_ pb: NSPasteboard) -> Bool {
+        if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           fileURLs.contains(where: { ChatableImageAttachment.supportedExtensions.contains($0.pathExtension.lowercased()) }) {
+            return true
+        }
+        return pb.data(forType: .png) != nil || pb.data(forType: .tiff) != nil
     }
 
     @objc private func sendOrStopTapped() {
@@ -722,10 +996,16 @@ final class ChatableView: NSView {
 
     @objc private func resetTapped() {
         stopCurrentTurn()
+        for item in pendingAttachments {
+            try? FileManager.default.removeItem(atPath: item.localPath)
+        }
+        pendingAttachments = []
+        rebuildPendingAttachmentsStrip()
         transcript = ChatableTranscriptDocument()
         saveTranscript()
         state.conversationIDs = [:]
         state.title = nil
+        setAgentState(.idle)
         onStateChanged?(state)
         rebuildTranscript(scrollToBottom: false)
         focus()
@@ -796,15 +1076,41 @@ private final class ChatableMessageRowView: NSView {
         bubble.layer?.borderWidth = 1
         bubble.layer?.cornerRadius = 14
 
-        let label = ChatableUserMessageLabel(text: message.text)
-        bubble.addSubview(label)
+        let contentStack = NSStackView()
+        contentStack.orientation = .vertical
+        contentStack.alignment = .leading
+        contentStack.spacing = 8
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+
+        if !message.attachments.isEmpty {
+            let thumbs = NSStackView()
+            thumbs.orientation = .horizontal
+            thumbs.alignment = .centerY
+            thumbs.spacing = 8
+            for attachment in message.attachments {
+                let thumb = ChatableAttachmentThumbView(attachment: attachment, removable: false, size: NSSize(width: 120, height: 84))
+                thumb.onOpen = {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: attachment.localPath))
+                }
+                thumbs.addArrangedSubview(thumb)
+            }
+            contentStack.addArrangedSubview(thumbs)
+        }
+
+        let cleanedText = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanedText.isEmpty {
+            let label = ChatableUserMessageLabel(text: cleanedText)
+            contentStack.addArrangedSubview(label)
+        }
+
+        bubble.addSubview(contentStack)
         addSubview(bubble)
 
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -14),
-            label.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9),
-            label.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -9),
+            contentStack.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14),
+            contentStack.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -14),
+            contentStack.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9),
+            contentStack.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -9),
 
             bubble.trailingAnchor.constraint(equalTo: trailingAnchor),
             bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 48),
@@ -991,4 +1297,78 @@ private final class ChatableUserMessageLabel: NSTextField {
             invalidateIntrinsicContentSize()
         }
     }
+}
+
+/// Clickable rounded thumbnail card for attached images (in the composer strip and user bubbles).
+private final class ChatableAttachmentThumbView: NSView {
+    var onRemove: (() -> Void)?
+    var onOpen: (() -> Void)?
+
+    init(
+        attachment: ChatableImageAttachment,
+        removable: Bool,
+        size: NSSize = NSSize(width: 56, height: 56)
+    ) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
+        toolTip = attachment.filename
+        setAccessibilityLabel(attachment.filename)
+
+        let imageView = NSImageView()
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        if let image = NSImage(contentsOfFile: attachment.localPath) {
+            imageView.image = image
+        } else {
+            imageView.image = WorkspaceTheme.symbol("photo", size: 18, weight: .regular, color: WorkspaceTheme.muted)
+            imageView.imageScaling = .scaleProportionallyDown
+        }
+        addSubview(imageView)
+
+        let click = NSClickGestureRecognizer(target: self, action: #selector(openTapped))
+        imageView.addGestureRecognizer(click)
+
+        var constraints: [NSLayoutConstraint] = [
+            widthAnchor.constraint(equalToConstant: size.width),
+            heightAnchor.constraint(equalToConstant: size.height),
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ]
+
+        if removable {
+            let removeButton = NSButton()
+            removeButton.translatesAutoresizingMaskIntoConstraints = false
+            removeButton.isBordered = false
+            removeButton.wantsLayer = true
+            removeButton.layer?.cornerRadius = 8
+            removeButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+            removeButton.image = WorkspaceTheme.symbol("xmark", size: 8.5, weight: .bold, color: .white)
+            removeButton.toolTip = "Retirer \(attachment.filename)"
+            removeButton.setAccessibilityLabel("Retirer \(attachment.filename)")
+            removeButton.target = self
+            removeButton.action = #selector(removeTapped)
+            addSubview(removeButton)
+            constraints += [
+                removeButton.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+                removeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
+                removeButton.widthAnchor.constraint(equalToConstant: 16),
+                removeButton.heightAnchor.constraint(equalToConstant: 16),
+            ]
+        }
+
+        NSLayoutConstraint.activate(constraints)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func removeTapped() { onRemove?() }
+    @objc private func openTapped() { onOpen?() }
 }

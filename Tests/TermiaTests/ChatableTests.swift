@@ -299,6 +299,87 @@ final class ChatableTests: XCTestCase {
         XCTAssertGreaterThan(brightPixels, 150, "Assistant Markdown glyphs must render visibly in Dark Mode (got \(brightPixels) bright pixels)")
     }
 
+    func testImageAttachmentsForwardToAgyClaudeAndCodexAndPersist() throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // CLI argument building for all 3 agents with attached images.
+        let sampleImg = tempDir.appendingPathComponent("screen.png").path
+        let agyBuilt = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .agy, prompt: "Regarde", conversationID: nil, directory: tempDir.path, connection: nil, imagePaths: [sampleImg]
+        ))
+        XCTAssertTrue(agyBuilt.arguments.contains("--add-dir"))
+        XCTAssertTrue(agyBuilt.arguments.contains(tempDir.path))
+        XCTAssertTrue(agyBuilt.arguments.last?.contains(sampleImg) == true)
+
+        let claudeBuilt = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .claude, prompt: "", conversationID: "sid-1", directory: tempDir.path, connection: nil, imagePaths: [sampleImg]
+        ))
+        XCTAssertTrue(claudeBuilt.arguments.contains("--add-dir"))
+        XCTAssertTrue(claudeBuilt.arguments.last?.contains(sampleImg) == true)
+
+        let codexBuilt = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .codex, prompt: "Fix UI", conversationID: "thr-1", directory: tempDir.path, connection: nil, imagePaths: [sampleImg]
+        ))
+        XCTAssertEqual(codexBuilt.arguments, ["exec", "resume", "thr-1", "--json", "--skip-git-repo-check", "-i", sampleImg, "-"])
+        XCTAssertEqual(codexBuilt.stdinPrompt, "Fix UI")
+
+        // Attach an NSImage in ChatableView, send image-only turn, verify state transitions & persistence.
+        let storeURL = tempDir.appendingPathComponent("tab.json")
+        let transcriptStore = ChatableTranscriptStore(url: storeURL)
+        let view = ChatableView(
+            state: ChatableTabState(directory: tempDir.path, agent: .agy),
+            connection: nil,
+            transcriptStore: transcriptStore
+        )
+        let fake = FakeChatableAgentClient()
+        fake.outcomes = [.success(ChatableTurnResult(conversationID: "cid-img", responseText: "Image analysée."))]
+        view.agentClient = fake
+
+        var observedStates: [TerminalProgramStatus.State?] = []
+        view.onStatusChanged = { status in observedStates.append(status?.state) }
+
+        let img = NSImage(size: NSSize(width: 24, height: 24))
+        img.lockFocus()
+        NSColor.systemOrange.setFill()
+        NSRect(x: 0, y: 0, width: 24, height: 24).fill()
+        img.unlockFocus()
+
+        XCTAssertTrue(view.attachImage(img, filename: "capture.png"))
+        XCTAssertEqual(view.pendingAttachments.count, 1)
+        let savedPath = view.pendingAttachments[0].localPath
+        XCTAssertTrue(FileManager.default.fileExists(atPath: savedPath))
+
+        let done = expectation(description: "Image turn completes")
+        view.submit(prompt: "")
+        XCTAssertEqual(view.agentState, .working)
+        XCTAssertEqual(view.programStatus, TerminalProgramStatus(application: "antigravity", state: .working))
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            if !view.isRunning { done.fulfill() }
+        }
+        wait(for: [done], timeout: 2.0)
+
+        XCTAssertTrue(view.pendingAttachments.isEmpty)
+        XCTAssertEqual(fake.requests.count, 1)
+        XCTAssertEqual(fake.requests[0].imagePaths, [savedPath])
+        // Since view is not attached to a key window, completion raises `.done` (needsAttention = true).
+        XCTAssertEqual(view.agentState, .done)
+        XCTAssertTrue(view.needsAttention)
+        XCTAssertEqual(observedStates, [.working, .done])
+
+        view.acknowledgeStatus()
+        XCTAssertEqual(view.agentState, .idle)
+        XCTAssertFalse(view.needsAttention)
+        XCTAssertNil(view.programStatus)
+
+        let reloaded = transcriptStore.load()
+        XCTAssertEqual(reloaded.messages.first?.attachments.count, 1)
+        XCTAssertEqual(reloaded.messages.first?.attachments.first?.filename, "capture.png")
+    }
+
     @MainActor
     func testControlOpenChatableCreatesSplittableTabAndSupportsRemove() async throws {
         _ = NSApplication.shared
