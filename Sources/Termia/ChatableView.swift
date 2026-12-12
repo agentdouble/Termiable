@@ -20,6 +20,8 @@ final class ChatableView: NSView {
     private(set) var isRunning = false
     private(set) var agentState: TerminalProgramStatus.State = .idle
     private(set) var pendingAttachments: [ChatableImageAttachment] = []
+    private(set) var queuedPrompts: [ChatableQueuedPrompt] = []
+    private(set) var isPinnedToBottom = true
 
     var programStatus: TerminalProgramStatus? {
         guard agentState != .idle else { return nil }
@@ -37,15 +39,18 @@ final class ChatableView: NSView {
     private let statusPill = NSStackView()
     private let statusDot = NSView()
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .medium)
+    let usageLabel = WorkspaceTheme.label("", size: 10.5, color: WorkspaceTheme.muted, weight: .medium)
     private let folderBadge = NSStackView()
     private let folderIcon = NSImageView()
     private let folderLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
+    let historyButton = WorkspaceButton(symbol: "clock.arrow.circlepath", help: "Historique des discussions du dossier")
     let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal")
     let resetButton = WorkspaceButton(symbol: "arrow.counterclockwise", help: "Nouvelle discussion", title: "Nouveau")
 
     private let scrollView = NSScrollView()
     private let documentView = ChatFlippedDocumentView()
     private let transcriptStack = NSStackView()
+    let scrollToBottomButton = WorkspaceButton(symbol: "arrow.down", help: "Revenir en bas", symbolSize: 12)
     private let emptyStateView = NSStackView()
     private let emptyTitle = WorkspaceTheme.label("Chatable", size: 18, color: WorkspaceTheme.text, weight: .medium)
     private let emptyFolderLabel = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted, weight: .regular)
@@ -54,11 +59,14 @@ final class ChatableView: NSView {
     private let composerOuter = NSView()
     private let composerFrame = NSView()
     private let composerContentStack = NSStackView()
+    private let queueStrip = NSStackView()
     private let attachmentsStrip = NSStackView()
     private let inputScroll = NSScrollView()
     let inputView = ChatInputTextView()
+    let inlineMenu = ChatableInlineMenuView()
     private var inputHeightConstraint: NSLayoutConstraint?
-    let attachButton = WorkspaceButton(symbol: "photo.badge.plus", help: "Joindre une image (ou glisser / ⌘V)", symbolSize: 13)
+    let attachButton = WorkspaceButton(symbol: "paperclip", help: "Joindre une image ou un fichier (ou glisser / ⌘V)", symbolSize: 13)
+    let stopButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter l’agent", symbolSize: 10.5)
     let sendButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", title: "", emphasized: true, symbolSize: 13)
 
     private var activeHandle: ChatableTurnHandle?
@@ -68,12 +76,23 @@ final class ChatableView: NSView {
     private var streamingActivity: String?
     private var streamingLiveOutput: String?
     private var streamingActivities: [String] = []
+    private var streamingPromptChoices: [ChatableQuestionPrompt] = []
     private var streamRenderWork: DispatchWorkItem?
     private var lastSubmittedPrompt: String?
     private var lastSubmittedAttachments: [ChatableImageAttachment] = []
     private var configSnapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [:]
     private var loadingConfigAgents: Set<SessionAgent> = []
+    private var indexedFiles: [String] = []
+    private var lastFileScanDate: Date?
+    private var isScanningFiles = false
+    private var slashCommands: [ChatableSlashCommand] = ChatableSlashCatalog.builtInCommands
+    private var activeTrigger: ChatableAutocompleteTrigger?
+    private var promptHistoryIndex: Int?
+    private var savedDraftBeforeHistory = ""
+    private var isUpdatingInputProgrammatically = false
+    private var isProgrammaticScroll = false
     private var isPopulatingPopup = false
+    private var scrollBoundsObserver: NSObjectProtocol?
     private var appearanceObservation: NSKeyValueObservation?
 
     init(
@@ -92,7 +111,9 @@ final class ChatableView: NSView {
         buildLayout()
         loadTranscript()
         syncHeader()
+        refreshUsageIndicator()
         refreshAgentConfig(for: state.agent)
+        loadSlashCatalogAsync()
         refreshEmptyState()
         appearanceObservation = observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.refreshThemeColors() }
@@ -102,8 +123,20 @@ final class ChatableView: NSView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
+        if let scrollBoundsObserver {
+            NotificationCenter.default.removeObserver(scrollBoundsObserver)
+        }
         appearanceObservation?.invalidate()
         stopCurrentTurn()
+    }
+
+    func setIndexedFilesForTesting(_ files: [String]) {
+        indexedFiles = files
+        lastFileScanDate = Date()
+    }
+
+    func setSlashCommandsForTesting(_ commands: [ChatableSlashCommand]) {
+        slashCommands = commands
     }
 
     func focus() {
@@ -223,15 +256,32 @@ final class ChatableView: NSView {
     func submit(prompt rawText: String, attachments explicitAttachments: [ChatableImageAttachment]? = nil) {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsToSend = explicitAttachments ?? pendingAttachments
-        guard (!trimmed.isEmpty || !attachmentsToSend.isEmpty), !isRunning else { return }
+        guard !trimmed.isEmpty || !attachmentsToSend.isEmpty else { return }
+
+        // Handle immediate slash commands even when typed manually without clicking the autocomplete menu.
+        if attachmentsToSend.isEmpty, handleDirectSlashCommandIfImmediate(trimmed) {
+            return
+        }
+
+        if isRunning {
+            if explicitAttachments == nil {
+                pendingAttachments = []
+                rebuildPendingAttachmentsStrip()
+            }
+            enqueuePrompt(text: trimmed, attachments: attachmentsToSend)
+            return
+        }
 
         if explicitAttachments == nil {
             pendingAttachments = []
             rebuildPendingAttachmentsStrip()
         }
 
-        lastSubmittedPrompt = trimmed
+        let dispatchedPrompt = expandSlashPromptIfNeeded(trimmed)
+        lastSubmittedPrompt = dispatchedPrompt
         lastSubmittedAttachments = attachmentsToSend
+        promptHistoryIndex = nil
+        savedDraftBeforeHistory = ""
         let userMessage = ChatableMessage(
             role: .user,
             agent: state.agent,
@@ -252,13 +302,17 @@ final class ChatableView: NSView {
             }
         }
         saveTranscript()
+        archiveCurrentConversation()
 
         activeAssistantMessageID = assistantMessage.id
         streamingBuffer = ""
         streamingActivity = nil
         streamingLiveOutput = nil
         streamingActivities = []
+        streamingPromptChoices = []
         isRunning = true
+        isPinnedToBottom = true
+        updateScrollToBottomButtonVisibility()
         setAgentState(.working)
 
         rebuildTranscript(scrollToBottom: true)
@@ -266,7 +320,7 @@ final class ChatableView: NSView {
 
         let request = ChatableTurnRequest(
             agent: state.agent,
-            prompt: trimmed,
+            prompt: dispatchedPrompt,
             conversationID: state.conversationID(for: state.agent),
             directory: state.directory,
             connection: connection,
@@ -290,6 +344,73 @@ final class ChatableView: NSView {
                 }
             }
         )
+    }
+
+    func enqueuePrompt(text: String, attachments: [ChatableImageAttachment] = []) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        queuedPrompts.append(ChatableQueuedPrompt(text: trimmed, attachments: attachments))
+        rebuildQueueStrip()
+        updateComposerControls()
+    }
+
+    func removeQueuedPrompt(id: UUID) {
+        queuedPrompts.removeAll { $0.id == id }
+        rebuildQueueStrip()
+        updateComposerControls()
+    }
+
+    func editQueuedPrompt(id: UUID) {
+        guard let idx = queuedPrompts.firstIndex(where: { $0.id == id }) else { return }
+        let item = queuedPrompts.remove(at: idx)
+        if !item.attachments.isEmpty {
+            pendingAttachments.append(contentsOf: item.attachments)
+            rebuildPendingAttachmentsStrip()
+        }
+        setInputTextProgrammatically(item.text)
+        rebuildQueueStrip()
+        updateComposerControls()
+        focus()
+    }
+
+    func insertFileMention(for url: URL) {
+        let token = ChatableAutocompleteParser.mentionToken(for: url, relativeTo: state.directory)
+        let existing = inputView.string
+        let selected = inputView.selectedRange()
+        let insertLocation = min(max(0, selected.location), (existing as NSString).length)
+        let needsLeadingSpace = insertLocation > 0 && !(existing as NSString).substring(with: NSRange(location: insertLocation - 1, length: 1)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let replacement = (needsLeadingSpace ? " " : "") + token + " "
+        let mutable = NSMutableString(string: existing)
+        mutable.replaceCharacters(in: NSRange(location: insertLocation, length: min(selected.length, mutable.length - insertLocation)), with: replacement)
+        setInputTextProgrammatically(mutable as String, cursorLocation: insertLocation + (replacement as NSString).length)
+    }
+
+    func restoreConversation(_ archived: ChatableArchivedConversation) {
+        if isRunning { stopCurrentTurn() }
+        archiveCurrentConversation()
+        transcript = ChatableTranscriptDocument(
+            version: 1,
+            threadID: archived.id,
+            messages: archived.messages,
+            usage: archived.usage
+        )
+        state.agent = archived.agent
+        state.conversationIDs = archived.conversationIDs
+        state.title = archived.title
+        saveTranscript()
+        setAgentState(.idle)
+        onStateChanged?(state)
+        syncHeader()
+        refreshAgentConfig(for: state.agent)
+        refreshUsageIndicator()
+        isPinnedToBottom = true
+        rebuildTranscript(scrollToBottom: true)
+        updateComposerControls()
+        focus()
+    }
+
+    func archivedConversations() -> [ChatableArchivedConversation] {
+        transcriptStore.conversationArchive(for: state.directory).load()
     }
 
     // MARK: - Layout
@@ -365,13 +486,23 @@ final class ChatableView: NSView {
         statusPill.addArrangedSubview(statusLabel)
         statusPill.isHidden = true
 
-        let leftStack = NSStackView(views: [agentSelector, modelSelector, effortSelector, folderBadge, statusPill])
+        usageLabel.font = WorkspaceTheme.mono(10.5, weight: .medium)
+        usageLabel.textColor = WorkspaceTheme.muted
+        usageLabel.lineBreakMode = .byTruncatingTail
+        usageLabel.isHidden = true
+        usageLabel.setAccessibilityIdentifier("chatable.usage")
+
+        let leftStack = NSStackView(views: [agentSelector, modelSelector, effortSelector, folderBadge, statusPill, usageLabel])
         leftStack.orientation = .horizontal
         leftStack.alignment = .centerY
         leftStack.spacing = 8
         leftStack.detachesHiddenViews = true
         leftStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(leftStack)
+
+        historyButton.setAccessibilityIdentifier("chatable.history")
+        historyButton.target = self
+        historyButton.action = #selector(historyTapped)
 
         openTerminalButton.setAccessibilityIdentifier("chatable.openTerminal")
         openTerminalButton.target = self
@@ -381,7 +512,7 @@ final class ChatableView: NSView {
         resetButton.target = self
         resetButton.action = #selector(resetTapped)
 
-        let rightStack = NSStackView(views: [openTerminalButton, resetButton])
+        let rightStack = NSStackView(views: [historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 6
@@ -395,7 +526,16 @@ final class ChatableView: NSView {
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.contentView.postsBoundsChangedNotifications = true
         addSubview(scrollView)
+
+        scrollBoundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleScrollBoundsChanged()
+        }
 
         documentView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = documentView
@@ -405,6 +545,25 @@ final class ChatableView: NSView {
         transcriptStack.spacing = 18
         transcriptStack.translatesAutoresizingMaskIntoConstraints = false
         documentView.addSubview(transcriptStack)
+
+        scrollToBottomButton.translatesAutoresizingMaskIntoConstraints = false
+        scrollToBottomButton.setAccessibilityIdentifier("chatable.scrollToBottom")
+        scrollToBottomButton.target = self
+        scrollToBottomButton.action = #selector(scrollToBottomTapped)
+        scrollToBottomButton.isHidden = true
+        scrollToBottomButton.wantsLayer = true
+        WorkspaceTheme.fill(scrollToBottomButton, color: WorkspaceTheme.sidebar)
+        WorkspaceTheme.setBorder(scrollToBottomButton, color: WorkspaceTheme.border)
+        scrollToBottomButton.layer?.borderWidth = 1
+        scrollToBottomButton.layer?.cornerRadius = 15
+        scrollToBottomButton.shadow = {
+            let s = NSShadow()
+            s.shadowBlurRadius = 10
+            s.shadowOffset = NSSize(width: 0, height: -2)
+            s.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            return s
+        }()
+        addSubview(scrollToBottomButton)
 
         // Empty state
         emptyTitle.font = WorkspaceTheme.display(18)
@@ -470,15 +629,26 @@ final class ChatableView: NSView {
         inputView.setAccessibilityLabel("Message pour l’agent")
         inputView.setAccessibilityIdentifier("chatable.input")
         inputView.onSubmit = { [weak self] in self?.submitOrStopFromReturn() }
+        inputView.onSpecialKey = { [weak self] event in
+            self?.handleInputSpecialKey(event) ?? false
+        }
         inputView.onFocusChanged = { [weak self] focused in
             guard let self else { return }
             WorkspaceTheme.setBorder(self.composerFrame, color: focused ? WorkspaceTheme.accent : WorkspaceTheme.border)
             if focused {
                 self.acknowledgeStatus()
+            } else {
+                self.inlineMenu.dismiss()
+                self.activeTrigger = nil
             }
         }
         inputView.onTextChanged = { [weak self] in
-            self?.updateComposerControls()
+            guard let self else { return }
+            if !self.isUpdatingInputProgrammatically {
+                self.promptHistoryIndex = nil
+            }
+            self.updateComposerControls()
+            self.refreshAutocomplete()
         }
         inputView.onPasteImages = { [weak self] images, urls in
             guard let self else { return false }
@@ -494,6 +664,12 @@ final class ChatableView: NSView {
             }
             return attached
         }
+
+        queueStrip.orientation = .vertical
+        queueStrip.alignment = .leading
+        queueStrip.spacing = 4
+        queueStrip.isHidden = true
+        queueStrip.translatesAutoresizingMaskIntoConstraints = false
 
         attachmentsStrip.orientation = .horizontal
         attachmentsStrip.alignment = .centerY
@@ -514,25 +690,44 @@ final class ChatableView: NSView {
         attachButton.action = #selector(attachImageTapped)
         attachButton.translatesAutoresizingMaskIntoConstraints = false
 
+        stopButton.setAccessibilityIdentifier("chatable.stop")
+        stopButton.target = self
+        stopButton.action = #selector(stopButtonTapped)
+        stopButton.isHidden = true
+        stopButton.translatesAutoresizingMaskIntoConstraints = false
+
         sendButton.setAccessibilityIdentifier("chatable.send")
         sendButton.target = self
         sendButton.action = #selector(sendOrStopTapped)
         sendButton.translatesAutoresizingMaskIntoConstraints = false
 
+        let trailingControls = NSStackView(views: [stopButton, sendButton])
+        trailingControls.orientation = .horizontal
+        trailingControls.alignment = .centerY
+        trailingControls.spacing = 4
+        trailingControls.detachesHiddenViews = true
+        trailingControls.translatesAutoresizingMaskIntoConstraints = false
+
         let inputRow = NSView()
         inputRow.translatesAutoresizingMaskIntoConstraints = false
         inputRow.addSubview(attachButton)
         inputRow.addSubview(inputScroll)
-        inputRow.addSubview(sendButton)
+        inputRow.addSubview(trailingControls)
 
         composerContentStack.orientation = .vertical
         composerContentStack.alignment = .leading
         composerContentStack.spacing = 6
         composerContentStack.detachesHiddenViews = true
         composerContentStack.translatesAutoresizingMaskIntoConstraints = false
+        composerContentStack.addArrangedSubview(queueStrip)
         composerContentStack.addArrangedSubview(attachmentsStrip)
         composerContentStack.addArrangedSubview(inputRow)
         composerFrame.addSubview(composerContentStack)
+
+        inlineMenu.onSelect = { [weak self] item in
+            self?.applyAutocompleteItem(item)
+        }
+        addSubview(inlineMenu)
 
         let inputHeight = inputScroll.heightAnchor.constraint(equalToConstant: 36)
         inputHeightConstraint = inputHeight
@@ -544,13 +739,15 @@ final class ChatableView: NSView {
             attachButton.heightAnchor.constraint(equalToConstant: 28),
 
             inputScroll.leadingAnchor.constraint(equalTo: attachButton.trailingAnchor, constant: 6),
-            inputScroll.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
+            inputScroll.trailingAnchor.constraint(equalTo: trailingControls.leadingAnchor, constant: -8),
             inputScroll.topAnchor.constraint(equalTo: inputRow.topAnchor),
             inputScroll.bottomAnchor.constraint(equalTo: inputRow.bottomAnchor),
             inputHeight,
 
-            sendButton.trailingAnchor.constraint(equalTo: inputRow.trailingAnchor),
-            sendButton.bottomAnchor.constraint(equalTo: inputRow.bottomAnchor, constant: -2),
+            trailingControls.trailingAnchor.constraint(equalTo: inputRow.trailingAnchor),
+            trailingControls.bottomAnchor.constraint(equalTo: inputRow.bottomAnchor, constant: -2),
+            stopButton.widthAnchor.constraint(equalToConstant: 28),
+            stopButton.heightAnchor.constraint(equalToConstant: 28),
             sendButton.widthAnchor.constraint(equalToConstant: 30),
             sendButton.heightAnchor.constraint(equalToConstant: 28),
 
@@ -558,6 +755,7 @@ final class ChatableView: NSView {
             composerContentStack.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor, constant: -8),
             composerContentStack.topAnchor.constraint(equalTo: composerFrame.topAnchor, constant: 6),
             composerContentStack.bottomAnchor.constraint(equalTo: composerFrame.bottomAnchor, constant: -6),
+            queueStrip.widthAnchor.constraint(equalTo: composerContentStack.widthAnchor),
             inputRow.widthAnchor.constraint(equalTo: composerContentStack.widthAnchor),
         ])
 
@@ -628,6 +826,15 @@ final class ChatableView: NSView {
             composerPreferredWidth,
             composerFrame.topAnchor.constraint(equalTo: composerOuter.topAnchor, constant: 10),
             composerFrame.bottomAnchor.constraint(equalTo: composerOuter.bottomAnchor, constant: -14),
+
+            scrollToBottomButton.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -20),
+            scrollToBottomButton.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -12),
+            scrollToBottomButton.widthAnchor.constraint(equalToConstant: 30),
+            scrollToBottomButton.heightAnchor.constraint(equalToConstant: 30),
+
+            inlineMenu.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor),
+            inlineMenu.trailingAnchor.constraint(equalTo: composerFrame.trailingAnchor),
+            inlineMenu.bottomAnchor.constraint(equalTo: composerFrame.topAnchor, constant: -6),
         ])
     }
 
@@ -793,6 +1000,10 @@ final class ChatableView: NSView {
         WorkspaceTheme.fill(composerOuter, color: WorkspaceTheme.canvas)
         WorkspaceTheme.fill(composerFrame, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
+        WorkspaceTheme.fill(scrollToBottomButton, color: WorkspaceTheme.sidebar)
+        WorkspaceTheme.setBorder(scrollToBottomButton, color: WorkspaceTheme.border)
+        WorkspaceTheme.fill(inlineMenu, color: WorkspaceTheme.sidebar)
+        WorkspaceTheme.setBorder(inlineMenu, color: WorkspaceTheme.border)
         inputView.textColor = WorkspaceTheme.text
         inputView.insertionPointColor = WorkspaceTheme.spark
         inputView.typingAttributes = [
@@ -802,15 +1013,48 @@ final class ChatableView: NSView {
         inputView.needsDisplay = true
     }
 
+    private func refreshUsageIndicator() {
+        let modelHint = state.modelOverride(for: state.agent) ?? configSnapshots[state.agent]?.configuredModel
+        if let usage = transcript.usage,
+           let compact = usage.compactDisplay(agent: state.agent, modelHint: modelHint) {
+            usageLabel.stringValue = compact
+            usageLabel.toolTip = usage.detailedTooltip(agent: state.agent, modelHint: modelHint)
+            usageLabel.isHidden = false
+        } else {
+            usageLabel.stringValue = ""
+            usageLabel.toolTip = nil
+            usageLabel.isHidden = true
+        }
+    }
+
     // MARK: - Transcript & Streaming
 
     private func loadTranscript() {
         transcript = transcriptStore.load()
+        refreshUsageIndicator()
         rebuildTranscript(scrollToBottom: true)
     }
 
     private func saveTranscript() {
         try? transcriptStore.save(transcript)
+    }
+
+    private func archiveCurrentConversation() {
+        guard !transcript.messages.isEmpty else { return }
+        let title = state.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? state.title!
+            : state.tabTitle
+        let snapshot = ChatableArchivedConversation(
+            id: transcript.threadID,
+            directory: state.directory,
+            title: title,
+            agent: state.agent,
+            conversationIDs: state.conversationIDs,
+            messages: transcript.messages,
+            usage: transcript.usage,
+            updatedAt: Date()
+        )
+        transcriptStore.conversationArchive(for: state.directory).upsert(snapshot)
     }
 
     private func rebuildTranscript(scrollToBottom: Bool) {
@@ -820,6 +1064,7 @@ final class ChatableView: NSView {
             view.removeFromSuperview()
         }
 
+        let lastMessageID = transcript.messages.last?.id
         for message in transcript.messages {
             let isStreamingThis = isRunning && message.id == activeAssistantMessageID
             let displayMessage: ChatableMessage
@@ -831,17 +1076,31 @@ final class ChatableView: NSView {
             } else {
                 displayMessage = message
             }
-            let canRetry = !isRunning && message.role == .assistant && message.error != nil
-                && message.id == transcript.messages.last?.id && lastSubmittedPrompt != nil
+            let isLastCompletedAssistant = !isRunning && message.role == .assistant && message.id == lastMessageID
+            let canRetry = isLastCompletedAssistant && message.error != nil && lastSubmittedPrompt != nil
+            let interactivePrompts: [ChatableQuestionPrompt]
+            if isLastCompletedAssistant && message.error == nil {
+                if !message.promptChoices.isEmpty {
+                    interactivePrompts = message.promptChoices
+                } else {
+                    interactivePrompts = ChatableQuestionDetector.detectFallbackChoices(in: message.text)
+                }
+            } else {
+                interactivePrompts = []
+            }
             let row = ChatableMessageRowView(
                 message: displayMessage,
                 isStreaming: isStreamingThis,
                 liveActivity: isStreamingThis ? streamingActivity : nil,
                 liveOutput: isStreamingThis ? streamingLiveOutput : nil,
+                interactivePrompts: interactivePrompts,
                 canRetry: canRetry
             )
             row.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
             row.onRetry = { [weak self] in self?.retryLastPrompt() }
+            row.onSelectPromptOption = { [weak self] answer in
+                self?.submit(prompt: answer)
+            }
             transcriptStack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: transcriptStack.widthAnchor).isActive = true
             if isStreamingThis {
@@ -850,18 +1109,43 @@ final class ChatableView: NSView {
         }
 
         refreshEmptyState()
-        if scrollToBottom {
+        if scrollToBottom && isPinnedToBottom {
             DispatchQueue.main.async { [weak self] in self?.scrollToBottom() }
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.updateScrollToBottomButtonVisibility() }
         }
     }
 
-    private func scrollToBottom() {
+    func scrollToBottom() {
         documentView.layoutSubtreeIfNeeded()
         let contentHeight = documentView.bounds.height
         let visibleHeight = scrollView.contentView.bounds.height
         let targetY = max(0, contentHeight - visibleHeight)
+        isProgrammaticScroll = true
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
         scrollView.reflectScrolledClipView(scrollView.contentView)
+        isProgrammaticScroll = false
+        isPinnedToBottom = true
+        updateScrollToBottomButtonVisibility()
+    }
+
+    private func handleScrollBoundsChanged() {
+        guard !isProgrammaticScroll else { return }
+        let contentHeight = documentView.bounds.height
+        let visibleBottom = scrollView.contentView.bounds.origin.y + scrollView.contentView.bounds.height
+        let distanceFromBottom = contentHeight - visibleBottom
+        isPinnedToBottom = (contentHeight <= scrollView.contentView.bounds.height + 4) || (distanceFromBottom <= 28)
+        updateScrollToBottomButtonVisibility()
+    }
+
+    private func updateScrollToBottomButtonVisibility() {
+        let hasOverflow = documentView.bounds.height > scrollView.contentView.bounds.height + 24
+        scrollToBottomButton.isHidden = isPinnedToBottom || transcript.messages.isEmpty || !hasOverflow
+    }
+
+    @objc private func scrollToBottomTapped() {
+        isPinnedToBottom = true
+        scrollToBottom()
     }
 
     private func setAgentState(_ next: TerminalProgramStatus.State) {
@@ -922,6 +1206,11 @@ final class ChatableView: NSView {
             if streamingActivities.last != entry {
                 streamingActivities.append(entry)
             }
+        case .usage(let usage):
+            transcript.usage = transcript.usage?.merged(with: usage) ?? usage
+            refreshUsageIndicator()
+        case .questionPrompts(let prompts):
+            streamingPromptChoices = prompts
         }
     }
 
@@ -935,7 +1224,11 @@ final class ChatableView: NSView {
                 liveActivity: self.streamingActivity,
                 liveOutput: self.streamingLiveOutput
             )
-            self.scrollToBottom()
+            if self.isPinnedToBottom {
+                self.scrollToBottom()
+            } else {
+                self.updateScrollToBottomButtonVisibility()
+            }
         }
         streamRenderWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
@@ -954,23 +1247,32 @@ final class ChatableView: NSView {
             return
         }
 
+        var shouldDequeueNext = false
         switch outcome {
         case .success(let result):
             if let cid = result.conversationID, state.conversationID(for: agent) != cid {
                 state.setConversationID(cid, for: agent)
                 onStateChanged?(state)
             }
+            if let usage = result.usage {
+                transcript.usage = transcript.usage?.merged(with: usage) ?? usage
+                refreshUsageIndicator()
+            }
             transcript.messages[index].text = result.responseText
             transcript.messages[index].activities = streamingActivities
+            transcript.messages[index].promptChoices = !result.promptChoices.isEmpty ? result.promptChoices : streamingPromptChoices
             transcript.messages[index].error = nil
             saveTranscript()
+            archiveCurrentConversation()
             setAgentState(isActivelyViewed() ? .idle : .done)
+            shouldDequeueNext = true
 
         case .failure(let errorMessage):
             transcript.messages[index].text = streamingBuffer
             transcript.messages[index].activities = streamingActivities
             transcript.messages[index].error = errorMessage
             saveTranscript()
+            archiveCurrentConversation()
             setAgentState(.error)
 
         case .cancelled:
@@ -981,6 +1283,7 @@ final class ChatableView: NSView {
                 transcript.messages[index].activities = streamingActivities
             }
             saveTranscript()
+            archiveCurrentConversation()
             setAgentState(.idle)
         }
 
@@ -988,8 +1291,15 @@ final class ChatableView: NSView {
         streamingActivity = nil
         streamingLiveOutput = nil
         streamingActivities = []
-        rebuildTranscript(scrollToBottom: true)
+        streamingPromptChoices = []
+        rebuildTranscript(scrollToBottom: isPinnedToBottom)
         updateComposerControls()
+
+        if shouldDequeueNext, !queuedPrompts.isEmpty {
+            let next = queuedPrompts.removeFirst()
+            rebuildQueueStrip()
+            submit(prompt: next.text, attachments: next.attachments)
+        }
     }
 
     // MARK: - Composer & Actions
@@ -997,11 +1307,13 @@ final class ChatableView: NSView {
     private func updateComposerControls() {
         let hasText = !inputView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasAttachments = !pendingAttachments.isEmpty
-        attachButton.isEnabled = !isRunning
+        attachButton.isEnabled = true
+        stopButton.isHidden = !isRunning
         if isRunning {
-            sendButton.image = WorkspaceTheme.symbol("stop.fill", size: 11, weight: .semibold, color: .white)
-            sendButton.toolTip = "Arrêter"
-            sendButton.isEnabled = true
+            sendButton.image = WorkspaceTheme.symbol("text.append", size: 12, weight: .semibold, color: .white)
+                ?? WorkspaceTheme.symbol("arrow.up", size: 13, weight: .semibold, color: .white)
+            sendButton.toolTip = "Mettre en file d’attente (↩)"
+            sendButton.isEnabled = hasText || hasAttachments
         } else {
             sendButton.image = WorkspaceTheme.symbol("arrow.up", size: 13, weight: .semibold, color: .white)
             sendButton.toolTip = "Envoyer (↩)"
@@ -1015,6 +1327,21 @@ final class ChatableView: NSView {
             if abs((inputHeightConstraint?.constant ?? 36) - target) > 0.5 {
                 inputHeightConstraint?.constant = target
             }
+        }
+    }
+
+    private func rebuildQueueStrip() {
+        for view in queueStrip.arrangedSubviews {
+            queueStrip.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        queueStrip.isHidden = queuedPrompts.isEmpty
+        for (idx, item) in queuedPrompts.enumerated() {
+            let row = ChatableQueuedPromptRowView(index: idx + 1, item: item)
+            row.onEdit = { [weak self] in self?.editQueuedPrompt(id: item.id) }
+            row.onRemove = { [weak self] in self?.removeQueuedPrompt(id: item.id) }
+            queueStrip.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: queueStrip.widthAnchor).isActive = true
         }
     }
 
@@ -1035,13 +1362,257 @@ final class ChatableView: NSView {
     }
 
     private func submitOrStopFromReturn() {
-        guard !isRunning else { return }
+        if !inlineMenu.isHidden, let item = inlineMenu.highlightedItem {
+            applyAutocompleteItem(item)
+            return
+        }
         let text = inputView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !pendingAttachments.isEmpty else { return }
-        inputView.string = ""
-        inputView.needsDisplay = true
+        inlineMenu.dismiss()
+        activeTrigger = nil
+        setInputTextProgrammatically("")
         updateComposerControls()
         submit(prompt: text)
+    }
+
+    private func setInputTextProgrammatically(_ text: String, cursorLocation: Int? = nil) {
+        isUpdatingInputProgrammatically = true
+        inputView.string = text
+        let loc = cursorLocation ?? (text as NSString).length
+        inputView.setSelectedRange(NSRange(location: max(0, min(loc, (text as NSString).length)), length: 0))
+        inputView.needsDisplay = true
+        isUpdatingInputProgrammatically = false
+        updateComposerControls()
+    }
+
+    // MARK: - Autocomplete (@files, /commands) & Prompt Recall (↑/↓)
+
+    private func loadSlashCatalogAsync() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let all = ChatableSlashCatalog.discoverAll()
+            DispatchQueue.main.async {
+                self?.slashCommands = all
+            }
+        }
+    }
+
+    private func ensureFileIndexFresh(then completion: @escaping () -> Void) {
+        if let last = lastFileScanDate, Date().timeIntervalSince(last) < 15, !indexedFiles.isEmpty {
+            completion()
+            return
+        }
+        guard !isScanningFiles else { return }
+        isScanningFiles = true
+        let dir = state.directory
+        let conn = connection
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let scanned: [String]
+            if let conn {
+                scanned = ChatableFileIndex.scanRemote(directory: dir, connection: conn)
+            } else {
+                scanned = ChatableFileIndex.scanLocal(directory: dir)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isScanningFiles = false
+                self.indexedFiles = scanned
+                self.lastFileScanDate = Date()
+                completion()
+            }
+        }
+    }
+
+    func refreshAutocomplete() {
+        let caret = inputView.selectedRange().location
+        guard let trigger = ChatableAutocompleteParser.activeTrigger(in: inputView.string, caretLocation: caret) else {
+            activeTrigger = nil
+            inlineMenu.dismiss()
+            return
+        }
+        activeTrigger = trigger
+        switch trigger {
+        case .slash(let query, _):
+            let matched = ChatableSlashCatalog.filter(slashCommands, query: query)
+            inlineMenu.update(items: matched.map(ChatableAutocompleteItem.slash))
+        case .file(let query, _):
+            if !indexedFiles.isEmpty {
+                let matched = ChatableFileIndex.filter(indexedFiles, query: query)
+                inlineMenu.update(items: matched.map(ChatableAutocompleteItem.file))
+            }
+            ensureFileIndexFresh { [weak self] in
+                guard let self, case .file(let latestQuery, _) = self.activeTrigger else { return }
+                let matched = ChatableFileIndex.filter(self.indexedFiles, query: latestQuery)
+                self.inlineMenu.update(items: matched.map(ChatableAutocompleteItem.file))
+            }
+        }
+    }
+
+    func applyAutocompleteItem(_ item: ChatableAutocompleteItem) {
+        let trigger = activeTrigger
+        inlineMenu.dismiss()
+        activeTrigger = nil
+
+        switch item {
+        case .file(let relativePath):
+            let token = relativePath.contains(where: { $0.isWhitespace }) ? "@\"\(relativePath)\" " : "@\(relativePath) "
+            let current = inputView.string as NSString
+            if case .file(_, let range) = trigger, NSMaxRange(range) <= current.length {
+                let mutable = NSMutableString(string: current)
+                mutable.replaceCharacters(in: range, with: token)
+                setInputTextProgrammatically(mutable as String, cursorLocation: range.location + (token as NSString).length)
+            } else {
+                setInputTextProgrammatically(inputView.string + token)
+            }
+            focus()
+
+        case .slash(let cmd):
+            switch cmd.action {
+            case .newConversation:
+                setInputTextProgrammatically("")
+                resetTapped()
+            case .openModelPicker:
+                setInputTextProgrammatically("")
+                modelSelector.performClick(nil)
+            case .openEffortPicker:
+                setInputTextProgrammatically("")
+                effortSelector.performClick(nil)
+            case .openHistory:
+                setInputTextProgrammatically("")
+                historyTapped()
+            case .openTerminal:
+                setInputTextProgrammatically("")
+                openInTerminalTapped()
+            case .compact:
+                setInputTextProgrammatically("")
+                submit(prompt: "/compact")
+            case .plan:
+                setInputTextProgrammatically("/plan ")
+                focus()
+            case .skill(let name, _):
+                setInputTextProgrammatically("/\(name) ")
+                focus()
+            }
+        }
+    }
+
+    private func handleDirectSlashCommandIfImmediate(_ trimmed: String) -> Bool {
+        let lower = trimmed.lowercased()
+        switch lower {
+        case "/new", "/clear":
+            resetTapped()
+            return true
+        case "/history":
+            historyTapped()
+            return true
+        case "/model":
+            modelSelector.performClick(nil)
+            return true
+        case "/effort":
+            effortSelector.performClick(nil)
+            return true
+        case "/terminal":
+            openInTerminalTapped()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func expandSlashPromptIfNeeded(_ trimmed: String) -> String {
+        guard trimmed.hasPrefix("/") else { return trimmed }
+        let parts = trimmed.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+        let head = String(parts.first ?? "").lowercased()
+        let rest = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+
+        if head == "/compact" {
+            if rest.isEmpty {
+                return "Résume et compacte l’état actuel de notre travail (objectif, décisions, fichiers modifiés, prochaines étapes) pour continuer proprement."
+            }
+            return "Résume et compacte l’état actuel de notre travail en mettant l’accent sur : \(rest)"
+        }
+        if head == "/plan" {
+            if rest.isEmpty {
+                return "Propose un plan détaillé étape par étape avant d’implémenter."
+            }
+            return "Propose un plan détaillé étape par étape avant d’implémenter : \(rest)"
+        }
+        if let matchedSkill = slashCommands.first(where: { $0.command.lowercased() == head }),
+           case .skill(let name, let path) = matchedSkill.action {
+            let suffix = rest.isEmpty ? "Applique ce skill au contexte courant." : rest
+            return "Utilise le skill `\(name)` (\(path)).\n\n\(suffix)"
+        }
+        return trimmed
+    }
+
+    @discardableResult
+    func handleInputSpecialKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let keyCode = event.keyCode
+
+        // 1. Floating @ / autocomplete navigation
+        if !inlineMenu.isHidden {
+            if keyCode == 125 { // Down arrow
+                inlineMenu.moveSelection(by: 1)
+                return true
+            }
+            if keyCode == 126 { // Up arrow
+                inlineMenu.moveSelection(by: -1)
+                return true
+            }
+            if keyCode == 48 || ((keyCode == 36 || keyCode == 76) && !flags.contains(.shift)) { // Tab or Return
+                if let item = inlineMenu.highlightedItem {
+                    applyAutocompleteItem(item)
+                    return true
+                }
+            }
+            if keyCode == 53 { // Escape
+                inlineMenu.dismiss()
+                activeTrigger = nil
+                return true
+            }
+        }
+
+        // 2. Prompt history recall via Up / Down arrows when input is empty or already browsing history
+        guard flags.isEmpty else { return false }
+        let history = transcript.messages
+            .filter { $0.role == .user && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map(\.text)
+
+        if keyCode == 126 { // Up arrow
+            guard !history.isEmpty else { return false }
+            let isEmpty = inputView.string.isEmpty
+            let isOnFirstLine: Bool = {
+                let loc = inputView.selectedRange().location
+                let prefix = (inputView.string as NSString).substring(to: min(loc, (inputView.string as NSString).length))
+                return !prefix.contains("\n")
+            }()
+            if promptHistoryIndex == nil {
+                guard isEmpty else { return false }
+                savedDraftBeforeHistory = inputView.string
+                promptHistoryIndex = history.count - 1
+                setInputTextProgrammatically(history[history.count - 1])
+                return true
+            } else if let currentIdx = promptHistoryIndex, isOnFirstLine {
+                let nextIdx = max(0, currentIdx - 1)
+                promptHistoryIndex = nextIdx
+                setInputTextProgrammatically(history[nextIdx])
+                return true
+            }
+        }
+
+        if keyCode == 125, let currentIdx = promptHistoryIndex { // Down arrow
+            let nextIdx = currentIdx + 1
+            if nextIdx >= history.count {
+                promptHistoryIndex = nil
+                setInputTextProgrammatically(savedDraftBeforeHistory)
+            } else {
+                promptHistoryIndex = nextIdx
+                setInputTextProgrammatically(history[nextIdx])
+            }
+            return true
+        }
+
+        return false
     }
 
     private func retryLastPrompt() {
@@ -1058,17 +1629,17 @@ final class ChatableView: NSView {
     }
 
     @objc private func attachImageTapped() {
-        guard !isRunning else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.image]
         panel.prompt = "Joindre"
         let handleResponse: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .OK, let self else { return }
             for url in panel.urls {
-                _ = self.attachImage(from: url)
+                if !self.attachImage(from: url) {
+                    self.insertFileMention(for: url)
+                }
             }
             self.focus()
         }
@@ -1079,11 +1650,10 @@ final class ChatableView: NSView {
         }
     }
 
-    // MARK: - Paste & Drag & Drop Images
+    // MARK: - Paste & Drag & Drop (Images & Text/Code Files)
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if !isRunning,
-           !isHiddenOrHasHiddenAncestor,
+        if !isHiddenOrHasHiddenAncestor,
            event.type == .keyDown,
            event.charactersIgnoringModifiers?.lowercased() == "v" {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -1100,7 +1670,7 @@ final class ChatableView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !isRunning, hasImageDragPayload(sender.draggingPasteboard) else { return [] }
+        guard hasDragPayload(sender.draggingPasteboard) else { return [] }
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.accent)
         return .copy
     }
@@ -1111,40 +1681,84 @@ final class ChatableView: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
-        guard !isRunning else { return false }
         let pb = sender.draggingPasteboard
-        var attached = false
-        if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
-            for url in fileURLs where attachImage(from: url) {
-                attached = true
+        var handled = false
+        if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !fileURLs.isEmpty {
+            for url in fileURLs {
+                if attachImage(from: url) {
+                    handled = true
+                } else {
+                    insertFileMention(for: url)
+                    handled = true
+                }
             }
         }
-        if !attached {
+        if !handled {
             if let png = pb.data(forType: .png), let img = NSImage(data: png), attachImage(img, filename: "image.png") {
-                attached = true
+                handled = true
             } else if let tiff = pb.data(forType: .tiff), let img = NSImage(data: tiff), attachImage(img, filename: "image.png") {
-                attached = true
+                handled = true
             }
         }
-        if attached { focus() }
-        return attached
+        if handled { focus() }
+        return handled
     }
 
-    private func hasImageDragPayload(_ pb: NSPasteboard) -> Bool {
+    private func hasDragPayload(_ pb: NSPasteboard) -> Bool {
         if let fileURLs = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           fileURLs.contains(where: { ChatableImageAttachment.supportedExtensions.contains($0.pathExtension.lowercased()) }) {
+           !fileURLs.isEmpty {
             return true
         }
         return pb.data(forType: .png) != nil || pb.data(forType: .tiff) != nil
     }
 
+    @objc private func stopButtonTapped() {
+        stopCurrentTurn()
+        rebuildTranscript(scrollToBottom: isPinnedToBottom)
+    }
+
     @objc private func sendOrStopTapped() {
-        if isRunning {
-            stopCurrentTurn()
-            rebuildTranscript(scrollToBottom: true)
+        submitOrStopFromReturn()
+    }
+
+    @objc private func historyTapped() {
+        archiveCurrentConversation()
+        let items = archivedConversations()
+        let menu = NSMenu(title: "Historique")
+        if items.isEmpty {
+            let emptyItem = NSMenuItem(title: "Aucune discussion enregistrée pour ce dossier", action: nil, keyEquivalent: "")
+            emptyItem.isEnabled = false
+            menu.addItem(emptyItem)
         } else {
-            submitOrStopFromReturn()
+            let formatter = RelativeDateTimeFormatter()
+            formatter.unitsStyle = .abbreviated
+            for entry in items {
+                let rel = formatter.localizedString(for: entry.updatedAt, relativeTo: Date())
+                let msgCount = entry.messages.filter { $0.role == .user }.count
+                let label = "\(entry.title)  ·  \(entry.agent.title) · \(msgCount) msg · \(rel)"
+                let menuItem = NSMenuItem(title: label, action: #selector(selectArchivedConversation(_:)), keyEquivalent: "")
+                menuItem.target = self
+                menuItem.representedObject = entry
+                if entry.id == transcript.threadID {
+                    menuItem.state = .on
+                }
+                menu.addItem(menuItem)
+            }
+            menu.addItem(.separator())
+            let clearItem = NSMenuItem(title: "Effacer l’historique de ce dossier", action: #selector(clearHistoryTapped), keyEquivalent: "")
+            clearItem.target = self
+            menu.addItem(clearItem)
         }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: historyButton.bounds.height + 4), in: historyButton)
+    }
+
+    @objc private func selectArchivedConversation(_ sender: NSMenuItem) {
+        guard let archived = sender.representedObject as? ChatableArchivedConversation else { return }
+        restoreConversation(archived)
+    }
+
+    @objc private func clearHistoryTapped() {
+        transcriptStore.conversationArchive(for: state.directory).clear()
     }
 
     @objc private func changeAgentFromPopup() {
@@ -1177,7 +1791,10 @@ final class ChatableView: NSView {
     }
 
     @objc private func resetTapped() {
+        archiveCurrentConversation()
         stopCurrentTurn()
+        queuedPrompts = []
+        rebuildQueueStrip()
         for item in pendingAttachments {
             try? FileManager.default.removeItem(atPath: item.localPath)
         }
@@ -1187,8 +1804,10 @@ final class ChatableView: NSView {
         saveTranscript()
         state.conversationIDs = [:]
         state.title = nil
+        refreshUsageIndicator()
         setAgentState(.idle)
         onStateChanged?(state)
+        isPinnedToBottom = true
         rebuildTranscript(scrollToBottom: false)
         focus()
     }
@@ -1203,6 +1822,7 @@ final class ChatableView: NSView {
 private final class ChatableMessageRowView: NSView {
     var onOpenURL: ((URL) -> Void)?
     var onRetry: (() -> Void)?
+    var onSelectPromptOption: ((String) -> Void)?
 
     private let markdownView = ChatMarkdownView()
     private let activityLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
@@ -1214,6 +1834,7 @@ private final class ChatableMessageRowView: NSView {
         isStreaming: Bool,
         liveActivity: String?,
         liveOutput: String?,
+        interactivePrompts: [ChatableQuestionPrompt],
         canRetry: Bool
     ) {
         super.init(frame: .zero)
@@ -1229,6 +1850,7 @@ private final class ChatableMessageRowView: NSView {
                 isStreaming: isStreaming,
                 liveActivity: liveActivity,
                 liveOutput: liveOutput,
+                interactivePrompts: interactivePrompts,
                 canRetry: canRetry
             )
         }
@@ -1311,6 +1933,7 @@ private final class ChatableMessageRowView: NSView {
         isStreaming: Bool,
         liveActivity: String?,
         liveOutput: String?,
+        interactivePrompts: [ChatableQuestionPrompt],
         canRetry: Bool
     ) {
         let headerRow = NSStackView()
@@ -1377,6 +2000,56 @@ private final class ChatableMessageRowView: NSView {
         markdownView.setMarkdown(cleaned)
         markdownView.isHidden = cleaned.isEmpty
         mainStack.addArrangedSubview(markdownView)
+
+        if !interactivePrompts.isEmpty && !isStreaming {
+            let promptsStack = NSStackView()
+            promptsStack.orientation = .vertical
+            promptsStack.alignment = .leading
+            promptsStack.spacing = 6
+            promptsStack.translatesAutoresizingMaskIntoConstraints = false
+
+            for prompt in interactivePrompts {
+                if let q = prompt.question?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+                    let qLabel = WorkspaceTheme.label(q, size: 12, color: WorkspaceTheme.muted, weight: .medium)
+                    qLabel.lineBreakMode = .byWordWrapping
+                    qLabel.maximumNumberOfLines = 3
+                    qLabel.cell?.wraps = true
+                    promptsStack.addArrangedSubview(qLabel)
+                }
+                var currentRow: [ChatablePromptOption] = []
+                var currentChars = 0
+                var rows: [[ChatablePromptOption]] = []
+                for option in prompt.options.prefix(5) {
+                    if !currentRow.isEmpty && (currentChars + option.label.count > 52 || currentRow.count >= 3) {
+                        rows.append(currentRow)
+                        currentRow = [option]
+                        currentChars = option.label.count
+                    } else {
+                        currentRow.append(option)
+                        currentChars += option.label.count + 4
+                    }
+                }
+                if !currentRow.isEmpty { rows.append(currentRow) }
+
+                for rowOptions in rows {
+                    let buttonsStack = NSStackView()
+                    buttonsStack.orientation = .horizontal
+                    buttonsStack.alignment = .centerY
+                    buttonsStack.spacing = 6
+                    buttonsStack.translatesAutoresizingMaskIntoConstraints = false
+                    for option in rowOptions {
+                        let btn = WorkspaceButton(option.label, emphasized: option.isRecommended)
+                        btn.setAccessibilityIdentifier("chatable.choice.\(option.label)")
+                        btn.target = self
+                        btn.action = #selector(choiceButtonTapped(_:))
+                        btn.identifier = NSUserInterfaceItemIdentifier(option.value)
+                        buttonsStack.addArrangedSubview(btn)
+                    }
+                    promptsStack.addArrangedSubview(buttonsStack)
+                }
+            }
+            mainStack.addArrangedSubview(promptsStack)
+        }
 
         if isStreaming {
             if let liveActivity, !liveActivity.isEmpty {
@@ -1452,6 +2125,65 @@ private final class ChatableMessageRowView: NSView {
     @objc private func retryTapped() {
         onRetry?()
     }
+
+    @objc private func choiceButtonTapped(_ sender: NSButton) {
+        guard let value = sender.identifier?.rawValue, !value.isEmpty else { return }
+        onSelectPromptOption?(value)
+    }
+}
+
+/// Compact row shown above the composer for each prompt queued while an agent turn is running.
+private final class ChatableQueuedPromptRowView: NSView {
+    var onEdit: (() -> Void)?
+    var onRemove: (() -> Void)?
+
+    init(index: Int, item: ChatableQueuedPrompt) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
+        layer?.borderWidth = 1
+        layer?.cornerRadius = 7
+
+        let badge = WorkspaceTheme.label("File #\(index)", size: 10.5, color: WorkspaceTheme.accent, weight: .semibold)
+        badge.setContentHuggingPriority(.required, for: .horizontal)
+
+        let previewSource = item.text.isEmpty ? "Image jointe (\(item.attachments.count))" : item.text
+        let singleLine = previewSource.replacingOccurrences(of: "\n", with: " ")
+        let previewLabel = WorkspaceTheme.label(singleLine, size: 11.5, color: WorkspaceTheme.text, weight: .regular)
+        previewLabel.lineBreakMode = .byTruncatingTail
+        previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let editBtn = WorkspaceButton(symbol: "arrow.up.left", help: "Modifier ce message", symbolSize: 10)
+        editBtn.target = self
+        editBtn.action = #selector(editTapped)
+        editBtn.setContentHuggingPriority(.required, for: .horizontal)
+
+        let removeBtn = WorkspaceButton(symbol: "xmark", help: "Retirer de la file", symbolSize: 10)
+        removeBtn.target = self
+        removeBtn.action = #selector(removeTapped)
+        removeBtn.setContentHuggingPriority(.required, for: .horizontal)
+
+        let row = NSStackView(views: [badge, previewLabel, editBtn, removeBtn])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 26),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func editTapped() { onEdit?() }
+    @objc private func removeTapped() { onRemove?() }
 }
 
 /// Selectable, naturally wrapping text label for user bubbles that sizes tightly to short messages

@@ -28,7 +28,7 @@ enum KanbanMarkdownRenderer {
         var index = 0
 
         func appendNewlineIfNeeded() {
-            guard result.length > 0 else { return }
+            guard result.length > 0, !result.string.hasSuffix("\n") else { return }
             result.append(NSAttributedString(string: "\n", attributes: [
                 .font: WorkspaceTheme.ui(style.baseFontSize),
                 .foregroundColor: style.textColor,
@@ -76,9 +76,10 @@ enum KanbanMarkdownRenderer {
                 continue
             }
 
-            // 1. Fenced code block (``` or ~~~)
+            // 1. Fenced code block (``` or ~~~) with syntax highlighting
             if let fenceMarker = fenceDelimiter(for: trimmed) {
                 previousListDepth = nil
+                let languageHint = String(trimmed.dropFirst(fenceMarker.count)).trimmingCharacters(in: .whitespaces)
                 index += 1
                 var codeLines: [String] = []
                 while index < lines.count {
@@ -91,34 +92,43 @@ enum KanbanMarkdownRenderer {
                     index += 1
                 }
                 appendNewlineIfNeeded()
-                let codeContent = codeLines.isEmpty ? " " : codeLines.joined(separator: "\n")
-                let blockStart = result.length
-                let codeLinesSplit = codeContent.components(separatedBy: "\n")
-                for (offset, codeLine) in codeLinesSplit.enumerated() {
-                    if offset > 0 {
-                        result.append(NSAttributedString(string: "\n", attributes: [
-                            .font: WorkspaceTheme.mono(max(11, style.baseFontSize - 1.5)),
-                            .kanbanCodeBlock: true,
-                        ]))
-                    }
+                let codeFont = WorkspaceTheme.mono(max(11, style.baseFontSize - 1.5))
+                let normalizedCodeLines = codeLines.isEmpty ? [" "] : codeLines.map { $0.isEmpty ? " " : $0 }
+                let joinedCode = normalizedCodeLines.joined(separator: "\n")
+                let defaultParagraph = NSMutableParagraphStyle()
+                defaultParagraph.firstLineHeadIndent = 14
+                defaultParagraph.headIndent = 14
+                defaultParagraph.tailIndent = -14
+                defaultParagraph.lineSpacing = 2.5
+
+                let highlighted = NSMutableAttributedString(attributedString: MarkdownSyntaxHighlighter.highlight(
+                    joinedCode,
+                    language: languageHint,
+                    font: codeFont,
+                    baseColor: style.textColor,
+                    paragraphStyle: defaultParagraph,
+                    extraAttributes: [.kanbanCodeBlock: true]
+                ))
+
+                let nsJoined = joinedCode as NSString
+                var lineOffset = 0
+                for (offset, codeLine) in normalizedCodeLines.enumerated() {
+                    let lineLen = (codeLine as NSString).length
                     let paragraph = NSMutableParagraphStyle()
                     paragraph.firstLineHeadIndent = 14
                     paragraph.headIndent = 14
                     paragraph.tailIndent = -14
                     paragraph.lineSpacing = 2.5
                     paragraph.paragraphSpacingBefore = offset == 0 ? 10 : 0
-                    paragraph.paragraphSpacing = offset == codeLinesSplit.count - 1 ? 12 : 0
-                    let attrs: [NSAttributedString.Key: Any] = [
-                        .font: WorkspaceTheme.mono(max(11, style.baseFontSize - 1.5)),
-                        .foregroundColor: style.textColor,
-                        .paragraphStyle: paragraph,
-                        .kanbanCodeBlock: true,
-                    ]
-                    result.append(NSAttributedString(string: codeLine.isEmpty ? " " : codeLine, attributes: attrs))
+                    paragraph.paragraphSpacing = offset == normalizedCodeLines.count - 1 ? 12 : 0
+                    let spanLength = min(lineLen + (offset < normalizedCodeLines.count - 1 ? 1 : 0), max(0, nsJoined.length - lineOffset))
+                    if spanLength > 0 {
+                        highlighted.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: lineOffset, length: spanLength))
+                    }
+                    lineOffset += lineLen + 1
                 }
-                if result.length > blockStart {
-                    result.addAttribute(.kanbanCodeBlock, value: true, range: NSRange(location: blockStart, length: result.length - blockStart))
-                }
+
+                result.append(highlighted)
                 continue
             }
 
@@ -296,7 +306,16 @@ enum KanbanMarkdownRenderer {
                 continue
             }
 
-            // 6. Simple pipe-table lines rendered cleanly in monospace
+            // 6. GFM Markdown table rendered via native NSTextTable / NSTextTableBlock
+            if let tableBlock = parseMarkdownTable(lines: lines, startingAt: index) {
+                previousListDepth = nil
+                appendNewlineIfNeeded()
+                result.append(renderMarkdownTable(tableBlock, style: style))
+                index = tableBlock.nextIndex
+                continue
+            }
+
+            // Fallback: isolated pipe line
             if isTableLine(trimmed) {
                 previousListDepth = nil
                 appendNewlineIfNeeded()
@@ -467,12 +486,156 @@ enum KanbanMarkdownRenderer {
         return nil
     }
 
+    private struct MarkdownTable {
+        let headers: [String]
+        let alignments: [NSTextAlignment]
+        let rows: [[String]]
+        let nextIndex: Int
+    }
+
     private static func isTableLine(_ trimmed: String) -> Bool {
-        trimmed.hasPrefix("|") && trimmed.hasSuffix("|") && trimmed.filter({ $0 == "|" }).count >= 3
+        trimmed.contains("|") && splitTableRow(trimmed).count >= 2
     }
 
     private static func isTableDivider(_ trimmed: String) -> Bool {
-        trimmed.allSatisfy { $0 == "|" || $0 == "-" || $0 == ":" || $0 == " " }
+        guard trimmed.contains("-") && trimmed.contains("|") else { return false }
+        let cells = splitTableRow(trimmed)
+        guard cells.count >= 2 else { return false }
+        return cells.allSatisfy { cell in
+            let compact = cell.trimmingCharacters(in: .whitespaces)
+            guard !compact.isEmpty else { return false }
+            let stripped = compact.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+            return stripped.count >= 1 && stripped.allSatisfy { $0 == "-" }
+        }
+    }
+
+    private static func splitTableRow(_ trimmed: String) -> [String] {
+        var line = trimmed
+        if line.hasPrefix("|") { line.removeFirst() }
+        if line.hasSuffix("|") { line.removeLast() }
+        var cells: [String] = []
+        var current = ""
+        var escaped = false
+        for ch in line {
+            if escaped {
+                current.append(ch)
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(ch)
+            }
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    private static func parseMarkdownTable(lines: [String], startingAt startIndex: Int) -> MarkdownTable? {
+        guard startIndex + 1 < lines.count else { return nil }
+        let headerLine = lines[startIndex].trimmingCharacters(in: .whitespaces)
+        let dividerLine = lines[startIndex + 1].trimmingCharacters(in: .whitespaces)
+        guard isTableLine(headerLine), isTableDivider(dividerLine) else { return nil }
+
+        let headers = splitTableRow(headerLine)
+        let dividerCells = splitTableRow(dividerLine)
+        guard headers.count >= 2, headers.count == dividerCells.count else { return nil }
+
+        let alignments: [NSTextAlignment] = dividerCells.map { raw in
+            let cell = raw.trimmingCharacters(in: .whitespaces)
+            let left = cell.hasPrefix(":")
+            let right = cell.hasSuffix(":")
+            if left && right { return .center }
+            if right { return .right }
+            return .left
+        }
+
+        var rows: [[String]] = []
+        var cursor = startIndex + 2
+        while cursor < lines.count {
+            let trimmed = lines[cursor].trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || !isTableLine(trimmed) || isTableDivider(trimmed) {
+                break
+            }
+            var cells = splitTableRow(trimmed)
+            if cells.count < headers.count {
+                cells.append(contentsOf: Array(repeating: "", count: headers.count - cells.count))
+            } else if cells.count > headers.count {
+                cells = Array(cells.prefix(headers.count))
+            }
+            rows.append(cells)
+            cursor += 1
+        }
+
+        return MarkdownTable(headers: headers, alignments: alignments, rows: rows, nextIndex: cursor)
+    }
+
+    private static func renderMarkdownTable(_ tableData: MarkdownTable, style: Style) -> NSAttributedString {
+        let output = NSMutableAttributedString()
+        let columnCount = tableData.headers.count
+        let table = NSTextTable()
+        table.numberOfColumns = columnCount
+        table.collapsesBorders = true
+        table.hidesEmptyCells = false
+        table.layoutAlgorithm = .automaticLayoutAlgorithm
+        table.setContentWidth(100, type: .percentageValueType)
+
+        let cellFontSize = max(11.5, style.baseFontSize - 1.0)
+        let allRows: [(cells: [String], isHeader: Bool)] = [(tableData.headers, true)] + tableData.rows.map { ($0, false) }
+
+        for (rowIndex, rowEntry) in allRows.enumerated() {
+            for colIndex in 0..<columnCount {
+                let block = NSTextTableBlock(
+                    table: table,
+                    startingRow: rowIndex,
+                    rowSpan: 1,
+                    startingColumn: colIndex,
+                    columnSpan: 1
+                )
+                block.setWidth(1, type: .absoluteValueType, for: .border)
+                block.setBorderColor(WorkspaceTheme.border)
+                block.setWidth(8, type: .absoluteValueType, for: .padding, edge: .minX)
+                block.setWidth(8, type: .absoluteValueType, for: .padding, edge: .maxX)
+                block.setWidth(5, type: .absoluteValueType, for: .padding, edge: .minY)
+                block.setWidth(5, type: .absoluteValueType, for: .padding, edge: .maxY)
+                if rowEntry.isHeader {
+                    block.backgroundColor = WorkspaceTheme.sidebar
+                } else if rowIndex % 2 == 0 {
+                    block.backgroundColor = WorkspaceTheme.sidebar.withAlphaComponent(0.35)
+                }
+
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.textBlocks = [block]
+                paragraph.alignment = tableData.alignments.indices.contains(colIndex) ? tableData.alignments[colIndex] : .left
+                paragraph.lineSpacing = 2
+
+                let rawCell = rowEntry.cells[colIndex]
+                if rawCell.isEmpty {
+                    output.append(NSAttributedString(string: " ", attributes: [
+                        .font: WorkspaceTheme.ui(cellFontSize, weight: rowEntry.isHeader ? .semibold : .regular),
+                        .foregroundColor: style.textColor,
+                        .paragraphStyle: paragraph,
+                    ]))
+                } else {
+                    output.append(parseInline(
+                        rawCell,
+                        fontSize: cellFontSize,
+                        weight: rowEntry.isHeader ? .semibold : .regular,
+                        italic: false,
+                        color: style.textColor,
+                        paragraphStyle: paragraph,
+                        allowFileLinks: style.allowFileLinks
+                    ))
+                }
+                output.append(NSAttributedString(string: "\n", attributes: [
+                    .font: WorkspaceTheme.ui(cellFontSize),
+                    .paragraphStyle: paragraph,
+                ]))
+            }
+        }
+        return output
     }
 
     // MARK: - Inline parser

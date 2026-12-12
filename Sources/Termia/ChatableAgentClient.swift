@@ -36,6 +36,20 @@ struct ChatableTurnRequest: Sendable {
 struct ChatableTurnResult: Equatable, Sendable {
     let conversationID: String?
     let responseText: String
+    let usage: ChatableUsageSummary?
+    let promptChoices: [ChatableQuestionPrompt]
+
+    init(
+        conversationID: String?,
+        responseText: String,
+        usage: ChatableUsageSummary? = nil,
+        promptChoices: [ChatableQuestionPrompt] = []
+    ) {
+        self.conversationID = conversationID
+        self.responseText = responseText
+        self.usage = usage
+        self.promptChoices = promptChoices
+    }
 }
 
 enum ChatableStreamUpdate: Equatable, Sendable {
@@ -47,6 +61,10 @@ enum ChatableStreamUpdate: Equatable, Sendable {
     case liveOutput(String?)
     /// Concise completed/started tool step recorded into the message trace.
     case activityLog(String)
+    /// Token / context usage reported during or at the end of a turn.
+    case usage(ChatableUsageSummary)
+    /// Interactive choices emitted by `ask_question` / `AskUserQuestion`.
+    case questionPrompts([ChatableQuestionPrompt])
 }
 
 enum ChatableTurnOutcome: Equatable, Sendable {
@@ -76,7 +94,9 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
     case textDelta(String, conversationID: String?)
     case toolActive(label: String, conversationID: String?)
     case toolDone(label: String?, output: String?, conversationID: String?)
-    case result(conversationID: String?, status: String, response: String?, error: String?)
+    case questionPrompts([ChatableQuestionPrompt], conversationID: String?)
+    case usage(ChatableUsageSummary, conversationID: String?)
+    case result(conversationID: String?, status: String, response: String?, error: String?, usage: ChatableUsageSummary?)
 
     static func parse(line data: Data) -> ChatableAgyStreamEvent? {
         guard !data.isEmpty,
@@ -101,6 +121,9 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
                 if let delta = update["text_delta"] as? String, !delta.isEmpty {
                     return .textDelta(delta, conversationID: cid)
                 }
+                if let parsedUsage = parseUsageDict(update["usage"] as? [String: Any]) {
+                    return .usage(parsedUsage, conversationID: cid)
+                }
                 return nil
             }
             if stepType == "tool" {
@@ -109,6 +132,12 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
                     ?? (info?["name"] as? String)
                     ?? "outil"
                 let params = info?["parameters"] as? [String: Any]
+                if toolName.lowercased() == "ask_question" {
+                    let prompts = ChatableQuestionDetector.parseStructuredQuestions(from: params)
+                    if !prompts.isEmpty {
+                        return .questionPrompts(prompts, conversationID: cid)
+                    }
+                }
                 let label = describeTool(name: toolName, parameters: params)
                 if state == "ACTIVE" {
                     return .toolActive(label: label, conversationID: cid)
@@ -116,6 +145,9 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
                     let output = previewOutput(info?["output"] as? String)
                     return .toolDone(label: label, output: output, conversationID: cid)
                 }
+            }
+            if let parsedUsage = parseUsageDict(update["usage"] as? [String: Any]) {
+                return .usage(parsedUsage, conversationID: cid)
             }
             return nil
 
@@ -125,11 +157,57 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
             let status = (result["status"] as? String ?? "SUCCESS").uppercased()
             let response = result["response"] as? String
             let error = cleaned((result["error"] as? String) ?? (result["message"] as? String))
-            return .result(conversationID: cid, status: status, response: response, error: error)
+            let usage = parseUsageDict((result["usage"] as? [String: Any])
+                ?? (result["stats"] as? [String: Any])
+                ?? (json["usage"] as? [String: Any]),
+                extraCost: (result["cost_usd"] as? Double) ?? (result["total_cost_usd"] as? Double))
+            return .result(conversationID: cid, status: status, response: response, error: error, usage: usage)
 
         default:
             return nil
         }
+    }
+
+    static func parseUsageDict(_ dict: [String: Any]?, extraCost: Double? = nil, contextWindow: Int? = nil) -> ChatableUsageSummary? {
+        guard dict != nil || extraCost != nil else { return nil }
+        let input = intValue(dict?["input_tokens"])
+            ?? intValue(dict?["prompt_tokens"])
+            ?? 0
+        let output = intValue(dict?["output_tokens"])
+            ?? intValue(dict?["completion_tokens"])
+            ?? 0
+        let cached = (intValue(dict?["cached_input_tokens"])
+            ?? intValue(dict?["cache_read_input_tokens"])
+            ?? intValue(dict?["cache_read_tokens"])
+            ?? intValue(dict?["cached_tokens"])
+            ?? 0)
+            + (intValue(dict?["cache_creation_input_tokens"]) ?? 0)
+        let cost = extraCost
+            ?? doubleValue(dict?["cost_usd"])
+            ?? doubleValue(dict?["total_cost_usd"])
+        let window = contextWindow
+            ?? intValue(dict?["context_window"])
+            ?? intValue(dict?["contextWindow"])
+        let summary = ChatableUsageSummary(
+            inputTokens: input,
+            outputTokens: output,
+            cachedInputTokens: cached,
+            costUSD: cost,
+            contextWindow: window
+        )
+        return summary.hasData ? summary : nil
+    }
+
+    private static func intValue(_ raw: Any?) -> Int? {
+        if let v = raw as? Int { return v }
+        if let v = raw as? NSNumber { return v.intValue }
+        return nil
+    }
+
+    private static func doubleValue(_ raw: Any?) -> Double? {
+        if let v = raw as? Double { return v }
+        if let v = raw as? NSNumber { return v.doubleValue }
+        return nil
     }
 
     static func describeTool(name: String, parameters: [String: Any]?) -> String {
@@ -207,8 +285,9 @@ enum ClaudeStreamEvent: Equatable, Sendable {
     case textDelta(String, sessionID: String?)
     case toolActivity(String?, log: String?, sessionID: String?)
     case toolOutput(String, sessionID: String?)
-    case assistantText(String, sessionID: String?)
-    case result(sessionID: String?, isError: Bool, text: String?, error: String?)
+    case questionPrompts([ChatableQuestionPrompt], sessionID: String?)
+    case assistantText(String, sessionID: String?, usage: ChatableUsageSummary?)
+    case result(sessionID: String?, isError: Bool, text: String?, error: String?, usage: ChatableUsageSummary?)
 
     static func parse(line data: Data) -> ClaudeStreamEvent? {
         guard !data.isEmpty,
@@ -261,10 +340,17 @@ enum ClaudeStreamEvent: Equatable, Sendable {
         case "assistant":
             guard let message = json["message"] as? [String: Any],
                   let content = message["content"] as? [[String: Any]] else { return nil }
+            let msgUsage = ChatableAgyStreamEvent.parseUsageDict(message["usage"] as? [String: Any])
             for block in content {
                 if (block["type"] as? String) == "tool_use" {
                     let name = (block["name"] as? String) ?? "outil"
                     let input = block["input"] as? [String: Any]
+                    if name.lowercased() == "askuserquestion" || name.lowercased() == "ask_question" {
+                        let prompts = ChatableQuestionDetector.parseStructuredQuestions(from: input)
+                        if !prompts.isEmpty {
+                            return .questionPrompts(prompts, sessionID: sid)
+                        }
+                    }
                     let desc = describeTool(name: name, input: input)
                     return .toolActivity(desc, log: desc, sessionID: sid)
                 }
@@ -275,7 +361,7 @@ enum ClaudeStreamEvent: Equatable, Sendable {
             }
             let combined = textParts.joined()
             if !combined.isEmpty {
-                return .assistantText(combined, sessionID: sid)
+                return .assistantText(combined, sessionID: sid, usage: msgUsage)
             }
             return nil
 
@@ -307,7 +393,23 @@ enum ClaudeStreamEvent: Equatable, Sendable {
             } else {
                 errorMessage = nil
             }
-            return .result(sessionID: sid, isError: isError, text: resultText, error: errorMessage)
+            let cost = (json["total_cost_usd"] as? Double) ?? (json["cost_usd"] as? Double)
+            var contextWindow: Int?
+            if let modelUsage = json["modelUsage"] as? [String: Any] {
+                for value in modelUsage.values {
+                    if let modelDict = value as? [String: Any],
+                       let cw = modelDict["contextWindow"] as? Int, cw > 0 {
+                        contextWindow = cw
+                        break
+                    }
+                }
+            }
+            let usage = ChatableAgyStreamEvent.parseUsageDict(
+                json["usage"] as? [String: Any],
+                extraCost: cost,
+                contextWindow: contextWindow
+            )
+            return .result(sessionID: sid, isError: isError, text: resultText, error: errorMessage, usage: usage)
 
         default:
             return nil
@@ -373,7 +475,7 @@ enum CodexStreamEvent: Equatable, Sendable {
     case text(String)
     case toolActivity(String?, log: String?)
     case toolOutput(String)
-    case turnCompleted
+    case turnCompleted(usage: ChatableUsageSummary?)
     case turnFailed(String)
     case error(String)
 
@@ -442,7 +544,8 @@ enum CodexStreamEvent: Equatable, Sendable {
             }
 
         case "turn.completed":
-            return .turnCompleted
+            let usage = ChatableAgyStreamEvent.parseUsageDict(json["usage"] as? [String: Any])
+            return .turnCompleted(usage: usage)
 
         case "turn.failed":
             let errObj = json["error"] as? [String: Any]
@@ -774,6 +877,8 @@ final class ChatableCLIClient: ChatableAgentRunning {
             var finalResultSuccess: Bool?
             var finalResultResponse: String?
             var finalResultError: String?
+            var capturedUsage: ChatableUsageSummary?
+            var capturedPrompts: [ChatableQuestionPrompt] = []
             var claudeStreamedAnyDelta = false
             var lastLoggedActivity: String?
 
@@ -781,6 +886,14 @@ final class ChatableCLIClient: ChatableAgentRunning {
                 guard let cid, !cid.isEmpty, capturedConversationID != cid else { return }
                 capturedConversationID = cid
                 onUpdate(.conversationID(cid))
+            }
+
+            func recordUsage(_ next: ChatableUsageSummary?) {
+                guard let next, next.hasData else { return }
+                capturedUsage = capturedUsage?.merged(with: next) ?? next
+                if let merged = capturedUsage {
+                    onUpdate(.usage(merged))
+                }
             }
 
             func recordActivityLog(_ label: String?) {
@@ -813,8 +926,16 @@ final class ChatableCLIClient: ChatableAgentRunning {
                         } else {
                             onUpdate(.activity(nil))
                         }
-                    case .result(let cid, let status, let response, let error):
+                    case .questionPrompts(let prompts, let cid):
                         updateConversationID(cid)
+                        capturedPrompts = prompts
+                        onUpdate(.questionPrompts(prompts))
+                    case .usage(let usage, let cid):
+                        updateConversationID(cid)
+                        recordUsage(usage)
+                    case .result(let cid, let status, let response, let error, let usage):
+                        updateConversationID(cid)
+                        recordUsage(usage)
                         finalResultSuccess = (status == "SUCCESS")
                         finalResultResponse = response
                         finalResultError = error
@@ -839,8 +960,13 @@ final class ChatableCLIClient: ChatableAgentRunning {
                     case .toolOutput(let output, let sid):
                         updateConversationID(sid)
                         onUpdate(.liveOutput(output))
-                    case .assistantText(let text, let sid):
+                    case .questionPrompts(let prompts, let sid):
                         updateConversationID(sid)
+                        capturedPrompts = prompts
+                        onUpdate(.questionPrompts(prompts))
+                    case .assistantText(let text, let sid, let usage):
+                        updateConversationID(sid)
+                        recordUsage(usage)
                         if !claudeStreamedAnyDelta {
                             if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
                                 accumulatedText.append("\n\n")
@@ -849,8 +975,9 @@ final class ChatableCLIClient: ChatableAgentRunning {
                             accumulatedText.append(text)
                             onUpdate(.textDelta(text))
                         }
-                    case .result(let sid, let isError, let text, let error):
+                    case .result(let sid, let isError, let text, let error, let usage):
                         updateConversationID(sid)
+                        recordUsage(usage)
                         finalResultSuccess = !isError
                         if !isError { finalResultResponse = text }
                         if isError { finalResultError = error }
@@ -875,7 +1002,8 @@ final class ChatableCLIClient: ChatableAgentRunning {
                         recordActivityLog(log)
                     case .toolOutput(let output):
                         onUpdate(.liveOutput(output))
-                    case .turnCompleted:
+                    case .turnCompleted(let usage):
+                        recordUsage(usage)
                         finalResultSuccess = true
                     case .turnFailed(let msg):
                         finalResultSuccess = false
@@ -927,9 +1055,14 @@ final class ChatableCLIClient: ChatableAgentRunning {
                 } else {
                     finalText = accumulatedText
                 }
+                let finalPrompts = !capturedPrompts.isEmpty
+                    ? capturedPrompts
+                    : ChatableQuestionDetector.detectFallbackChoices(in: finalText)
                 onComplete(.success(ChatableTurnResult(
                     conversationID: capturedConversationID,
-                    responseText: finalText
+                    responseText: finalText,
+                    usage: capturedUsage,
+                    promptChoices: finalPrompts
                 )))
                 return
             }

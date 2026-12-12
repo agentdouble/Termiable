@@ -62,13 +62,13 @@ final class ChatableTests: XCTestCase {
         let okLine = Data(#"{"type":"result","is_error":false,"result":"Terminé","session_id":"sid-123"}"#.utf8)
         XCTAssertEqual(
             ClaudeStreamEvent.parse(line: okLine),
-            .result(sessionID: "sid-123", isError: false, text: "Terminé", error: nil)
+            .result(sessionID: "sid-123", isError: false, text: "Terminé", error: nil, usage: nil)
         )
 
         let errLine = Data(#"{"type":"result","is_error":true,"result":"Auth requise","session_id":"sid-123"}"#.utf8)
         XCTAssertEqual(
             ClaudeStreamEvent.parse(line: errLine),
-            .result(sessionID: "sid-123", isError: true, text: "Auth requise", error: "Auth requise")
+            .result(sessionID: "sid-123", isError: true, text: "Auth requise", error: "Auth requise", usage: nil)
         )
     }
 
@@ -89,7 +89,7 @@ final class ChatableTests: XCTestCase {
         XCTAssertEqual(CodexStreamEvent.parse(line: msgLine), .text("Tout est vert."))
 
         let doneLine = Data(#"{"type":"turn.completed"}"#.utf8)
-        XCTAssertEqual(CodexStreamEvent.parse(line: doneLine), .turnCompleted)
+        XCTAssertEqual(CodexStreamEvent.parse(line: doneLine), .turnCompleted(usage: nil))
 
         let failLine = Data(#"{"type":"turn.failed","error":{"message":"Quota dépassé"}}"#.utf8)
         XCTAssertEqual(CodexStreamEvent.parse(line: failLine), .turnFailed("Quota dépassé"))
@@ -638,5 +638,258 @@ final class ChatableTests: XCTestCase {
         XCTAssertNil(run.record.selectedChatableTabID)
 
         controller.stopAll()
+    }
+
+    func testMarkdownRendersNativeTablesAndSyntaxHighlightedCodeBlocks() {
+        let md = """
+        | Agent | Statut | Score |
+        |---|:---:|---:|
+        | **AGY** | Actif | `100` |
+        | Claude | Prêt | `98` |
+
+        ```swift
+        // Exemple
+        func greet(name: String) -> Int {
+            let msg = "Salut"
+            return 42
+        }
+        ```
+        """
+        let rendered = KanbanMarkdownRenderer.render(md, style: .init(treatFirstLineAsTitle: false, allowFileLinks: true))
+        let ns = rendered.string as NSString
+
+        // Verify NSTextTableBlock is present on table cells
+        let agyRange = ns.range(of: "AGY")
+        XCTAssertNotEqual(agyRange.location, NSNotFound)
+        let agyPara = rendered.attribute(.paragraphStyle, at: agyRange.location, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertTrue(agyPara?.textBlocks.first is NSTextTableBlock, "Markdown table should render via NSTextTableBlock")
+
+        let scoreRange = ns.range(of: "100")
+        XCTAssertNotEqual(scoreRange.location, NSNotFound)
+        let scorePara = rendered.attribute(.paragraphStyle, at: scoreRange.location, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertEqual(scorePara?.alignment, .right)
+
+        // Verify Swift syntax highlighting colors keywords, comments, strings, types, and numbers distinctly
+        let funcRange = ns.range(of: "func")
+        let commentRange = ns.range(of: "// Exemple")
+        let stringRange = ns.range(of: "\"Salut\"")
+        let typeRange = ns.range(of: "String")
+        let numRange = ns.range(of: "42")
+        XCTAssertNotEqual(funcRange.location, NSNotFound)
+        XCTAssertNotEqual(commentRange.location, NSNotFound)
+        XCTAssertNotEqual(stringRange.location, NSNotFound)
+        XCTAssertNotEqual(typeRange.location, NSNotFound)
+        XCTAssertNotEqual(numRange.location, NSNotFound)
+
+        XCTAssertEqual(rendered.attribute(.foregroundColor, at: funcRange.location, effectiveRange: nil) as? NSColor, MarkdownSyntaxHighlighter.keywordColor)
+        XCTAssertEqual(rendered.attribute(.foregroundColor, at: commentRange.location, effectiveRange: nil) as? NSColor, MarkdownSyntaxHighlighter.commentColor)
+        XCTAssertEqual(rendered.attribute(.foregroundColor, at: stringRange.location, effectiveRange: nil) as? NSColor, MarkdownSyntaxHighlighter.stringColor)
+        XCTAssertEqual(rendered.attribute(.foregroundColor, at: typeRange.location, effectiveRange: nil) as? NSColor, MarkdownSyntaxHighlighter.typeColor)
+        XCTAssertEqual(rendered.attribute(.foregroundColor, at: numRange.location, effectiveRange: nil) as? NSColor, MarkdownSyntaxHighlighter.numberColor)
+    }
+
+    func testTokenUsageParsingAcrossAllAgentsAndCompactFormatting() {
+        let claudeResult = Data(#"{"type":"result","is_error":false,"result":"OK","session_id":"s1","total_cost_usd":0.042,"usage":{"input_tokens":12000,"output_tokens":800,"cache_read_input_tokens":28000},"modelUsage":{"claude-sonnet-4-6":{"contextWindow":200000}}}"#.utf8)
+        if case .result(_, _, _, _, let usage) = ClaudeStreamEvent.parse(line: claudeResult) {
+            XCTAssertEqual(usage?.inputTokens, 12000)
+            XCTAssertEqual(usage?.outputTokens, 800)
+            XCTAssertEqual(usage?.cachedInputTokens, 28000)
+            XCTAssertEqual(usage?.contextWindow, 200000)
+            XCTAssertEqual(usage?.compactDisplay(agent: .claude, modelHint: nil), "20% ctx · 40.8k tok · $0.04")
+        } else {
+            XCTFail("Expected Claude result with usage")
+        }
+
+        let codexDone = Data(#"{"type":"turn.completed","usage":{"input_tokens":10000,"cached_input_tokens":4000,"output_tokens":600}}"#.utf8)
+        if case .turnCompleted(let usage) = CodexStreamEvent.parse(line: codexDone) {
+            XCTAssertEqual(usage?.inputTokens, 10000)
+            XCTAssertEqual(usage?.cachedInputTokens, 4000)
+            XCTAssertEqual(usage?.outputTokens, 600)
+        } else {
+            XCTFail("Expected Codex turnCompleted with usage")
+        }
+
+        let agyUsage = Data(#"{"event":"step_update","step_update":{"conversation_id":"c1","step_type":"agent_response","state":"DONE","usage":{"input_tokens":50000,"output_tokens":1200}}}"#.utf8)
+        if case .usage(let usage, let cid) = ChatableAgyStreamEvent.parse(line: agyUsage) {
+            XCTAssertEqual(cid, "c1")
+            XCTAssertEqual(usage.inputTokens, 50000)
+            XCTAssertEqual(usage.outputTokens, 1200)
+        } else {
+            XCTFail("Expected AGY step_update usage")
+        }
+    }
+
+    func testInteractiveQuestionDetectionStructuredAndFallback() {
+        // 1. Structured ask_question tool from AGY
+        let askLine = Data(#"{"event":"step_update","step_update":{"conversation_id":"c2","step_type":"tool","state":"ACTIVE","tool_name":"ask_question","tool_info":{"name":"ask_question","parameters":{"questions":[{"question":"Quelle cible ?","options":["(Recommended) Prod","Staging"]}]}}}}"#.utf8)
+        if case .questionPrompts(let prompts, _) = ChatableAgyStreamEvent.parse(line: askLine) {
+            XCTAssertEqual(prompts.count, 1)
+            XCTAssertEqual(prompts[0].question, "Quelle cible ?")
+            XCTAssertEqual(prompts[0].options.count, 2)
+            XCTAssertEqual(prompts[0].options[0].label, "Prod")
+            XCTAssertTrue(prompts[0].options[0].isRecommended)
+        } else {
+            XCTFail("Expected ask_question prompts")
+        }
+
+        // 2. Fallback numbered choices in finished Markdown
+        let numbered = """
+        Quelle approche préfères-tu ?
+        1. Migration rapide (recommandé)
+        2. Refonte complète
+        """
+        let detectedChoices = ChatableQuestionDetector.detectFallbackChoices(in: numbered)
+        XCTAssertEqual(detectedChoices.first?.options.count, 2)
+        XCTAssertTrue(detectedChoices.first?.options[0].isRecommended == true)
+
+        // 3. Fallback approval prompt
+        let approval = "Tout est prêt sur dev. Tu veux que je passe en prod ?"
+        let approvalChoices = ChatableQuestionDetector.detectFallbackChoices(in: approval)
+        XCTAssertEqual(approvalChoices.first?.options.map(\.label), ["Oui, vas-y", "Non"])
+    }
+
+    func testAutocompleteParserFileIndexAndSlashCatalog() throws {
+        // Trigger detection
+        XCTAssertEqual(
+            ChatableAutocompleteParser.activeTrigger(in: "/comp", caretLocation: 5),
+            .slash(query: "comp", range: NSRange(location: 0, length: 5))
+        )
+        XCTAssertEqual(
+            ChatableAutocompleteParser.activeTrigger(in: "Regarde @Sources/Chat", caretLocation: 21),
+            .file(query: "Sources/Chat", range: NSRange(location: 8, length: 13))
+        )
+        XCTAssertNil(ChatableAutocompleteParser.activeTrigger(in: "email test@example.com", caretLocation: 22))
+
+        // Local file scan & ranking
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let srcDir = tempDir.appendingPathComponent("Sources", isDirectory: true)
+        let gitDir = tempDir.appendingPathComponent(".git", isDirectory: true)
+        try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: gitDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        try Data("a".utf8).write(to: srcDir.appendingPathComponent("ChatableView.swift"))
+        try Data("b".utf8).write(to: tempDir.appendingPathComponent("README.md"))
+        try Data("ignored".utf8).write(to: gitDir.appendingPathComponent("HEAD"))
+
+        let scanned = ChatableFileIndex.scanLocal(directory: tempDir.path)
+        XCTAssertEqual(scanned, ["README.md", "Sources/ChatableView.swift"])
+        XCTAssertEqual(ChatableFileIndex.filter(scanned, query: "Chatable"), ["Sources/ChatableView.swift"])
+
+        let mention = ChatableAutocompleteParser.mentionToken(
+            for: srcDir.appendingPathComponent("ChatableView.swift"),
+            relativeTo: tempDir.path
+        )
+        XCTAssertEqual(mention, "@Sources/ChatableView.swift")
+
+        let filteredSlash = ChatableSlashCatalog.filter(ChatableSlashCatalog.builtInCommands, query: "comp")
+        XCTAssertEqual(filteredSlash.first?.command, "/compact")
+    }
+
+    @MainActor
+    func testQueuePromptAutoDequeuesPromptRecallHistoryArchiveAndAutocompleteInView() throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ChatableTranscriptStore(url: tempDir.appendingPathComponent("tab.json"))
+        let view = ChatableView(
+            state: ChatableTabState(directory: tempDir.path, agent: .claude),
+            connection: nil,
+            transcriptStore: store
+        )
+
+        final class ControlledRunner: ChatableAgentRunning {
+            var prompts: [String] = []
+            var completions: [@Sendable (ChatableTurnOutcome) -> Void] = []
+            var updates: [@Sendable (ChatableStreamUpdate) -> Void] = []
+
+            final class Handle: ChatableTurnHandle { func cancel() {} }
+
+            func runTurn(
+                _ request: ChatableTurnRequest,
+                onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
+                onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
+            ) -> ChatableTurnHandle {
+                prompts.append(request.prompt)
+                updates.append(onUpdate)
+                completions.append(onComplete)
+                return Handle()
+            }
+        }
+
+        let runner = ControlledRunner()
+        view.agentClient = runner
+
+        // 1. Submit first prompt, then enqueue second prompt while first is still running
+        view.submit(prompt: "Premier prompt")
+        XCTAssertTrue(view.isRunning)
+        view.submit(prompt: "Deuxième en file")
+        XCTAssertEqual(view.queuedPrompts.count, 1)
+        XCTAssertEqual(view.queuedPrompts[0].text, "Deuxième en file")
+
+        // Complete first turn with usage -> second prompt should auto-dequeue and start!
+        runner.completions[0](.success(ChatableTurnResult(
+            conversationID: "sid-q1",
+            responseText: "Réponse 1",
+            usage: ChatableUsageSummary(inputTokens: 1000, outputTokens: 200)
+        )))
+        let exp1 = expectation(description: "Dequeue second prompt")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { exp1.fulfill() }
+        wait(for: [exp1], timeout: 2.0)
+
+        XCTAssertEqual(runner.prompts, ["Premier prompt", "Deuxième en file"])
+        XCTAssertEqual(view.queuedPrompts.count, 0)
+        XCTAssertFalse(view.usageLabel.isHidden)
+
+        // Complete second turn
+        runner.completions[1](.success(ChatableTurnResult(conversationID: "sid-q1", responseText: "Réponse 2")))
+        let exp2 = expectation(description: "Second turn done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { exp2.fulfill() }
+        wait(for: [exp2], timeout: 2.0)
+        XCTAssertFalse(view.isRunning)
+
+        // 2. Up arrow in empty input recalls previous user prompts
+        let upEvent = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "",
+            charactersIgnoringModifiers: "",
+            isARepeat: false,
+            keyCode: 126
+        ))
+        XCTAssertTrue(view.handleInputSpecialKey(upEvent))
+        XCTAssertEqual(view.inputView.string, "Deuxième en file")
+        XCTAssertTrue(view.handleInputSpecialKey(upEvent))
+        XCTAssertEqual(view.inputView.string, "Premier prompt")
+
+        // 3. @ file autocomplete
+        view.setIndexedFilesForTesting(["Sources/App.swift", "README.md"])
+        view.inputView.string = "Check @App"
+        view.inputView.setSelectedRange(NSRange(location: 10, length: 0))
+        view.refreshAutocomplete()
+        XCTAssertFalse(view.inlineMenu.isHidden)
+        XCTAssertEqual(view.inlineMenu.items, [.file(relativePath: "Sources/App.swift")])
+        view.applyAutocompleteItem(.file(relativePath: "Sources/App.swift"))
+        XCTAssertEqual(view.inputView.string, "Check @Sources/App.swift ")
+
+        // 4. Conversation archive & restore per folder
+        let archived = view.archivedConversations()
+        XCTAssertEqual(archived.count, 1)
+        XCTAssertEqual(archived[0].messages.count, 4)
+
+        // Reset via /new then restore previous conversation
+        view.submit(prompt: "/new")
+        XCTAssertEqual(view.transcript.messages.count, 0)
+        XCTAssertEqual(view.archivedConversations().count, 1)
+
+        view.restoreConversation(archived[0])
+        XCTAssertEqual(view.transcript.messages.count, 4)
+        XCTAssertEqual(view.state.conversationID(for: .claude), "sid-q1")
     }
 }

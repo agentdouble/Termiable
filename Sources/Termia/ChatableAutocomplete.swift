@@ -1,0 +1,512 @@
+import AppKit
+import Foundation
+import TerminalSession
+
+// MARK: - Autocomplete Data Models
+
+enum ChatableAutocompleteTrigger: Equatable, Sendable {
+    case file(query: String, range: NSRange)
+    case slash(query: String, range: NSRange)
+}
+
+enum ChatableSlashAction: Equatable, Sendable {
+    case newConversation
+    case compact
+    case plan
+    case openModelPicker
+    case openEffortPicker
+    case openHistory
+    case openTerminal
+    case skill(name: String, path: String)
+}
+
+struct ChatableSlashCommand: Equatable, Sendable {
+    let command: String // e.g. "/compact"
+    let subtitle: String
+    let symbol: String
+    let action: ChatableSlashAction
+}
+
+enum ChatableAutocompleteItem: Equatable, Sendable {
+    case file(relativePath: String)
+    case slash(ChatableSlashCommand)
+
+    var title: String {
+        switch self {
+        case .file(let path):
+            return URL(fileURLWithPath: path).lastPathComponent
+        case .slash(let cmd):
+            return cmd.command
+        }
+    }
+
+    var subtitle: String? {
+        switch self {
+        case .file(let path):
+            let dir = (path as NSString).deletingLastPathComponent
+            return dir.isEmpty ? nil : dir
+        case .slash(let cmd):
+            return cmd.subtitle
+        }
+    }
+}
+
+// MARK: - Trigger Detection & Text Replacement
+
+enum ChatableAutocompleteParser {
+    /// Detects an active `/` command at the start of input or `@file` token right before `caretLocation`.
+    static func activeTrigger(in text: String, caretLocation: Int) -> ChatableAutocompleteTrigger? {
+        let ns = text as NSString
+        let safeCaret = max(0, min(caretLocation, ns.length))
+        guard safeCaret > 0 else { return nil }
+        let prefix = ns.substring(to: safeCaret)
+
+        // 1. Slash command at the very start of input (single token without whitespace yet)
+        if prefix.hasPrefix("/") {
+            let afterSlash = String(prefix.dropFirst())
+            if !afterSlash.contains(where: { $0.isWhitespace }) {
+                return .slash(query: afterSlash, range: NSRange(location: 0, length: safeCaret))
+            }
+        }
+
+        // 2. `@` file mention immediately before caret (preceded by start-of-string or whitespace)
+        var scan = safeCaret
+        while scan > 0 {
+            let ch = ns.character(at: scan - 1)
+            // Stop on whitespace/newline
+            if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
+                break
+            }
+            if ch == 64 { // '@'
+                let atPos = scan - 1
+                let boundaryOK: Bool
+                if atPos == 0 {
+                    boundaryOK = true
+                } else {
+                    let prev = ns.character(at: atPos - 1)
+                    boundaryOK = (prev == 32 || prev == 9 || prev == 10 || prev == 13 || prev == 40 || prev == 91)
+                }
+                if boundaryOK {
+                    let query = ns.substring(with: NSRange(location: atPos + 1, length: safeCaret - (atPos + 1)))
+                    return .file(query: query, range: NSRange(location: atPos, length: safeCaret - atPos))
+                }
+                break
+            }
+            scan -= 1
+        }
+        return nil
+    }
+
+    /// Formats a file path as an `@mention` relative to `baseDirectory` when inside it.
+    static func mentionToken(for url: URL, relativeTo baseDirectory: String) -> String {
+        let targetPath = url.standardizedFileURL.path
+        let base = URL(fileURLWithPath: baseDirectory).standardizedFileURL.path
+        let prefix = base.hasSuffix("/") ? base : base + "/"
+        let display: String
+        if targetPath.hasPrefix(prefix) {
+            display = String(targetPath.dropFirst(prefix.count))
+        } else {
+            display = targetPath
+        }
+        if display.contains(where: { $0.isWhitespace }) {
+            return "@\"\(display)\""
+        }
+        return "@\(display)"
+    }
+}
+
+// MARK: - Slash Command & Local Skills Catalog
+
+enum ChatableSlashCatalog {
+    static let builtInCommands: [ChatableSlashCommand] = [
+        ChatableSlashCommand(command: "/compact", subtitle: "Résumer et compacter le contexte", symbol: "arrow.down.right.and.arrow.up.left", action: .compact),
+        ChatableSlashCommand(command: "/plan", subtitle: "Demander un plan avant d’implémenter", symbol: "list.bullet.clipboard", action: .plan),
+        ChatableSlashCommand(command: "/new", subtitle: "Nouvelle discussion", symbol: "plus.bubble", action: .newConversation),
+        ChatableSlashCommand(command: "/clear", subtitle: "Effacer et recommencer", symbol: "arrow.counterclockwise", action: .newConversation),
+        ChatableSlashCommand(command: "/history", subtitle: "Reprendre une conversation précédente", symbol: "clock.arrow.circlepath", action: .openHistory),
+        ChatableSlashCommand(command: "/model", subtitle: "Changer de modèle", symbol: "cpu", action: .openModelPicker),
+        ChatableSlashCommand(command: "/effort", subtitle: "Changer l’effort de raisonnement", symbol: "gauge.with.dots.needle.67percent", action: .openEffortPicker),
+        ChatableSlashCommand(command: "/terminal", subtitle: "Reprendre dans un terminal", symbol: "terminal", action: .openTerminal),
+    ]
+
+    static func discoverAll(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ChatableSlashCommand] {
+        var result = builtInCommands
+        var seen = Set(result.map { $0.command.lowercased() })
+
+        let skillRoots: [URL] = [
+            homeDirectory.appendingPathComponent(".work-environment/skills", isDirectory: true),
+            homeDirectory.appendingPathComponent("Skillz/skills", isDirectory: true),
+            homeDirectory.appendingPathComponent(".claude/skills", isDirectory: true),
+            homeDirectory.appendingPathComponent(".codex/skills", isDirectory: true),
+            homeDirectory.appendingPathComponent(".gemini/antigravity-cli/builtin/skills", isDirectory: true),
+        ]
+
+        let fm = FileManager.default
+        var discovered: [ChatableSlashCommand] = []
+
+        for root in skillRoots {
+            let resolvedRoot = root.resolvingSymlinksInPath()
+            guard let entries = try? fm.contentsOfDirectory(
+                at: resolvedRoot,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for entry in entries {
+                let skillFile = entry.appendingPathComponent("SKILL.md")
+                guard fm.fileExists(atPath: skillFile.path) else { continue }
+                let meta = parseSkillFrontmatter(at: skillFile, fallbackName: entry.lastPathComponent)
+                let slashName = "/\(meta.name)"
+                let key = slashName.lowercased()
+                guard !seen.contains(key) else { continue }
+                seen.insert(key)
+                discovered.append(ChatableSlashCommand(
+                    command: slashName,
+                    subtitle: meta.description,
+                    symbol: "sparkles",
+                    action: .skill(name: meta.name, path: skillFile.path)
+                ))
+            }
+        }
+
+        discovered.sort { $0.command.localizedCaseInsensitiveCompare($1.command) == .orderedAscending }
+        result.append(contentsOf: discovered)
+        return result
+    }
+
+    static func filter(_ commands: [ChatableSlashCommand], query raw: String, limit: Int = 9) -> [ChatableSlashCommand] {
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return Array(commands.prefix(limit)) }
+
+        let scored: [(cmd: ChatableSlashCommand, rank: Int)] = commands.compactMap { cmd in
+            let name = String(cmd.command.dropFirst()).lowercased()
+            let sub = cmd.subtitle.lowercased()
+            if name == q { return (cmd, 0) }
+            if name.hasPrefix(q) { return (cmd, 1) }
+            if name.contains(q) { return (cmd, 2) }
+            if sub.contains(q) { return (cmd, 3) }
+            return nil
+        }
+        return scored
+            .sorted { a, b in
+                if a.rank != b.rank { return a.rank < b.rank }
+                return a.cmd.command.localizedCaseInsensitiveCompare(b.cmd.command) == .orderedAscending
+            }
+            .prefix(limit)
+            .map(\.cmd)
+    }
+
+    private static func parseSkillFrontmatter(at fileURL: URL, fallbackName: String) -> (name: String, description: String) {
+        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else {
+            return (fallbackName, "Skill local")
+        }
+        let lines = text.components(separatedBy: .newlines)
+        var name = fallbackName
+        var description = "Skill local"
+        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else {
+            return (name, description)
+        }
+        for line in lines.dropFirst().prefix(25) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" { break }
+            if let colon = trimmed.firstIndex(of: ":") {
+                let key = trimmed[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = trimmed[trimmed.index(after: colon)...]
+                    .trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                if key == "name", !value.isEmpty {
+                    name = value
+                } else if key == "description", !value.isEmpty {
+                    description = value.count > 64 ? String(value.prefix(62)) + "…" : value
+                }
+            }
+        }
+        return (name, description)
+    }
+}
+
+// MARK: - Folder File Indexer (Local & SSH)
+
+enum ChatableFileIndex {
+    private static let ignoredDirectories: Set<String> = [
+        ".git", ".build", ".swiftpm", "node_modules", "dist", "build",
+        "DerivedData", "__pycache__", ".venv", "venv", ".next", ".turbo",
+        ".cache", ".DS_Store", "Pods", "target", ".gradle",
+    ]
+
+    static func scanLocal(directory: String, maxFiles: Int = 1800, maxDepth: Int = 5) -> [String] {
+        let rootURL = URL(fileURLWithPath: (directory as NSString).expandingTildeInPath).standardizedFileURL
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: rootURL.path, isDirectory: &isDir), isDir.boolValue else { return [] }
+
+        var results: [String] = []
+        let basePrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+
+        func walk(_ dirURL: URL, depth: Int) {
+            guard depth <= maxDepth, results.count < maxFiles else { return }
+            guard let items = try? fm.contentsOfDirectory(
+                at: dirURL,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: []
+            ) else { return }
+
+            for item in items {
+                guard results.count < maxFiles else { return }
+                let name = item.lastPathComponent
+                if ignoredDirectories.contains(name) { continue }
+                let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if values?.isSymbolicLink == true { continue }
+                if values?.isDirectory == true {
+                    if name.hasPrefix(".") && name != ".github" && name != ".vscode" { continue }
+                    walk(item, depth: depth + 1)
+                } else {
+                    let full = item.standardizedFileURL.path
+                    if full.hasPrefix(basePrefix) {
+                        results.append(String(full.dropFirst(basePrefix.count)))
+                    }
+                }
+            }
+        }
+
+        walk(rootURL, depth: 0)
+        results.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return results
+    }
+
+    static func scanRemote(directory: String, connection: SSHConnection, maxFiles: Int = 1200) -> [String] {
+        let script = """
+        import os, sys
+        root = os.path.expanduser(sys.argv[1])
+        limit = int(sys.argv[2])
+        skip = {'.git', '.build', 'node_modules', 'dist', 'build', '__pycache__', '.venv', '.next', 'target'}
+        if not os.path.isdir(root):
+            raise SystemExit(0)
+        out = []
+        base_depth = root.rstrip(os.sep).count(os.sep)
+        for cur, dirs, files in os.walk(root):
+            depth = cur.rstrip(os.sep).count(os.sep) - base_depth
+            dirs[:] = [d for d in sorted(dirs) if d not in skip and not (d.startswith('.') and d not in {'.github'})]
+            if depth >= 5:
+                dirs[:] = []
+            for f in sorted(files):
+                if f in skip:
+                    continue
+                rel = os.path.relpath(os.path.join(cur, f), root)
+                out.append(rel)
+                if len(out) >= limit:
+                    print('\\n'.join(out))
+                    raise SystemExit(0)
+        print('\\n'.join(out))
+        """
+        let cmd = ShellQuote.command(["python3", "-c", script, directory, String(maxFiles)])
+        guard let raw = try? RemoteExecution.run(connection, command: cmd, timeout: 6) else {
+            return []
+        }
+        let output = String(decoding: raw, as: UTF8.self)
+        return output
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    static func filter(_ files: [String], query raw: String, limit: Int = 10) -> [String] {
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return Array(files.prefix(limit)) }
+
+        let scored: [(path: String, rank: Int)] = files.compactMap { path in
+            let lowerPath = path.lowercased()
+            let name = (lowerPath as NSString).lastPathComponent
+            if name == q { return (path, 0) }
+            if name.hasPrefix(q) { return (path, 1) }
+            if lowerPath.hasPrefix(q) { return (path, 2) }
+            if name.contains(q) { return (path, 3) }
+            if lowerPath.contains(q) { return (path, 4) }
+            return nil
+        }
+
+        return scored
+            .sorted { a, b in
+                if a.rank != b.rank { return a.rank < b.rank }
+                if a.path.count != b.path.count { return a.path.count < b.path.count }
+                return a.path.localizedCaseInsensitiveCompare(b.path) == .orderedAscending
+            }
+            .prefix(limit)
+            .map(\.path)
+    }
+}
+
+// MARK: - Floating Autocomplete Popup View
+
+final class ChatableInlineMenuView: NSView {
+    var onSelect: ((ChatableAutocompleteItem) -> Void)?
+
+    private(set) var items: [ChatableAutocompleteItem] = []
+    private(set) var highlightedIndex: Int = 0
+    private var rowViews: [ChatableInlineRowView] = []
+    private let stack = NSStackView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
+        layer?.borderWidth = 1
+        layer?.cornerRadius = 8
+        shadow = {
+            let s = NSShadow()
+            s.shadowBlurRadius = 14
+            s.shadowOffset = NSSize(width: 0, height: -4)
+            s.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            return s
+        }()
+
+        setAccessibilityRole(.menu)
+        setAccessibilityLabel("Suggestions Chatable")
+        setAccessibilityIdentifier("chatable.inlineMenu")
+        isHidden = true
+
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 2
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var highlightedItem: ChatableAutocompleteItem? {
+        guard items.indices.contains(highlightedIndex) else { return nil }
+        return items[highlightedIndex]
+    }
+
+    func update(items newItems: [ChatableAutocompleteItem]) {
+        self.items = newItems
+        self.highlightedIndex = 0
+        for view in stack.arrangedSubviews {
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        rowViews.removeAll(keepingCapacity: true)
+
+        for (idx, item) in newItems.enumerated() {
+            let icon: NSImage
+            switch item {
+            case .file:
+                icon = WorkspaceTheme.symbol("doc.text", size: 11.5, weight: .medium, color: WorkspaceTheme.accent) ?? NSImage()
+            case .slash(let cmd):
+                icon = WorkspaceTheme.symbol(cmd.symbol, size: 11.5, weight: .medium, color: WorkspaceTheme.accent) ?? NSImage()
+            }
+            let row = ChatableInlineRowView(icon: icon, title: item.title, subtitle: item.subtitle)
+            row.isHighlightedRow = (idx == 0)
+            row.onHover = { [weak self] in self?.setHighlightedIndex(idx) }
+            row.onClick = { [weak self] in self?.onSelect?(item) }
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            rowViews.append(row)
+        }
+        isHidden = newItems.isEmpty
+    }
+
+    func dismiss() {
+        items = []
+        isHidden = true
+    }
+
+    func moveSelection(by delta: Int) {
+        guard !items.isEmpty else { return }
+        let count = items.count
+        let next = ((highlightedIndex + delta) % count + count) % count
+        setHighlightedIndex(next)
+    }
+
+    private func setHighlightedIndex(_ index: Int) {
+        guard items.indices.contains(index) else { return }
+        highlightedIndex = index
+        for (idx, row) in rowViews.enumerated() {
+            row.isHighlightedRow = (idx == index)
+        }
+    }
+}
+
+private final class ChatableInlineRowView: NSView {
+    var onHover: (() -> Void)?
+    var onClick: (() -> Void)?
+    var isHighlightedRow = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    override var acceptsFirstResponder: Bool { false }
+
+    init(icon: NSImage, title: String, subtitle: String?) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityRole(.menuItem)
+        setAccessibilityLabel(title)
+
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconView = NSImageView(image: icon)
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+        row.addArrangedSubview(iconView)
+
+        let titleLabel = WorkspaceTheme.label(title, size: 12.5, color: WorkspaceTheme.text, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        row.addArrangedSubview(titleLabel)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        row.addArrangedSubview(spacer)
+
+        if let subtitle, !subtitle.isEmpty {
+            let subLabel = WorkspaceTheme.label(subtitle, size: 11, color: WorkspaceTheme.muted, weight: .regular)
+            subLabel.lineBreakMode = .byTruncatingMiddle
+            subLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            row.addArrangedSubview(subLabel)
+        }
+
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 28),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow],
+            owner: self
+        )
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?() }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHighlightedRow else { return }
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        WorkspaceTheme.selected.setFill()
+        path.fill()
+    }
+}

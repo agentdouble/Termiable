@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Persisted metadata for a Chatable tab inside a workspace session.
@@ -139,6 +140,283 @@ struct ChatableImageAttachment: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Token usage & context window summary reported by an agent turn or session.
+struct ChatableUsageSummary: Codable, Equatable, Sendable {
+    var inputTokens: Int
+    var outputTokens: Int
+    var cachedInputTokens: Int
+    var costUSD: Double?
+    var contextWindow: Int?
+
+    init(
+        inputTokens: Int = 0,
+        outputTokens: Int = 0,
+        cachedInputTokens: Int = 0,
+        costUSD: Double? = nil,
+        contextWindow: Int? = nil
+    ) {
+        self.inputTokens = max(0, inputTokens)
+        self.outputTokens = max(0, outputTokens)
+        self.cachedInputTokens = max(0, cachedInputTokens)
+        self.costUSD = costUSD
+        self.contextWindow = contextWindow
+    }
+
+    var totalContextTokens: Int {
+        inputTokens + cachedInputTokens
+    }
+
+    var totalTokens: Int {
+        inputTokens + outputTokens + cachedInputTokens
+    }
+
+    var hasData: Bool {
+        totalTokens > 0 || (costUSD ?? 0) > 0
+    }
+
+    func merged(with newer: ChatableUsageSummary) -> ChatableUsageSummary {
+        ChatableUsageSummary(
+            inputTokens: newer.inputTokens > 0 ? newer.inputTokens : inputTokens,
+            outputTokens: newer.outputTokens > 0 ? newer.outputTokens : outputTokens,
+            cachedInputTokens: newer.cachedInputTokens > 0 ? newer.cachedInputTokens : cachedInputTokens,
+            costUSD: newer.costUSD ?? costUSD,
+            contextWindow: newer.contextWindow ?? contextWindow
+        )
+    }
+
+    func effectiveContextWindow(agent: SessionAgent, modelHint: String?) -> Int? {
+        if let contextWindow, contextWindow > 0 { return contextWindow }
+        let lower = (modelHint ?? "").lowercased()
+        if lower.contains("1m") || lower.contains("gemini") { return 1_000_000 }
+        if lower.contains("claude") || lower.contains("sonnet") || lower.contains("opus") || lower.contains("haiku") {
+            return 200_000
+        }
+        if lower.contains("gpt-5") || lower.contains("codex") || lower.contains("o3") || lower.contains("o4") {
+            return 200_000
+        }
+        switch agent {
+        case .agy: return 1_000_000
+        case .claude: return 200_000
+        case .codex: return 200_000
+        }
+    }
+
+    func compactDisplay(agent: SessionAgent, modelHint: String?) -> String? {
+        guard hasData else { return nil }
+        var parts: [String] = []
+        let contextLoad = totalContextTokens > 0 ? totalContextTokens : totalTokens
+        if let window = effectiveContextWindow(agent: agent, modelHint: modelHint), window > 0, contextLoad > 0 {
+            let pct = min(100, max(1, Int((Double(contextLoad) / Double(window) * 100.0).rounded())))
+            parts.append("\(pct)% ctx")
+        }
+        if totalTokens > 0 {
+            parts.append("\(Self.formatTokenCount(totalTokens)) tok")
+        }
+        if let costUSD, costUSD >= 0.001 {
+            parts.append(String(format: "$%.2f", costUSD))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    func detailedTooltip(agent: SessionAgent, modelHint: String?) -> String {
+        var lines: [String] = []
+        if inputTokens > 0 { lines.append("Entrée : \(inputTokens) tokens") }
+        if cachedInputTokens > 0 { lines.append("Cache : \(cachedInputTokens) tokens") }
+        if outputTokens > 0 { lines.append("Sortie : \(outputTokens) tokens") }
+        if let window = effectiveContextWindow(agent: agent, modelHint: modelHint), window > 0 {
+            lines.append("Fenêtre estimée : \(Self.formatTokenCount(window)) tokens")
+        }
+        if let costUSD, costUSD > 0 {
+            lines.append(String(format: "Coût : $%.4f", costUSD))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func formatTokenCount(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.1fM", Double(count) / 1_000_000.0)
+        }
+        if count >= 1_000 {
+            return String(format: "%.1fk", Double(count) / 1_000.0)
+        }
+        return "\(count)"
+    }
+}
+
+/// Clickable choice presented under an assistant message when the agent asks for a decision or approval.
+struct ChatablePromptOption: Codable, Equatable, Sendable {
+    var label: String
+    var value: String
+    var isRecommended: Bool
+
+    init(label: String, value: String? = nil, isRecommended: Bool = false) {
+        self.label = label
+        self.value = value ?? label
+        self.isRecommended = isRecommended
+    }
+}
+
+struct ChatableQuestionPrompt: Codable, Equatable, Sendable {
+    var question: String?
+    var options: [ChatablePromptOption]
+
+    init(question: String? = nil, options: [ChatablePromptOption]) {
+        self.question = question
+        self.options = options
+    }
+}
+
+/// Extracts interactive choices from structured tool payloads (`ask_question` / `AskUserQuestion`)
+/// or from finished assistant Markdown messages ending with clear choices or a confirmation prompt.
+enum ChatableQuestionDetector {
+    static func parseStructuredQuestions(from parameters: [String: Any]?) -> [ChatableQuestionPrompt] {
+        guard let questions = parameters?["questions"] as? [[String: Any]] else { return [] }
+        var prompts: [ChatableQuestionPrompt] = []
+        for entry in questions {
+            let questionText = (entry["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var parsedOptions: [ChatablePromptOption] = []
+            if let rawStrings = entry["options"] as? [String] {
+                for raw in rawStrings {
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { continue }
+                    let recommended = trimmed.lowercased().contains("(recommended)") || trimmed.lowercased().contains("(recommandé)")
+                    let cleanLabel = trimmed
+                        .replacingOccurrences(of: "(Recommended)", with: "", options: .caseInsensitive)
+                        .replacingOccurrences(of: "(Recommandé)", with: "", options: .caseInsensitive)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    parsedOptions.append(ChatablePromptOption(
+                        label: cleanLabel.isEmpty ? trimmed : cleanLabel,
+                        value: cleanLabel.isEmpty ? trimmed : cleanLabel,
+                        isRecommended: recommended
+                    ))
+                }
+            } else if let rawDicts = entry["options"] as? [[String: Any]] {
+                for item in rawDicts {
+                    guard let label = (item["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !label.isEmpty else { continue }
+                    let value = (item["value"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let recommended = label.lowercased().contains("recommended") || label.lowercased().contains("recommandé")
+                    parsedOptions.append(ChatablePromptOption(label: label, value: value ?? label, isRecommended: recommended))
+                }
+            }
+            if !parsedOptions.isEmpty {
+                prompts.append(ChatableQuestionPrompt(question: questionText, options: parsedOptions))
+            }
+        }
+        return prompts
+    }
+
+    static func detectFallbackChoices(in markdown: String) -> [ChatableQuestionPrompt] {
+        let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        let lines = trimmed
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return [] }
+
+        // Only offer quick buttons when the message actually ends with or asks a question / decision.
+        let tailText = lines.suffix(8).joined(separator: "\n")
+        let lowerTail = tailText.lowercased()
+        let asksQuestion = tailText.contains("?")
+            || lowerTail.contains("choisis")
+            || lowerTail.contains("préfères")
+            || lowerTail.contains("dis-moi")
+            || lowerTail.contains("which option")
+            || lowerTail.contains("would you like")
+        guard asksQuestion else { return [] }
+
+        // 1. Detect trailing numbered or lettered option list (2..5 concise options)
+        var collected: [(label: String, value: String)] = []
+        var scanIndex = lines.count - 1
+        // Allow a single trailing closing question line after the options
+        if scanIndex >= 2 && lines[scanIndex].hasSuffix("?") && parseChoiceLine(lines[scanIndex]) == nil {
+            scanIndex -= 1
+        }
+        while scanIndex >= 0 && collected.count < 6 {
+            guard let choice = parseChoiceLine(lines[scanIndex]) else { break }
+            collected.insert(choice, at: 0)
+            scanIndex -= 1
+        }
+        if collected.count >= 2 && collected.count <= 5 {
+            let options = collected.map { item -> ChatablePromptOption in
+                let isRec = item.label.lowercased().contains("recommand") || item.label.lowercased().contains("recommend")
+                return ChatablePromptOption(label: item.label, value: item.value, isRecommended: isRec)
+            }
+            return [ChatableQuestionPrompt(question: nil, options: options)]
+        }
+
+        // 2. Detect explicit confirmation / approval question at the very end
+        if let last = lines.last, last.hasSuffix("?") {
+            let lowerLast = last.lowercased()
+            let approvalPhrases = [
+                "tu veux que je", "veux-tu que je", "souhaites-tu", "je continue",
+                "je lance", "je procède", "on passe", "on valide", "valides-tu",
+                "tu valides", "confirme", "d'accord", "ok pour",
+                "should i", "would you like me to", "do you want me to", "shall i", "proceed?",
+            ]
+            if approvalPhrases.contains(where: { lowerLast.contains($0) }) {
+                return [ChatableQuestionPrompt(
+                    question: nil,
+                    options: [
+                        ChatablePromptOption(label: "Oui, vas-y", value: "Oui, vas-y.", isRecommended: true),
+                        ChatablePromptOption(label: "Non", value: "Non, annule.", isRecommended: false),
+                    ]
+                )]
+            }
+        }
+
+        return []
+    }
+
+    private static func parseChoiceLine(_ line: String) -> (label: String, value: String)? {
+        // Match: "1. Label", "1) Label", "A) Label", "A. Label", "- **Option A**: ..."
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count >= 4 else { return nil }
+
+        let patterns = [
+            #"^([1-6])[\.\)]\s+(.+)$"#,
+            #"^([A-E])[\.\)]\s+(.+)$"#,
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)),
+               match.numberOfRanges >= 3 {
+                let ns = trimmed as NSString
+                let marker = ns.substring(with: match.range(at: 1))
+                let rawBody = ns.substring(with: match.range(at: 2))
+                let cleaned = stripMarkdownEmphasis(rawBody)
+                guard !cleaned.isEmpty, cleaned.count <= 90 else { return nil }
+                let shortLabel = cleaned.count > 48 ? String(cleaned.prefix(46)) + "…" : cleaned
+                return ("\(marker). \(shortLabel)", cleaned)
+            }
+        }
+        return nil
+    }
+
+    private static func stripMarkdownEmphasis(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Queued user prompt waiting for the active agent turn to finish.
+struct ChatableQueuedPrompt: Equatable, Identifiable, Sendable {
+    let id: UUID
+    var text: String
+    var attachments: [ChatableImageAttachment]
+
+    init(id: UUID = UUID(), text: String, attachments: [ChatableImageAttachment] = []) {
+        self.id = id
+        self.text = text
+        self.attachments = attachments
+    }
+}
+
 /// One user or assistant message inside a Chatable tab transcript.
 struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
     enum Role: String, Codable, Equatable, Sendable {
@@ -152,6 +430,7 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
     var text: String
     var activities: [String]
     var attachments: [ChatableImageAttachment]
+    var promptChoices: [ChatableQuestionPrompt]
     var error: String?
     let createdAt: Date
 
@@ -162,6 +441,7 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         text: String,
         activities: [String] = [],
         attachments: [ChatableImageAttachment] = [],
+        promptChoices: [ChatableQuestionPrompt] = [],
         error: String? = nil,
         createdAt: Date = Date()
     ) {
@@ -171,12 +451,13 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         self.text = text
         self.activities = activities
         self.attachments = attachments
+        self.promptChoices = promptChoices
         self.error = error
         self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, role, agent, text, activities, attachments, error, createdAt
+        case id, role, agent, text, activities, attachments, promptChoices, error, createdAt
     }
 
     init(from decoder: Decoder) throws {
@@ -187,6 +468,7 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
         activities = try container.decodeIfPresent([String].self, forKey: .activities) ?? []
         attachments = try container.decodeIfPresent([ChatableImageAttachment].self, forKey: .attachments) ?? []
+        promptChoices = try container.decodeIfPresent([ChatableQuestionPrompt].self, forKey: .promptChoices) ?? []
         error = try container.decodeIfPresent(String.self, forKey: .error)
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
@@ -194,7 +476,121 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
 
 struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
     var version: Int = 1
+    var threadID: UUID = UUID()
     var messages: [ChatableMessage] = []
+    var usage: ChatableUsageSummary? = nil
+
+    init(
+        version: Int = 1,
+        threadID: UUID = UUID(),
+        messages: [ChatableMessage] = [],
+        usage: ChatableUsageSummary? = nil
+    ) {
+        self.version = version
+        self.threadID = threadID
+        self.messages = messages
+        self.usage = usage
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, threadID, messages, usage
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        threadID = try container.decodeIfPresent(UUID.self, forKey: .threadID) ?? UUID()
+        messages = try container.decodeIfPresent([ChatableMessage].self, forKey: .messages) ?? []
+        usage = try container.decodeIfPresent(ChatableUsageSummary.self, forKey: .usage)
+    }
+}
+
+/// Archived Chatable conversation scoped to a working directory so users can resume previous threads.
+struct ChatableArchivedConversation: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    var directory: String
+    var title: String
+    var agent: SessionAgent
+    var conversationIDs: [String: String]
+    var messages: [ChatableMessage]
+    var usage: ChatableUsageSummary?
+    var updatedAt: Date
+
+    init(
+        id: UUID,
+        directory: String,
+        title: String,
+        agent: SessionAgent,
+        conversationIDs: [String: String],
+        messages: [ChatableMessage],
+        usage: ChatableUsageSummary? = nil,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.directory = directory
+        self.title = title
+        self.agent = agent
+        self.conversationIDs = conversationIDs
+        self.messages = messages
+        self.usage = usage
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Per-directory conversation archive persisted under `<ChatableDir>/History/<hash>.json`.
+struct ChatableConversationArchive {
+    let url: URL
+    private let maxEntries = 30
+
+    init(directory: String, rootDirectory: URL) {
+        let normalized = directory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digest = SHA256.hash(data: Data(normalized.utf8))
+        let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        self.url = rootDirectory
+            .appendingPathComponent("History", isDirectory: true)
+            .appendingPathComponent("\(hex).json")
+    }
+
+    func load() -> [ChatableArchivedConversation] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let list = try? decoder.decode([ChatableArchivedConversation].self, from: data) {
+            return list.sorted { $0.updatedAt > $1.updatedAt }
+        }
+        return []
+    }
+
+    func upsert(_ conversation: ChatableArchivedConversation) {
+        guard !conversation.messages.isEmpty else { return }
+        var entries = load()
+        entries.removeAll { $0.id == conversation.id }
+        entries.insert(conversation, at: 0)
+        if entries.count > maxEntries {
+            entries = Array(entries.prefix(maxEntries))
+        }
+        save(entries)
+    }
+
+    func remove(id: UUID) {
+        var entries = load()
+        entries.removeAll { $0.id == id }
+        save(entries)
+    }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func save(_ entries: [ChatableArchivedConversation]) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(entries) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
 }
 
 /// JSON payload emitted by `cta` via OSC 7503 (for SSH and fallback local terminals).
@@ -304,6 +700,14 @@ struct ChatableTranscriptStore {
         let data = try Data(contentsOf: sourceURL)
         let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
         return try saveAttachmentData(data, filename: sourceURL.lastPathComponent, fileExtension: ext)
+    }
+
+    var rootDirectoryURL: URL {
+        url.deletingLastPathComponent()
+    }
+
+    func conversationArchive(for directory: String) -> ChatableConversationArchive {
+        ChatableConversationArchive(directory: directory, rootDirectory: rootDirectoryURL)
     }
 
     func remove() {
