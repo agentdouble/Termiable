@@ -222,6 +222,16 @@ final class ChatableTests: XCTestCase {
         let reloaded = transcriptStore.load()
         XCTAssertEqual(reloaded.messages.count, 2)
         XCTAssertEqual(reloaded.messages[1].text, "Voici la réponse.")
+
+        // Verify chatbot column geometry: full width up to 820pt, compact vertical stacking (no stretched gaps).
+        window.setContentSize(NSSize(width: 960, height: 680))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.hasAmbiguousLayout)
+        let scroll = try XCTUnwrap(view.subviews.first { $0 is NSScrollView } as? NSScrollView)
+        let docView = try XCTUnwrap(scroll.documentView)
+        let stack = try XCTUnwrap(docView.subviews.first { $0 is NSStackView } as? NSStackView)
+        XCTAssertEqual(stack.frame.width, 820, accuracy: 2, "Transcript column should expand to full 820pt chatbot width")
+        XCTAssertLessThan(docView.frame.height, 300, "Two short messages should stack compactly without stretching to viewport height")
     }
 
     @MainActor

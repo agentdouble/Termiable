@@ -2,7 +2,7 @@ import AppKit
 
 /// Native macOS agent chat view embedded inside a dockable/splittable session tab.
 final class ChatableView: NSView {
-    private static let maxColumnWidth: CGFloat = 780
+    private static let maxColumnWidth: CGFloat = 820
 
     var onStateChanged: ((ChatableTabState) -> Void)?
     var onOpenInTerminal: ((ChatableTabState) -> Void)?
@@ -329,12 +329,15 @@ final class ChatableView: NSView {
         let inputHeight = inputScroll.heightAnchor.constraint(equalToConstant: 36)
         inputHeightConstraint = inputHeight
 
-        // Keep preferred column widths strictly below windowSizeStayPut (500) so split panes and fullscreen never fight.
-        let transcriptPreferredWidth = transcriptStack.widthAnchor.constraint(equalToConstant: Self.maxColumnWidth)
-        transcriptPreferredWidth.priority = .init(240)
+        // Keep preferred column widths strictly below windowSizeStayPut (500) so split panes and fullscreen never fight,
+        // while staying above NSStackView's default hugging priority (250) so the chat column fills available space up to 820pt.
+        let transcriptMaxWidth = transcriptStack.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxColumnWidth)
+        let transcriptPreferredWidth = transcriptStack.widthAnchor.constraint(equalTo: documentView.widthAnchor, constant: -48)
+        transcriptPreferredWidth.priority = .init(450)
 
-        let composerPreferredWidth = composerFrame.widthAnchor.constraint(equalToConstant: Self.maxColumnWidth)
-        composerPreferredWidth.priority = .init(240)
+        let composerMaxWidth = composerFrame.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxColumnWidth)
+        let composerPreferredWidth = composerFrame.widthAnchor.constraint(equalTo: composerOuter.widthAnchor, constant: -48)
+        composerPreferredWidth.priority = .init(450)
 
         NSLayoutConstraint.activate([
             topBar.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -359,21 +362,23 @@ final class ChatableView: NSView {
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             scrollView.bottomAnchor.constraint(equalTo: composerOuter.topAnchor),
 
+            documentView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+            documentView.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
+            documentView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
-            documentView.heightAnchor.constraint(greaterThanOrEqualTo: scrollView.contentView.heightAnchor),
 
             transcriptStack.centerXAnchor.constraint(equalTo: documentView.centerXAnchor),
-            transcriptStack.leadingAnchor.constraint(greaterThanOrEqualTo: documentView.leadingAnchor, constant: 18),
-            transcriptStack.trailingAnchor.constraint(lessThanOrEqualTo: documentView.trailingAnchor, constant: -18),
-            transcriptStack.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxColumnWidth),
+            transcriptStack.leadingAnchor.constraint(greaterThanOrEqualTo: documentView.leadingAnchor, constant: 24),
+            transcriptStack.trailingAnchor.constraint(lessThanOrEqualTo: documentView.trailingAnchor, constant: -24),
+            transcriptMaxWidth,
             transcriptPreferredWidth,
-            transcriptStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 18),
-            transcriptStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor, constant: -18),
+            transcriptStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 20),
+            transcriptStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor, constant: -20),
 
             emptyStateView.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             emptyStateView.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor, constant: -12),
-            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 20),
-            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -20),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
 
             composerOuter.leadingAnchor.constraint(equalTo: leadingAnchor),
             composerOuter.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -385,12 +390,12 @@ final class ChatableView: NSView {
             composerDivider.heightAnchor.constraint(equalToConstant: 1),
 
             composerFrame.centerXAnchor.constraint(equalTo: composerOuter.centerXAnchor),
-            composerFrame.leadingAnchor.constraint(greaterThanOrEqualTo: composerOuter.leadingAnchor, constant: 16),
-            composerFrame.trailingAnchor.constraint(lessThanOrEqualTo: composerOuter.trailingAnchor, constant: -16),
-            composerFrame.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxColumnWidth),
+            composerFrame.leadingAnchor.constraint(greaterThanOrEqualTo: composerOuter.leadingAnchor, constant: 24),
+            composerFrame.trailingAnchor.constraint(lessThanOrEqualTo: composerOuter.trailingAnchor, constant: -24),
+            composerMaxWidth,
             composerPreferredWidth,
             composerFrame.topAnchor.constraint(equalTo: composerOuter.topAnchor, constant: 10),
-            composerFrame.bottomAnchor.constraint(equalTo: composerOuter.bottomAnchor, constant: -12),
+            composerFrame.bottomAnchor.constraint(equalTo: composerOuter.bottomAnchor, constant: -14),
 
             inputScroll.leadingAnchor.constraint(equalTo: composerFrame.leadingAnchor, constant: 10),
             inputScroll.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
@@ -789,17 +794,17 @@ private final class ChatableMessageRowView: NSView {
         WorkspaceTheme.fill(bubble, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(bubble, color: WorkspaceTheme.border)
         bubble.layer?.borderWidth = 1
-        bubble.layer?.cornerRadius = 12
+        bubble.layer?.cornerRadius = 14
 
-        markdownView.setMarkdown(message.text)
-        bubble.addSubview(markdownView)
+        let label = ChatableUserMessageLabel(text: message.text)
+        bubble.addSubview(label)
         addSubview(bubble)
 
         NSLayoutConstraint.activate([
-            markdownView.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 12),
-            markdownView.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -12),
-            markdownView.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9),
-            markdownView.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -9),
+            label.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14),
+            label.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -14),
+            label.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9),
+            label.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -9),
 
             bubble.trailingAnchor.constraint(equalTo: trailingAnchor),
             bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 48),
@@ -937,5 +942,53 @@ private final class ChatableMessageRowView: NSView {
 
     @objc private func retryTapped() {
         onRetry?()
+    }
+}
+
+/// Selectable, naturally wrapping text label for user bubbles that sizes tightly to short messages
+/// and wraps smoothly up to the bubble's maximum width on longer prompts.
+private final class ChatableUserMessageLabel: NSTextField {
+    init(text: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        isEditable = false
+        isSelectable = true
+        isBordered = false
+        isBezeled = false
+        drawsBackground = false
+        backgroundColor = .clear
+        focusRingType = .none
+        maximumNumberOfLines = 0
+        lineBreakMode = .byWordWrapping
+        cell?.wraps = true
+        cell?.usesSingleLineMode = false
+        font = WorkspaceTheme.ui(13.5)
+        textColor = WorkspaceTheme.text
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        paragraph.lineBreakMode = .byWordWrapping
+        attributedStringValue = NSAttributedString(
+            string: text.trimmingCharacters(in: .whitespacesAndNewlines),
+            attributes: [
+                .font: WorkspaceTheme.ui(13.5),
+                .foregroundColor: WorkspaceTheme.text,
+                .paragraphStyle: paragraph,
+            ]
+        )
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        if width > 10, abs(preferredMaxLayoutWidth - width) > 0.5 {
+            preferredMaxLayoutWidth = width
+            invalidateIntrinsicContentSize()
+        }
     }
 }
