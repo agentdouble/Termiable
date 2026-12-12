@@ -1,0 +1,298 @@
+import Foundation
+
+struct ChatableModelOption: Equatable, Sendable {
+    let id: String
+    let label: String
+}
+
+struct ChatableAgentConfigSnapshot: Equatable, Sendable {
+    let agent: SessionAgent
+    let configuredModel: String?
+    let configuredEffort: String?
+    let availableModels: [ChatableModelOption]
+    let availableEfforts: [String]
+}
+
+/// Discovers each agent's real configured model, reasoning effort, and selectable options (locally or over SSH).
+enum ChatableAgentConfigResolver {
+    static func defaultEfforts(for agent: SessionAgent) -> [String] {
+        switch agent {
+        case .agy: return ["none", "low", "medium", "high", "xhigh", "max"]
+        case .claude: return ["low", "medium", "high", "xhigh", "max"]
+        case .codex: return ["minimal", "low", "medium", "high", "xhigh"]
+        }
+    }
+
+    static func loadLocal(
+        for agent: SessionAgent,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        includeCLIDiscovery: Bool = true
+    ) -> ChatableAgentConfigSnapshot {
+        switch agent {
+        case .agy:
+            let settingsURL = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
+            let data = try? Data(contentsOf: settingsURL)
+            let parsed = parseAgySettings(data)
+            var models = includeCLIDiscovery ? fetchLocalAgyModels() : []
+            if let current = parsed.model,
+               !models.contains(where: { $0.id == current || $0.label.caseInsensitiveCompare(current) == .orderedSame }) {
+                models.insert(ChatableModelOption(id: current, label: current), at: 0)
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .agy,
+                configuredModel: parsed.model,
+                configuredEffort: parsed.effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .agy)
+            )
+
+        case .claude:
+            let settingsURL = home.appendingPathComponent(".claude/settings.json")
+            let data = try? Data(contentsOf: settingsURL)
+            let parsed = parseClaudeSettings(data)
+            var models: [ChatableModelOption] = [
+                ChatableModelOption(id: "opus", label: "Opus"),
+                ChatableModelOption(id: "sonnet", label: "Sonnet"),
+                ChatableModelOption(id: "haiku", label: "Haiku"),
+            ]
+            if let current = parsed.model,
+               !models.contains(where: { $0.id.caseInsensitiveCompare(current) == .orderedSame }) {
+                models.insert(ChatableModelOption(id: current, label: current), at: 0)
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .claude,
+                configuredModel: parsed.model,
+                configuredEffort: parsed.effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .claude)
+            )
+
+        case .codex:
+            let configURL = home.appendingPathComponent(".codex/config.toml")
+            let text = (try? String(contentsOf: configURL, encoding: .utf8)) ?? ""
+            let parsed = parseCodexConfig(text)
+            var models: [ChatableModelOption] = []
+            if let current = parsed.model {
+                models.append(ChatableModelOption(id: current, label: current))
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .codex,
+                configuredModel: parsed.model,
+                configuredEffort: parsed.effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .codex)
+            )
+        }
+    }
+
+    static func loadRemote(for agent: SessionAgent, connection: SSHConnection) -> ChatableAgentConfigSnapshot {
+        let script = """
+        import json, os, shutil, subprocess, sys
+        agent = sys.argv[1]
+        out = {"model": None, "effort": None, "models_raw": ""}
+        if agent == "agy":
+            path = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
+            if os.path.isfile(path):
+                try:
+                    data = json.load(open(path, "r", encoding="utf-8"))
+                    out["model"] = data.get("model")
+                    out["effort"] = data.get("effort")
+                except Exception:
+                    pass
+            exe = shutil.which("agy")
+            if exe:
+                try:
+                    env = dict(os.environ)
+                    env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+                    env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = env.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+                    proc = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=6, env=env)
+                    if proc.returncode == 0:
+                        out["models_raw"] = proc.stdout
+                except Exception:
+                    pass
+        elif agent == "claude":
+            path = os.path.expanduser("~/.claude/settings.json")
+            if os.path.isfile(path):
+                try:
+                    data = json.load(open(path, "r", encoding="utf-8"))
+                    out["model"] = data.get("model")
+                    out["effort"] = data.get("effortLevel") or data.get("reasoningEffort")
+                except Exception:
+                    pass
+        elif agent == "codex":
+            path = os.path.expanduser("~/.codex/config.toml")
+            if os.path.isfile(path):
+                try:
+                    out["codex_toml"] = open(path, "r", encoding="utf-8").read()
+                except Exception:
+                    pass
+        print(json.dumps(out))
+        """
+        guard let raw = try? RemoteExecution.run(
+            connection,
+            command: ShellQuote.command(["python3", "-c", script, agent.rawValue]),
+            timeout: 10
+        ),
+              let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+            return ChatableAgentConfigSnapshot(
+                agent: agent,
+                configuredModel: nil,
+                configuredEffort: nil,
+                availableModels: [],
+                availableEfforts: defaultEfforts(for: agent)
+            )
+        }
+
+        switch agent {
+        case .agy:
+            let model = cleaned(dict["model"] as? String)
+            let effort = cleaned(dict["effort"] as? String) ?? inferredEffort(fromAgyModelLabel: model)
+            var models = parseAgyModelsOutput((dict["models_raw"] as? String) ?? "")
+            if let model,
+               !models.contains(where: { $0.id == model || $0.label.caseInsensitiveCompare(model) == .orderedSame }) {
+                models.insert(ChatableModelOption(id: model, label: model), at: 0)
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .agy,
+                configuredModel: model,
+                configuredEffort: effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .agy)
+            )
+
+        case .claude:
+            let model = cleaned(dict["model"] as? String)
+            let effort = cleaned(dict["effort"] as? String)
+            var models: [ChatableModelOption] = [
+                ChatableModelOption(id: "opus", label: "Opus"),
+                ChatableModelOption(id: "sonnet", label: "Sonnet"),
+                ChatableModelOption(id: "haiku", label: "Haiku"),
+            ]
+            if let model,
+               !models.contains(where: { $0.id.caseInsensitiveCompare(model) == .orderedSame }) {
+                models.insert(ChatableModelOption(id: model, label: model), at: 0)
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .claude,
+                configuredModel: model,
+                configuredEffort: effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .claude)
+            )
+
+        case .codex:
+            let toml = (dict["codex_toml"] as? String) ?? ""
+            let parsed = parseCodexConfig(toml)
+            let models = parsed.model.map { [ChatableModelOption(id: $0, label: $0)] } ?? []
+            return ChatableAgentConfigSnapshot(
+                agent: .codex,
+                configuredModel: parsed.model,
+                configuredEffort: parsed.effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .codex)
+            )
+        }
+    }
+
+    // MARK: - Pure Parsers (Unit-Tested)
+
+    static func parseAgySettings(_ data: Data?) -> (model: String?, effort: String?) {
+        guard let data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, nil)
+        }
+        let model = cleaned(json["model"] as? String)
+        let explicitEffort = cleaned(json["effort"] as? String)
+        return (model, explicitEffort ?? inferredEffort(fromAgyModelLabel: model))
+    }
+
+    static func inferredEffort(fromAgyModelLabel label: String?) -> String? {
+        guard let label else { return nil }
+        let lower = label.lowercased()
+        for level in ["xhigh", "high", "medium", "low", "max", "none"] {
+            if lower.contains("(\(level))") || lower.hasSuffix("-\(level)") {
+                return level
+            }
+        }
+        return nil
+    }
+
+    static func parseAgyModelsOutput(_ output: String) -> [ChatableModelOption] {
+        var result: [ChatableModelOption] = []
+        var seen = Set<String>()
+        for line in output.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.contains("\t") else { continue }
+            let parts = trimmed.split(separator: "\t", maxSplits: 1).map {
+                String($0).trimmingCharacters(in: .whitespaces)
+            }
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty, seen.insert(parts[0]).inserted else {
+                continue
+            }
+            result.append(ChatableModelOption(id: parts[0], label: parts[1]))
+        }
+        return result
+    }
+
+    static func parseClaudeSettings(_ data: Data?) -> (model: String?, effort: String?) {
+        guard let data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, nil)
+        }
+        let model = cleaned(json["model"] as? String)
+        var effort = cleaned(json["effortLevel"] as? String)
+            ?? cleaned(json["reasoningEffort"] as? String)
+        if effort == nil, let modelSettings = json["modelSettings"] as? [String: Any] {
+            for (_, rawValue) in modelSettings {
+                if let entry = rawValue as? [String: Any],
+                   let level = cleaned(entry["effortLevel"] as? String) {
+                    effort = level
+                    break
+                }
+            }
+        }
+        return (model, effort)
+    }
+
+    static func parseCodexConfig(_ toml: String) -> (model: String?, effort: String?) {
+        var model: String?
+        var effort: String?
+        for rawLine in toml.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            if trimmed.hasPrefix("[") { break } // Stop at first [section] table
+            guard let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = trimmed[..<eq].trimmingCharacters(in: .whitespaces)
+            var value = trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            if let comment = value.firstIndex(of: "#") {
+                value = String(value[..<comment]).trimmingCharacters(in: .whitespaces)
+            }
+            value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            guard !value.isEmpty else { continue }
+            if key == "model" { model = value }
+            else if key == "model_reasoning_effort" { effort = value }
+        }
+        return (model, effort)
+    }
+
+    private static func fetchLocalAgyModels() -> [ChatableModelOption] {
+        guard let exe = UsageCommand.executable(named: "agy") else { return [] }
+        let env = AgyChatClient.enrichedEnvironment(from: ProcessInfo.processInfo.environment)
+        guard let result = try? SubprocessRunner.run(
+            executableURL: exe,
+            arguments: ["models"],
+            environment: env,
+            timeout: 6
+        ), result.terminationStatus == 0 else {
+            return []
+        }
+        return parseAgyModelsOutput(String(decoding: result.stdout, as: UTF8.self))
+    }
+
+    private static func cleaned(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}

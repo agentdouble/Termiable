@@ -413,6 +413,113 @@ final class ChatableTests: XCTestCase {
         XCTAssertTrue(view.sendButton.isEnabled)
     }
 
+    func testConfigResolverParsesModelAndEffortAndArgumentsForwardThem() throws {
+        let agyParsed = ChatableAgentConfigResolver.parseAgySettings(Data(#"{"model":"Gemini 4 Neon (High)"}"#.utf8))
+        XCTAssertEqual(agyParsed.model, "Gemini 4 Neon (High)")
+        XCTAssertEqual(agyParsed.effort, "high")
+
+        let agyModels = ChatableAgentConfigResolver.parseAgyModelsOutput("""
+        Fetching available models...
+        gemini-4-neon-high\tGemini 4 Neon (High)
+        claude-opus-5-5-high\tClaude Opus 5.5 (High)
+        """)
+        XCTAssertEqual(agyModels.count, 2)
+        XCTAssertEqual(agyModels[0].id, "gemini-4-neon-high")
+
+        let claudeParsed = ChatableAgentConfigResolver.parseClaudeSettings(Data(#"{"model":"opus","effortLevel":"xhigh"}"#.utf8))
+        XCTAssertEqual(claudeParsed.model, "opus")
+        XCTAssertEqual(claudeParsed.effort, "xhigh")
+
+        let codexParsed = ChatableAgentConfigResolver.parseCodexConfig("""
+        model = "gpt-6.3-astra"
+        model_reasoning_effort = "xhigh"
+        [projects."/tmp"]
+        model = "ignored"
+        """)
+        XCTAssertEqual(codexParsed.model, "gpt-6.3-astra")
+        XCTAssertEqual(codexParsed.effort, "xhigh")
+
+        // Verify CLI argument forwarding for model & effort.
+        let agyArgs = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .agy, prompt: "Hi", conversationID: nil, directory: "/tmp", connection: nil, model: "gemini-4-neon-xhigh", effort: "xhigh"
+        ))
+        XCTAssertEqual(agyArgs.arguments, ["--output-format", "stream-json", "--model", "gemini-4-neon-xhigh", "--effort", "xhigh", "-p", "Hi"])
+
+        let claudeArgs = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .claude, prompt: "Hi", conversationID: nil, directory: "/tmp", connection: nil, model: "sonnet", effort: "high"
+        ))
+        XCTAssertTrue(claudeArgs.arguments.contains("--model"))
+        XCTAssertTrue(claudeArgs.arguments.contains("sonnet"))
+        XCTAssertTrue(claudeArgs.arguments.contains("--effort"))
+        XCTAssertTrue(claudeArgs.arguments.contains("high"))
+
+        let codexArgs = ChatableCLIClient.localArguments(for: ChatableTurnRequest(
+            agent: .codex, prompt: "Hi", conversationID: nil, directory: "/tmp", connection: nil, model: "o3", effort: "medium"
+        ))
+        XCTAssertTrue(codexArgs.arguments.contains("-m"))
+        XCTAssertTrue(codexArgs.arguments.contains("o3"))
+        XCTAssertTrue(codexArgs.arguments.contains("model_reasoning_effort=\"medium\""))
+
+        // Rich AGY stream events capture exact command and live tool output.
+        let activeTool = Data(#"{"event":"step_update","step_update":{"conversation_id":"c1","state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"python3 main.py"}}}}"#.utf8)
+        XCTAssertEqual(ChatableAgyStreamEvent.parse(line: activeTool), .toolActive(label: "Commande : python3 main.py", conversationID: "c1"))
+
+        let doneTool = Data(#"{"event":"step_update","step_update":{"conversation_id":"c1","state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"python3 main.py"},"output":"Command exited with code 0.\n\nResult: 42\r\n"}}}"#.utf8)
+        XCTAssertEqual(
+            ChatableAgyStreamEvent.parse(line: doneTool),
+            .toolDone(label: "Commande : python3 main.py", output: "Command exited with code 0.\nResult: 42", conversationID: "c1")
+        )
+    }
+
+    func testCompletedMessageHidesOldToolStatesAndAppliesConfigSnapshot() throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ChatableTranscriptStore(url: tempDir.appendingPathComponent("clean.json"))
+        try store.save(ChatableTranscriptDocument(messages: [
+            ChatableMessage(role: .user, agent: .agy, text: "Crée main.py"),
+            ChatableMessage(
+                role: .assistant,
+                agent: .agy,
+                text: "Fait !",
+                activities: ["Exécution d’une commande…", "Action : write_file…", "Exécution d’une commande…"]
+            ),
+        ]))
+
+        let view = ChatableView(
+            state: ChatableTabState(directory: tempDir.path, agent: .agy),
+            connection: nil,
+            transcriptStore: store
+        )
+        view.applyConfigSnapshot(ChatableAgentConfigSnapshot(
+            agent: .agy,
+            configuredModel: "Gemini 4 Neon (High)",
+            configuredEffort: "high",
+            availableModels: [
+                ChatableModelOption(id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)"),
+                ChatableModelOption(id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)"),
+            ],
+            availableEfforts: ["low", "medium", "high", "xhigh"]
+        ))
+        XCTAssertEqual(view.modelSelector.selectedItem?.title, "Gemini 4 Neon (High)")
+        XCTAssertEqual(view.effortSelector.selectedItem?.title, "High")
+
+        // Ensure no visible NSTextField in the completed transcript displays old concatenated tool states.
+        func collectVisibleLabelTexts(in root: NSView) -> [String] {
+            guard !root.isHidden else { return [] }
+            var texts: [String] = []
+            if let field = root as? NSTextField, !field.stringValue.isEmpty {
+                texts.append(field.stringValue)
+            }
+            for sub in root.subviews { texts.append(contentsOf: collectVisibleLabelTexts(in: sub)) }
+            return texts
+        }
+        let visibleTexts = collectVisibleLabelTexts(in: view)
+        XCTAssertFalse(visibleTexts.contains { $0.contains("Action : write_file") || $0.contains("Exécution d’une commande") })
+    }
+
     @MainActor
     func testControlOpenChatableCreatesSplittableTabAndSupportsRemove() async throws {
         _ = NSApplication.shared

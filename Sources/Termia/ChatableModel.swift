@@ -8,19 +8,70 @@ struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     var title: String?
     /// Per-agent CLI conversation/session/thread IDs so each agent can resume cleanly.
     var conversationIDs: [String: String]
+    /// Per-agent explicit model overrides (`nil` = agent's own configured default).
+    var modelOverrides: [String: String]
+    /// Per-agent explicit reasoning effort overrides (`nil` = agent's own configured default).
+    var effortOverrides: [String: String]
 
     init(
         id: UUID = UUID(),
         directory: String,
         agent: SessionAgent = .agy,
         title: String? = nil,
-        conversationIDs: [String: String] = [:]
+        conversationIDs: [String: String] = [:],
+        modelOverrides: [String: String] = [:],
+        effortOverrides: [String: String] = [:]
     ) {
         self.id = id
         self.directory = directory
         self.agent = agent
         self.title = title
         self.conversationIDs = conversationIDs
+        self.modelOverrides = modelOverrides
+        self.effortOverrides = effortOverrides
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, directory, agent, title, conversationIDs, modelOverrides, effortOverrides
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        directory = try container.decode(String.self, forKey: .directory)
+        agent = try container.decodeIfPresent(SessionAgent.self, forKey: .agent) ?? .agy
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        conversationIDs = try container.decodeIfPresent([String: String].self, forKey: .conversationIDs) ?? [:]
+        modelOverrides = try container.decodeIfPresent([String: String].self, forKey: .modelOverrides) ?? [:]
+        effortOverrides = try container.decodeIfPresent([String: String].self, forKey: .effortOverrides) ?? [:]
+    }
+
+    func modelOverride(for agent: SessionAgent) -> String? {
+        guard let raw = modelOverrides[agent.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        return raw
+    }
+
+    mutating func setModelOverride(_ value: String?, for agent: SessionAgent) {
+        if let cleaned = value?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty {
+            modelOverrides[agent.rawValue] = cleaned
+        } else {
+            modelOverrides.removeValue(forKey: agent.rawValue)
+        }
+    }
+
+    func effortOverride(for agent: SessionAgent) -> String? {
+        guard let raw = effortOverrides[agent.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        return raw
+    }
+
+    mutating func setEffortOverride(_ value: String?, for agent: SessionAgent) {
+        if let cleaned = value?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty {
+            effortOverrides[agent.rawValue] = cleaned
+        } else {
+            effortOverrides.removeValue(forKey: agent.rawValue)
+        }
     }
 
     var folderName: String {

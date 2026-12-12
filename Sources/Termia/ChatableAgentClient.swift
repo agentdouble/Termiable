@@ -9,6 +9,8 @@ struct ChatableTurnRequest: Sendable {
     let directory: String
     let connection: SSHConnection?
     let imagePaths: [String]
+    let model: String?
+    let effort: String?
 
     init(
         agent: SessionAgent,
@@ -16,7 +18,9 @@ struct ChatableTurnRequest: Sendable {
         conversationID: String?,
         directory: String,
         connection: SSHConnection?,
-        imagePaths: [String] = []
+        imagePaths: [String] = [],
+        model: String? = nil,
+        effort: String? = nil
     ) {
         self.agent = agent
         self.prompt = prompt
@@ -24,6 +28,8 @@ struct ChatableTurnRequest: Sendable {
         self.directory = directory
         self.connection = connection
         self.imagePaths = imagePaths
+        self.model = model
+        self.effort = effort
     }
 }
 
@@ -35,8 +41,10 @@ struct ChatableTurnResult: Equatable, Sendable {
 enum ChatableStreamUpdate: Equatable, Sendable {
     case conversationID(String)
     case textDelta(String)
-    /// Live activity indicator shown while an agent invokes a tool (nil clears it).
+    /// Live current action shown while an agent is working (replaces previous action; nil clears it).
     case activity(String?)
+    /// Live output/preview returned by the agent while working (shown ONLY during the active turn, never saved on completed messages).
+    case liveOutput(String?)
     /// Concise completed/started tool step recorded into the message trace.
     case activityLog(String)
 }
@@ -59,6 +67,138 @@ protocol ChatableAgentRunning: AnyObject {
     ) -> ChatableTurnHandle
 }
 
+// MARK: - Rich AGY NDJSON Parser (Chatable)
+
+/// Enriched NDJSON parser for `agy --output-format stream-json` that surfaces exact tool parameters
+/// and live tool output while the agent is working.
+enum ChatableAgyStreamEvent: Equatable, Sendable {
+    case initialized(conversationID: String?)
+    case textDelta(String, conversationID: String?)
+    case toolActive(label: String, conversationID: String?)
+    case toolDone(label: String?, output: String?, conversationID: String?)
+    case result(conversationID: String?, status: String, response: String?, error: String?)
+
+    static func parse(line data: Data) -> ChatableAgyStreamEvent? {
+        guard !data.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let event = json["event"] as? String else {
+            return nil
+        }
+
+        switch event {
+        case "init":
+            let cid = cleaned((json["conversation_id"] as? String)
+                ?? ((json["init"] as? [String: Any])?["conversation_id"] as? String))
+            return .initialized(conversationID: cid)
+
+        case "step_update":
+            guard let update = json["step_update"] as? [String: Any] else { return nil }
+            let cid = cleaned(update["conversation_id"] as? String)
+            let stepType = (update["step_type"] as? String ?? "").lowercased()
+            let state = (update["state"] as? String ?? "").uppercased()
+
+            if stepType == "agent_response" {
+                if let delta = update["text_delta"] as? String, !delta.isEmpty {
+                    return .textDelta(delta, conversationID: cid)
+                }
+                return nil
+            }
+            if stepType == "tool" {
+                let info = update["tool_info"] as? [String: Any]
+                let toolName = (update["tool_name"] as? String)
+                    ?? (info?["name"] as? String)
+                    ?? "outil"
+                let params = info?["parameters"] as? [String: Any]
+                let label = describeTool(name: toolName, parameters: params)
+                if state == "ACTIVE" {
+                    return .toolActive(label: label, conversationID: cid)
+                } else if state == "DONE" {
+                    let output = previewOutput(info?["output"] as? String)
+                    return .toolDone(label: label, output: output, conversationID: cid)
+                }
+            }
+            return nil
+
+        case "result":
+            guard let result = json["result"] as? [String: Any] else { return nil }
+            let cid = cleaned((result["conversation_id"] as? String) ?? (json["conversation_id"] as? String))
+            let status = (result["status"] as? String ?? "SUCCESS").uppercased()
+            let response = result["response"] as? String
+            let error = cleaned((result["error"] as? String) ?? (result["message"] as? String))
+            return .result(conversationID: cid, status: status, response: response, error: error)
+
+        default:
+            return nil
+        }
+    }
+
+    static func describeTool(name: String, parameters: [String: Any]?) -> String {
+        let lower = name.lowercased()
+        let pathParam = (parameters?["Path"] as? String)
+            ?? (parameters?["path"] as? String)
+            ?? (parameters?["AbsolutePath"] as? String)
+            ?? (parameters?["TargetFile"] as? String)
+            ?? (parameters?["DirectoryPath"] as? String)
+            ?? (parameters?["SearchPath"] as? String)
+        let basename = pathParam.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
+
+        switch lower {
+        case "read_file", "view_file":
+            return basename.map { "Lecture de \($0)" } ?? "Lecture d’un fichier"
+        case "write_file", "write_to_file":
+            return basename.map { "Écriture de \($0)" } ?? "Écriture d’un fichier"
+        case "edit_file", "replace_file_content", "multi_replace_file_content", "sed_file":
+            return basename.map { "Modification de \($0)" } ?? "Modification d’un fichier"
+        case "grep_search":
+            if let query = (parameters?["Query"] as? String) ?? (parameters?["query"] as? String), !query.isEmpty {
+                return "Recherche « \(truncate(query, limit: 30)) »"
+            }
+            return "Recherche dans le code"
+        case "find_by_name", "list_dir":
+            return basename.map { "Exploration de \($0)" } ?? "Exploration des fichiers"
+        case "run_command":
+            if let cmd = (parameters?["CommandLine"] as? String) ?? (parameters?["command"] as? String), !cmd.isEmpty {
+                let firstLine = cmd.components(separatedBy: .newlines).first ?? cmd
+                return "Commande : \(truncate(firstLine, limit: 48))"
+            }
+            return "Exécution d’une commande"
+        case "search_web", "read_url_content":
+            return "Recherche en ligne"
+        default:
+            return name
+        }
+    }
+
+    static func previewOutput(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return nil }
+        let lines = normalized
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .newlines) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !lines.isEmpty else { return nil }
+        let tail = lines.suffix(6).map { truncate($0, limit: 120) }
+        return tail.joined(separator: "\n")
+    }
+
+    private static func cleaned(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func truncate(_ text: String, limit: Int) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > limit else { return trimmed }
+        return String(trimmed.prefix(limit)) + "…"
+    }
+}
+
 // MARK: - Claude NDJSON Parser
 
 /// Pure NDJSON parser for `claude -p --output-format stream-json --verbose --include-partial-messages`.
@@ -66,6 +206,7 @@ enum ClaudeStreamEvent: Equatable, Sendable {
     case session(String)
     case textDelta(String, sessionID: String?)
     case toolActivity(String?, log: String?, sessionID: String?)
+    case toolOutput(String, sessionID: String?)
     case assistantText(String, sessionID: String?)
     case result(sessionID: String?, isError: Bool, text: String?, error: String?)
 
@@ -135,6 +276,24 @@ enum ClaudeStreamEvent: Equatable, Sendable {
             let combined = textParts.joined()
             if !combined.isEmpty {
                 return .assistantText(combined, sessionID: sid)
+            }
+            return nil
+
+        case "user":
+            guard let message = json["message"] as? [String: Any],
+                  let content = message["content"] as? [[String: Any]] else { return nil }
+            for block in content where (block["type"] as? String) == "tool_result" {
+                let rawText: String?
+                if let str = block["content"] as? String {
+                    rawText = str
+                } else if let nested = block["content"] as? [[String: Any]] {
+                    rawText = nested.compactMap { $0["text"] as? String }.joined(separator: "\n")
+                } else {
+                    rawText = nil
+                }
+                if let preview = ChatableAgyStreamEvent.previewOutput(rawText) {
+                    return .toolOutput(preview, sessionID: sid)
+                }
             }
             return nil
 
@@ -213,6 +372,7 @@ enum CodexStreamEvent: Equatable, Sendable {
     case threadStarted(String)
     case text(String)
     case toolActivity(String?, log: String?)
+    case toolOutput(String)
     case turnCompleted
     case turnFailed(String)
     case error(String)
@@ -252,6 +412,9 @@ enum CodexStreamEvent: Equatable, Sendable {
                 let command = (item["command"] as? String) ?? ""
                 let shortCmd = truncate(command.components(separatedBy: .newlines).first ?? command, limit: 42)
                 let label = shortCmd.isEmpty ? "Exécution d’une commande…" : "Commande : \(shortCmd)"
+                if isCompleted, let preview = ChatableAgyStreamEvent.previewOutput(item["aggregated_output"] as? String) {
+                    return .toolOutput(preview)
+                }
                 return .toolActivity(isCompleted ? nil : label, log: isCompleted ? label : nil)
 
             case "file_change":
@@ -348,6 +511,8 @@ final class ChatableCLIClient: ChatableAgentRunning {
     static func localArguments(for request: ChatableTurnRequest) -> (arguments: [String], stdinPrompt: String?) {
         let cid = request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let validCID = (cid?.isEmpty == false) ? cid : nil
+        let validModel = request.model?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let validEffort = request.effort?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let validImages = request.imagePaths.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let attachmentDirs = Array(Set(validImages.map {
             URL(fileURLWithPath: $0).deletingLastPathComponent().path
@@ -358,6 +523,8 @@ final class ChatableCLIClient: ChatableAgentRunning {
         case .agy:
             var args = ["--output-format", "stream-json"]
             if let validCID { args += ["--conversation", validCID] }
+            if let validModel { args += ["--model", validModel] }
+            if let validEffort { args += ["--effort", validEffort] }
             for dir in attachmentDirs {
                 args += ["--add-dir", dir]
             }
@@ -367,6 +534,8 @@ final class ChatableCLIClient: ChatableAgentRunning {
         case .claude:
             var args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
             if let validCID { args += ["--resume", validCID] }
+            if let validModel { args += ["--model", validModel] }
+            if let validEffort { args += ["--effort", validEffort] }
             for dir in attachmentDirs {
                 args += ["--add-dir", dir]
             }
@@ -380,6 +549,8 @@ final class ChatableCLIClient: ChatableAgentRunning {
             } else {
                 args = ["exec", "--json", "--skip-git-repo-check", "-C", request.directory]
             }
+            if let validModel { args += ["-m", validModel] }
+            if let validEffort { args += ["-c", "model_reasoning_effort=\"\(validEffort)\""] }
             for image in validImages {
                 args += ["-i", image]
             }
@@ -392,10 +563,12 @@ final class ChatableCLIClient: ChatableAgentRunning {
     /// The prompt is delivered on `stdin` so arbitrary multiline text never suffers shell quoting issues.
     static func remoteCommand(for request: ChatableTurnRequest, remoteImagePaths: [String] = []) -> String {
         let cid = request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let model = request.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let effort = request.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let imagesJSON = (try? String(data: JSONSerialization.data(withJSONObject: remoteImagePaths), encoding: .utf8)) ?? "[]"
         let pythonLauncher = """
         import json, os, shutil, subprocess, sys
-        agent, directory, cid, images_json = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+        agent, directory, cid, images_json, model, effort = sys.argv[1:7]
         images = [p for p in json.loads(images_json) if p]
         prompt = sys.stdin.read()
         target = os.path.expanduser(directory)
@@ -412,6 +585,10 @@ final class ChatableCLIClient: ChatableAgentRunning {
             argv = [exe, "--output-format", "stream-json"]
             if cid:
                 argv += ["--conversation", cid]
+            if model:
+                argv += ["--model", model]
+            if effort:
+                argv += ["--effort", effort]
             for d in add_dirs:
                 argv += ["--add-dir", d]
             argv += ["-p", prompt]
@@ -423,6 +600,10 @@ final class ChatableCLIClient: ChatableAgentRunning {
             argv = [exe, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
             if cid:
                 argv += ["--resume", cid]
+            if model:
+                argv += ["--model", model]
+            if effort:
+                argv += ["--effort", effort]
             for d in add_dirs:
                 argv += ["--add-dir", d]
             argv += ["--", prompt]
@@ -435,6 +616,10 @@ final class ChatableCLIClient: ChatableAgentRunning {
                 argv = [exe, "exec", "resume", cid, "--json", "--skip-git-repo-check"]
             else:
                 argv = [exe, "exec", "--json", "--skip-git-repo-check", "-C", target]
+            if model:
+                argv += ["-m", model]
+            if effort:
+                argv += ["-c", f'model_reasoning_effort="{effort}"']
             for img in images:
                 argv += ["-i", img]
             argv.append("-")
@@ -449,7 +634,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
         """
         let envPrefix = RemoteExecution.pathSetup
             + "export AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=\"${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-1}\"; "
-        return envPrefix + ShellQuote.command(["python3", "-c", pythonLauncher, request.agent.rawValue, request.directory, cid, imagesJSON])
+        return envPrefix + ShellQuote.command(["python3", "-c", pythonLauncher, request.agent.rawValue, request.directory, cid, imagesJSON, model, effort])
     }
 
     private static func uploadRemoteImages(_ localPaths: [String], to connection: SSHConnection) throws -> [String] {
@@ -607,7 +792,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
             func handleLine(_ lineData: Data) {
                 switch request.agent {
                 case .agy:
-                    guard let parsed = AgyStreamEvent.parse(line: lineData) else { return }
+                    guard let parsed = ChatableAgyStreamEvent.parse(line: lineData) else { return }
                     switch parsed {
                     case .initialized(let cid):
                         updateConversationID(cid)
@@ -615,11 +800,19 @@ final class ChatableCLIClient: ChatableAgentRunning {
                         updateConversationID(cid)
                         accumulatedText.append(delta)
                         onUpdate(.activity(nil))
+                        onUpdate(.liveOutput(nil))
                         onUpdate(.textDelta(delta))
-                    case .toolActivity(let label, let cid):
+                    case .toolActive(let label, let cid):
                         updateConversationID(cid)
                         onUpdate(.activity(label))
-                        recordActivityLog(label)
+                    case .toolDone(let label, let output, let cid):
+                        updateConversationID(cid)
+                        if let output, !output.isEmpty {
+                            onUpdate(.activity(label))
+                            onUpdate(.liveOutput(output))
+                        } else {
+                            onUpdate(.activity(nil))
+                        }
                     case .result(let cid, let status, let response, let error):
                         updateConversationID(cid)
                         finalResultSuccess = (status == "SUCCESS")
@@ -637,11 +830,15 @@ final class ChatableCLIClient: ChatableAgentRunning {
                         claudeStreamedAnyDelta = true
                         accumulatedText.append(delta)
                         onUpdate(.activity(nil))
+                        onUpdate(.liveOutput(nil))
                         onUpdate(.textDelta(delta))
                     case .toolActivity(let label, let log, let sid):
                         updateConversationID(sid)
                         onUpdate(.activity(label))
                         recordActivityLog(log)
+                    case .toolOutput(let output, let sid):
+                        updateConversationID(sid)
+                        onUpdate(.liveOutput(output))
                     case .assistantText(let text, let sid):
                         updateConversationID(sid)
                         if !claudeStreamedAnyDelta {
@@ -671,10 +868,13 @@ final class ChatableCLIClient: ChatableAgentRunning {
                         }
                         accumulatedText.append(text)
                         onUpdate(.activity(nil))
+                        onUpdate(.liveOutput(nil))
                         onUpdate(.textDelta(text))
                     case .toolActivity(let label, let log):
                         onUpdate(.activity(label))
                         recordActivityLog(log)
+                    case .toolOutput(let output):
+                        onUpdate(.liveOutput(output))
                     case .turnCompleted:
                         finalResultSuccess = true
                     case .turnFailed(let msg):
@@ -819,5 +1019,11 @@ private final class ChatableStderrCollector: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }

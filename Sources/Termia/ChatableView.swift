@@ -32,6 +32,8 @@ final class ChatableView: NSView {
 
     private let topBar = NSView()
     let agentSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    let modelSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    let effortSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let statusPill = NSStackView()
     private let statusDot = NSView()
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .medium)
@@ -64,10 +66,13 @@ final class ChatableView: NSView {
     private weak var activeStreamRow: ChatableMessageRowView?
     private var streamingBuffer = ""
     private var streamingActivity: String?
+    private var streamingLiveOutput: String?
     private var streamingActivities: [String] = []
     private var streamRenderWork: DispatchWorkItem?
     private var lastSubmittedPrompt: String?
     private var lastSubmittedAttachments: [ChatableImageAttachment] = []
+    private var configSnapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [:]
+    private var loadingConfigAgents: Set<SessionAgent> = []
     private var isPopulatingPopup = false
     private var appearanceObservation: NSKeyValueObservation?
 
@@ -87,6 +92,7 @@ final class ChatableView: NSView {
         buildLayout()
         loadTranscript()
         syncHeader()
+        refreshAgentConfig(for: state.agent)
         refreshEmptyState()
         appearanceObservation = observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.refreshThemeColors() }
@@ -132,8 +138,52 @@ final class ChatableView: NSView {
         }
         onStateChanged?(state)
         syncHeader()
+        refreshAgentConfig(for: agent)
         refreshEmptyState()
         updateComposerControls()
+    }
+
+    func applyConfigSnapshot(_ snapshot: ChatableAgentConfigSnapshot) {
+        configSnapshots[snapshot.agent] = snapshot
+        if snapshot.agent == state.agent {
+            syncModelAndEffortSelectors()
+        }
+    }
+
+    private func refreshAgentConfig(for agent: SessionAgent) {
+        if configSnapshots[agent] != nil {
+            syncModelAndEffortSelectors()
+            return
+        }
+        // Populate immediately from local config files (no subprocess wait) when local, then enrich asynchronously.
+        if connection == nil {
+            let quick = ChatableAgentConfigResolver.loadLocal(for: agent, includeCLIDiscovery: false)
+            configSnapshots[agent] = quick
+            syncModelAndEffortSelectors()
+            guard agent == .agy, !loadingConfigAgents.contains(agent) else { return }
+        } else {
+            syncModelAndEffortSelectors()
+            guard !loadingConfigAgents.contains(agent) else { return }
+        }
+
+        loadingConfigAgents.insert(agent)
+        let conn = connection
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let full: ChatableAgentConfigSnapshot
+            if let conn {
+                full = ChatableAgentConfigResolver.loadRemote(for: agent, connection: conn)
+            } else {
+                full = ChatableAgentConfigResolver.loadLocal(for: agent, includeCLIDiscovery: true)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.loadingConfigAgents.remove(agent)
+                self.configSnapshots[agent] = full
+                if self.state.agent == agent {
+                    self.syncModelAndEffortSelectors()
+                }
+            }
+        }
     }
 
     @discardableResult
@@ -206,6 +256,7 @@ final class ChatableView: NSView {
         activeAssistantMessageID = assistantMessage.id
         streamingBuffer = ""
         streamingActivity = nil
+        streamingLiveOutput = nil
         streamingActivities = []
         isRunning = true
         setAgentState(.working)
@@ -219,7 +270,9 @@ final class ChatableView: NSView {
             conversationID: state.conversationID(for: state.agent),
             directory: state.directory,
             connection: connection,
-            imagePaths: attachmentsToSend.map(\.localPath)
+            imagePaths: attachmentsToSend.map(\.localPath),
+            model: state.modelOverride(for: state.agent),
+            effort: state.effortOverride(for: state.agent)
         )
         let targetMessageID = assistantMessage.id
         let requestAgent = state.agent
@@ -263,6 +316,22 @@ final class ChatableView: NSView {
         agentSelector.setContentCompressionResistancePriority(.required, for: .horizontal)
         populateAgentSelector()
 
+        modelSelector.toolTip = "Modèle de l’agent"
+        modelSelector.setAccessibilityLabel("Modèle")
+        modelSelector.setAccessibilityIdentifier("chatable.modelSelector")
+        modelSelector.target = self
+        modelSelector.action = #selector(changeModelFromPopup)
+        modelSelector.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        modelSelector.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        effortSelector.toolTip = "Effort de raisonnement"
+        effortSelector.setAccessibilityLabel("Effort")
+        effortSelector.setAccessibilityIdentifier("chatable.effortSelector")
+        effortSelector.target = self
+        effortSelector.action = #selector(changeEffortFromPopup)
+        effortSelector.setContentHuggingPriority(.required, for: .horizontal)
+        effortSelector.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         folderIcon.image = WorkspaceTheme.symbol(
             connection == nil ? "folder" : "network",
             size: 11.5,
@@ -296,10 +365,10 @@ final class ChatableView: NSView {
         statusPill.addArrangedSubview(statusLabel)
         statusPill.isHidden = true
 
-        let leftStack = NSStackView(views: [agentSelector, folderBadge, statusPill])
+        let leftStack = NSStackView(views: [agentSelector, modelSelector, effortSelector, folderBadge, statusPill])
         leftStack.orientation = .horizontal
         leftStack.alignment = .centerY
-        leftStack.spacing = 10
+        leftStack.spacing = 8
         leftStack.detachesHiddenViews = true
         leftStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(leftStack)
@@ -602,6 +671,7 @@ final class ChatableView: NSView {
 
     private func syncHeader() {
         selectAgentInPopup(state.agent)
+        syncModelAndEffortSelectors()
         if let connection {
             folderLabel.stringValue = "\(connection.name) · \(state.folderName)"
             folderBadge.toolTip = "\(connection.name): \(state.directory)"
@@ -611,6 +681,80 @@ final class ChatableView: NSView {
         }
         inputView.placeholderText = "Demander à \(state.agent.title)…"
         updateComposerControls()
+    }
+
+    private func syncModelAndEffortSelectors() {
+        isPopulatingPopup = true
+        defer { isPopulatingPopup = false }
+
+        let snapshot = configSnapshots[state.agent]
+        let defaultModel = snapshot?.configuredModel
+        let currentModelOverride = state.modelOverride(for: state.agent)
+
+        modelSelector.removeAllItems()
+        let defaultModelTitle = defaultModel ?? "Modèle par défaut"
+        modelSelector.addItem(withTitle: defaultModelTitle)
+        modelSelector.lastItem?.representedObject = ""
+
+        let options = snapshot?.availableModels ?? []
+        var addedIDs = Set<String>()
+        for opt in options {
+            if let def = defaultModel,
+               opt.id.caseInsensitiveCompare(def) == .orderedSame
+                || opt.label.caseInsensitiveCompare(def) == .orderedSame {
+                continue
+            }
+            guard addedIDs.insert(opt.id.lowercased()).inserted else { continue }
+            modelSelector.addItem(withTitle: opt.label)
+            modelSelector.lastItem?.representedObject = opt.id
+        }
+        if let override = currentModelOverride,
+           !modelSelector.itemArray.contains(where: { ($0.representedObject as? String)?.caseInsensitiveCompare(override) == .orderedSame }) {
+            modelSelector.addItem(withTitle: override)
+            modelSelector.lastItem?.representedObject = override
+        }
+
+        if let override = currentModelOverride,
+           let idx = modelSelector.itemArray.firstIndex(where: { ($0.representedObject as? String)?.caseInsensitiveCompare(override) == .orderedSame }) {
+            modelSelector.selectItem(at: idx)
+        } else {
+            modelSelector.selectItem(at: 0)
+        }
+        modelSelector.isHidden = (defaultModel == nil && options.isEmpty && currentModelOverride == nil)
+
+        // Effort selector
+        let defaultEffort = snapshot?.configuredEffort
+        let currentEffortOverride = state.effortOverride(for: state.agent)
+        let efforts = snapshot?.availableEfforts ?? ChatableAgentConfigResolver.defaultEfforts(for: state.agent)
+
+        effortSelector.removeAllItems()
+        let defaultEffortTitle = defaultEffort.map(Self.displayEffort) ?? "Effort défaut"
+        effortSelector.addItem(withTitle: defaultEffortTitle)
+        effortSelector.lastItem?.representedObject = ""
+        for level in efforts {
+            if let def = defaultEffort, def.caseInsensitiveCompare(level) == .orderedSame { continue }
+            effortSelector.addItem(withTitle: Self.displayEffort(level))
+            effortSelector.lastItem?.representedObject = level
+        }
+        if let override = currentEffortOverride,
+           let idx = effortSelector.itemArray.firstIndex(where: { ($0.representedObject as? String)?.caseInsensitiveCompare(override) == .orderedSame }) {
+            effortSelector.selectItem(at: idx)
+        } else {
+            effortSelector.selectItem(at: 0)
+        }
+    }
+
+    private static func displayEffort(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "none": return "Aucun"
+        case "minimal": return "Minimal"
+        case "low": return "Low"
+        case "medium": return "Medium"
+        case "high": return "High"
+        case "xhigh": return "XHigh"
+        case "max": return "Max"
+        default: return raw
+        }
     }
 
     private func refreshEmptyState() {
@@ -693,6 +837,7 @@ final class ChatableView: NSView {
                 message: displayMessage,
                 isStreaming: isStreamingThis,
                 liveActivity: isStreamingThis ? streamingActivity : nil,
+                liveOutput: isStreamingThis ? streamingLiveOutput : nil,
                 canRetry: canRetry
             )
             row.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
@@ -770,10 +915,12 @@ final class ChatableView: NSView {
             streamingActivity = label
             refreshStatusIndicator()
             scheduleStreamRender()
+        case .liveOutput(let output):
+            streamingLiveOutput = output
+            scheduleStreamRender()
         case .activityLog(let entry):
             if streamingActivities.last != entry {
                 streamingActivities.append(entry)
-                scheduleStreamRender()
             }
         }
     }
@@ -786,7 +933,7 @@ final class ChatableView: NSView {
             self.activeStreamRow?.updateStreaming(
                 text: self.streamingBuffer,
                 liveActivity: self.streamingActivity,
-                activities: self.streamingActivities
+                liveOutput: self.streamingLiveOutput
             )
             self.scrollToBottom()
         }
@@ -839,6 +986,7 @@ final class ChatableView: NSView {
 
         streamingBuffer = ""
         streamingActivity = nil
+        streamingLiveOutput = nil
         streamingActivities = []
         rebuildTranscript(scrollToBottom: true)
         updateComposerControls()
@@ -1006,6 +1154,22 @@ final class ChatableView: NSView {
         selectAgent(agent)
     }
 
+    @objc private func changeModelFromPopup() {
+        guard !isPopulatingPopup,
+              let raw = modelSelector.selectedItem?.representedObject as? String else { return }
+        let value = raw.isEmpty ? nil : raw
+        state.setModelOverride(value, for: state.agent)
+        onStateChanged?(state)
+    }
+
+    @objc private func changeEffortFromPopup() {
+        guard !isPopulatingPopup,
+              let raw = effortSelector.selectedItem?.representedObject as? String else { return }
+        let value = raw.isEmpty ? nil : raw
+        state.setEffortOverride(value, for: state.agent)
+        onStateChanged?(state)
+    }
+
     @objc private func emptyAgentChipTapped(_ sender: NSButton) {
         guard let raw = sender.identifier?.rawValue, let agent = SessionAgent(rawValue: raw) else { return }
         selectAgent(agent)
@@ -1042,12 +1206,14 @@ private final class ChatableMessageRowView: NSView {
 
     private let markdownView = ChatMarkdownView()
     private let activityLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
-    private let traceLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
+    private let liveOutputContainer = NSView()
+    private let liveOutputLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
 
     init(
         message: ChatableMessage,
         isStreaming: Bool,
         liveActivity: String?,
+        liveOutput: String?,
         canRetry: Bool
     ) {
         super.init(frame: .zero)
@@ -1062,6 +1228,7 @@ private final class ChatableMessageRowView: NSView {
                 message: message,
                 isStreaming: isStreaming,
                 liveActivity: liveActivity,
+                liveOutput: liveOutput,
                 canRetry: canRetry
             )
         }
@@ -1069,7 +1236,7 @@ private final class ChatableMessageRowView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func updateStreaming(text: String, liveActivity: String?, activities: [String]) {
+    func updateStreaming(text: String, liveActivity: String?, liveOutput: String?) {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         markdownView.setMarkdown(cleaned)
         markdownView.isHidden = cleaned.isEmpty
@@ -1083,7 +1250,7 @@ private final class ChatableMessageRowView: NSView {
         } else {
             activityLabel.isHidden = true
         }
-        updateTrace(activities)
+        updateLiveOutput(liveOutput, isStreaming: true)
     }
 
     private func buildUserLayout(message: ChatableMessage) {
@@ -1142,6 +1309,7 @@ private final class ChatableMessageRowView: NSView {
         message: ChatableMessage,
         isStreaming: Bool,
         liveActivity: String?,
+        liveOutput: String?,
         canRetry: Bool
     ) {
         let headerRow = NSStackView()
@@ -1181,11 +1349,28 @@ private final class ChatableMessageRowView: NSView {
 
         mainStack.addArrangedSubview(headerRow)
 
-        traceLabel.lineBreakMode = .byTruncatingTail
-        traceLabel.maximumNumberOfLines = 2
-        traceLabel.cell?.wraps = true
-        updateTrace(message.activities)
-        mainStack.addArrangedSubview(traceLabel)
+        // Live working output card: visible ONLY while the agent is actively running a turn.
+        WorkspaceTheme.fill(liveOutputContainer, color: WorkspaceTheme.sidebar)
+        WorkspaceTheme.setBorder(liveOutputContainer, color: WorkspaceTheme.border)
+        liveOutputContainer.layer?.borderWidth = 1
+        liveOutputContainer.layer?.cornerRadius = 8
+        liveOutputContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        liveOutputLabel.font = WorkspaceTheme.mono(11.5)
+        liveOutputLabel.textColor = WorkspaceTheme.muted
+        liveOutputLabel.lineBreakMode = .byWordWrapping
+        liveOutputLabel.maximumNumberOfLines = 6
+        liveOutputLabel.cell?.wraps = true
+        liveOutputLabel.translatesAutoresizingMaskIntoConstraints = false
+        liveOutputContainer.addSubview(liveOutputLabel)
+        NSLayoutConstraint.activate([
+            liveOutputLabel.leadingAnchor.constraint(equalTo: liveOutputContainer.leadingAnchor, constant: 10),
+            liveOutputLabel.trailingAnchor.constraint(equalTo: liveOutputContainer.trailingAnchor, constant: -10),
+            liveOutputLabel.topAnchor.constraint(equalTo: liveOutputContainer.topAnchor, constant: 7),
+            liveOutputLabel.bottomAnchor.constraint(equalTo: liveOutputContainer.bottomAnchor, constant: -7),
+        ])
+        updateLiveOutput(liveOutput, isStreaming: isStreaming)
+        mainStack.addArrangedSubview(liveOutputContainer)
 
         let cleaned = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         markdownView.setMarkdown(cleaned)
@@ -1248,19 +1433,18 @@ private final class ChatableMessageRowView: NSView {
             mainStack.trailingAnchor.constraint(equalTo: trailingAnchor),
             mainStack.topAnchor.constraint(equalTo: topAnchor),
             mainStack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            traceLabel.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
+            liveOutputContainer.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             markdownView.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
         ])
     }
 
-    private func updateTrace(_ activities: [String]) {
-        if activities.isEmpty {
-            traceLabel.stringValue = ""
-            traceLabel.isHidden = true
+    private func updateLiveOutput(_ output: String?, isStreaming: Bool) {
+        if isStreaming, let output, !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            liveOutputLabel.stringValue = output
+            liveOutputContainer.isHidden = false
         } else {
-            let preview = activities.suffix(3).joined(separator: "  ·  ")
-            traceLabel.stringValue = activities.count > 3 ? "…  ·  \(preview)" : preview
-            traceLabel.isHidden = false
+            liveOutputLabel.stringValue = ""
+            liveOutputContainer.isHidden = true
         }
     }
 
