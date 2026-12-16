@@ -213,6 +213,46 @@ final class ProtocolCompatibilityTests: XCTestCase {
         XCTAssertEqual(terminal.line(at: 0).prefix(5).map(\.text).joined(), "Frame")
     }
 
+    func testOSC7503AcceptsLargeChatablePayloadsAbove1024Bytes() {
+        let terminal = Terminal()
+        var received: [String] = []
+        terminal.onChatableOpen = { received.append($0) }
+        let longPrompt = String(repeating: "a", count: 1_200)
+        let json = #"{"cwd":"/tmp","prompt":"\#(longPrompt)"}"#
+        let b64 = Data(json.utf8).base64EncodedString()
+        XCTAssertGreaterThan(b64.utf8.count, 1_024)
+        terminal.feed("\u{1b}]7503;\(b64)\u{07}".utf8)
+        XCTAssertEqual(received, [json])
+    }
+
+    func testDECOMSaveRestoreAndAltScreenNeverProduceNegativeCPR() {
+        let terminal = Terminal(columns: 80, rows: 24)
+        XCTAssertEqual(reply("\u{1b}7\u{1b}[5;20r\u{1b}[?6h\u{1b}8\u{1b}[6n", from: terminal), "\u{1b}[1;1R")
+        XCTAssertEqual(reply("\u{1b}[5;20r\u{1b}[1;1H\u{1b}[?1049h\u{1b}[?6h\u{1b}[?1049l\u{1b}[6n", from: terminal), "\u{1b}[1;1R")
+    }
+
+    func testWideningTerminalAndOverwritingClearsStaleWrappedAtForLinks() {
+        let terminal = Terminal(columns: 40, rows: 5)
+        terminal.feed(String(repeating: "x", count: 50).utf8)
+        XCTAssertTrue(terminal.isWrapped(at: 0))
+        terminal.resize(columns: 80, rows: 5)
+        let rewritten = String(repeating: "a", count: 45) + "https://example.com"
+        terminal.feed(("\u{1b}[1;1H" + rewritten).utf8)
+        let lookup = terminal.linkText(at: 0, column: 50)
+        XCTAssertNotNil(lookup)
+        XCTAssertTrue(lookup?.text.contains("https://example.com") ?? false)
+    }
+
+    func testWideningCellClearsStaleHyperlinkOnSecondCell() {
+        let terminal = Terminal(columns: 10, rows: 2)
+        terminal.feed("\u{1b}[?2027h".utf8)
+        terminal.feed(" \u{1b}]8;;https://old.example\u{07}X\u{1b}]8;;\u{07}".utf8)
+        XCTAssertEqual(terminal.hyperlinks(at: 0)[1], "https://old.example")
+        terminal.feed("\u{1b}[1;1H\u{2764}\u{fe0f}".utf8)
+        XCTAssertNil(terminal.hyperlinks(at: 0)[0])
+        XCTAssertNil(terminal.hyperlinks(at: 0)[1])
+    }
+
     private func reply(_ sequence: String, from terminal: Terminal) -> String {
         String(decoding: terminal.feed(sequence.utf8), as: UTF8.self)
     }

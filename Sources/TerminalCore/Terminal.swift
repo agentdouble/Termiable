@@ -44,7 +44,10 @@ public final class Terminal {
     private var autowrap = true
     private var insertMode = false
     private var lineFeedNewLineMode = false
-    private var originMode = false
+    private var originMode: Bool {
+        get { screen.originMode }
+        set { screen.originMode = newValue }
+    }
     private var lineGraphics = [false, false]
     private var characterSet = 0
     private var tabStops: [Bool]
@@ -337,7 +340,7 @@ public final class Terminal {
 
     private func applyEscape(_ escape: UInt8) {
         switch escape {
-        case 0x37: screen.savedCursor = screen.cursor
+        case 0x37: screen.saveCursor()
         case 0x38: restoreCursor()
         case 0x3d: applicationKeypad = true
         case 0x3e: applicationKeypad = false
@@ -405,8 +408,7 @@ public final class Terminal {
 
     private func restoreCursor() {
         let previous = cursorRow
-        screen.cursor = screen.savedCursor
-        screen.clampCursor(rows: rows, columns: columns)
+        screen.restoreCursor(rows: rows, columns: columns)
         invalidate(min(previous, cursorRow)...max(previous, cursorRow))
     }
 
@@ -453,7 +455,7 @@ public final class Terminal {
                 }
             case (0x3f, 0x6e): // Private DSR (`?6n` DECXCPR, `?996n` color preference)
                 if first == 6 {
-                    let row = cursorRow - (originMode ? screen.top : 0) + 1
+                    let row = max(1, cursorRow - (originMode ? screen.top : 0) + 1)
                     replies.append(contentsOf: "\u{1b}[?\(row);\(cursorColumn + 1)R".utf8)
                 } else if first == 996 {
                     let code = themeColors.background.isLight ? 2 : 1
@@ -545,7 +547,7 @@ public final class Terminal {
         case 0x6e:
             if first == 5 { replies.append(contentsOf: "\u{1b}[0n".utf8) }
             if first == 6 {
-                let row = cursorRow - (originMode ? screen.top : 0) + 1
+                let row = max(1, cursorRow - (originMode ? screen.top : 0) + 1)
                 replies.append(contentsOf: "\u{1b}[\(row);\(cursorColumn + 1)R".utf8)
             }
         case 0x72:
@@ -556,7 +558,7 @@ public final class Terminal {
                 screen.bottom = bottom
                 move(row: originMode ? top : 0, column: 0)
             }
-        case 0x73: screen.savedCursor = screen.cursor
+        case 0x73: screen.saveCursor()
         case 0x74: applyWindowOperation(parameters, replies: &replies)
         case 0x75: restoreCursor()
         default: break
@@ -653,17 +655,16 @@ public final class Terminal {
             }
         case 1049:
             if enabled && alternate == nil {
-                primary.savedCursor = primary.cursor
+                primary.saveCursor()
                 alternate = Screen(rows: rows, columns: columns)
                 damage = 0...(rows - 1)
             } else if !enabled && alternate != nil {
                 alternate = nil
-                primary.cursor = primary.savedCursor
-                primary.clampCursor(rows: rows, columns: columns)
+                primary.restoreCursor(rows: rows, columns: columns)
                 damage = 0...(rows - 1)
             }
         case 1048:
-            if enabled { screen.savedCursor = screen.cursor }
+            if enabled { screen.saveCursor() }
             else { restoreCursor() }
         case 1000, 1002, 1003:
             if enabled { mouseTrackingMode = MouseTrackingMode(rawValue: mode)! }
@@ -753,6 +754,9 @@ public final class Terminal {
             }
         }
         rowData.cells = line
+        if rowData.wrappedAt > 0 && rowData.wrappedAt < columns {
+            rowData.wrappedAt = 0
+        }
         position.lines[row] = rowData
         invalidate(row...row)
     }
@@ -774,8 +778,9 @@ public final class Terminal {
         }
         position.lines[row].cells[column].setWidth(2)
         position.lines[row].cells[column + 1] = Cell(style: position.lines[row].cells[column].style, width: 0)
-        if let link = position.lines[row].links[column] {
-            position.lines[row].links[column + 1] = link
+        position.lines[row].links[column + 1] = position.lines[row].links[column]
+        if position.lines[row].wrappedAt > 0 && column + 2 > position.lines[row].wrappedAt {
+            position.lines[row].wrappedAt = 0
         }
         position.cursor.column = min(columns - 1, column + 2)
         position.cursor.wrapPending = column + 2 == columns
@@ -848,6 +853,9 @@ public final class Terminal {
                 }
             }
             line.setLink(hyperlink, in: start..<column)
+            if line.wrappedAt > 0 && column > line.wrappedAt {
+                line.wrappedAt = 0
+            }
         }
         position.lastGraphic = (Self.ascii[Int(lastByte - 0x20)], 1)
         position.cursor.column = min(columns - 1, column)
@@ -878,6 +886,9 @@ public final class Terminal {
         if width == 2 { position.lines[row].cells[column + 1] = Cell(style: position.cursor.style, width: 0) }
         if position.hyperlink != nil || !position.lines[row].links.isEmpty {
             position.lines[row].setLink(position.hyperlink, in: column..<(column + width))
+        }
+        if position.lines[row].wrappedAt > 0 && column + width > position.lines[row].wrappedAt {
+            position.lines[row].wrappedAt = 0
         }
         position.cursor.column = min(columns - 1, column + width)
         position.cursor.wrapPending = column + width == columns

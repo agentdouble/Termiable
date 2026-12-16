@@ -140,6 +140,8 @@ struct VTParser {
     private var oscLimit: Int {
         if payload.count >= 2 && payload[0] == 0x38 && payload[1] == 0x3b { return 8_192 }
         if payload.count >= 3 && payload[0] == 0x35 && payload[1] == 0x32 && payload[2] == 0x3b { return 131_072 }
+        if payload.count >= 5 && payload[0] == 0x37 && payload[1] == 0x35 && payload[2] == 0x30
+            && payload[3] == 0x33 && payload[4] == 0x3b { return 16_389 }
         return 1_024
     }
 

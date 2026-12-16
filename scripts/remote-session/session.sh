@@ -18,7 +18,7 @@ if ! tmux -L termish has-session -t "$name" 2>/dev/null; then
         -e "PATH=$PATH" -e "TERM_PROGRAM=Mimpli" -e "COLORTERM=truecolor" \
         -e "TERMISH_STATUS_PATH=$TERMISH_STATUS_PATH" 'exec /bin/sh "$HOME/.local/share/termish/ssh-v1/shell.sh"'
     tmux -L termish set-option -t "$name" status off
-    tmux -L termish set-option -t "$name" allow-passthrough on
+    tmux -L termish set-option -t "$name" allow-passthrough on 2>/dev/null || true
     tmux -L termish set-option -t "$name" set-titles off
     tmux -L termish set-option -t "$name" history-limit 10000
     tmux -L termish set-option -t "$name" extended-keys on 2>/dev/null || true

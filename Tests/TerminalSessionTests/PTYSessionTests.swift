@@ -530,6 +530,45 @@ final class PTYSessionTests: XCTestCase {
         XCTAssertFalse(detachedStillAlive, "Detached SIGHUP/SIGTERM-ignoring descendant survived PTYSession.stop()")
     }
 
+    func testPTYImmediatelyReportsTargetWorkingDirectoryRespectsOverridesAndResetsSignals() throws {
+        let rawDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pty-cwd-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: rawDir, withIntermediateDirectories: true)
+        let dir = rawDir.resolvingSymlinksInPath()
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+
+        let previousSigterm = signal(SIGTERM, SIG_IGN)
+        defer { _ = signal(SIGTERM, previousSigterm) }
+
+        let session = try PTYSession(
+            shell: "/bin/sh",
+            directory: dir.path,
+            columns: 80,
+            rows: 24,
+            environment: ["LANG": "fr_FR.UTF-8", "TERM": "dumb"],
+            arguments: ["-c", "printf 'PWD=%s|LANG=%s|TERM=%s|SHELL=%s|' \"$PWD\" \"$LANG\" \"$TERM\" \"$SHELL\"; /usr/bin/python3 -c 'import signal; print(int(signal.getsignal(signal.SIGTERM) == signal.SIG_DFL))'"]
+        )
+        // Immediately after init, workingDirectory must already reflect `dir` (not parent CWD).
+        let immediateCWD = session.workingDirectory.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+        XCTAssertEqual(immediateCWD, dir.path)
+
+        let done = expectation(description: "probe exited")
+        var output = Data()
+        session.onOutput = { output.append($0) }
+        session.onExit = { status in
+            XCTAssertEqual(status, 0)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+        let text = String(decoding: output, as: UTF8.self)
+        let reportedPWD = text.split(separator: "|").first.map { String($0.dropFirst("PWD=".count)) } ?? ""
+        XCTAssertEqual(URL(fileURLWithPath: reportedPWD).resolvingSymlinksInPath().path, dir.path, text)
+        XCTAssertTrue(text.contains("LANG=fr_FR.UTF-8|"), text)
+        XCTAssertTrue(text.contains("TERM=dumb|"), text)
+        XCTAssertFalse(text.contains("SHELL=/bin/sh|"), "explicit command should preserve user SHELL instead of overwriting with executable")
+        XCTAssertTrue(text.contains("|1"), "SIGTERM must be reset to SIG_DFL inside PTY child: \(text)")
+    }
+
     private final class WeakSession {
         weak var value: PTYSession?
         init(_ session: PTYSession) { value = session }

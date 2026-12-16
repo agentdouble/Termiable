@@ -45,6 +45,20 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(stream.feed(data), data)
         self.assertEqual(stream.pending, b'')
 
+    def test_query_without_reply_and_non_termia_777_are_not_saved(self):
+        stream = module.MetadataStream(reply=None)
+        self.assertEqual(stream.feed(b'\x1b]7501;?\x07'), b'')
+        self.assertEqual(stream.state, {})
+        notify = b'\x1b]777;notify;Title;Body\x07'
+        self.assertEqual(stream.feed(notify), notify)
+        self.assertEqual(stream.state, {})
+        termia = b'\x1b]777;termia;app=claude:state=working\x07'
+        self.assertEqual(stream.feed(termia), b'\x1bPtmux;\x1b' + termia + b'\x1b\\')
+        self.assertEqual(stream.state[b'777'], termia)
+        # Non-tmux mode passes through without tmux wrapping
+        plain_stream = module.MetadataStream(in_tmux=False)
+        self.assertEqual(plain_stream.feed(termia), termia)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -58,6 +58,15 @@ if os.environ.get("TMUX"):
 else:
     seq = osc
 
-sys.stdout.write(seq)
-sys.stdout.flush()
+if sys.stdout.isatty():
+    sys.stdout.write(seq)
+    sys.stdout.flush()
+else:
+    try:
+        with open("/dev/tty", "w", encoding="ascii") as tty_handle:
+            tty_handle.write(seq)
+            tty_handle.flush()
+    except OSError:
+        sys.stdout.write(seq)
+        sys.stdout.flush()
 PY

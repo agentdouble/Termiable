@@ -86,10 +86,18 @@ raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
 print(base64.b64encode(raw).decode("ascii"), end="")
 PY
 )"
-    if [[ -n "${TMUX:-}" ]]; then
-        printf '\033Ptmux;\033\033]7503;%s\007\033\\' "$encoded"
-    else
-        printf '\033]7503;%s\007' "$encoded"
+    if [[ -t 1 ]]; then
+        if [[ -n "${TMUX:-}" ]]; then
+            printf '\033Ptmux;\033\033]7503;%s\007\033\\' "$encoded"
+        else
+            printf '\033]7503;%s\007' "$encoded"
+        fi
+    elif [[ -w /dev/tty ]]; then
+        if [[ -n "${TMUX:-}" ]]; then
+            printf '\033Ptmux;\033\033]7503;%s\007\033\\' "$encoded" > /dev/tty
+        else
+            printf '\033]7503;%s\007' "$encoded" > /dev/tty
+        fi
     fi
     exit 0
 fi

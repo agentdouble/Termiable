@@ -29,6 +29,22 @@ int termia_pty_open(const char *shell, const char *directory,
     return termia_pty_open_process(shell, directory, columns, rows, NULL, NULL, master, child);
 }
 
+static int extra_env_has_key(const char * const *extra_env, size_t extra_count, const char *key, size_t key_len) {
+    for (size_t item = 0; item < extra_count; item++) {
+        if (!strncmp(extra_env[item], key, key_len) && extra_env[item][key_len] == '=') return 1;
+    }
+    return 0;
+}
+
+static int extra_env_has_nonempty_key(const char * const *extra_env, size_t extra_count, const char *key, size_t key_len) {
+    for (size_t item = 0; item < extra_count; item++) {
+        if (!strncmp(extra_env[item], key, key_len) && extra_env[item][key_len] == '=' && extra_env[item][key_len + 1] != '\0') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int termia_pty_open_process(const char *shell, const char *directory,
                     unsigned short columns, unsigned short rows,
                     const char * const *arguments, const char * const *extra_env,
@@ -50,9 +66,21 @@ int termia_pty_open_process(const char *shell, const char *directory,
         free(login_name);
         return ENOMEM;
     }
+
+    int is_login_shell = (arguments == NULL);
+    int extra_has_shell = extra_env_has_key(extra_env, extra_count, "SHELL", 5);
+    int extra_has_term = extra_env_has_key(extra_env, extra_count, "TERM", 4);
+    int extra_has_colorterm = extra_env_has_key(extra_env, extra_count, "COLORTERM", 9);
+    int extra_has_term_program = extra_env_has_key(extra_env, extra_count, "TERM_PROGRAM", 12);
+    int has_color_preference =
+        extra_env_has_key(extra_env, extra_count, "CLICOLOR", 8) ||
+        extra_env_has_nonempty_key(extra_env, extra_count, "NO_COLOR", 8);
+    int has_locale =
+        extra_env_has_nonempty_key(extra_env, extra_count, "LANG", 4) ||
+        extra_env_has_nonempty_key(extra_env, extra_count, "LC_ALL", 6) ||
+        extra_env_has_nonempty_key(extra_env, extra_count, "LC_CTYPE", 8);
+
     size_t next = 0;
-    int has_locale = 0;
-    int has_color_preference = 0;
     for (size_t index = 0; index < count; index++) {
         char *value = environ[index];
         int overridden = 0;
@@ -72,21 +100,25 @@ int termia_pty_open_process(const char *shell, const char *directory,
         }
         if (!strncmp(value, "TERM=", 5) || !strncmp(value, "COLORTERM=", 10) ||
             !strncmp(value, "TERM_PROGRAM=", 13) || !strncmp(value, "TERM_PROGRAM_VERSION=", 21) ||
-            !strncmp(value, "SHELL=", 6)) continue;
+            (is_login_shell && !strncmp(value, "SHELL=", 6))) continue;
         env[next++] = value;
     }
-    char *shell_env = malloc(strlen(shell) + 7);
-    if (!shell_env) {
-        free(env);
-        free(login_name);
-        return ENOMEM;
+
+    char *shell_env = NULL;
+    if (is_login_shell && !extra_has_shell) {
+        shell_env = malloc(strlen(shell) + 7);
+        if (!shell_env) {
+            free(env);
+            free(login_name);
+            return ENOMEM;
+        }
+        strcpy(shell_env, "SHELL=");
+        strcat(shell_env, shell);
+        env[next++] = shell_env;
     }
-    strcpy(shell_env, "SHELL=");
-    strcat(shell_env, shell);
-    env[next++] = shell_env;
-    env[next++] = "TERM=xterm-256color";
-    env[next++] = "COLORTERM=truecolor";
-    env[next++] = "TERM_PROGRAM=Mimpli";
+    if (!extra_has_term) env[next++] = "TERM=xterm-256color";
+    if (!extra_has_colorterm) env[next++] = "COLORTERM=truecolor";
+    if (!extra_has_term_program) env[next++] = "TERM_PROGRAM=Mimpli";
     // BSD tools opt into automatic TTY colors separately from terminal capability.
     if (!has_color_preference) env[next++] = "CLICOLOR=1";
     if (!has_locale) env[next++] = "LANG=en_US.UTF-8";
@@ -103,17 +135,56 @@ int termia_pty_open_process(const char *shell, const char *directory,
     if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < (rlim_t)max_fd) {
         max_fd = (int)rl.rlim_cur;
     }
+
+    int sync_pipe[2] = { -1, -1 };
+    if (pipe(sync_pipe) == 0) {
+        for (int i = 0; i < 2; i++) {
+            if (sync_pipe[i] < 3) {
+                int moved = fcntl(sync_pipe[i], F_DUPFD_CLOEXEC, 3);
+                close(sync_pipe[i]);
+                sync_pipe[i] = moved;
+            } else {
+                (void)fcntl(sync_pipe[i], F_SETFD, FD_CLOEXEC);
+            }
+        }
+        if (sync_pipe[0] < 0 || sync_pipe[1] < 0) {
+            if (sync_pipe[0] >= 0) close(sync_pipe[0]);
+            if (sync_pipe[1] >= 0) close(sync_pipe[1]);
+            sync_pipe[0] = -1;
+            sync_pipe[1] = -1;
+        }
+    }
+
     int fd = -1;
     pid_t pid = forkpty(&fd, NULL, NULL, &size);
     if (pid == 0) {
+        if (sync_pipe[0] >= 0) close(sync_pipe[0]);
+        sigset_t empty_mask;
+        sigemptyset(&empty_mask);
+        sigprocmask(SIG_SETMASK, &empty_mask, NULL);
+        struct sigaction dfl;
+        memset(&dfl, 0, sizeof(dfl));
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        for (int sig = 1; sig < NSIG; sig++) {
+            if (sig == SIGKILL || sig == SIGSTOP) continue;
+            sigaction(sig, &dfl, NULL);
+        }
+        if (chdir(directory) == -1) _exit(126);
+        if (sync_pipe[1] >= 0) close(sync_pipe[1]);
         for (int i = 3; i < max_fd; i++) {
             close(i);
         }
-        if (chdir(directory) == -1) _exit(126);
         execve(shell, arguments ? (char * const *)arguments : argv, env);
         _exit(127);
     }
     int error = pid < 0 ? errno : 0;
+    if (sync_pipe[1] >= 0) close(sync_pipe[1]);
+    if (!error && sync_pipe[0] >= 0) {
+        char ready = 0;
+        while (read(sync_pipe[0], &ready, 1) == -1 && errno == EINTR) {}
+    }
+    if (sync_pipe[0] >= 0) close(sync_pipe[0]);
     free(shell_env);
     free(env);
     free(login_name);

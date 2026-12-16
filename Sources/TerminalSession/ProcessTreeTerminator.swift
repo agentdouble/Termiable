@@ -45,7 +45,14 @@ public enum ProcessTreeTerminator {
         let selfPID = getpid()
         let selfPgrp = getpgrp()
         let fgPgrp: pid_t = masterFD >= 0 ? pid_t(termia_pty_foreground_pgrp(masterFD)) : -1
-        let captured = snapshot(rootPID: rootPID, foregroundPgrp: fgPgrp)
+        var captured = snapshot(rootPID: rootPID, foregroundPgrp: fgPgrp)
+        if rootPID > 1, !captured.contains(where: { $0.pid == rootPID }) {
+            var rootEntry = termia_process_entry_t(pid: 0, pgid: 0, start_sec: 0, start_usec: 0)
+            if termia_process_info(rootPID, &rootEntry) == 0 {
+                captured.append(Target(pid: rootEntry.pid, pgid: rootEntry.pgid,
+                                       startSec: rootEntry.start_sec, startUsec: rootEntry.start_usec))
+            }
+        }
 
         // Signal distinct child process groups first so job-controlled agents
         // and MCP helpers receive the hangup/termination signal together.
@@ -79,7 +86,7 @@ public enum ProcessTreeTerminator {
 
         // Escalate independently of the caller's object lifetime: the root shell
         // often exits in milliseconds on SIGHUP while agents or detached children stay alive.
-        guard !captured.isEmpty || (rootPID > 1 && rootPID != selfPID) else { return }
+        guard !captured.isEmpty else { return }
         let delay = max(0.05, gracePeriod)
         escalationQueue.asyncAfter(deadline: .now() + delay) {
             escalateSurvivors(rootPID: rootPID, foregroundPgrp: fgPgrp, captured: captured)
@@ -98,9 +105,32 @@ public enum ProcessTreeTerminator {
         for target in captured {
             candidatesByPID[target.pid] = target
         }
-        // Re-scan if the root or foreground process group spawned new children during shutdown.
-        for live in snapshot(rootPID: rootPID, foregroundPgrp: foregroundPgrp) {
-            candidatesByPID[live.pid] = live
+
+        // Only re-scan roots/groups whose original process identity is still alive;
+        // otherwise a recycled PID/PGID could be mistaken for the terminated tree.
+        func matchesOriginal(_ target: Target) -> Bool {
+            var current = termia_process_entry_t(pid: 0, pgid: 0, start_sec: 0, start_usec: 0)
+            guard termia_process_info(target.pid, &current) == 0 else { return false }
+            return current.start_sec == target.startSec && current.start_usec == target.startUsec
+        }
+
+        let liveRoot: pid_t = {
+            guard rootPID > 1, let original = candidatesByPID[rootPID], matchesOriginal(original) else { return 0 }
+            return rootPID
+        }()
+        let liveFgPgrp: pid_t = {
+            guard foregroundPgrp > 1 else { return 0 }
+            let stillOwned = captured.contains { target in
+                target.pgid == foregroundPgrp && matchesOriginal(target)
+            }
+            return stillOwned ? foregroundPgrp : 0
+        }()
+        if liveRoot > 1 || liveFgPgrp > 1 {
+            for live in snapshot(rootPID: liveRoot, foregroundPgrp: liveFgPgrp) {
+                if candidatesByPID[live.pid] == nil {
+                    candidatesByPID[live.pid] = live
+                }
+            }
         }
 
         var survivingGroups = Set<pid_t>()

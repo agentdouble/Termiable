@@ -10,6 +10,7 @@ public final class PTYSession {
     public let pid: pid_t
 
     private var descriptor: Int32
+    private var descriptorLifetime: DescriptorLifetime?
     private var input = Data()
     private var inputOffset = 0
     private var reader: DispatchSourceRead?
@@ -76,10 +77,13 @@ public final class PTYSession {
         }
         self.descriptor = descriptor
         self.pid = pid
+        let lifetime = DescriptorLifetime(descriptor: descriptor)
+        self.descriptorLifetime = lifetime
         child = ChildMonitor(pid: pid)
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
         source.setEventHandler { [weak self] in self?.drainOutput() }
-        source.setCancelHandler { close(descriptor) }
+        lifetime.retain()
+        source.setCancelHandler { lifetime.release() }
         reader = source
         source.activate()
         child.start { [weak self] status in
@@ -154,9 +158,11 @@ public final class PTYSession {
             } else if written == -1 && errno == EINTR {
                 continue
             } else if written == -1 && errno == EAGAIN {
-                if writer == nil {
+                if writer == nil, let lifetime = descriptorLifetime {
                     let source = DispatchSource.makeWriteSource(fileDescriptor: descriptor, queue: .main)
                     source.setEventHandler { [weak self] in self?.drainInput() }
+                    lifetime.retain()
+                    source.setCancelHandler { lifetime.release() }
                     writer = source
                     source.activate()
                 }
@@ -174,12 +180,33 @@ public final class PTYSession {
 
     private func disconnect() {
         descriptor = -1
-        reader?.cancel()
-        reader = nil
+        descriptorLifetime = nil
         writer?.cancel()
         writer = nil
+        reader?.cancel()
+        reader = nil
         input.removeAll()
         inputOffset = 0
+    }
+}
+
+private final class DescriptorLifetime {
+    private let descriptor: Int32
+    private var activeSources = 0
+
+    init(descriptor: Int32) {
+        self.descriptor = descriptor
+    }
+
+    func retain() {
+        activeSources += 1
+    }
+
+    func release() {
+        activeSources -= 1
+        if activeSources == 0 {
+            close(descriptor)
+        }
     }
 }
 

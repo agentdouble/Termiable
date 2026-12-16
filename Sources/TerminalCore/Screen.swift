@@ -3,6 +3,7 @@ struct Cursor {
     var column = 0
     var style = CellStyle()
     var wrapPending = false
+    var originMode = false
 }
 
 final class Screen {
@@ -11,6 +12,7 @@ final class Screen {
     var savedCursor = Cursor()
     var top = 0
     var bottom: Int
+    var originMode = false
     var hyperlink: String?
     var kittyKeyboardStack: [Int] = []
     var lastGraphic: (text: String, width: Int)?
@@ -57,12 +59,25 @@ final class Screen {
         return removed
     }
 
-    func clampCursor(rows: Int, columns: Int) {
-        clamp(&cursor, rows: rows, columns: columns)
+    func saveCursor() {
+        savedCursor = cursor
+        savedCursor.originMode = originMode
     }
 
-    private func clamp(_ position: inout Cursor, rows: Int, columns: Int) {
-        position.row = min(max(0, position.row), rows - 1)
+    func restoreCursor(rows: Int, columns: Int) {
+        cursor = savedCursor
+        originMode = savedCursor.originMode
+        clampCursor(rows: rows, columns: columns)
+    }
+
+    func clampCursor(rows: Int, columns: Int) {
+        clamp(&cursor, rows: rows, columns: columns, originMode: originMode)
+    }
+
+    private func clamp(_ position: inout Cursor, rows: Int, columns: Int, originMode: Bool = false) {
+        let minRow = originMode ? top : 0
+        let maxRow = originMode ? bottom : rows - 1
+        position.row = min(max(minRow, position.row), maxRow)
         position.column = min(max(0, position.column), columns - 1)
         position.wrapPending = false
     }

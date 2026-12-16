@@ -16,11 +16,17 @@ STATUS_CAPABILITIES = ESC + b']7501;?:states=idle,working,done,blocked,error:kin
 
 
 class MetadataStream:
-    def __init__(self, state_path=None, reply=None):
+    def __init__(self, state_path=None, reply=None, in_tmux=True):
         self.pending = b''
         self.state = {}
         self.state_path = state_path
         self.reply = reply
+        self.in_tmux = in_tmux
+
+    def wrap(self, sequence):
+        if self.in_tmux:
+            return ESC + b'Ptmux;' + sequence.replace(ESC, ESC + ESC) + ESC + b'\\'
+        return sequence
 
     def save(self):
         if not self.state_path:
@@ -53,12 +59,13 @@ class MetadataStream:
             sequence, self.pending = self.pending[:end + length], self.pending[end + length:]
             payload = sequence[2:-length]
             code = payload.split(b';', 1)[0]
-            if payload == b'7501;?' and self.reply is not None:
-                self.reply(STATUS_CAPABILITIES)
-            elif code in (b'7501', b'777', b'0', b'2'):
+            if payload == b'7501;?':
+                if self.reply is not None:
+                    self.reply(STATUS_CAPABILITIES)
+            elif code in (b'7501', b'0', b'2') or (code == b'777' and payload.startswith(b'777;termia;')):
                 self.state[b'title' if code in (b'0', b'2') else code] = sequence
                 self.save()
-                output.extend(ESC + b'Ptmux;' + sequence.replace(ESC, ESC + ESC) + ESC + b'\\')
+                output.extend(self.wrap(sequence))
             else:
                 output.extend(sequence)
         return bytes(output)
@@ -83,10 +90,13 @@ def main():
     if pid == 0:
         os.execv(executable, [executable, *arguments])
     reply = (lambda data: os.write(descriptor, data)) if app == 'agy' else None
-    stream = MetadataStream(os.environ.get('TERMISH_STATUS_PATH'), reply=reply)
+    stream = MetadataStream(os.environ.get('TERMISH_STATUS_PATH'), reply=reply, in_tmux=bool(os.environ.get('TMUX')))
     def resize(*_):
-        size = fcntl.ioctl(0, termios.TIOCGWINSZ, b'\0' * 8)
-        fcntl.ioctl(descriptor, termios.TIOCSWINSZ, size)
+        try:
+            size = fcntl.ioctl(0, termios.TIOCGWINSZ, b'\0' * 8)
+            fcntl.ioctl(descriptor, termios.TIOCSWINSZ, size)
+        except OSError:
+            pass
     previous = termios.tcgetattr(0)
     resize()
     signal.signal(signal.SIGWINCH, resize)
@@ -107,16 +117,21 @@ def main():
             if 0 in readable:
                 data = os.read(0, 65536)
                 if not data: break
-                while data:
-                    data = data[os.write(descriptor, data):]
+                try:
+                    while data:
+                        data = data[os.write(descriptor, data):]
+                except OSError as error:
+                    if error.errno == errno.EIO: break
+                    raise
     finally:
+        signal.signal(signal.SIGWINCH, signal.SIG_DFL)
         termios.tcsetattr(0, termios.TCSADRAIN, previous)
         os.close(descriptor)
         stream.state = {}
         stream.save()
         for name in (b'codex', b'claude', b'claude-code', b'antigravity'):
             clear = ESC + b']7501;app=' + name + b':state=clear\x07'
-            os.write(1, ESC + b'Ptmux;' + clear.replace(ESC, ESC + ESC) + ESC + b'\\')
+            os.write(1, stream.wrap(clear))
     _, status = os.waitpid(pid, 0)
     return os.waitstatus_to_exitcode(status)
 
