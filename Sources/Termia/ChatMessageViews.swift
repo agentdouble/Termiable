@@ -245,13 +245,15 @@ final class ChatTicketCardView: NSView {
         addTrackingArea(area)
     }
 
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     override func mouseEntered(with event: NSEvent) {
         hover = true
-        NSCursor.pointingHand.push()
     }
 
     override func mouseExited(with event: NSEvent) {
-        if hover { NSCursor.pop() }
         hover = false
     }
 
@@ -437,9 +439,12 @@ final class ChatMessageRowView: NSView {
             stack.addArrangedSubview(pillRow)
         }
 
-        markdownView.setMarkdown(message.text)
-        stack.addArrangedSubview(markdownView)
-        markdownView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let cleanedText = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanedText.isEmpty {
+            let label = ChatableUserMessageLabel(text: cleanedText)
+            label.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
+            stack.addArrangedSubview(label)
+        }
 
         bubble.addSubview(stack)
         addSubview(bubble)
@@ -665,7 +670,8 @@ final class ChatInputTextView: NSTextView {
     }
 
     override func pasteAsPlainText(_ sender: Any?) {
-        if handleImagePaste(from: NSPasteboard.general) {
+        let pb = NSPasteboard.general
+        if pb.string(forType: .string) == nil, handleImagePaste(from: pb) {
             return
         }
         super.pasteAsPlainText(sender)
@@ -711,6 +717,10 @@ final class ChatInputTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if hasMarkedText() {
+            super.keyDown(with: event)
+            return
+        }
         if onSpecialKey?(event) == true {
             return
         }

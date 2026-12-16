@@ -11,6 +11,23 @@ struct ChatableAgentConfigSnapshot: Equatable, Sendable {
     let configuredEffort: String?
     let availableModels: [ChatableModelOption]
     let availableEfforts: [String]
+    let isFallback: Bool
+
+    init(
+        agent: SessionAgent,
+        configuredModel: String?,
+        configuredEffort: String?,
+        availableModels: [ChatableModelOption],
+        availableEfforts: [String],
+        isFallback: Bool = false
+    ) {
+        self.agent = agent
+        self.configuredModel = configuredModel
+        self.configuredEffort = configuredEffort
+        self.availableModels = availableModels
+        self.availableEfforts = availableEfforts
+        self.isFallback = isFallback
+    }
 }
 
 /// Discovers each agent's real configured model, reasoning effort, and selectable options (locally or over SSH).
@@ -134,12 +151,23 @@ enum ChatableAgentConfigResolver {
             timeout: 10
         ),
               let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+            let fallbackModels: [ChatableModelOption]
+            if agent == .claude {
+                fallbackModels = [
+                    ChatableModelOption(id: "opus", label: "Opus"),
+                    ChatableModelOption(id: "sonnet", label: "Sonnet"),
+                    ChatableModelOption(id: "haiku", label: "Haiku"),
+                ]
+            } else {
+                fallbackModels = []
+            }
             return ChatableAgentConfigSnapshot(
                 agent: agent,
                 configuredModel: nil,
                 configuredEffort: nil,
-                availableModels: [],
-                availableEfforts: defaultEfforts(for: agent)
+                availableModels: fallbackModels,
+                availableEfforts: defaultEfforts(for: agent),
+                isFallback: true
             )
         }
 

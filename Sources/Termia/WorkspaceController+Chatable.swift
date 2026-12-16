@@ -160,7 +160,12 @@ extension WorkspaceController {
             view.removeFromSuperview()
         }
         detail.agentOverview.removePane(id)
-        ChatableTranscriptStore(url: ChatableTranscriptStore.url(for: id, workspaceStore: store)).remove()
+        let closedTab = record.chatableTabs?.first(where: { $0.id == id })
+        let transcriptStore = ChatableTranscriptStore(url: ChatableTranscriptStore.url(for: id, workspaceStore: store))
+        let archive = closedTab.map {
+            transcriptStore.conversationArchive(for: $0.directory, connectionID: runs[record.id]?.connection?.id ?? record.connectionID)
+        }
+        transcriptStore.remove(preservingAttachmentsIn: archive)
         record.chatableTabs?.removeAll { $0.id == id }
         if record.chatableTabs?.isEmpty == true { record.chatableTabs = nil }
         let wasSelected = record.selectedChatableTabID == id
@@ -261,6 +266,11 @@ extension WorkspaceController {
 
     private func openTerminalFromChatable(_ state: ChatableTabState, in run: WorkspaceSession) {
         guard view.window?.attachedSheet == nil else { return }
+        if activeTab != nil {
+            leaveTab(restoreSelection: false)
+        }
+        updateSidebar(selecting: run.record, expanding: run.project)
+        document.selectedSessionID = run.record.id
         let pane = run.addTerminalTab()
         pane.savedDirectory = state.directory
         if run.connection == nil,
@@ -269,6 +279,8 @@ extension WorkspaceController {
             pane.resumeConversation = SavedAgentConversation(agent: state.agent, id: uuid)
         }
         configureLayout(run.layout, in: run)
+        persistTerminalState(run)
+        saveChatableState()
         render(focus: true)
         launch(pane, in: run)
     }

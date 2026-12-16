@@ -210,30 +210,25 @@ final class AgyChatClient: ChatAgentRunning {
             process.standardOutput = stdoutPipe
             process.standardError = stderrPipe
 
-            guard handle.attach(process: process) else {
-                onComplete(.cancelled)
-                return
-            }
-
             do {
-                try process.run()
+                guard try handle.launch(process: process) else {
+                    onComplete(.cancelled)
+                    return
+                }
             } catch {
-                handle.markFinished()
                 onComplete(.failure("Impossible de lancer `agy` : \(error.localizedDescription)"))
                 return
             }
 
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForWriting.close()
+
             let stderrCollector = StderrCollector()
-            let stderrGroup = DispatchGroup()
-            stderrGroup.enter()
-            DispatchQueue.global(qos: .utility).async {
-                defer { stderrGroup.leave() }
-                let reader = stderrPipe.fileHandleForReading
-                while true {
-                    let chunk = reader.availableData
-                    if chunk.isEmpty { break }
-                    stderrCollector.append(chunk)
-                }
+            let stderrReader = StreamingPipeReader(
+                pipe: stderrPipe,
+                label: "com.agentdouble.termia.agychat.stderr"
+            ) { chunk in
+                stderrCollector.append(chunk)
             }
 
             var capturedConversationID = request.conversationID
@@ -276,10 +271,10 @@ final class AgyChatClient: ChatAgentRunning {
             }
 
             var pending = Data()
-            let stdoutReader = stdoutPipe.fileHandleForReading
-            while true {
-                let chunk = stdoutReader.availableData
-                if chunk.isEmpty { break }
+            let stdoutReader = StreamingPipeReader(
+                pipe: stdoutPipe,
+                label: "com.agentdouble.termia.agychat.stdout"
+            ) { chunk in
                 pending.append(chunk)
                 while let newline = pending.firstIndex(of: 0x0a) {
                     let lineData = Data(pending[..<newline])
@@ -287,15 +282,14 @@ final class AgyChatClient: ChatAgentRunning {
                     handleLine(lineData)
                 }
             }
-            if !pending.isEmpty {
-                handleLine(pending)
-            }
 
             process.waitUntilExit()
             handle.markFinished()
-            _ = stderrGroup.wait(timeout: .now() + 1.0)
-            try? stdoutPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForReading.close()
+            stdoutReader.finish(timeout: 0.5)
+            stderrReader.finish(timeout: 0.5)
+            if !pending.isEmpty {
+                handleLine(pending)
+            }
 
             if handle.isCancelled {
                 onComplete(.cancelled)
@@ -346,10 +340,11 @@ private final class ProcessTurnHandle: ChatAgentTurnHandle, @unchecked Sendable 
         return cancelled
     }
 
-    func attach(process: Process) -> Bool {
+    func launch(process: Process) throws -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard !cancelled else { return false }
+        try process.run()
         self.process = process
         return true
     }

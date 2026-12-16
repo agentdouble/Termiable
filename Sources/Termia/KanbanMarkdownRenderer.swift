@@ -76,15 +76,15 @@ enum KanbanMarkdownRenderer {
                 continue
             }
 
-            // 1. Fenced code block (``` or ~~~) with syntax highlighting
-            if let fenceMarker = fenceDelimiter(for: trimmed) {
+            // 1. Fenced code block (``` or ~~~, 3+ chars) with syntax highlighting
+            if let fence = fenceDelimiter(for: trimmed) {
                 previousListDepth = nil
-                let languageHint = String(trimmed.dropFirst(fenceMarker.count)).trimmingCharacters(in: .whitespaces)
+                let languageHint = String(trimmed.dropFirst(fence.count)).trimmingCharacters(in: .whitespaces)
                 index += 1
                 var codeLines: [String] = []
                 while index < lines.count {
                     let candidate = lines[index].trimmingCharacters(in: .whitespaces)
-                    if candidate.hasPrefix(fenceMarker) && candidate.dropFirst(fenceMarker.count).trimmingCharacters(in: .whitespaces).isEmpty {
+                    if isClosingFence(candidate, matching: fence) {
                         index += 1
                         break
                     }
@@ -376,9 +376,25 @@ enum KanbanMarkdownRenderer {
     // MARK: - Block helpers
 
     private static func fenceDelimiter(for trimmed: String) -> String? {
-        if trimmed.hasPrefix("```") { return "```" }
-        if trimmed.hasPrefix("~~~") { return "~~~" }
-        return nil
+        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        var count = 0
+        for ch in trimmed {
+            if ch == first { count += 1 } else { break }
+        }
+        guard count >= 3 else { return nil }
+        // CommonMark: backtick info strings cannot contain backticks.
+        if first == "`", trimmed.dropFirst(count).contains("`") { return nil }
+        return String(repeating: first, count: count)
+    }
+
+    private static func isClosingFence(_ candidate: String, matching opening: String) -> Bool {
+        guard let marker = opening.first, candidate.first == marker else { return false }
+        var count = 0
+        for ch in candidate {
+            if ch == marker { count += 1 } else { break }
+        }
+        guard count >= opening.count else { return false }
+        return candidate.dropFirst(count).trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     private static func isFenceLine(_ trimmed: String) -> Bool {
@@ -510,24 +526,59 @@ enum KanbanMarkdownRenderer {
     }
 
     private static func splitTableRow(_ trimmed: String) -> [String] {
-        var line = trimmed
-        if line.hasPrefix("|") { line.removeFirst() }
-        if line.hasSuffix("|") { line.removeLast() }
+        let chars = Array(trimmed)
+        var start = 0
+        var end = chars.count
+        if start < end && chars[start] == "|" {
+            start += 1
+        }
+        // Only strip a trailing `|` when it is not escaped by an odd number of preceding backslashes.
+        if end > start && chars[end - 1] == "|" {
+            var backslashes = 0
+            var probe = end - 2
+            while probe >= start && chars[probe] == "\\" {
+                backslashes += 1
+                probe -= 1
+            }
+            if backslashes % 2 == 0 {
+                end -= 1
+            }
+        }
         var cells: [String] = []
         var current = ""
-        var escaped = false
-        for ch in line {
-            if escaped {
-                current.append(ch)
-                escaped = false
-            } else if ch == "\\" {
-                escaped = true
-            } else if ch == "|" {
+        var inCodeSpan = false
+        var codeTickCount = 0
+        var i = start
+        while i < end {
+            let ch = chars[i]
+            if ch == "`" {
+                var run = 0
+                while i + run < end && chars[i + run] == "`" { run += 1 }
+                let ticks = String(repeating: "`", count: run)
+                current.append(ticks)
+                if !inCodeSpan {
+                    inCodeSpan = true
+                    codeTickCount = run
+                } else if run == codeTickCount {
+                    inCodeSpan = false
+                    codeTickCount = 0
+                }
+                i += run
+                continue
+            }
+            if ch == "\\" && i + 1 < end && chars[i + 1] == "|" {
+                current.append("|")
+                i += 2
+                continue
+            }
+            if ch == "|" && !inCodeSpan {
                 cells.append(current.trimmingCharacters(in: .whitespaces))
                 current = ""
-            } else {
-                current.append(ch)
+                i += 1
+                continue
             }
+            current.append(ch)
+            i += 1
         }
         cells.append(current.trimmingCharacters(in: .whitespaces))
         return cells

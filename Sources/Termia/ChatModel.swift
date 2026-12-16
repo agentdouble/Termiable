@@ -208,6 +208,9 @@ struct ChatCreatedTicketRef: Codable, Equatable, Identifiable, Sendable {
     var projectID: UUID?
     var projectName: String?
     var projectPath: String?
+    var targetConnectionID: UUID?
+    var targetMachineName: String?
+    var targetIsLocal: Bool?
 
     init(
         id: UUID,
@@ -216,7 +219,10 @@ struct ChatCreatedTicketRef: Codable, Equatable, Identifiable, Sendable {
         status: KanbanStatus = .todo,
         projectID: UUID? = nil,
         projectName: String? = nil,
-        projectPath: String? = nil
+        projectPath: String? = nil,
+        targetConnectionID: UUID? = nil,
+        targetMachineName: String? = nil,
+        targetIsLocal: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -225,9 +231,12 @@ struct ChatCreatedTicketRef: Codable, Equatable, Identifiable, Sendable {
         self.projectID = projectID
         self.projectName = projectName
         self.projectPath = projectPath
+        self.targetConnectionID = targetConnectionID
+        self.targetMachineName = targetMachineName
+        self.targetIsLocal = targetIsLocal
     }
 
-    init(ticket: KanbanTicket) {
+    init(ticket: KanbanTicket, target: KanbanMachineTarget = .local) {
         self.id = ticket.id
         self.title = ticket.title
         self.description = ticket.description
@@ -235,6 +244,9 @@ struct ChatCreatedTicketRef: Codable, Equatable, Identifiable, Sendable {
         self.projectID = ticket.projectID
         self.projectName = ticket.displayProjectName
         self.projectPath = ticket.projectPath
+        self.targetConnectionID = target.connectionID
+        self.targetMachineName = target.isRemote ? target.displayName : nil
+        self.targetIsLocal = !target.isRemote
     }
 }
 

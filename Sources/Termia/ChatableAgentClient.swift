@@ -168,9 +168,14 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
         }
     }
 
-    static func parseUsageDict(_ dict: [String: Any]?, extraCost: Double? = nil, contextWindow: Int? = nil) -> ChatableUsageSummary? {
+    static func parseUsageDict(
+        _ dict: [String: Any]?,
+        extraCost: Double? = nil,
+        contextWindow: Int? = nil,
+        cachedIncludedInInput: Bool = false
+    ) -> ChatableUsageSummary? {
         guard dict != nil || extraCost != nil else { return nil }
-        let input = intValue(dict?["input_tokens"])
+        let rawInput = intValue(dict?["input_tokens"])
             ?? intValue(dict?["prompt_tokens"])
             ?? 0
         let output = intValue(dict?["output_tokens"])
@@ -189,11 +194,12 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
             ?? intValue(dict?["context_window"])
             ?? intValue(dict?["contextWindow"])
         let summary = ChatableUsageSummary(
-            inputTokens: input,
+            inputTokens: rawInput,
             outputTokens: output,
             cachedInputTokens: cached,
             costUSD: cost,
-            contextWindow: window
+            contextWindow: window,
+            cachedIncludedInInput: cachedIncludedInInput ? true : nil
         )
         return summary.hasData ? summary : nil
     }
@@ -290,57 +296,62 @@ enum ClaudeStreamEvent: Equatable, Sendable {
     case result(sessionID: String?, isError: Bool, text: String?, error: String?, usage: ChatableUsageSummary?)
 
     static func parse(line data: Data) -> ClaudeStreamEvent? {
+        parseAll(line: data).first
+    }
+
+    static func parseAll(line data: Data) -> [ClaudeStreamEvent] {
         guard !data.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["type"] as? String else {
-            return nil
+            return []
         }
 
         let sid = cleaned(json["session_id"] as? String)
 
         switch type {
         case "system":
-            if let sid { return .session(sid) }
-            return nil
+            if let sid { return [.session(sid)] }
+            return []
 
         case "stream_event":
             guard let event = json["event"] as? [String: Any],
-                  let eventType = event["type"] as? String else { return nil }
+                  let eventType = event["type"] as? String else { return [] }
             switch eventType {
             case "content_block_delta":
                 guard let delta = event["delta"] as? [String: Any],
-                      let deltaType = delta["type"] as? String else { return nil }
+                      let deltaType = delta["type"] as? String else { return [] }
                 if deltaType == "text_delta", let text = delta["text"] as? String, !text.isEmpty {
-                    return .textDelta(text, sessionID: sid)
+                    return [.textDelta(text, sessionID: sid)]
                 }
                 if deltaType == "thinking_delta" {
-                    return .toolActivity("Réflexion…", log: nil, sessionID: sid)
+                    return [.toolActivity("Réflexion…", log: nil, sessionID: sid)]
                 }
-                return nil
+                return []
 
             case "content_block_start":
                 guard let block = event["content_block"] as? [String: Any],
-                      let blockType = block["type"] as? String else { return nil }
+                      let blockType = block["type"] as? String else { return [] }
                 if blockType == "tool_use" {
                     let name = (block["name"] as? String) ?? "outil"
-                    return .toolActivity(describeTool(name: name, input: nil), log: nil, sessionID: sid)
+                    return [.toolActivity(describeTool(name: name, input: nil), log: nil, sessionID: sid)]
                 }
                 if blockType == "thinking" {
-                    return .toolActivity("Réflexion…", log: nil, sessionID: sid)
+                    return [.toolActivity("Réflexion…", log: nil, sessionID: sid)]
                 }
-                return nil
+                return []
 
             case "content_block_stop":
-                return .toolActivity(nil, log: nil, sessionID: sid)
+                return [.toolActivity(nil, log: nil, sessionID: sid)]
 
             default:
-                return nil
+                return []
             }
 
         case "assistant":
             guard let message = json["message"] as? [String: Any],
-                  let content = message["content"] as? [[String: Any]] else { return nil }
+                  let content = message["content"] as? [[String: Any]] else { return [] }
             let msgUsage = ChatableAgyStreamEvent.parseUsageDict(message["usage"] as? [String: Any])
+            var events: [ClaudeStreamEvent] = []
             for block in content {
                 if (block["type"] as? String) == "tool_use" {
                     let name = (block["name"] as? String) ?? "outil"
@@ -348,11 +359,12 @@ enum ClaudeStreamEvent: Equatable, Sendable {
                     if name.lowercased() == "askuserquestion" || name.lowercased() == "ask_question" {
                         let prompts = ChatableQuestionDetector.parseStructuredQuestions(from: input)
                         if !prompts.isEmpty {
-                            return .questionPrompts(prompts, sessionID: sid)
+                            events.append(.questionPrompts(prompts, sessionID: sid))
+                            continue
                         }
                     }
                     let desc = describeTool(name: name, input: input)
-                    return .toolActivity(desc, log: desc, sessionID: sid)
+                    events.append(.toolActivity(desc, log: desc, sessionID: sid))
                 }
             }
             let textParts = content.compactMap { block -> String? in
@@ -360,14 +372,14 @@ enum ClaudeStreamEvent: Equatable, Sendable {
                 return block["text"] as? String
             }
             let combined = textParts.joined()
-            if !combined.isEmpty {
-                return .assistantText(combined, sessionID: sid, usage: msgUsage)
+            if !combined.isEmpty || msgUsage != nil {
+                events.append(.assistantText(combined, sessionID: sid, usage: msgUsage))
             }
-            return nil
+            return events
 
         case "user":
             guard let message = json["message"] as? [String: Any],
-                  let content = message["content"] as? [[String: Any]] else { return nil }
+                  let content = message["content"] as? [[String: Any]] else { return [] }
             for block in content where (block["type"] as? String) == "tool_result" {
                 let rawText: String?
                 if let str = block["content"] as? String {
@@ -378,10 +390,10 @@ enum ClaudeStreamEvent: Equatable, Sendable {
                     rawText = nil
                 }
                 if let preview = ChatableAgyStreamEvent.previewOutput(rawText) {
-                    return .toolOutput(preview, sessionID: sid)
+                    return [.toolOutput(preview, sessionID: sid)]
                 }
             }
-            return nil
+            return []
 
         case "result":
             let isError = (json["is_error"] as? Bool) ?? false
@@ -409,10 +421,10 @@ enum ClaudeStreamEvent: Equatable, Sendable {
                 extraCost: cost,
                 contextWindow: contextWindow
             )
-            return .result(sessionID: sid, isError: isError, text: resultText, error: errorMessage, usage: usage)
+            return [.result(sessionID: sid, isError: isError, text: resultText, error: errorMessage, usage: usage)]
 
         default:
-            return nil
+            return []
         }
     }
 
@@ -544,7 +556,10 @@ enum CodexStreamEvent: Equatable, Sendable {
             }
 
         case "turn.completed":
-            let usage = ChatableAgyStreamEvent.parseUsageDict(json["usage"] as? [String: Any])
+            let usage = ChatableAgyStreamEvent.parseUsageDict(
+                json["usage"] as? [String: Any],
+                cachedIncludedInInput: true
+            )
             return .turnCompleted(usage: usage)
 
         case "turn.failed":
@@ -650,7 +665,8 @@ final class ChatableCLIClient: ChatableAgentRunning {
             if let validCID {
                 args = ["exec", "resume", validCID, "--json", "--skip-git-repo-check"]
             } else {
-                args = ["exec", "--json", "--skip-git-repo-check", "-C", request.directory]
+                let expandedDir = (request.directory as NSString).expandingTildeInPath
+                args = ["exec", "--json", "--skip-git-repo-check", "-C", expandedDir]
             }
             if let validModel { args += ["-m", validModel] }
             if let validEffort { args += ["-c", "model_reasoning_effort=\"\(validEffort)\""] }
@@ -740,9 +756,14 @@ final class ChatableCLIClient: ChatableAgentRunning {
         return envPrefix + ShellQuote.command(["python3", "-c", pythonLauncher, request.agent.rawValue, request.directory, cid, imagesJSON, model, effort])
     }
 
-    private static func uploadRemoteImages(_ localPaths: [String], to connection: SSHConnection) throws -> [String] {
+    private static func uploadRemoteImages(
+        _ localPaths: [String],
+        to connection: SSHConnection,
+        isCancelled: () -> Bool = { false }
+    ) throws -> [String] {
         var uploaded: [String] = []
         for path in localPaths {
+            if isCancelled() { return uploaded }
             let url = URL(fileURLWithPath: path)
             guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
             let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased()
@@ -785,12 +806,20 @@ final class ChatableCLIClient: ChatableAgentRunning {
 
             if let connection = request.connection {
                 do {
+                    if handle.isCancelled {
+                        onComplete(.cancelled)
+                        return
+                    }
                     let valid = try connection.validated()
                     let remoteImages: [String]
                     if !request.imagePaths.isEmpty {
                         onUpdate(.activity("Envoi de l’image…"))
-                        remoteImages = try Self.uploadRemoteImages(request.imagePaths, to: valid)
+                        remoteImages = try Self.uploadRemoteImages(request.imagePaths, to: valid, isCancelled: { handle.isCancelled })
                         onUpdate(.activity(nil))
+                        if handle.isCancelled {
+                            onComplete(.cancelled)
+                            return
+                        }
                     } else {
                         remoteImages = []
                     }
@@ -800,6 +829,10 @@ final class ChatableCLIClient: ChatableAgentRunning {
                     process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
                     stdinDataToWrite = Data(remotePrompt.utf8)
                 } catch {
+                    if handle.isCancelled {
+                        onComplete(.cancelled)
+                        return
+                    }
                     onComplete(.failure("Connexion SSH invalide : \(error.localizedDescription)"))
                     return
                 }
@@ -839,37 +872,34 @@ final class ChatableCLIClient: ChatableAgentRunning {
             process.standardOutput = stdoutPipe
             process.standardError = stderrPipe
 
-            guard handle.attach(process: process) else {
-                onComplete(.cancelled)
-                return
-            }
-
             do {
-                try process.run()
+                guard try handle.launch(process: process) else {
+                    onComplete(.cancelled)
+                    return
+                }
             } catch {
-                handle.markFinished()
                 onComplete(.failure("Impossible de lancer `\(request.agent.rawValue)` : \(error.localizedDescription)"))
                 return
             }
 
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForWriting.close()
+
             if let stdinPipe, let data = stdinDataToWrite {
+                let writeHandle = stdinPipe.fileHandleForWriting
+                _ = fcntl(writeHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
                 DispatchQueue.global(qos: .userInitiated).async {
-                    try? stdinPipe.fileHandleForWriting.write(contentsOf: data)
-                    try? stdinPipe.fileHandleForWriting.close()
+                    try? writeHandle.write(contentsOf: data)
+                    try? writeHandle.close()
                 }
             }
 
             let stderrCollector = ChatableStderrCollector()
-            let stderrGroup = DispatchGroup()
-            stderrGroup.enter()
-            DispatchQueue.global(qos: .utility).async {
-                defer { stderrGroup.leave() }
-                let reader = stderrPipe.fileHandleForReading
-                while true {
-                    let chunk = reader.availableData
-                    if chunk.isEmpty { break }
-                    stderrCollector.append(chunk)
-                }
+            let stderrReader = StreamingPipeReader(
+                pipe: stderrPipe,
+                label: "com.agentdouble.termia.chatable.stderr"
+            ) { chunk in
+                stderrCollector.append(chunk)
             }
 
             var capturedConversationID = request.conversationID
@@ -880,6 +910,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
             var capturedUsage: ChatableUsageSummary?
             var capturedPrompts: [ChatableQuestionPrompt] = []
             var claudeStreamedAnyDelta = false
+            var sawToolSinceLastText = false
             var lastLoggedActivity: String?
 
             func updateConversationID(_ cid: String?) {
@@ -902,6 +933,18 @@ final class ChatableCLIClient: ChatableAgentRunning {
                 onUpdate(.activityLog(label))
             }
 
+            func appendStreamedDelta(_ delta: String) {
+                if sawToolSinceLastText && !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") && !delta.hasPrefix("\n") {
+                    accumulatedText.append("\n\n")
+                    onUpdate(.textDelta("\n\n"))
+                }
+                sawToolSinceLastText = false
+                accumulatedText.append(delta)
+                onUpdate(.activity(nil))
+                onUpdate(.liveOutput(nil))
+                onUpdate(.textDelta(delta))
+            }
+
             func handleLine(_ lineData: Data) {
                 switch request.agent {
                 case .agy:
@@ -911,15 +954,14 @@ final class ChatableCLIClient: ChatableAgentRunning {
                         updateConversationID(cid)
                     case .textDelta(let delta, let cid):
                         updateConversationID(cid)
-                        accumulatedText.append(delta)
-                        onUpdate(.activity(nil))
-                        onUpdate(.liveOutput(nil))
-                        onUpdate(.textDelta(delta))
+                        appendStreamedDelta(delta)
                     case .toolActive(let label, let cid):
                         updateConversationID(cid)
+                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
                         onUpdate(.activity(label))
                     case .toolDone(let label, let output, let cid):
                         updateConversationID(cid)
+                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
                         if let output, !output.isEmpty {
                             onUpdate(.activity(label))
                             onUpdate(.liveOutput(output))
@@ -942,45 +984,47 @@ final class ChatableCLIClient: ChatableAgentRunning {
                     }
 
                 case .claude:
-                    guard let parsed = ClaudeStreamEvent.parse(line: lineData) else { return }
-                    switch parsed {
-                    case .session(let sid):
-                        updateConversationID(sid)
-                    case .textDelta(let delta, let sid):
-                        updateConversationID(sid)
-                        claudeStreamedAnyDelta = true
-                        accumulatedText.append(delta)
-                        onUpdate(.activity(nil))
-                        onUpdate(.liveOutput(nil))
-                        onUpdate(.textDelta(delta))
-                    case .toolActivity(let label, let log, let sid):
-                        updateConversationID(sid)
-                        onUpdate(.activity(label))
-                        recordActivityLog(log)
-                    case .toolOutput(let output, let sid):
-                        updateConversationID(sid)
-                        onUpdate(.liveOutput(output))
-                    case .questionPrompts(let prompts, let sid):
-                        updateConversationID(sid)
-                        capturedPrompts = prompts
-                        onUpdate(.questionPrompts(prompts))
-                    case .assistantText(let text, let sid, let usage):
-                        updateConversationID(sid)
-                        recordUsage(usage)
-                        if !claudeStreamedAnyDelta {
-                            if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
-                                accumulatedText.append("\n\n")
-                                onUpdate(.textDelta("\n\n"))
+                    let events = ClaudeStreamEvent.parseAll(line: lineData)
+                    for parsed in events {
+                        switch parsed {
+                        case .session(let sid):
+                            updateConversationID(sid)
+                        case .textDelta(let delta, let sid):
+                            updateConversationID(sid)
+                            claudeStreamedAnyDelta = true
+                            appendStreamedDelta(delta)
+                        case .toolActivity(let label, let log, let sid):
+                            updateConversationID(sid)
+                            if label != nil, !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                            onUpdate(.activity(label))
+                            recordActivityLog(log)
+                        case .toolOutput(let output, let sid):
+                            updateConversationID(sid)
+                            if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                            onUpdate(.liveOutput(output))
+                        case .questionPrompts(let prompts, let sid):
+                            updateConversationID(sid)
+                            capturedPrompts = prompts
+                            onUpdate(.questionPrompts(prompts))
+                        case .assistantText(let text, let sid, let usage):
+                            updateConversationID(sid)
+                            recordUsage(usage)
+                            if !claudeStreamedAnyDelta && !text.isEmpty {
+                                if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
+                                    accumulatedText.append("\n\n")
+                                    onUpdate(.textDelta("\n\n"))
+                                }
+                                sawToolSinceLastText = false
+                                accumulatedText.append(text)
+                                onUpdate(.textDelta(text))
                             }
-                            accumulatedText.append(text)
-                            onUpdate(.textDelta(text))
+                        case .result(let sid, let isError, let text, let error, let usage):
+                            updateConversationID(sid)
+                            recordUsage(usage)
+                            finalResultSuccess = !isError
+                            if !isError { finalResultResponse = text }
+                            if isError { finalResultError = error }
                         }
-                    case .result(let sid, let isError, let text, let error, let usage):
-                        updateConversationID(sid)
-                        recordUsage(usage)
-                        finalResultSuccess = !isError
-                        if !isError { finalResultResponse = text }
-                        if isError { finalResultError = error }
                     }
 
                 case .codex:
@@ -1017,10 +1061,10 @@ final class ChatableCLIClient: ChatableAgentRunning {
             }
 
             var pending = Data()
-            let stdoutReader = stdoutPipe.fileHandleForReading
-            while true {
-                let chunk = stdoutReader.availableData
-                if chunk.isEmpty { break }
+            let stdoutReader = StreamingPipeReader(
+                pipe: stdoutPipe,
+                label: "com.agentdouble.termia.chatable.stdout"
+            ) { chunk in
                 pending.append(chunk)
                 while let newline = pending.firstIndex(of: 0x0a) {
                     let lineData = Data(pending[..<newline])
@@ -1028,15 +1072,14 @@ final class ChatableCLIClient: ChatableAgentRunning {
                     handleLine(lineData)
                 }
             }
-            if !pending.isEmpty {
-                handleLine(pending)
-            }
 
             process.waitUntilExit()
             handle.markFinished()
-            _ = stderrGroup.wait(timeout: .now() + 1.0)
-            try? stdoutPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForReading.close()
+            stdoutReader.finish(timeout: 0.5)
+            stderrReader.finish(timeout: 0.5)
+            if !pending.isEmpty {
+                handleLine(pending)
+            }
 
             if handle.isCancelled {
                 onComplete(.cancelled)
@@ -1096,10 +1139,11 @@ private final class ChatableProcessTurnHandle: ChatableTurnHandle, @unchecked Se
         return cancelled
     }
 
-    func attach(process: Process) -> Bool {
+    func launch(process: Process) throws -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard !cancelled else { return false }
+        try process.run()
         self.process = process
         return true
     }
@@ -1158,5 +1202,89 @@ private final class ChatableStderrCollector: @unchecked Sendable {
 private extension String {
     var nilIfEmpty: String? {
         isEmpty ? nil : self
+    }
+}
+
+/// Safe non-blocking pipe reader backed by `DispatchSourceRead` that closes its
+/// owned FD exclusively inside the cancel handler, preventing `FileHandle.availableData`
+/// crashes and infinite hangs when background descendants inherit stdout/stderr.
+final class StreamingPipeReader: @unchecked Sendable {
+    private let queue: DispatchQueue
+    private var source: DispatchSourceRead?
+    private let group = DispatchGroup()
+    private let lock = NSLock()
+    private var finished = false
+    private let fd: Int32
+
+    init(
+        pipe: Pipe,
+        label: String,
+        onChunk: @escaping (Data) -> Void
+    ) {
+        let rawFD = pipe.fileHandleForReading.fileDescriptor
+        let ownedFD = dup(rawFD)
+        try? pipe.fileHandleForReading.close()
+        self.fd = ownedFD
+        self.queue = DispatchQueue(label: label, qos: .utility)
+
+        guard ownedFD >= 0 else {
+            self.finished = true
+            return
+        }
+        _ = fcntl(ownedFD, F_SETFD, FD_CLOEXEC)
+        let flags = fcntl(ownedFD, F_GETFL)
+        if flags >= 0 {
+            _ = fcntl(ownedFD, F_SETFL, flags | O_NONBLOCK)
+        }
+
+        let readSource = DispatchSource.makeReadSource(fileDescriptor: ownedFD, queue: queue)
+        self.source = readSource
+        group.enter()
+        readSource.setEventHandler { [weak self] in
+            self?.drain(onChunk: onChunk)
+        }
+        readSource.setCancelHandler { [weak self] in
+            close(ownedFD)
+            self?.markDone()
+        }
+        readSource.activate()
+    }
+
+    private func drain(onChunk: (Data) -> Void) {
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count > 0 {
+                onChunk(Data(buffer[..<count]))
+            } else if count == 0 {
+                source?.cancel()
+                return
+            } else if errno == EINTR {
+                continue
+            } else if errno == EAGAIN || errno == EWOULDBLOCK {
+                return
+            } else {
+                source?.cancel()
+                return
+            }
+        }
+    }
+
+    private func markDone() {
+        lock.lock()
+        let shouldLeave = !finished
+        finished = true
+        lock.unlock()
+        if shouldLeave {
+            group.leave()
+        }
+    }
+
+    func finish(timeout: TimeInterval = 0.5) {
+        guard fd >= 0 else { return }
+        if group.wait(timeout: .now() + timeout) == .timedOut {
+            source?.cancel()
+            _ = group.wait(timeout: .now() + 0.5)
+        }
     }
 }

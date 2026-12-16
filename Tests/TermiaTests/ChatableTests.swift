@@ -892,4 +892,101 @@ final class ChatableTests: XCTestCase {
         XCTAssertEqual(view.transcript.messages.count, 4)
         XCTAssertEqual(view.state.conversationID(for: .claude), "sid-q1")
     }
+
+    func testBatch2RegressionsArrowsUsageMarkdownSyntaxAndSymlinks() throws {
+        _ = NSApplication.shared
+
+        // 1. Hardware macOS arrow keys include .numericPad and .function flags; prompt history recall must work.
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("chatable-b2-\(UUID())")
+        let targetDir = tempDir.appendingPathComponent("real-project")
+        let symlinkDir = tempDir.appendingPathComponent("link-project")
+        try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+        try "hello".write(to: targetDir.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symlinkDir, withDestinationURL: targetDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Symlinked folder scan must return files instead of [].
+        XCTAssertEqual(ChatableFileIndex.scanLocal(directory: symlinkDir.path), ["App.swift"])
+
+        // Archive keys must separate local and SSH connections for the same directory string.
+        let localArchive = ChatableConversationArchive(directory: "/tmp/proj", connectionID: nil, rootDirectory: tempDir)
+        let remoteArchive = ChatableConversationArchive(directory: "/tmp/proj", connectionID: UUID(), rootDirectory: tempDir)
+        XCTAssertNotEqual(localArchive.url, remoteArchive.url)
+
+        // Codex usage must not double-count cached_input_tokens, and merged() clears stale cache on cache miss.
+        let codexLine = Data(#"{"type":"turn.completed","usage":{"input_tokens":50000,"cached_input_tokens":45000,"output_tokens":1000}}"#.utf8)
+        if case .turnCompleted(let usage) = CodexStreamEvent.parse(line: codexLine) {
+            XCTAssertEqual(usage?.totalContextTokens, 50_000)
+            let miss = ChatableUsageSummary(inputTokens: 12_000, outputTokens: 500, cachedInputTokens: 0)
+            let merged = usage?.merged(with: miss)
+            XCTAssertEqual(merged?.cachedInputTokens, 0)
+            XCTAssertEqual(merged?.totalContextTokens, 12_000)
+        } else {
+            XCTFail("Expected turnCompleted event")
+        }
+
+        // Claude assistant message with both tool_use and text/usage emits all events.
+        let claudeAssistant = Data(#"{"type":"assistant","session_id":"s1","message":{"usage":{"input_tokens":100,"output_tokens":20},"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/a.swift"}},{"type":"text","text":"Fait."}]}}"#.utf8)
+        let parsedEvents = ClaudeStreamEvent.parseAll(line: claudeAssistant)
+        XCTAssertEqual(parsedEvents.count, 2)
+
+        // Real hardware arrow key event with .numericPad + .function recalls history in ChatableView.
+        let store = ChatableTranscriptStore(url: tempDir.appendingPathComponent("tab.json"))
+        let view = ChatableView(state: ChatableTabState(directory: targetDir.path, agent: .claude), connection: nil, transcriptStore: store)
+        let fake = FakeChatableAgentClient()
+        fake.outcomes = [.success(ChatableTurnResult(conversationID: "c1", responseText: "OK"))]
+        view.agentClient = fake
+        view.submit(prompt: "Premier")
+        let done = expectation(description: "turn done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { done.fulfill() }
+        wait(for: [done], timeout: 2)
+        let hwUp = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+            timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+            isARepeat: false, keyCode: 126
+        ))
+        XCTAssertTrue(view.handleInputSpecialKey(hwUp))
+        XCTAssertEqual(view.inputView.string, "Premier")
+
+        // 4-backtick code fence containing nested 3-backtick fence stays intact, and table preserves inline-code pipes & backslashes.
+        let md = """
+        ````markdown
+        ```swift
+        let x = 1
+        ```
+        ````
+
+        | Type | Exemple |
+        | --- | --- |
+        | Union | `a | b` |
+        | Esc | `\\n` |
+        """
+        let rendered = KanbanMarkdownRenderer.render(md).string
+        XCTAssertTrue(rendered.contains("let x = 1"))
+        XCTAssertTrue(rendered.contains("a | b"))
+        XCTAssertTrue(rendered.contains("\\n"))
+
+        // Rust lifetimes must not turn the rest of the line into a string literal.
+        let codeFont = WorkspaceTheme.mono(12)
+        let para = NSParagraphStyle.default
+        let rust = MarkdownSyntaxHighlighter.highlight(
+            "fn foo<'a>(s: &'a str) -> &'a str",
+            language: "rust",
+            font: codeFont,
+            baseColor: WorkspaceTheme.text,
+            paragraphStyle: para
+        )
+        XCTAssertEqual(rust.string, "fn foo<'a>(s: &'a str) -> &'a str")
+        let fnRange = (rust.string as NSString).range(of: "str")
+        let fnColor = rust.attribute(.foregroundColor, at: fnRange.location, effectiveRange: nil) as? NSColor
+        let stringSample = MarkdownSyntaxHighlighter.highlight(
+            "\"hello\"",
+            language: "rust",
+            font: codeFont,
+            baseColor: WorkspaceTheme.text,
+            paragraphStyle: para
+        )
+        let strColor = stringSample.attribute(.foregroundColor, at: 1, effectiveRange: nil) as? NSColor
+        XCTAssertNotEqual(fnColor, strColor, "Rust lifetime 'a must not swallow following tokens into a string")
+    }
 }

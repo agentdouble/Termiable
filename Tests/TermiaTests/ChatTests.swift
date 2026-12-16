@@ -579,4 +579,42 @@ final class ChatTests: XCTestCase {
         XCTAssertGreaterThan(workspace.detail.chat.view.frame.width, 1600)
         XCTAssertEqual(workspace.detail.chat.topBar.frame.width, workspace.detail.chat.view.frame.width, accuracy: 1.0)
     }
+
+    @MainActor func testStreamingPreviewHandlesUnicodeCaseExpansionAndUserBubbleSizesWithoutPills() throws {
+        _ = NSApplication.shared
+
+        // 1. UTF-8 length-changing uppercase characters (İ -> i\u{0307}) before kanban fence must not crash or mis-slice.
+        let turkish = "İstanbul İİİ\n```KANBAN-TODO\n[]\n```"
+        let preview = ChatController.streamingPreview(from: turkish)
+        XCTAssertTrue(preview.isCreatingTickets)
+        XCTAssertEqual(preview.visibleMarkdown, "İstanbul İİİ")
+
+        let tilde = "Résumé\n~~~kanban-todo\n[]\n~~~"
+        let tildePreview = ChatController.streamingPreview(from: tilde)
+        XCTAssertTrue(tildePreview.isCreatingTickets)
+        XCTAssertEqual(tildePreview.visibleMarkdown, "Résumé")
+
+        // 2. User message bubble in Auto mode (no context pills) must size visibly to its text width.
+        let msg = ChatMessage(role: .user, text: "Bonjour, peux-tu créer un ticket ?")
+        let row = ChatMessageRowView(
+            message: msg,
+            projectColor: nil,
+            colorResolver: KanbanProjectPaletteResolver(overrides: [:]),
+            isStreaming: false,
+            activity: nil,
+            canRetry: false
+        )
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 200))
+        container.addSubview(row)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            row.topAnchor.constraint(equalTo: container.topAnchor),
+        ])
+        container.layoutSubtreeIfNeeded()
+        let bubble = try XCTUnwrap(row.subviews.first)
+        XCTAssertGreaterThan(bubble.frame.width, 120, "User bubble must not collapse when there are no context pills")
+        XCTAssertGreaterThan(bubble.frame.height, 28)
+    }
 }

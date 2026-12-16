@@ -277,6 +277,64 @@ enum MarkdownSyntaxHighlighter {
                 continue
             }
 
+            // Triple-quoted multi-line strings (Swift """...""", Python """...""" / '''...''')
+            if (lang == .swift || lang == .python)
+                && i + 2 < length
+                && ((c == 34 && char(at: i + 1) == 34 && char(at: i + 2) == 34)
+                    || (lang == .python && c == 39 && char(at: i + 1) == 39 && char(at: i + 2) == 39)) {
+                let quote = c
+                let start = i
+                i += 3
+                while i < length {
+                    let cur = char(at: i)
+                    if cur == 92 && i + 1 < length {
+                        i += 2
+                        continue
+                    }
+                    if cur == quote && i + 2 < length && char(at: i + 1) == quote && char(at: i + 2) == quote {
+                        i += 3
+                        break
+                    }
+                    i += 1
+                }
+                output.addAttribute(.foregroundColor, value: stringColor, range: NSRange(location: start, length: i - start))
+                continue
+            }
+
+            // Rust lifetimes ('a, 'static, '_) vs char literals ('x', '\n', '\u{...}')
+            if lang == .rust && c == 39 {
+                // Check if this is a closed char literal on the same line.
+                var probe = i + 1
+                var isCharLiteral = false
+                if probe < length && char(at: probe) == 92 {
+                    probe += 2
+                    while probe < length && char(at: probe) != 39 && char(at: probe) != 10 {
+                        probe += 1
+                    }
+                    if probe < length && char(at: probe) == 39 && probe - i <= 12 {
+                        isCharLiteral = true
+                        probe += 1
+                    }
+                } else if probe + 1 < length && char(at: probe) != 10 && char(at: probe + 1) == 39 {
+                    isCharLiteral = true
+                    probe += 2
+                }
+                if isCharLiteral {
+                    output.addAttribute(.foregroundColor, value: stringColor, range: NSRange(location: i, length: probe - i))
+                    i = probe
+                    continue
+                }
+                if i + 1 < length && isIdentStart(char(at: i + 1)) {
+                    let start = i
+                    i += 2
+                    while i < length && isIdentPart(char(at: i)) { i += 1 }
+                    output.addAttribute(.foregroundColor, value: typeColor, range: NSRange(location: start, length: i - start))
+                    continue
+                }
+                i += 1
+                continue
+            }
+
             // Strings: ", ', `
             if c == 34 || c == 39 || (c == 96 && (lang == .javascript || lang == .go || lang == .shell)) {
                 let quote = c

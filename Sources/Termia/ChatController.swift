@@ -681,11 +681,26 @@ final class ChatController: NSViewController {
         let handle = activeHandle
         activeHandle = nil
         handle?.cancel()
-        if isRunning {
-            isRunning = false
-            if isViewLoaded {
-                updateComposerMetricsAndButtons()
+        let stoppedID = activeAssistantMessageID
+        activeAssistantMessageID = nil
+        activeStreamRow = nil
+        let wasRunning = isRunning
+        isRunning = false
+        if wasRunning, let stoppedID,
+           let index = document.messages.firstIndex(where: { $0.id == stoppedID }) {
+            let partial = Self.streamingPreview(from: streamingBuffer).visibleMarkdown
+            if partial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                document.messages.remove(at: index)
+            } else {
+                document.messages[index].text = partial
             }
+            persistDocument()
+        }
+        streamingBuffer = ""
+        streamingActivity = nil
+        if wasRunning, isViewLoaded {
+            rebuildTranscript()
+            updateComposerMetricsAndButtons()
         }
     }
 
@@ -747,11 +762,13 @@ final class ChatController: NSViewController {
     }
 
     static func streamingPreview(from raw: String) -> (visibleMarkdown: String, isCreatingTickets: Bool) {
-        let markers = ["```kanban-todo", "```kanban_todo", "```kanban-todos", "```kanban-ticket", "```kanban-tickets", "```kanban"]
+        let markers = [
+            "```kanban-todo", "```kanban_todo", "```kanban-todos", "```kanban-ticket", "```kanban-tickets", "```kanban",
+            "~~~kanban-todo", "~~~kanban_todo", "~~~kanban-todos", "~~~kanban-ticket", "~~~kanban-tickets", "~~~kanban",
+        ]
         var earliest: String.Index?
-        let lowered = raw.lowercased()
         for marker in markers {
-            if let range = lowered.range(of: marker) {
+            if let range = raw.range(of: marker, options: .caseInsensitive) {
                 if earliest == nil || range.lowerBound < earliest! {
                     earliest = range.lowerBound
                 }
@@ -801,7 +818,9 @@ final class ChatController: NSViewController {
                 createTickets(drafts, target) { [weak self] created in
                     guard let self else { return }
                     if let idx = self.document.messages.firstIndex(where: { $0.id == assistantID }) {
-                        self.document.messages[idx].createdTickets = created.map(ChatCreatedTicketRef.init(ticket:))
+                        self.document.messages[idx].createdTickets = created.map {
+                            ChatCreatedTicketRef(ticket: $0, target: target)
+                        }
                         self.persistDocument()
                     }
                     if self.isViewLoaded {
@@ -990,6 +1009,9 @@ final class ChatController: NSViewController {
             )
             if streaming {
                 activeStreamRow = row
+                let preview = Self.streamingPreview(from: streamingBuffer)
+                let activity = preview.isCreatingTickets ? "Création des tickets Kanban…" : streamingActivity
+                row.updateStreaming(markdown: preview.visibleMarkdown, activity: activity)
             }
         }
     }
@@ -1020,7 +1042,20 @@ final class ChatController: NSViewController {
         )
         row.onOpenTicket = { [weak self] ticketID in
             guard let self else { return }
-            self.onOpenKanban?(ticketID, self.machineTarget)
+            let ticketTarget: KanbanMachineTarget
+            if let ref = message.createdTickets.first(where: { $0.id == ticketID }) {
+                if let connID = ref.targetConnectionID,
+                   let conn = self.connections.first(where: { $0.id == connID }) {
+                    ticketTarget = .remote(conn)
+                } else if ref.targetIsLocal == true {
+                    ticketTarget = .local
+                } else {
+                    ticketTarget = self.machineTarget
+                }
+            } else {
+                ticketTarget = self.machineTarget
+            }
+            self.onOpenKanban?(ticketID, ticketTarget)
         }
         row.onOpenURL = { [weak self] url in
             self?.onOpenURL?(url)
@@ -1212,10 +1247,17 @@ final class ChatController: NSViewController {
             let ns = inputView.string as NSString
             if NSMaxRange(tokenRange) <= ns.length {
                 var removeRange = tokenRange
-                let hasLeadingSpace = removeRange.location > 0
-                    && CharacterSet.whitespaces.contains(UnicodeScalar(ns.character(at: removeRange.location - 1)) ?? " ")
-                let hasTrailingSpace = NSMaxRange(removeRange) < ns.length
-                    && CharacterSet.whitespaces.contains(UnicodeScalar(ns.character(at: NSMaxRange(removeRange))) ?? " ")
+                let hasLeadingSpace: Bool = {
+                    guard removeRange.location > 0,
+                          let scalar = UnicodeScalar(ns.character(at: removeRange.location - 1)) else { return false }
+                    return CharacterSet.whitespaces.contains(scalar)
+                }()
+                let hasTrailingSpace: Bool = {
+                    let end = NSMaxRange(removeRange)
+                    guard end < ns.length,
+                          let scalar = UnicodeScalar(ns.character(at: end)) else { return false }
+                    return CharacterSet.whitespaces.contains(scalar)
+                }()
                 if (hasLeadingSpace && hasTrailingSpace) || (removeRange.location == 0 && hasTrailingSpace) {
                     removeRange.length += 1
                 }

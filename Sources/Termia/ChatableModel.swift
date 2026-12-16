@@ -147,27 +147,31 @@ struct ChatableUsageSummary: Codable, Equatable, Sendable {
     var cachedInputTokens: Int
     var costUSD: Double?
     var contextWindow: Int?
+    /// True for providers (such as OpenAI / Codex) whose `input_tokens` already includes `cached_input_tokens`.
+    var cachedIncludedInInput: Bool?
 
     init(
         inputTokens: Int = 0,
         outputTokens: Int = 0,
         cachedInputTokens: Int = 0,
         costUSD: Double? = nil,
-        contextWindow: Int? = nil
+        contextWindow: Int? = nil,
+        cachedIncludedInInput: Bool? = nil
     ) {
         self.inputTokens = max(0, inputTokens)
         self.outputTokens = max(0, outputTokens)
         self.cachedInputTokens = max(0, cachedInputTokens)
         self.costUSD = costUSD
         self.contextWindow = contextWindow
+        self.cachedIncludedInInput = cachedIncludedInInput
     }
 
     var totalContextTokens: Int {
-        inputTokens + cachedInputTokens
+        cachedIncludedInInput == true ? inputTokens : (inputTokens + cachedInputTokens)
     }
 
     var totalTokens: Int {
-        inputTokens + outputTokens + cachedInputTokens
+        totalContextTokens + outputTokens
     }
 
     var hasData: Bool {
@@ -175,12 +179,14 @@ struct ChatableUsageSummary: Codable, Equatable, Sendable {
     }
 
     func merged(with newer: ChatableUsageSummary) -> ChatableUsageSummary {
-        ChatableUsageSummary(
-            inputTokens: newer.inputTokens > 0 ? newer.inputTokens : inputTokens,
+        let hasNewInput = newer.inputTokens > 0 || newer.cachedInputTokens > 0
+        return ChatableUsageSummary(
+            inputTokens: hasNewInput ? newer.inputTokens : inputTokens,
             outputTokens: newer.outputTokens > 0 ? newer.outputTokens : outputTokens,
-            cachedInputTokens: newer.cachedInputTokens > 0 ? newer.cachedInputTokens : cachedInputTokens,
+            cachedInputTokens: hasNewInput ? newer.cachedInputTokens : cachedInputTokens,
             costUSD: newer.costUSD ?? costUSD,
-            contextWindow: newer.contextWindow ?? contextWindow
+            contextWindow: newer.contextWindow ?? contextWindow,
+            cachedIncludedInInput: newer.cachedIncludedInInput ?? cachedIncludedInInput
         )
     }
 
@@ -479,21 +485,42 @@ struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
     var threadID: UUID = UUID()
     var messages: [ChatableMessage] = []
     var usage: ChatableUsageSummary? = nil
+    var usageByAgent: [String: ChatableUsageSummary]? = nil
 
     init(
         version: Int = 1,
         threadID: UUID = UUID(),
         messages: [ChatableMessage] = [],
-        usage: ChatableUsageSummary? = nil
+        usage: ChatableUsageSummary? = nil,
+        usageByAgent: [String: ChatableUsageSummary]? = nil
     ) {
         self.version = version
         self.threadID = threadID
         self.messages = messages
         self.usage = usage
+        self.usageByAgent = usageByAgent
+    }
+
+    func usage(for agent: SessionAgent) -> ChatableUsageSummary? {
+        if let mapped = usageByAgent?[agent.rawValue] {
+            return mapped
+        }
+        if usageByAgent == nil {
+            return usage
+        }
+        return nil
+    }
+
+    mutating func mergeUsage(_ next: ChatableUsageSummary, for agent: SessionAgent) {
+        var map = usageByAgent ?? [:]
+        let merged = map[agent.rawValue]?.merged(with: next) ?? next
+        map[agent.rawValue] = merged
+        usageByAgent = map
+        usage = merged
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, threadID, messages, usage
+        case version, threadID, messages, usage, usageByAgent
     }
 
     init(from decoder: Decoder) throws {
@@ -502,6 +529,7 @@ struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         threadID = try container.decodeIfPresent(UUID.self, forKey: .threadID) ?? UUID()
         messages = try container.decodeIfPresent([ChatableMessage].self, forKey: .messages) ?? []
         usage = try container.decodeIfPresent(ChatableUsageSummary.self, forKey: .usage)
+        usageByAgent = try container.decodeIfPresent([String: ChatableUsageSummary].self, forKey: .usageByAgent)
     }
 }
 
@@ -542,9 +570,26 @@ struct ChatableConversationArchive {
     let url: URL
     private let maxEntries = 30
 
-    init(directory: String, rootDirectory: URL) {
-        let normalized = directory.trimmingCharacters(in: .whitespacesAndNewlines)
-        let digest = SHA256.hash(data: Data(normalized.utf8))
+    init(directory: String, connectionID: UUID? = nil, rootDirectory: URL) {
+        let trimmed = directory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedPath: String
+        if connectionID == nil {
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            normalizedPath = URL(fileURLWithPath: expanded).standardizedFileURL.path
+        } else {
+            var cleaned = trimmed
+            while cleaned.count > 1 && cleaned.hasSuffix("/") {
+                cleaned.removeLast()
+            }
+            normalizedPath = cleaned
+        }
+        let key: String
+        if let connectionID {
+            key = "ssh:\(connectionID.uuidString.lowercased()):\(normalizedPath)"
+        } else {
+            key = normalizedPath
+        }
+        let digest = SHA256.hash(data: Data(key.utf8))
         let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
         self.url = rootDirectory
             .appendingPathComponent("History", isDirectory: true)
@@ -706,12 +751,36 @@ struct ChatableTranscriptStore {
         url.deletingLastPathComponent()
     }
 
-    func conversationArchive(for directory: String) -> ChatableConversationArchive {
-        ChatableConversationArchive(directory: directory, rootDirectory: rootDirectoryURL)
+    func conversationArchive(for directory: String, connectionID: UUID? = nil) -> ChatableConversationArchive {
+        ChatableConversationArchive(directory: directory, connectionID: connectionID, rootDirectory: rootDirectoryURL)
     }
 
-    func remove() {
+    func remove(preservingAttachmentsIn archive: ChatableConversationArchive? = nil) {
         try? FileManager.default.removeItem(at: url)
+        guard FileManager.default.fileExists(atPath: attachmentsDirectoryURL.path) else { return }
+        if let archive {
+            let referenced = Set(
+                archive.load()
+                    .flatMap(\.messages)
+                    .flatMap(\.attachments)
+                    .map(\.localPath)
+            )
+            let dirPrefix = attachmentsDirectoryURL.path.hasSuffix("/")
+                ? attachmentsDirectoryURL.path
+                : attachmentsDirectoryURL.path + "/"
+            let hasReferencedInside = referenced.contains { $0.hasPrefix(dirPrefix) }
+            if hasReferencedInside {
+                if let files = try? FileManager.default.contentsOfDirectory(
+                    at: attachmentsDirectoryURL,
+                    includingPropertiesForKeys: nil
+                ) {
+                    for file in files where !referenced.contains(file.path) {
+                        try? FileManager.default.removeItem(at: file)
+                    }
+                }
+                return
+            }
+        }
         try? FileManager.default.removeItem(at: attachmentsDirectoryURL)
     }
 }

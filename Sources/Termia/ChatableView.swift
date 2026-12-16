@@ -155,8 +155,28 @@ final class ChatableView: NSView {
         streamRenderWork = nil
         activeHandle?.cancel()
         activeHandle = nil
-        if isRunning {
-            isRunning = false
+        let stoppedID = activeAssistantMessageID
+        activeAssistantMessageID = nil
+        activeStreamRow = nil
+        let wasRunning = isRunning
+        isRunning = false
+        if wasRunning, let stoppedID,
+           let index = transcript.messages.firstIndex(where: { $0.id == stoppedID }) {
+            if streamingBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                transcript.messages.remove(at: index)
+            } else {
+                transcript.messages[index].text = streamingBuffer
+                transcript.messages[index].activities = streamingActivities
+            }
+            saveTranscript()
+            archiveCurrentConversation()
+        }
+        streamingBuffer = ""
+        streamingActivity = nil
+        streamingLiveOutput = nil
+        streamingActivities = []
+        streamingPromptChoices = []
+        if wasRunning {
             setAgentState(.idle)
             updateComposerControls()
         }
@@ -164,7 +184,8 @@ final class ChatableView: NSView {
 
     func selectAgent(_ agent: SessionAgent) {
         guard state.agent != agent else { return }
-        if isRunning { stopCurrentTurn() }
+        let wasRunning = isRunning
+        if wasRunning { stopCurrentTurn() }
         state.agent = agent
         if agentState == .error || agentState == .done {
             setAgentState(.idle)
@@ -172,7 +193,12 @@ final class ChatableView: NSView {
         onStateChanged?(state)
         syncHeader()
         refreshAgentConfig(for: agent)
-        refreshEmptyState()
+        refreshUsageIndicator()
+        if wasRunning {
+            rebuildTranscript(scrollToBottom: isPinnedToBottom)
+        } else {
+            refreshEmptyState()
+        }
         updateComposerControls()
     }
 
@@ -184,7 +210,7 @@ final class ChatableView: NSView {
     }
 
     private func refreshAgentConfig(for agent: SessionAgent) {
-        if configSnapshots[agent] != nil {
+        if let cached = configSnapshots[agent], !cached.isFallback {
             syncModelAndEffortSelectors()
             return
         }
@@ -211,6 +237,7 @@ final class ChatableView: NSView {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.loadingConfigAgents.remove(agent)
+                // Keep fallback snapshots displayable without preventing retries once SSH recovers.
                 self.configSnapshots[agent] = full
                 if self.state.agent == agent {
                     self.syncModelAndEffortSelectors()
@@ -278,7 +305,7 @@ final class ChatableView: NSView {
         }
 
         let dispatchedPrompt = expandSlashPromptIfNeeded(trimmed)
-        lastSubmittedPrompt = dispatchedPrompt
+        lastSubmittedPrompt = trimmed
         lastSubmittedAttachments = attachmentsToSend
         promptHistoryIndex = nil
         savedDraftBeforeHistory = ""
@@ -355,9 +382,24 @@ final class ChatableView: NSView {
     }
 
     func removeQueuedPrompt(id: UUID) {
+        let removed = queuedPrompts.filter { $0.id == id }
         queuedPrompts.removeAll { $0.id == id }
+        cleanupUnusedAttachments(removed.flatMap(\.attachments))
         rebuildQueueStrip()
         updateComposerControls()
+    }
+
+    private func cleanupUnusedAttachments(_ candidates: [ChatableImageAttachment]) {
+        guard !candidates.isEmpty else { return }
+        let kept = Set(
+            transcript.messages.flatMap(\.attachments).map(\.localPath)
+                + pendingAttachments.map(\.localPath)
+                + queuedPrompts.flatMap(\.attachments).map(\.localPath)
+                + archivedConversations().flatMap(\.messages).flatMap(\.attachments).map(\.localPath)
+        )
+        for item in candidates where !kept.contains(item.localPath) {
+            try? FileManager.default.removeItem(atPath: item.localPath)
+        }
     }
 
     func editQueuedPrompt(id: UUID) {
@@ -388,12 +430,19 @@ final class ChatableView: NSView {
     func restoreConversation(_ archived: ChatableArchivedConversation) {
         if isRunning { stopCurrentTurn() }
         archiveCurrentConversation()
+        var restoredUsageByAgent: [String: ChatableUsageSummary]? = nil
+        if let usage = archived.usage {
+            restoredUsageByAgent = [archived.agent.rawValue: usage]
+        }
         transcript = ChatableTranscriptDocument(
             version: 1,
             threadID: archived.id,
             messages: archived.messages,
-            usage: archived.usage
+            usage: archived.usage,
+            usageByAgent: restoredUsageByAgent
         )
+        lastSubmittedPrompt = nil
+        lastSubmittedAttachments = []
         state.agent = archived.agent
         state.conversationIDs = archived.conversationIDs
         state.title = archived.title
@@ -410,7 +459,7 @@ final class ChatableView: NSView {
     }
 
     func archivedConversations() -> [ChatableArchivedConversation] {
-        transcriptStore.conversationArchive(for: state.directory).load()
+        transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).load()
     }
 
     // MARK: - Layout
@@ -649,6 +698,9 @@ final class ChatableView: NSView {
             }
             self.updateComposerControls()
             self.refreshAutocomplete()
+        }
+        inputView.onSelectionChanged = { [weak self] in
+            self?.refreshAutocomplete()
         }
         inputView.onPasteImages = { [weak self] images, urls in
             guard let self else { return false }
@@ -1015,7 +1067,7 @@ final class ChatableView: NSView {
 
     private func refreshUsageIndicator() {
         let modelHint = state.modelOverride(for: state.agent) ?? configSnapshots[state.agent]?.configuredModel
-        if let usage = transcript.usage,
+        if let usage = transcript.usage(for: state.agent),
            let compact = usage.compactDisplay(agent: state.agent, modelHint: modelHint) {
             usageLabel.stringValue = compact
             usageLabel.toolTip = usage.detailedTooltip(agent: state.agent, modelHint: modelHint)
@@ -1051,10 +1103,10 @@ final class ChatableView: NSView {
             agent: state.agent,
             conversationIDs: state.conversationIDs,
             messages: transcript.messages,
-            usage: transcript.usage,
+            usage: transcript.usage(for: state.agent),
             updatedAt: Date()
         )
-        transcriptStore.conversationArchive(for: state.directory).upsert(snapshot)
+        transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).upsert(snapshot)
     }
 
     private func rebuildTranscript(scrollToBottom: Bool) {
@@ -1077,7 +1129,7 @@ final class ChatableView: NSView {
                 displayMessage = message
             }
             let isLastCompletedAssistant = !isRunning && message.role == .assistant && message.id == lastMessageID
-            let canRetry = isLastCompletedAssistant && message.error != nil && lastSubmittedPrompt != nil
+            let canRetry = isLastCompletedAssistant && message.error != nil && retryablePromptPayload() != nil
             let interactivePrompts: [ChatableQuestionPrompt]
             if isLastCompletedAssistant && message.error == nil {
                 if !message.promptChoices.isEmpty {
@@ -1207,8 +1259,10 @@ final class ChatableView: NSView {
                 streamingActivities.append(entry)
             }
         case .usage(let usage):
-            transcript.usage = transcript.usage?.merged(with: usage) ?? usage
-            refreshUsageIndicator()
+            transcript.mergeUsage(usage, for: agent)
+            if state.agent == agent {
+                refreshUsageIndicator()
+            }
         case .questionPrompts(let prompts):
             streamingPromptChoices = prompts
         }
@@ -1255,8 +1309,10 @@ final class ChatableView: NSView {
                 onStateChanged?(state)
             }
             if let usage = result.usage {
-                transcript.usage = transcript.usage?.merged(with: usage) ?? usage
-                refreshUsageIndicator()
+                transcript.mergeUsage(usage, for: agent)
+                if state.agent == agent {
+                    refreshUsageIndicator()
+                }
             }
             transcript.messages[index].text = result.responseText
             transcript.messages[index].activities = streamingActivities
@@ -1539,6 +1595,9 @@ final class ChatableView: NSView {
         if let matchedSkill = slashCommands.first(where: { $0.command.lowercased() == head }),
            case .skill(let name, let path) = matchedSkill.action {
             let suffix = rest.isEmpty ? "Applique ce skill au contexte courant." : rest
+            if connection != nil {
+                return "Utilise le skill `\(name)`.\n\n\(suffix)"
+            }
             return "Utilise le skill `\(name)` (\(path)).\n\n\(suffix)"
         }
         return trimmed
@@ -1547,6 +1606,7 @@ final class ChatableView: NSView {
     @discardableResult
     func handleInputSpecialKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let meaningfulFlags = flags.subtracting([.numericPad, .function, .capsLock])
         let keyCode = event.keyCode
 
         // 1. Floating @ / autocomplete navigation
@@ -1573,7 +1633,7 @@ final class ChatableView: NSView {
         }
 
         // 2. Prompt history recall via Up / Down arrows when input is empty or already browsing history
-        guard flags.isEmpty else { return false }
+        guard meaningfulFlags.isEmpty else { return false }
         let history = transcript.messages
             .filter { $0.role == .user && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .map(\.text)
@@ -1601,6 +1661,13 @@ final class ChatableView: NSView {
         }
 
         if keyCode == 125, let currentIdx = promptHistoryIndex { // Down arrow
+            let isOnLastLine: Bool = {
+                let ns = inputView.string as NSString
+                let loc = min(inputView.selectedRange().location, ns.length)
+                let suffix = ns.substring(from: loc)
+                return !suffix.contains("\n")
+            }()
+            guard isOnLastLine else { return false }
             let nextIdx = currentIdx + 1
             if nextIdx >= history.count {
                 promptHistoryIndex = nil
@@ -1615,9 +1682,23 @@ final class ChatableView: NSView {
         return false
     }
 
+    private func retryablePromptPayload() -> (prompt: String, attachments: [ChatableImageAttachment])? {
+        if let prompt = lastSubmittedPrompt {
+            return (prompt, lastSubmittedAttachments)
+        }
+        guard transcript.messages.last?.role == .assistant,
+              transcript.messages.last?.error != nil,
+              transcript.messages.count >= 2 else { return nil }
+        let previous = transcript.messages[transcript.messages.count - 2]
+        guard previous.role == .user,
+              !previous.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !previous.attachments.isEmpty else {
+            return nil
+        }
+        return (previous.text, previous.attachments)
+    }
+
     private func retryLastPrompt() {
-        guard !isRunning, let prompt = lastSubmittedPrompt else { return }
-        let attachments = lastSubmittedAttachments
+        guard !isRunning, let payload = retryablePromptPayload() else { return }
         if transcript.messages.last?.role == .assistant && transcript.messages.last?.error != nil {
             transcript.messages.removeLast()
             if transcript.messages.last?.role == .user {
@@ -1625,7 +1706,7 @@ final class ChatableView: NSView {
             }
             saveTranscript()
         }
-        submit(prompt: prompt, attachments: attachments)
+        submit(prompt: payload.prompt, attachments: payload.attachments)
     }
 
     @objc private func attachImageTapped() {
@@ -1758,7 +1839,7 @@ final class ChatableView: NSView {
     }
 
     @objc private func clearHistoryTapped() {
-        transcriptStore.conversationArchive(for: state.directory).clear()
+        transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).clear()
     }
 
     @objc private func changeAgentFromPopup() {
@@ -1791,15 +1872,17 @@ final class ChatableView: NSView {
     }
 
     @objc private func resetTapped() {
-        archiveCurrentConversation()
         stopCurrentTurn()
+        archiveCurrentConversation()
+        let droppedQueuedAttachments = queuedPrompts.flatMap(\.attachments)
         queuedPrompts = []
         rebuildQueueStrip()
-        for item in pendingAttachments {
-            try? FileManager.default.removeItem(atPath: item.localPath)
-        }
+        let droppedPending = pendingAttachments
         pendingAttachments = []
         rebuildPendingAttachmentsStrip()
+        cleanupUnusedAttachments(droppedQueuedAttachments + droppedPending)
+        lastSubmittedPrompt = nil
+        lastSubmittedAttachments = []
         transcript = ChatableTranscriptDocument()
         saveTranscript()
         state.conversationIDs = [:]
@@ -2188,7 +2271,7 @@ private final class ChatableQueuedPromptRowView: NSView {
 
 /// Selectable, naturally wrapping text label for user bubbles that sizes tightly to short messages
 /// and wraps smoothly up to the bubble's maximum width on longer prompts.
-private final class ChatableUserMessageLabel: NSTextField {
+final class ChatableUserMessageLabel: NSTextField {
     var onOpenURL: ((URL) -> Void)?
 
     init(text: String) {

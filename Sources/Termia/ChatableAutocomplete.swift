@@ -100,11 +100,18 @@ enum ChatableAutocompleteParser {
     /// Formats a file path as an `@mention` relative to `baseDirectory` when inside it.
     static func mentionToken(for url: URL, relativeTo baseDirectory: String) -> String {
         let targetPath = url.standardizedFileURL.path
-        let base = URL(fileURLWithPath: baseDirectory).standardizedFileURL.path
+        let resolvedTarget = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let expandedBase = (baseDirectory as NSString).expandingTildeInPath
+        let baseURL = URL(fileURLWithPath: expandedBase).standardizedFileURL
+        let base = baseURL.path
+        let resolvedBase = baseURL.resolvingSymlinksInPath().standardizedFileURL.path
         let prefix = base.hasSuffix("/") ? base : base + "/"
+        let resolvedPrefix = resolvedBase.hasSuffix("/") ? resolvedBase : resolvedBase + "/"
         let display: String
         if targetPath.hasPrefix(prefix) {
             display = String(targetPath.dropFirst(prefix.count))
+        } else if resolvedTarget.hasPrefix(resolvedPrefix) {
+            display = String(resolvedTarget.dropFirst(resolvedPrefix.count))
         } else {
             display = targetPath
         }
@@ -235,7 +242,9 @@ enum ChatableFileIndex {
     ]
 
     static func scanLocal(directory: String, maxFiles: Int = 1800, maxDepth: Int = 5) -> [String] {
-        let rootURL = URL(fileURLWithPath: (directory as NSString).expandingTildeInPath).standardizedFileURL
+        let rootURL = URL(fileURLWithPath: (directory as NSString).expandingTildeInPath)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: rootURL.path, isDirectory: &isDir), isDir.boolValue else { return [] }
