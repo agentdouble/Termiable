@@ -75,6 +75,42 @@ final class SoftwareFactorySettingsTests: XCTestCase {
         XCTAssertEqual(snap.projects[1].guidance, "Sécurité et UX")
     }
 
+    func testLoadSnapshotReadsProviderKeyedEffortAndModelSettings() throws {
+        let dbURL = tempDir.appendingPathComponent("factory.sqlite3")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let schema = """
+        CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE projects(name TEXT PRIMARY KEY, profile TEXT NOT NULL);
+        INSERT INTO settings VALUES ('role:worker', '{"provider":"claude"}');
+        INSERT INTO settings VALUES ('effort:claude', 'high');
+        INSERT INTO settings VALUES ('model:claude', 'sonnet');
+        """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+
+        let store = SoftwareFactorySettingsStore(sfHomeURL: tempDir, binaryPath: "/usr/bin/true")
+        let snap = store.loadSnapshot()
+        XCTAssertEqual(snap.roles[.worker], SFRoleConfig(provider: .claude, effort: "high", model: "sonnet"))
+    }
+
+    @MainActor
+    func testUpdateMachinesDetectsSwitchEvenAfterStoreTargetMutated() throws {
+        _ = try createFixtureDB()
+        let store = SoftwareFactorySettingsStore(
+            sfHomeURL: tempDir,
+            binaryPath: "/fake/sf",
+            runner: { _, _ in SFCommandResult(exitCode: 0, stdout: #"{"models":{}}"#, stderr: "") }
+        )
+        let view = SoftwareFactorySettingsView(store: store)
+        let remote = SSHConnection(name: "radis", host: "radis.local", user: "radis")
+
+        // Simulate parent controller already updating store.target before calling view.updateMachines.
+        store.target = .remote(remote)
+        view.updateMachines([remote], selected: .remote(remote))
+        XCTAssertEqual(view.machinePopup.selectedItem?.title, "radis")
+    }
+
     private final class CallRecorder: @unchecked Sendable {
         private let lock = NSLock()
         private var calls: [[String]] = []

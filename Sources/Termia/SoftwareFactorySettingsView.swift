@@ -74,9 +74,12 @@ final class SoftwareFactorySettingsView: NSStackView {
 
     required init?(coder: NSCoder) { nil }
 
+    private var currentTarget: KanbanMachineTarget = .local
+
     func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
-        let targetChanged = store.target != selected
+        let targetChanged = currentTarget != selected
         self.connections = connections
+        self.currentTarget = selected
         store.target = selected
         rebuildMachinePopup()
         if targetChanged {
@@ -90,14 +93,16 @@ final class SoftwareFactorySettingsView: NSStackView {
         }
     }
 
-    func refresh(preferredProject: String? = nil, announceSync: Bool = false) {
+    func refresh(preferredProject: String? = nil, announceSync: Bool = false, preservingError: String? = nil) {
         switch store.target {
         case .local:
             loadGeneration += 1
             let latest = store.loadSnapshot()
             snapshot = latest
             applySnapshot(latest, preferredProject: preferredProject)
-            if announceSync {
+            if let preservingError {
+                showStatus(preservingError, isError: true)
+            } else if announceSync {
                 showStatus("Synchronisé avec SoftwareFactory.", isError: false)
             }
             if latest.sfAvailable && !modelsLoaded && !loadingModels {
@@ -108,14 +113,20 @@ final class SoftwareFactorySettingsView: NSStackView {
             let generation = loadGeneration
             let targetSnapshot = store.target
             setControlsEnabled(false)
-            showStatus("Connexion à \(connection.name)…", isError: false)
+            if let preservingError {
+                showStatus(preservingError, isError: true)
+            } else {
+                showStatus("Connexion à \(connection.name)…", isError: false)
+            }
             store.loadSnapshotAsync(for: targetSnapshot) { [weak self] result in
                 guard let self, self.loadGeneration == generation else { return }
                 switch result {
                 case .success(let latest):
                     self.snapshot = latest
                     self.applySnapshot(latest, preferredProject: preferredProject)
-                    if announceSync && latest.sfAvailable {
+                    if let preservingError {
+                        self.showStatus(preservingError, isError: true)
+                    } else if announceSync && latest.sfAvailable {
                         self.showStatus("Synchronisé avec \(connection.name).", isError: false)
                     } else if latest.sfAvailable && latest.databasePresent {
                         self.showStatus("Connecté · \(connection.name)", isError: false)
@@ -125,7 +136,7 @@ final class SoftwareFactorySettingsView: NSStackView {
                     }
                 case .failure(let error):
                     self.setControlsEnabled(false)
-                    self.showStatus("\(connection.name) · \(error.localizedDescription)", isError: true)
+                    self.showStatus(preservingError ?? "\(connection.name) · \(error.localizedDescription)", isError: true)
                 }
             }
         }
@@ -689,8 +700,7 @@ final class SoftwareFactorySettingsView: NSStackView {
                     successStatus: "Enregistré · \(role.label) · \(provider.shortLabel) · \(effort)\(modelPart)"
                 )
             case .failure(let error):
-                self.refresh(preferredProject: self.selectedProjectName)
-                self.showStatus(error.localizedDescription, isError: true)
+                self.refresh(preferredProject: self.selectedProjectName, preservingError: error.localizedDescription)
             }
         }
     }
@@ -778,11 +788,12 @@ final class SoftwareFactorySettingsView: NSStackView {
 
     @objc private func runIdeasTapped() {
         guard let name = selectedProjectName else { return }
+        let generation = loadGeneration
         runIdeasButton.isEnabled = false
         showStatus("Génération d’idées lancée pour \(name)…", isError: false)
         store.runIdeasNow(project: name) { [weak self] result in
-            guard let self else { return }
-            self.runIdeasButton.isEnabled = self.snapshot.sfAvailable
+            guard let self, self.loadGeneration == generation else { return }
+            self.runIdeasButton.isEnabled = self.snapshot.sfAvailable && !self.snapshot.projects.isEmpty
             switch result {
             case .success(let summary):
                 self.showStatus("\(name) · \(summary)", isError: false)

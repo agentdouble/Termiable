@@ -195,13 +195,14 @@ final class KanbanWatcher {
     func stop() {
         pendingDebounce?.cancel()
         pendingDebounce = nil
+        if let stream {
+            self.stream = nil
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
         watchedFileURL = nil
         watchedFileName = nil
-        guard let stream else { return }
-        self.stream = nil
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
     }
 
     private var watchedFileName: String?

@@ -140,10 +140,10 @@ final class KanbanAgentActivityStore {
         var taskPRNumbers: Set<Int> = Set(prURLs.compactMap(Self.extractPRNumber))
 
         var db: OpaquePointer?
+        defer { if let db { sqlite3_close(db) } }
         if FileManager.default.fileExists(atPath: dbURL.path),
            sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
            let db {
-            defer { sqlite3_close(db) }
             sqlite3_busy_timeout(db, 150)
 
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)

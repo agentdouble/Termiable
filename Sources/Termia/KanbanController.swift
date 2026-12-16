@@ -431,12 +431,13 @@ final class KanbanController: NSViewController {
     var filteredTickets: [KanbanTicket] {
         guard let selectedProjectID else { return tickets }
         let selected = projects.first(where: { $0.id == selectedProjectID })
-        let selectedPath = selected.map { KanbanTicket.standardizedPath($0.path) }
+        let isRemote = machineTarget.isRemote
+        let selectedPath = selected.map { KanbanTicket.standardizedPath($0.path, isRemote: isRemote) }
         let selectedName = selected?.name
         return tickets.filter { ticket in
             if ticket.projectID == selectedProjectID { return true }
             if let selectedPath, let path = ticket.projectPath,
-               KanbanTicket.standardizedPath(path) == selectedPath {
+               KanbanTicket.standardizedPath(path, isRemote: isRemote) == selectedPath {
                 return true
             }
             if ticket.projectPath == nil, let selectedName, let name = ticket.displayProjectName,
@@ -451,9 +452,10 @@ final class KanbanController: NSViewController {
         if let projectID = ticket.projectID, projects.contains(where: { $0.id == projectID }) {
             return projectID
         }
+        let isRemote = machineTarget.isRemote
         if let path = ticket.projectPath {
-            let normalized = KanbanTicket.standardizedPath(path)
-            if let match = projects.first(where: { KanbanTicket.standardizedPath($0.path) == normalized }) {
+            let normalized = KanbanTicket.standardizedPath(path, isRemote: isRemote)
+            if let match = projects.first(where: { KanbanTicket.standardizedPath($0.path, isRemote: isRemote) == normalized }) {
                 return match.id
             }
         }
@@ -491,6 +493,9 @@ final class KanbanController: NSViewController {
 
     func setColumn(_ status: KanbanStatus, collapsed: Bool) {
         if collapsed {
+            if !collapsedColumns.contains(status) && collapsedColumns.count + 1 >= KanbanStatus.allCases.count {
+                return
+            }
             collapsedColumns.insert(status)
         } else {
             collapsedColumns.remove(status)
@@ -760,6 +765,9 @@ final class KanbanController: NSViewController {
                 if let pauseButton = card.pauseButton {
                     views.append(pauseButton)
                 }
+                if let resumeButton = card.resumeButton {
+                    views.append(resumeButton)
+                }
                 if let replyButton = card.replyButton {
                     views.append(replyButton)
                 }
@@ -917,8 +925,9 @@ final class KanbanController: NSViewController {
 
     private func knownPauseTargets() -> [(name: String, path: String?)] {
         var targets: [(name: String, path: String?)] = []
+        let isRemote = machineTarget.isRemote
         func appendIfNew(name: String?, path: String?) {
-            let cleanedPath = KanbanTicket.cleanedOptional(path).map(KanbanTicket.standardizedPath)
+            let cleanedPath = KanbanTicket.cleanedOptional(path).map { KanbanTicket.standardizedPath($0, isRemote: isRemote) }
             let cleanedName = KanbanTicket.cleanedOptional(name)
                 ?? cleanedPath.map { URL(fileURLWithPath: $0).lastPathComponent }
                 ?? ""

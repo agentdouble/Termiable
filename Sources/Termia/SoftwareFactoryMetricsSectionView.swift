@@ -62,6 +62,15 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
         roleChartsView.update(points: points, selectedProject: selectedProject)
     }
 
+    func clearProjectArtifacts() {
+        loadedMemory = nil
+        loadedDesign = nil
+        activeArtifactProject = nil
+        if let snapshot = currentSnapshot {
+            rebuildMemorySection(snapshot, selectedProject: selectedProject)
+        }
+    }
+
     func updateProjectArtifacts(memory: SFMemoryResponse?, design: SFDesignResponse?) {
         self.loadedMemory = memory
         self.loadedDesign = design
@@ -109,11 +118,17 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
         clear(usageContainer)
         var rows: [NSView] = []
 
-        for (provider, bucket) in usage.byProvider.sorted(by: { $0.value.costUSD > $1.value.costUSD || $0.key < $1.key }) {
+        for (provider, bucket) in usage.byProvider.sorted(by: {
+            if $0.value.costUSD != $1.value.costUSD { return $0.value.costUSD > $1.value.costUSD }
+            return $0.key < $1.key
+        }) {
             let val = formatBucket(bucket)
             rows.append(SettingsLayout.row("Moteur · \(provider)", metricValueLabel(val)))
         }
-        for (role, bucket) in usage.byRole.sorted(by: { $0.value.costUSD > $1.value.costUSD || $0.key < $1.key }) {
+        for (role, bucket) in usage.byRole.sorted(by: {
+            if $0.value.costUSD != $1.value.costUSD { return $0.value.costUSD > $1.value.costUSD }
+            return $0.key < $1.key
+        }) {
             let val = formatBucket(bucket)
             rows.append(SettingsLayout.row("Rôle · \(role)", metricValueLabel(val)))
         }
@@ -207,6 +222,9 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
 
     @objc private func artifactProjectChanged() {
         activeArtifactProject = artifactProjectPopup.selectedItem?.title
+        if let snapshot = currentSnapshot {
+            rebuildMemorySection(snapshot, selectedProject: selectedProject)
+        }
     }
 
     @objc private func loadArtifactsTapped() {

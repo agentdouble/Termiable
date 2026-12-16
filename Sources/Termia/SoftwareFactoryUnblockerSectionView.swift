@@ -60,26 +60,41 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
 
     required init?(coder: NSCoder) { nil }
 
+    private var lastAppliedServerPolicy: SFUnblockPolicy?
+    private var hasUnsavedPolicyEdits = false
+
+    func resetUnsavedPolicyEdits() {
+        lastAppliedServerPolicy = nil
+        hasUnsavedPolicyEdits = false
+    }
+
     func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
         self.currentSnapshot = snapshot
         self.selectedProject = selectedProject
-        self.currentPolicy = snapshot.unblockPolicy
-
-        isPopulating = true
-        enabledSwitch.state = currentPolicy.enabled ? .on : .off
-        autoFixSwitch.state = currentPolicy.autoFixSF ? .on : .off
-        maxAttemptsStepper.integerValue = currentPolicy.maxAttemptsPerJob
-        maxAttemptsField.stringValue = "\(currentPolicy.maxAttemptsPerJob)"
-        cooldownStepper.integerValue = currentPolicy.cooldownSeconds
-        cooldownField.stringValue = "\(currentPolicy.cooldownSeconds)"
-        parallelStepper.integerValue = currentPolicy.maxParallel
-        parallelField.stringValue = "\(currentPolicy.maxParallel)"
-        isPopulating = false
+        let policyChanged = lastAppliedServerPolicy != snapshot.unblockPolicy
+        if policyChanged && !hasUnsavedPolicyEdits {
+            self.currentPolicy = snapshot.unblockPolicy
+            self.lastAppliedServerPolicy = snapshot.unblockPolicy
+            isPopulating = true
+            enabledSwitch.state = currentPolicy.enabled ? .on : .off
+            autoFixSwitch.state = currentPolicy.autoFixSF ? .on : .off
+            maxAttemptsStepper.integerValue = currentPolicy.maxAttemptsPerJob
+            maxAttemptsField.stringValue = "\(currentPolicy.maxAttemptsPerJob)"
+            cooldownStepper.integerValue = currentPolicy.cooldownSeconds
+            cooldownField.stringValue = "\(currentPolicy.cooldownSeconds)"
+            parallelStepper.integerValue = currentPolicy.maxParallel
+            parallelField.stringValue = "\(currentPolicy.maxParallel)"
+            isPopulating = false
+        }
 
         rebuildRunsSection(snapshot, selectedProject: selectedProject)
     }
 
     private func buildPolicySection() {
+        enabledSwitch.target = self
+        enabledSwitch.action = #selector(switchChanged)
+        autoFixSwitch.target = self
+        autoFixSwitch.action = #selector(switchChanged)
         let attemptsControl = numericRow(field: maxAttemptsField, stepper: maxAttemptsStepper)
         let cooldownControl = numericRow(field: cooldownField, stepper: cooldownStepper)
         let parallelControl = numericRow(field: parallelField, stepper: parallelStepper)
@@ -201,8 +216,14 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
         return stack
     }
 
+    @objc private func switchChanged() {
+        guard !isPopulating else { return }
+        hasUnsavedPolicyEdits = true
+    }
+
     @objc private func numericStepperChanged(_ sender: NSStepper) {
         guard !isPopulating else { return }
+        hasUnsavedPolicyEdits = true
         switch sender.tag {
         case 1: maxAttemptsField.stringValue = "\(sender.integerValue)"
         case 2: cooldownField.stringValue = "\(sender.integerValue)"
@@ -213,6 +234,7 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
 
     @objc private func numericFieldEdited(_ sender: NSTextField) {
         guard !isPopulating else { return }
+        hasUnsavedPolicyEdits = true
         let val = Int(sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
         switch sender.tag {
         case 1:
@@ -240,6 +262,9 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
             maxParallel: max(1, min(6, Int(parallelField.stringValue) ?? parallelStepper.integerValue)),
             sfRepo: currentPolicy.sfRepo
         )
+        hasUnsavedPolicyEdits = false
+        lastAppliedServerPolicy = updated
+        currentPolicy = updated
         onSavePolicy?(updated)
     }
 

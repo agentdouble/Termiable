@@ -299,6 +299,9 @@ struct RemoteKanbanBridge: Sendable {
             patch["job_id"] = jobID
         }
         patch["error"] = KanbanTicket.cleanedOptional(draft.error) ?? NSNull()
+        if let changed = draft.changedFields {
+            patch["changed_fields"] = Array(changed).sorted()
+        }
         if let reply = draft.addedReply {
             patch["added_reply"] = reply.controlDictionary()
         } else if let feedback = KanbanTicket.cleanedOptional(draft.reviewFeedback) {
@@ -935,35 +938,47 @@ def apply_mutation(doc, req):
         target = next((t for t in tickets if str(t.get("id", "")).lower() == tid), None)
         if target is None:
             return
+        changed = patch.get("changed_fields")
+        changed_set = set(changed) if isinstance(changed, list) else None
+        def should_apply(field):
+            return changed_set is None or field in changed_set
         target["title"] = patch["title"]
         target["description"] = patch["description"]
-        target["status"] = patch["status"]
+        if should_apply("status"):
+            target["status"] = patch["status"]
         set_optional(target, "project_id", clean_optional(patch.get("project_id")))
         set_optional(target, "project_name", clean_optional(patch.get("project_name")))
         set_optional(target, "project_path", clean_optional(patch.get("project_path")))
-        set_optional(target, "progress", clean_optional(patch.get("progress")))
-        prev_primary = clean_optional(target.get("pr_url"))
-        cleaned_pr = clean_optional(patch.get("pr_url"))
-        remaining = [u for u in (target.get("pr_urls") or []) if u != prev_primary]
-        if cleaned_pr:
-            remaining = normalize_urls(remaining, primary=cleaned_pr)
-        else:
-            remaining = normalize_urls(remaining, primary=None)
-        set_optional(target, "pr_url", cleaned_pr or (remaining[0] if remaining else None))
-        set_optional(target, "pr_urls", remaining)
-        set_optional(target, "branch", clean_optional(patch.get("branch")))
+        if should_apply("progress"):
+            set_optional(target, "progress", clean_optional(patch.get("progress")))
+        if should_apply("pr_url"):
+            existing_urls = [u for u in (target.get("pr_urls") or []) if isinstance(u, str) and u.strip()]
+            prev_primary = clean_optional(target.get("pr_url")) or (existing_urls[0] if existing_urls else None)
+            cleaned_pr = clean_optional(patch.get("pr_url"))
+            remaining = [u for u in existing_urls if u != prev_primary]
+            if cleaned_pr:
+                remaining = normalize_urls(remaining, primary=cleaned_pr)
+            else:
+                remaining = normalize_urls(remaining, primary=None)
+            set_optional(target, "pr_url", cleaned_pr or (remaining[0] if remaining else None))
+            set_optional(target, "pr_urls", remaining)
+        if should_apply("branch"):
+            set_optional(target, "branch", clean_optional(patch.get("branch")))
         if "job_id" in patch and clean_optional(patch.get("job_id")):
             target["job_id"] = clean_optional(patch.get("job_id"))
-        set_optional(target, "paused", True if patch.get("paused") else None)
-        set_optional(target, "needs_attention", True if patch.get("needs_attention") else None)
-        set_optional(target, "error", clean_optional(patch.get("error")))
+        if should_apply("paused"):
+            set_optional(target, "paused", True if patch.get("paused") else None)
+        if should_apply("needs_attention"):
+            set_optional(target, "needs_attention", True if patch.get("needs_attention") else None)
+        if should_apply("error"):
+            set_optional(target, "error", clean_optional(patch.get("error")))
         if "added_reply" in patch and isinstance(patch["added_reply"], dict):
             replies = target.get("replies")
             if not isinstance(replies, list):
                 replies = []
             replies.append(patch["added_reply"])
             target["replies"] = replies
-            if target.get("job_id") and target.get("status") != "done":
+            if target.get("job_id") and target.get("status") not in ("done", "rejected"):
                 reply_text = str(patch["added_reply"].get("text") or "").strip()
                 if reply_text:
                     target["review_feedback"] = merged_feedback(target.get("review_feedback"), reply_text)

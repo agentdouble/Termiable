@@ -454,10 +454,29 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     }
 
     static func standardizedPath(_ path: String) -> String {
-        URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        standardizedPath(path, isRemote: false)
+    }
+
+    static func standardizedPath(_ path: String, isRemote: Bool) -> String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isRemote {
+            return normalizedRemotePath(trimmed)
+        }
+        return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
             .resolvingSymlinksInPath()
             .standardizedFileURL
             .path
+    }
+
+    static func normalizedRemotePath(_ path: String) -> String {
+        var result = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        while result.contains("//") {
+            result = result.replacingOccurrences(of: "//", with: "/")
+        }
+        while result.count > 1 && result.hasSuffix("/") {
+            result.removeLast()
+        }
+        return result
     }
 }
 
@@ -469,9 +488,18 @@ struct KanbanPausedProject: Codable, Equatable, Sendable {
         case name, path
     }
 
+    private static func normalizeStoredPath(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Never expand `~/` against the local Mac when a path may come from a remote SSH host.
+        if trimmed.hasPrefix("~") {
+            return KanbanTicket.normalizedRemotePath(trimmed)
+        }
+        return KanbanTicket.standardizedPath(trimmed)
+    }
+
     init(name: String, path: String? = nil) {
         self.name = KanbanTicket.cleanedOptional(name) ?? (path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")
-        self.path = KanbanTicket.cleanedOptional(path).map(KanbanTicket.standardizedPath)
+        self.path = KanbanTicket.cleanedOptional(path).map(Self.normalizeStoredPath)
     }
 
     init(from decoder: Decoder) throws {
@@ -488,7 +516,7 @@ struct KanbanPausedProject: Codable, Equatable, Sendable {
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let decodedPath = KanbanTicket.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .path))
-            .map(KanbanTicket.standardizedPath)
+            .map(Self.normalizeStoredPath)
         let decodedName = KanbanTicket.cleanedOptional(try c.decodeIfPresent(String.self, forKey: .name))
             ?? decodedPath.map { URL(fileURLWithPath: $0).lastPathComponent }
             ?? ""
@@ -630,27 +658,85 @@ struct KanbanPauseState: Codable, Equatable, Sendable {
     }
 }
 
+/// Preserves arbitrary extra top-level JSON values (such as SoftwareFactory's `auto_merge`)
+/// across local Kanban load/save cycles without losing external state.
+enum KanbanJSONValue: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case string(String)
+    case array([KanbanJSONValue])
+    case object([String: KanbanJSONValue])
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let b = try? container.decode(Bool.self) {
+            self = .bool(b)
+        } else if let i = try? container.decode(Int.self) {
+            self = .int(i)
+        } else if let d = try? container.decode(Double.self) {
+            self = .double(d)
+        } else if let s = try? container.decode(String.self) {
+            self = .string(s)
+        } else if let arr = try? container.decode([KanbanJSONValue].self) {
+            self = .array(arr)
+        } else if let obj = try? container.decode([String: KanbanJSONValue].self) {
+            self = .object(obj)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported JSON value")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null: try container.encodeNil()
+        case .bool(let b): try container.encode(b)
+        case .int(let i): try container.encode(i)
+        case .double(let d): try container.encode(d)
+        case .string(let s): try container.encode(s)
+        case .array(let arr): try container.encode(arr)
+        case .object(let obj): try container.encode(obj)
+        }
+    }
+}
+
+private struct KanbanDynamicCodingKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}
+
 struct KanbanBoardDocument: Codable, Equatable, Sendable {
     var version: Int
     var tickets: [KanbanTicket]
     var pause: KanbanPauseState?
     var projectColors: [String: KanbanProjectColor]
+    var extraTopLevel: [String: KanbanJSONValue]
 
     private enum CodingKeys: String, CodingKey {
         case version, tickets, pause
         case projectColors = "project_colors"
     }
 
+    private static let knownTopLevelKeys: Set<String> = ["version", "tickets", "pause", "project_colors"]
+
     init(
         version: Int = 1,
         tickets: [KanbanTicket] = [],
         pause: KanbanPauseState? = nil,
-        projectColors: [String: KanbanProjectColor] = [:]
+        projectColors: [String: KanbanProjectColor] = [:],
+        extraTopLevel: [String: KanbanJSONValue] = [:]
     ) {
         self.version = version
         self.tickets = tickets
         self.pause = pause
         self.projectColors = Self.normalizedProjectColors(projectColors)
+        self.extraTopLevel = extraTopLevel
     }
 
     var effectivePause: KanbanPauseState {
@@ -663,6 +749,7 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
             tickets = array
             pause = nil
             projectColors = [:]
+            extraTopLevel = [:]
             return
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -682,6 +769,15 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
         } else {
             projectColors = [:]
         }
+        var extras: [String: KanbanJSONValue] = [:]
+        if let dynamic = try? decoder.container(keyedBy: KanbanDynamicCodingKey.self) {
+            for key in dynamic.allKeys where !Self.knownTopLevelKeys.contains(key.stringValue) {
+                if let value = try? dynamic.decode(KanbanJSONValue.self, forKey: key) {
+                    extras[key.stringValue] = value
+                }
+            }
+        }
+        extraTopLevel = extras
     }
 
     func encode(to encoder: Encoder) throws {
@@ -692,6 +788,14 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
         let cleanedColors = Self.normalizedProjectColors(projectColors)
         if !cleanedColors.isEmpty {
             try container.encode(cleanedColors, forKey: .projectColors)
+        }
+        if !extraTopLevel.isEmpty {
+            var dynamic = encoder.container(keyedBy: KanbanDynamicCodingKey.self)
+            for (key, value) in extraTopLevel where !Self.knownTopLevelKeys.contains(key) {
+                if let codingKey = KanbanDynamicCodingKey(stringValue: key) {
+                    try dynamic.encode(value, forKey: codingKey)
+                }
+            }
         }
     }
 

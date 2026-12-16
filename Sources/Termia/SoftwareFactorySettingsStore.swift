@@ -246,8 +246,8 @@ final class SoftwareFactorySettingsStore {
 
         if dbPresent {
             var db: OpaquePointer?
+            defer { if let db { sqlite3_close(db) } }
             if sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db {
-                defer { sqlite3_close(db) }
                 sqlite3_busy_timeout(db, 200)
 
                 var stmt: OpaquePointer?
@@ -457,8 +457,9 @@ final class SoftwareFactorySettingsStore {
 
     static func parseRoles(from settings: [String: String]) -> [SFRoleID: SFRoleConfig] {
         let legacyProvider = SFProviderID(rawValue: settings["provider"] ?? "") ?? .codex
-        let legacyEffort = normalizedEffort(settings["effort"], for: legacyProvider)
-        let legacyModel = cleanedOptional(settings["model"])
+        let legacyEffortRaw = settings["effort:\(legacyProvider.rawValue)"] ?? settings["effort"]
+        let legacyEffort = normalizedEffort(legacyEffortRaw, for: legacyProvider)
+        let legacyModel = cleanedOptional(settings["model:\(legacyProvider.rawValue)"] ?? settings["model"])
         let legacyConfig = SFRoleConfig(provider: legacyProvider, effort: legacyEffort, model: legacyModel)
 
         var parsed: [SFRoleID: SFRoleConfig] = [:]
@@ -467,8 +468,12 @@ final class SoftwareFactorySettingsStore {
                let data = raw.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 let provider = SFProviderID(rawValue: (obj["provider"] as? String) ?? "") ?? legacyProvider
-                let effort = normalizedEffort(obj["effort"] as? String, for: provider)
+                let effortRaw = cleanedOptional(obj["effort"] as? String)
+                    ?? settings["effort:\(provider.rawValue)"]
+                    ?? settings["effort"]
+                let effort = normalizedEffort(effortRaw, for: provider)
                 let model = cleanedOptional(obj["model"] as? String)
+                    ?? cleanedOptional(settings["model:\(provider.rawValue)"] ?? settings["model"])
                 parsed[role] = SFRoleConfig(provider: provider, effort: effort, model: model)
             }
         }

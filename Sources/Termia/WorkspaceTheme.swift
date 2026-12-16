@@ -131,7 +131,7 @@ enum WorkspaceTheme {
 }
 
 final class WorkspaceButton: NSButton {
-    private let compact: Bool
+    private var compact: Bool
     var symbolName: String? {
         didSet {
             invalidateIntrinsicContentSize()
@@ -176,6 +176,9 @@ final class WorkspaceButton: NSButton {
 
     override var title: String {
         didSet {
+            if symbolName != nil {
+                compact = title.isEmpty
+            }
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }

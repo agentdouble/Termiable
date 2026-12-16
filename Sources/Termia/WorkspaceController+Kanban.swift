@@ -87,7 +87,9 @@ extension WorkspaceController {
         if kanbanTarget.isRemote {
             showTab(.kanban)
             refreshKanbanUI()
-            reloadRemoteKanban(force: false)
+            if !remoteKanbanInFlight {
+                reloadRemoteKanban(force: false)
+            }
         } else {
             reloadKanbanFromDisk(allowRetry: false)
             showTab(.kanban)
@@ -507,31 +509,49 @@ extension WorkspaceController {
             try applyKanbanMutation { doc in
                 guard let index = doc.tickets.firstIndex(where: { $0.id == id }) else { return }
                 var ticket = doc.tickets[index]
+                let changed = draft.changedFields
+                func shouldApply(_ field: String) -> Bool {
+                    changed == nil || changed!.contains(field)
+                }
                 ticket.title = content.title
                 ticket.description = content.description
-                ticket.status = draft.status
+                if shouldApply("status") {
+                    ticket.status = draft.status
+                }
                 ticket.projectID = draft.projectID
                 ticket.projectName = KanbanTicket.cleanedOptional(draft.projectName)
                 ticket.projectPath = KanbanTicket.cleanedOptional(draft.projectPath)
-                ticket.progress = KanbanTicket.cleanedOptional(draft.progress)
-                let previousPrimary = ticket.prURL
-                let cleanedPR = KanbanTicket.cleanedOptional(draft.prURL)
-                var remaining = ticket.prURLs.filter { $0 != previousPrimary }
-                if let cleanedPR {
-                    remaining = KanbanTicket.normalizedURLs(remaining, primary: cleanedPR)
+                if shouldApply("progress") {
+                    ticket.progress = KanbanTicket.cleanedOptional(draft.progress)
                 }
-                ticket.prURL = cleanedPR ?? remaining.first
-                ticket.prURLs = remaining
-                ticket.branch = KanbanTicket.cleanedOptional(draft.branch)
+                if shouldApply("pr_url") {
+                    let previousPrimary = ticket.prURL ?? ticket.prURLs.first
+                    let cleanedPR = KanbanTicket.cleanedOptional(draft.prURL)
+                    var remaining = ticket.prURLs.filter { $0 != previousPrimary }
+                    if let cleanedPR {
+                        remaining = KanbanTicket.normalizedURLs(remaining, primary: cleanedPR)
+                    }
+                    ticket.prURL = cleanedPR ?? remaining.first
+                    ticket.prURLs = remaining
+                }
+                if shouldApply("branch") {
+                    ticket.branch = KanbanTicket.cleanedOptional(draft.branch)
+                }
                 if let draftJobID = KanbanTicket.cleanedOptional(draft.jobID) {
                     ticket.jobID = draftJobID
                 }
-                ticket.paused = draft.paused
-                ticket.needsAttention = draft.needsAttention
-                ticket.error = KanbanTicket.cleanedOptional(draft.error)
+                if shouldApply("paused") {
+                    ticket.paused = draft.paused
+                }
+                if shouldApply("needs_attention") {
+                    ticket.needsAttention = draft.needsAttention
+                }
+                if shouldApply("error") {
+                    ticket.error = KanbanTicket.cleanedOptional(draft.error)
+                }
                 if let addedReply = draft.addedReply {
                     ticket.replies.append(addedReply)
-                    if ticket.jobID != nil && ticket.status != .done {
+                    if ticket.jobID != nil && ticket.status != .done && ticket.status != .rejected {
                         ticket.reviewFeedback = KanbanTicket.mergedFeedback(ticket.reviewFeedback, appending: addedReply.text)
                     }
                 } else if let reviewFeedback = KanbanTicket.cleanedOptional(draft.reviewFeedback) {
@@ -706,9 +726,17 @@ extension WorkspaceController {
     func kanbanProjectColorInfo(for project: WorkspaceProject) -> (effective: KanbanProjectColor, custom: KanbanProjectColor?) {
         let target: KanbanMachineTarget
         let doc: KanbanBoardDocument
-        if let connID = project.connectionID, connID == kanbanTarget.connectionID {
-            target = kanbanTarget
-            doc = remoteKanbanDocument
+        if let connID = project.connectionID {
+            if connID == kanbanTarget.connectionID {
+                target = kanbanTarget
+                doc = remoteKanbanDocument
+            } else if let conn = document.connections.first(where: { $0.id == connID }) {
+                target = .remote(conn)
+                doc = KanbanBoardDocument()
+            } else {
+                target = .local
+                doc = KanbanBoardDocument()
+            }
         } else {
             target = .local
             doc = kanbanDocument

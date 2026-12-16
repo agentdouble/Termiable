@@ -643,6 +643,76 @@ final class SoftwareFactoryHubTests: XCTestCase {
         XCTAssertTrue(recorded.all().contains { $0.method == "service.start" })
     }
 
+    func testCallRawJSONHandlesNullScalarAndRPCErrorWithoutCrashing() {
+        let client = SoftwareFactoryClient(transport: { _, method, _, _ in
+            switch method {
+            case "null_data":
+                return Data(#"{"ok":true,"schema_version":1,"method":"null_data","data":null}"#.utf8)
+            case "scalar_data":
+                return Data(#"{"ok":true,"schema_version":1,"method":"scalar_data","data":42}"#.utf8)
+            case "rpc_error":
+                return Data(#"{"ok":false,"schema_version":1,"method":"rpc_error","data":null,"error":"boom"}"#.utf8)
+            default:
+                return Data(#"{"ok":true,"data":{"k":"v"}}"#.utf8)
+            }
+        })
+
+        let expNull = expectation(description: "null")
+        client.callRawJSON(target: .local, method: "null_data") { res in
+            XCTAssertEqual(try? res.get(), "null")
+            expNull.fulfill()
+        }
+
+        let expScalar = expectation(description: "scalar")
+        client.callRawJSON(target: .local, method: "scalar_data") { res in
+            XCTAssertEqual(try? res.get(), "42")
+            expScalar.fulfill()
+        }
+
+        let expErr = expectation(description: "error")
+        client.callRawJSON(target: .local, method: "rpc_error") { res in
+            if case .failure(let error) = res {
+                XCTAssertTrue(error.localizedDescription.contains("boom"))
+            } else {
+                XCTFail("Expected RPC error failure")
+            }
+            expErr.fulfill()
+        }
+
+        wait(for: [expNull, expScalar, expErr], timeout: 5)
+    }
+
+    @MainActor
+    func testUnblockPolicyPollDoesNotOverwriteUnsavedUserEdits() throws {
+        let initialSnapshot = try XCTUnwrap(
+            JSONDecoder().decode(SFRPCEnvelope<SFOverviewSnapshot>.self, from: Data(Self.sampleOverviewEnvelopeJSON.utf8)).data
+        )
+        let changedJSON = Self.sampleOverviewEnvelopeJSON.replacingOccurrences(
+            of: "\"max_attempts_per_job\": 2",
+            with: "\"max_attempts_per_job\": 4"
+        )
+        let changedSnapshot = try XCTUnwrap(
+            JSONDecoder().decode(SFRPCEnvelope<SFOverviewSnapshot>.self, from: Data(changedJSON.utf8)).data
+        )
+
+        let section = SoftwareFactoryUnblockerSectionView()
+        section.update(snapshot: initialSnapshot, selectedProject: nil)
+
+        let textFields = findViews(in: section) { $0 is NSTextField && ($0 as? NSTextField)?.isEditable == true } as? [NSTextField] ?? []
+        XCTAssertFalse(textFields.isEmpty)
+        textFields[0].stringValue = "5"
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: textFields[0])
+
+        // Polling with the same or updated server policy must not wipe the user's unsaved edit.
+        section.update(snapshot: initialSnapshot, selectedProject: nil)
+        XCTAssertEqual(textFields[0].stringValue, "5")
+
+        // Resetting on machine switch clears unsaved edits so the new machine's policy displays cleanly.
+        section.resetUnsavedPolicyEdits()
+        section.update(snapshot: changedSnapshot, selectedProject: nil)
+        XCTAssertEqual(textFields[0].stringValue, "4")
+    }
+
     private func findViews(in root: NSView, matching predicate: (NSView) -> Bool) -> [NSView] {
         var found: [NSView] = []
         if predicate(root) { found.append(root) }

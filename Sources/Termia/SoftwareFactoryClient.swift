@@ -1192,11 +1192,21 @@ final class SoftwareFactoryClient: @unchecked Sendable {
             let result: Result<String, Error>
             do {
                 let raw = try self.transport(target, method, payloadData, timeout)
-                if let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-                   let dataObj = obj["data"],
-                   let pretty = try? JSONSerialization.data(withJSONObject: dataObj, options: [.prettyPrinted, .sortedKeys]),
-                   let text = String(data: pretty, encoding: .utf8) {
-                    result = .success(text)
+                if let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
+                    if let ok = obj["ok"] as? Bool, !ok {
+                        let msg = (obj["error"] as? String) ?? "Erreur RPC SoftwareFactory."
+                        result = .failure(SoftwareFactoryClientError.rpcFailed(msg))
+                    } else if let dataObj = obj["data"], !(dataObj is NSNull) {
+                        if JSONSerialization.isValidJSONObject(dataObj),
+                           let pretty = try? JSONSerialization.data(withJSONObject: dataObj, options: [.prettyPrinted, .sortedKeys]),
+                           let text = String(data: pretty, encoding: .utf8) {
+                            result = .success(text)
+                        } else {
+                            result = .success(String(describing: dataObj))
+                        }
+                    } else {
+                        result = .success("null")
+                    }
                 } else {
                     result = .success(String(decoding: raw, as: UTF8.self))
                 }
@@ -1522,14 +1532,18 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         case .remote(let connection):
             let script = """
             import json, os, sqlite3, sys
-            home = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else os.environ.get('SFACTORY_HOME') or os.path.expanduser('~/.local/state/softwarefactory')
+            home = os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else os.environ.get('SFACTORY_HOME') or '~/.local/state/softwarefactory')
             path = os.path.join(home, 'factory.sqlite3')
             if not os.path.exists(path):
                 print('[]')
                 raise SystemExit(0)
-            con = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
-            cur = con.execute("SELECT created_at, project, role, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_creation_tokens, cost_usd FROM agent_usage ORDER BY seq ASC")
-            print(json.dumps(cur.fetchall()))
+            try:
+                con = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+                cur = con.execute("SELECT created_at, project, role, input_tokens, output_tokens, thinking_tokens, cache_read_tokens, cache_creation_tokens, cost_usd FROM agent_usage ORDER BY seq ASC")
+                print(json.dumps(cur.fetchall()))
+                con.close()
+            except sqlite3.OperationalError:
+                print('[]')
             """
             let cmd = ShellQuote.command(["python3", "-c", script, sfHome])
             let data = try RemoteExecution.run(connection, command: cmd, timeout: 20)

@@ -2607,4 +2607,131 @@ final class KanbanTests: XCTestCase {
         let afterReset = try kanbanStore.load().document
         XCTAssertTrue(afterReset.projectColors.isEmpty)
     }
+
+    func testBoardDocumentPreservesUnknownTopLevelAutoMergeAndRemoteTildePaths() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let rawJSON = """
+        {
+          "version": 1,
+          "auto_merge": {"all": false, "projects": ["mimpli"]},
+          "pause": {"all": false, "projects": [{"name": "remote", "path": "~/Projets/mimpli"}]},
+          "tickets": []
+        }
+        """
+        let url = root.appendingPathComponent("kanban.json")
+        try Data(rawJSON.utf8).write(to: url)
+
+        let store = KanbanStore(url: url)
+        _ = try store.mutate { doc in
+            doc.tickets.append(KanbanTicket(title: "Keep auto_merge", status: .todo))
+        }
+        let persistedData = try Data(contentsOf: url)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: persistedData) as? [String: Any])
+        let autoMerge = try XCTUnwrap(obj["auto_merge"] as? [String: Any])
+        XCTAssertEqual(autoMerge["projects"] as? [String], ["mimpli"])
+        let reloaded = try store.load().document
+        XCTAssertEqual(reloaded.effectivePause.projects.first?.path, "~/Projets/mimpli")
+
+        // Remote tilde paths must NOT expand against the local Mac's $HOME.
+        XCTAssertEqual(KanbanTicket.standardizedPath("~/Projets/mimpli/", isRemote: true), "~/Projets/mimpli")
+        XCTAssertNotEqual(KanbanTicket.standardizedPath("~/Projets/mimpli/", isRemote: true), KanbanTicket.standardizedPath("~/Projets/mimpli/", isRemote: false))
+    }
+
+    @MainActor
+    func testKanbanControllerRefusesCollapsingLastExpandedColumnAndRemoteStatusExpandsWidth() {
+        _ = NSApplication.shared
+        let kanban = KanbanController()
+        _ = kanban.view
+
+        // Collapse every column except .todo; attempting to collapse the last remaining one must be rejected.
+        for status in KanbanStatus.allCases where status != .todo {
+            kanban.setColumn(status, collapsed: true)
+        }
+        XCTAssertFalse(kanban.collapsedColumns.contains(.todo))
+        kanban.setColumn(.todo, collapsed: true)
+        XCTAssertFalse(kanban.collapsedColumns.contains(.todo))
+
+        // Compact WorkspaceButton with symbol must expand width when status title grows.
+        let button = WorkspaceButton(symbol: "arrow.triangle.2.circlepath", help: "Sync")
+        let iconOnlyWidth = button.fittingSize.width
+        button.title = "Synchro…"
+        XCTAssertGreaterThan(button.fittingSize.width, iconOnlyWidth + 20)
+    }
+
+    @MainActor
+    func testKanbanTicketSheetPreservesConcurrentFieldsErrorAndFeedbackStatus() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let project = KanbanProjectOption(id: UUID(), name: "mimpli", path: "/tmp/mimpli")
+        let initial = KanbanTicket(
+            title: "Original title",
+            description: "Original body",
+            status: .review,
+            projectID: project.id,
+            projectName: project.name,
+            projectPath: project.path,
+            progress: "PR ready",
+            prURL: "https://github.com/agentdouble/termia/pull/10",
+            branch: "sf-task/1/orig",
+            jobID: "job-1",
+            needsAttention: false,
+            error: "Non-urgent diagnostic",
+            reviewFeedback: "Old feedback"
+        )
+
+        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
+        try kanbanStore.save(KanbanBoardDocument(tickets: [initial]))
+        let workspaceStore = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let controller = WorkspaceController(settings: TermiaSettings(), store: workspaceStore, kanbanStore: kanbanStore)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        // Open edit sheet while SF concurrently updates status/progress/branch on disk.
+        let sheet = KanbanTicketSheet(existing: initial, projects: [project], defaultStatus: initial.status, defaultProjectID: project.id)
+        _ = sheet.view
+
+        // Concurrent SF update on disk before user saves title edit.
+        _ = try kanbanStore.mutate { doc in
+            doc.tickets[0].status = .inProgress
+            doc.tickets[0].progress = "Worker · verifying"
+            doc.tickets[0].branch = "sf-task/1/updated"
+        }
+
+        var draft: KanbanTicketDraft?
+        sheet.onSubmit = { draft = $0 }
+        sheet.requestView.string = "Updated title\nOriginal body"
+        sheet.submitAction()
+
+        let submitted = try XCTUnwrap(draft)
+        XCTAssertEqual(submitted.error, "Non-urgent diagnostic")
+        XCTAssertNil(submitted.reviewFeedback)
+        XCTAssertEqual(submitted.changedFields, [])
+
+        controller.updateKanbanTicket(id: initial.id, draft: submitted)
+        let saved = try XCTUnwrap(kanbanStore.load().document.tickets.first)
+        XCTAssertEqual(saved.title, "Updated title")
+        // Concurrent SF status/progress/branch survived untouched!
+        XCTAssertEqual(saved.status, .inProgress)
+        XCTAssertEqual(saved.progress, "Worker · verifying")
+        XCTAssertEqual(saved.branch, "sf-task/1/updated")
+        XCTAssertEqual(saved.error, "Non-urgent diagnostic")
+
+        // Sending feedback after explicitly picking Done should keep status == .done, not force .todo.
+        let feedbackSheet = KanbanTicketSheet(existing: initial, projects: [project], defaultStatus: initial.status, defaultProjectID: project.id)
+        _ = feedbackSheet.view
+        var feedbackDraft: KanbanTicketDraft?
+        feedbackSheet.onSubmit = { feedbackDraft = $0 }
+        let doneIndex = try XCTUnwrap(KanbanStatus.allCases.firstIndex(of: .done))
+        feedbackSheet.statusPicker.buttons[doneIndex].performClick(nil)
+        feedbackSheet.feedbackView.string = "Looks good, closing."
+        feedbackSheet.sendFeedbackAction()
+        XCTAssertEqual(feedbackDraft?.status, .done)
+    }
 }

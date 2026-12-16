@@ -26,8 +26,9 @@ extension WorkspaceController {
         project: String? = nil
     ) {
         syncKanbanConnections()
+        let wasVisible = sfViewVisible && activeTab == .factory
         showTab(.factory)
-        detail.softwareFactory.prepareToShow(section: section, project: project)
+        detail.softwareFactory.prepareToShow(section: section, project: project, skipIfAlreadyFetching: !wasVisible)
         reconcileSoftwareFactoryPolling()
     }
 

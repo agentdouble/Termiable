@@ -71,6 +71,7 @@ final class SoftwareFactoryController: NSViewController {
     private var usageHistoryInFlight = false
     private var usageHistoryLoaded = false
     private var isPopulatingPopups = false
+    private var statusPreserveUntil: Date?
     private let visibilityObserver = WindowVisibilityObserver()
 
     init(
@@ -292,6 +293,9 @@ final class SoftwareFactoryController: NSViewController {
             usageHistoryLoaded = false
             snapshot = nil
             selectedProject = nil
+            statusPreserveUntil = nil
+            unblockerView.resetUnsavedPolicyEdits()
+            metricsView.clearProjectArtifacts()
             metricsView.updateUsageHistory([])
             rebuildProjectPopup()
             if view.window != nil && !view.isHiddenOrHasHiddenAncestor {
@@ -300,11 +304,15 @@ final class SoftwareFactoryController: NSViewController {
         }
     }
 
-    func prepareToShow(section: Section? = nil, project: String? = nil) {
+    func prepareToShow(section: Section? = nil, project: String? = nil, skipIfAlreadyFetching: Bool = false) {
         _ = view
+        let projectChanged = project != nil && project != selectedProject
         if let project { selectedProject = project }
         if let section { selectSection(section) }
-        refresh(force: snapshot == nil)
+        if skipIfAlreadyFetching && isInFlight && !projectChanged {
+            return
+        }
+        refresh(force: snapshot == nil || projectChanged)
     }
 
     func selectSection(_ section: Section) {
@@ -336,17 +344,24 @@ final class SoftwareFactoryController: NSViewController {
         isInFlight = true
         let generation = loadGeneration
         let target = machineTarget
+        let requestedProject = selectedProject
         if force || snapshot == nil {
+            statusPreserveUntil = nil
             setStatus("Chargement de SoftwareFactory (\(target.displayName))…", isError: false)
         }
-        client.fetchOverview(target: target, project: nil) { [weak self] result in
+        client.fetchOverview(target: target, project: requestedProject) { [weak self] result in
             guard let self, self.loadGeneration == generation else { return }
             self.isInFlight = false
             switch result {
             case .success(let overview):
+                let changed = (self.snapshot != overview)
                 self.snapshot = overview
-                self.applySnapshot(overview)
-                self.clearStatus()
+                if force || changed {
+                    self.applySnapshot(overview)
+                }
+                if force || self.statusPreserveUntil == nil || Date() >= (self.statusPreserveUntil ?? .distantPast) {
+                    self.clearStatus()
+                }
                 if self.selectedSection == .metrics || !self.usageHistoryLoaded {
                     self.loadUsageHistory(sfHome: overview.sfHome)
                 }
@@ -372,104 +387,76 @@ final class SoftwareFactoryController: NSViewController {
         activityView.onServiceSync = { [weak self] in
             guard let self else { return }
             self.setStatus("Synchronisation en cours…", isError: false)
-            self.client.syncKanban(target: self.machineTarget) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Synchronisation effectuée.")
-            }
+            self.client.syncKanban(target: self.machineTarget, completion: self.mutationCompletion(successMessage: "Synchronisation effectuée."))
         }
         activityView.onServiceRestart = { [weak self] in
             guard let self else { return }
             self.setStatus("Relance du service…", isError: false)
-            self.client.serviceAction(target: self.machineTarget, action: "restart") { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Service SoftwareFactory relancé.")
-            }
+            self.client.serviceAction(target: self.machineTarget, action: "restart", completion: self.mutationCompletion(successMessage: "Service SoftwareFactory relancé."))
         }
         activityView.onServiceInstallToggle = { [weak self] shouldInstall in
             guard let self else { return }
             let action = shouldInstall ? "install" : "uninstall"
             self.setStatus(shouldInstall ? "Installation du LaunchAgent…" : "Désinstallation du LaunchAgent…", isError: false)
-            self.client.serviceAction(target: self.machineTarget, action: action) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: shouldInstall ? "LaunchAgent installé." : "LaunchAgent désinstallé.")
-            }
+            self.client.serviceAction(target: self.machineTarget, action: action, completion: self.mutationCompletion(successMessage: shouldInstall ? "LaunchAgent installé." : "LaunchAgent désinstallé."))
         }
         activityView.onToggleAutoMergeAll = { [weak self] enabled in
             guard let self else { return }
-            self.client.setAutoMerge(target: self.machineTarget, all: true, enabled: enabled) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: enabled ? "Auto-merge global activé." : "Auto-merge global désactivé.")
-            }
+            self.client.setAutoMerge(target: self.machineTarget, all: true, enabled: enabled, completion: self.mutationCompletion(successMessage: enabled ? "Auto-merge global activé." : "Auto-merge global désactivé."))
         }
         activityView.onToggleProjectAutoMerge = { [weak self] project, enabled in
             guard let self else { return }
-            self.client.setAutoMerge(target: self.machineTarget, project: project, enabled: enabled) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: enabled ? "Auto-merge activé pour \(project)." : "Auto-merge désactivé pour \(project).")
-            }
+            self.client.setAutoMerge(target: self.machineTarget, project: project, enabled: enabled, completion: self.mutationCompletion(successMessage: enabled ? "Auto-merge activé pour \(project)." : "Auto-merge désactivé pour \(project)."))
         }
         activityView.onToggleProjectFullAuto = { [weak self] project, enabled in
             guard let self else { return }
-            self.client.setFullAuto(target: self.machineTarget, project: project, enabled: enabled) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: enabled ? "Full-auto activé pour \(project)." : "Full-auto désactivé pour \(project).")
-            }
+            self.client.setFullAuto(target: self.machineTarget, project: project, enabled: enabled, completion: self.mutationCompletion(successMessage: enabled ? "Full-auto activé pour \(project)." : "Full-auto désactivé pour \(project)."))
         }
         activityView.onSelectProjectBranch = { [weak self] project, branch in
             guard let self else { return }
             self.setStatus("Changement de branche cible pour \(project) → \(branch)…", isError: false)
-            self.client.setProjectBranch(target: self.machineTarget, project: project, branch: branch) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Branche cible de \(project) : \(branch).")
-            }
+            self.client.setProjectBranch(target: self.machineTarget, project: project, branch: branch, completion: self.mutationCompletion(successMessage: "Branche cible de \(project) : \(branch)."))
         }
         activityView.onPromptCustomProjectBranch = { [weak self] proj in
             self?.presentCustomBranchAlert(for: proj)
         }
         activityView.onToggleProjectPause = { [weak self] project, paused in
             guard let self else { return }
-            self.client.setPause(target: self.machineTarget, project: project, paused: paused) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: paused ? "\(project) mis en pause." : "\(project) repris.")
-            }
+            self.client.setPause(target: self.machineTarget, project: project, paused: paused, completion: self.mutationCompletion(successMessage: paused ? "\(project) mis en pause." : "\(project) repris."))
         }
         activityView.onInspectJobLogs = { [weak self] job in
             self?.presentJobLogsSheet(job)
         }
         activityView.onResumeJob = { [weak self] job in
             guard let self else { return }
-            self.client.resumeJob(target: self.machineTarget, jobID: job.id) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Reprise lancée pour \(String(job.id.prefix(8))).")
-            }
+            self.client.resumeJob(target: self.machineTarget, jobID: job.id, completion: self.mutationCompletion(successMessage: "Reprise lancée pour \(String(job.id.prefix(8)))."))
         }
         activityView.onReviseOrAnswerJob = { [weak self] job in
             self?.presentJobReplyAlert(job)
         }
         activityView.onUnblockJob = { [weak self] job in
             guard let self else { return }
-            self.client.runUnblock(target: self.machineTarget, jobID: job.id, force: true) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Débloqueur lancé pour \(String(job.id.prefix(8))).")
-            }
+            self.client.runUnblock(target: self.machineTarget, jobID: job.id, force: true, completion: self.mutationCompletion(successMessage: "Débloqueur lancé pour \(String(job.id.prefix(8)))."))
         }
         activityView.onToggleJobPause = { [weak self] job, paused in
             guard let self else { return }
-            self.client.setPause(target: self.machineTarget, jobID: job.id, paused: paused) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: paused ? "Tâche mise en pause." : "Tâche reprise.")
-            }
+            self.client.setPause(target: self.machineTarget, jobID: job.id, paused: paused, completion: self.mutationCompletion(successMessage: paused ? "Tâche mise en pause." : "Tâche reprise."))
         }
         activityView.onOpenURL = { [weak self] url in
             self?.onOpenURL?(url)
         }
         activityView.onCancelMergeEntry = { [weak self] entry in
             guard let self else { return }
-            self.client.cancelMergeQueue(target: self.machineTarget, slug: entry.slug, number: entry.number) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "PR #\(entry.number) retirée de la file.")
-            }
+            self.client.cancelMergeQueue(target: self.machineTarget, slug: entry.slug, number: entry.number, completion: self.mutationCompletion(successMessage: "PR #\(entry.number) retirée de la file."))
         }
 
         qaBugsView.onSaveQAPolicy = { [weak self] project, bugHunt, webHealth in
             guard let self else { return }
-            self.client.saveQAPolicy(target: self.machineTarget, project: project, bugHunt: bugHunt, webHealth: webHealth) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Politique QA enregistrée pour \(project).")
-            }
+            self.client.saveQAPolicy(target: self.machineTarget, project: project, bugHunt: bugHunt, webHealth: webHealth, completion: self.mutationCompletion(successMessage: "Politique QA enregistrée pour \(project)."))
         }
         qaBugsView.onRunQA = { [weak self] project, staticOnly, createKanban, createJobs in
             guard let self else { return }
-            self.client.runQA(target: self.machineTarget, project: project, staticOnly: staticOnly, createKanban: createKanban, createJobs: createJobs) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Audit QA lancé en arrière-plan pour \(project).")
-            }
+            self.client.runQA(target: self.machineTarget, project: project, staticOnly: staticOnly, createKanban: createKanban, createJobs: createJobs, completion: self.mutationCompletion(successMessage: "Audit QA lancé en arrière-plan pour \(project)."))
         }
         qaBugsView.onInspectQARun = { [weak self] run in
             self?.presentJSONReport(title: "Rapport QA · \(run.project)", method: "qa.show", params: ["run_id": run.id])
@@ -483,15 +470,11 @@ final class SoftwareFactoryController: NSViewController {
 
         unblockerView.onSavePolicy = { [weak self] policy in
             guard let self else { return }
-            self.client.saveUnblockPolicy(target: self.machineTarget, policy: policy) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Politique du Débloqueur enregistrée.")
-            }
+            self.client.saveUnblockPolicy(target: self.machineTarget, policy: policy, completion: self.mutationCompletion(successMessage: "Politique du Débloqueur enregistrée."))
         }
         unblockerView.onRunNow = { [weak self] jobID, force in
             guard let self else { return }
-            self.client.runUnblock(target: self.machineTarget, jobID: jobID, force: force) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Débloqueur lancé en arrière-plan.")
-            }
+            self.client.runUnblock(target: self.machineTarget, jobID: jobID, force: force, completion: self.mutationCompletion(successMessage: "Débloqueur lancé en arrière-plan."))
         }
         unblockerView.onInspectRun = { [weak self] run in
             self?.presentJSONReport(title: "Intervention Débloqueur · \(String(run.jobID.prefix(8)))", method: "unblock.show", params: ["run_id": run.id])
@@ -502,12 +485,22 @@ final class SoftwareFactoryController: NSViewController {
         }
     }
 
+    private func mutationCompletion<T>(successMessage: String) -> @MainActor (Result<T, Error>) -> Void {
+        let generation = loadGeneration
+        return { [weak self] result in
+            guard let self, self.loadGeneration == generation else { return }
+            self.handleMutationResult(result, successMessage: successMessage)
+        }
+    }
+
     private func handleMutationResult<T>(_ result: Result<T, Error>, successMessage: String) {
         switch result {
         case .success:
+            statusPreserveUntil = Date().addingTimeInterval(4.5)
             setStatus(successMessage, isError: false)
             refresh(force: false)
         case .failure(let error):
+            statusPreserveUntil = Date().addingTimeInterval(8.0)
             setStatus(error.localizedDescription, isError: true)
         }
     }
@@ -649,13 +642,14 @@ final class SoftwareFactoryController: NSViewController {
 
     private func loadProjectArtifacts(_ project: String) {
         let target = machineTarget
+        let generation = loadGeneration
         setStatus("Chargement de la mémoire et du profil design pour \(project)…", isError: false)
         var memResult: SFMemoryResponse?
         var designResult: SFDesignResponse?
         var remaining = 2
         let finish: @MainActor () -> Void = { [weak self] in
             remaining -= 1
-            guard remaining == 0, let self else { return }
+            guard remaining == 0, let self, self.loadGeneration == generation else { return }
             self.metricsView.updateProjectArtifacts(memory: memResult, design: designResult)
             self.clearStatus()
         }
@@ -681,6 +675,7 @@ final class SoftwareFactoryController: NSViewController {
         guard !isPopulatingPopups else { return }
         selectedProject = projectFilter.selectedItem?.representedObject as? String
         if let snapshot { applySnapshot(snapshot) }
+        refresh(force: false)
     }
 
     @objc private func serviceToggleTapped() {
@@ -693,23 +688,17 @@ final class SoftwareFactoryController: NSViewController {
 
     private func stopService() {
         setStatus("Arrêt du service SoftwareFactory et des workers…", isError: false)
-        client.serviceAction(target: machineTarget, action: "stop") { [weak self] res in
-            self?.handleMutationResult(res, successMessage: "Service SoftwareFactory arrêté.")
-        }
+        client.serviceAction(target: machineTarget, action: "stop", completion: mutationCompletion(successMessage: "Service SoftwareFactory arrêté."))
     }
 
     private func launchService() {
         setStatus("Lancement du service SoftwareFactory…", isError: false)
-        client.serviceAction(target: machineTarget, action: "start") { [weak self] res in
-            self?.handleMutationResult(res, successMessage: "Service SoftwareFactory démarré.")
-        }
+        client.serviceAction(target: machineTarget, action: "start", completion: mutationCompletion(successMessage: "Service SoftwareFactory démarré."))
     }
 
     @objc private func pauseAllTapped() {
         let currentlyPaused = snapshot?.service.pausedAll ?? false
-        client.setPause(target: machineTarget, all: true, paused: !currentlyPaused) { [weak self] res in
-            self?.handleMutationResult(res, successMessage: !currentlyPaused ? "SoftwareFactory mis en pause." : "SoftwareFactory repris.")
-        }
+        client.setPause(target: machineTarget, all: true, paused: !currentlyPaused, completion: mutationCompletion(successMessage: !currentlyPaused ? "SoftwareFactory mis en pause." : "SoftwareFactory repris."))
     }
 
     @objc private func refreshTapped() {
@@ -758,9 +747,7 @@ final class SoftwareFactoryController: NSViewController {
               let project = projPopup.selectedItem?.title else { return }
         let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        client.submitJob(target: machineTarget, project: project, request: text, runNow: true) { [weak self] res in
-            self?.handleMutationResult(res, successMessage: "Demande soumise pour \(project).")
-        }
+        client.submitJob(target: machineTarget, project: project, request: text, runNow: true, completion: mutationCompletion(successMessage: "Demande soumise pour \(project)."))
     }
 
     // MARK: - Sheets & Alerts
@@ -781,9 +768,7 @@ final class SoftwareFactoryController: NSViewController {
         let branch = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !branch.isEmpty else { return }
         setStatus("Changement de branche cible pour \(proj.name) → \(branch)…", isError: false)
-        client.setProjectBranch(target: machineTarget, project: proj.name, branch: branch) { [weak self] res in
-            self?.handleMutationResult(res, successMessage: "Branche cible de \(proj.name) : \(branch).")
-        }
+        client.setProjectBranch(target: machineTarget, project: proj.name, branch: branch, completion: mutationCompletion(successMessage: "Branche cible de \(proj.name) : \(branch)."))
     }
 
     private func presentJobReplyAlert(_ job: SFJobSummary) {
@@ -803,13 +788,9 @@ final class SoftwareFactoryController: NSViewController {
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if isClarify {
-            client.answerJob(target: machineTarget, jobID: job.id, text: text) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Réponse envoyée.")
-            }
+            client.answerJob(target: machineTarget, jobID: job.id, text: text, completion: mutationCompletion(successMessage: "Réponse envoyée."))
         } else {
-            client.reviseJob(target: machineTarget, jobID: job.id, feedback: text) { [weak self] res in
-                self?.handleMutationResult(res, successMessage: "Révision lancée.")
-            }
+            client.reviseJob(target: machineTarget, jobID: job.id, feedback: text, completion: mutationCompletion(successMessage: "Révision lancée."))
         }
     }
 
@@ -879,9 +860,7 @@ final class SoftwareFactoryController: NSViewController {
             guardrail: guardrailField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
             submitJob: submitCheck.state == .on
         )
-        client.reportBug(target: machineTarget, draft: draft) { [weak self] res in
-            self?.handleMutationResult(res, successMessage: "Bug enregistré pour \(project).")
-        }
+        client.reportBug(target: machineTarget, draft: draft, completion: mutationCompletion(successMessage: "Bug enregistré pour \(project)."))
     }
 
     private func presentResolveBugAlert(_ bug: SFBugItem) {
@@ -901,13 +880,11 @@ final class SoftwareFactoryController: NSViewController {
         guard resp == .alertFirstButtonReturn || resp == .alertSecondButtonReturn else { return }
         let status = resp == .alertFirstButtonReturn ? "fixed" : "wontfix"
         let guardrail = guardrailField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        client.resolveBug(target: machineTarget, bugID: bug.id, status: status, guardrail: guardrail.isEmpty ? nil : guardrail) { [weak self] res in
-            self?.handleMutationResult(res, successMessage: "Bug mis à jour (\(status)).")
-        }
+        client.resolveBug(target: machineTarget, bugID: bug.id, status: status, guardrail: guardrail.isEmpty ? nil : guardrail, completion: mutationCompletion(successMessage: "Bug mis à jour (\(status))."))
     }
 
     private func presentJobLogsSheet(_ job: SFJobSummary) {
-        guard let window = view.window else { return }
+        guard view.window != nil else { return }
         let activityPanel = KanbanAgentActivityView(
             jobID: job.id,
             prURLs: job.prURLs,
@@ -941,12 +918,11 @@ final class SoftwareFactoryController: NSViewController {
             activityPanel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
         ])
         sheet.view = root
+        sheet.onDismiss = { [weak activityPanel] in
+            activityPanel?.stopPolling()
+        }
         presentAsSheet(sheet)
         activityPanel.startPolling()
-        let observer = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { _ in
-            activityPanel.stopPolling()
-        }
-        objc_setAssociatedObject(sheet, "sfSheetEndObserver", observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     private func presentJSONReport(title: String, method: String, params: [String: Any]) {
@@ -1009,6 +985,19 @@ final class SoftwareFactoryController: NSViewController {
 }
 
 private final class SFSheetController: NSViewController {
+    var onDismiss: (() -> Void)?
+
+    deinit {
+        onDismiss?()
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        let callback = onDismiss
+        onDismiss = nil
+        callback?()
+    }
+
     @objc func closeSheet() {
         dismiss(nil)
     }

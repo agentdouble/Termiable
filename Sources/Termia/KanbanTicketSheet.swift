@@ -21,6 +21,9 @@ struct KanbanTicketDraft: Equatable {
     var error: String?
     var reviewFeedback: String? = nil
     var addedReply: KanbanReply? = nil
+    /// When editing an existing ticket, tracks which metadata fields were explicitly changed in the sheet
+    /// so concurrent SoftwareFactory updates to untouched fields are preserved. `nil` applies all fields.
+    var changedFields: Set<String>? = nil
 }
 
 enum KanbanSheetTab: Int, Equatable {
@@ -1174,9 +1177,13 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         guard !KanbanTicket.splitRequest(request).title.isEmpty else { return }
         let selectedStatus = KanbanStatus.allCases[min(statusPicker.selectedIndex, KanbanStatus.allCases.count - 1)]
         let selectedProject = selectedProjectFields()
+        let userExplicitlyChangedStatus = selectedStatus != existing.status
+        let isTerminalOrMergeChoice = userExplicitlyChangedStatus && (selectedStatus == .done || selectedStatus == .rejected || selectedStatus == .merge)
         let isRevisionRequest = existing.jobID != nil && existing.status == .review && !existing.hasAttentionState
-        let triggersImmediateAgentRun = existing.jobID != nil && (existing.status == .review || existing.hasAttentionState)
-        let dispatchesToAgent = existing.jobID != nil && selectedStatus != .done
+        let triggersImmediateAgentRun = existing.jobID != nil
+            && !isTerminalOrMergeChoice
+            && (existing.status == .review || existing.hasAttentionState)
+        let dispatchesToAgent = existing.jobID != nil && selectedStatus != .done && selectedStatus != .rejected
 
         let nextStatus: KanbanStatus = triggersImmediateAgentRun ? .inProgress : selectedStatus
         let nextProgress: String?
@@ -1192,15 +1199,32 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             nextError = nil
         } else if existing.hasAttentionState {
             nextNeedsAttention = attentionCheckbox.state == .on
-            if nextNeedsAttention {
-                nextError = errorField.superview != nil ? KanbanTicket.cleanedOptional(errorField.stringValue) : existing.error
-            } else {
+            let userClearedAttention = existing.needsAttention && !nextNeedsAttention
+            if userClearedAttention {
                 nextError = nil
+            } else if errorField.superview != nil {
+                nextError = KanbanTicket.cleanedOptional(errorField.stringValue)
+            } else {
+                nextError = existing.error
             }
         } else {
             nextNeedsAttention = existing.needsAttention
             nextError = existing.error
         }
+
+        let resolvedPRURL = KanbanTicket.cleanedOptional(prURLField.stringValue)
+        let resolvedBranch = branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing.branch
+        let changed = Self.diffChangedFields(
+            existing: existing,
+            status: nextStatus,
+            progress: nextProgress,
+            prURL: resolvedPRURL,
+            branch: resolvedBranch,
+            paused: isPaused,
+            needsAttention: nextNeedsAttention,
+            error: nextError,
+            forceStatusAndAttention: triggersImmediateAgentRun
+        )
 
         let newReply = KanbanReply(author: "user", text: feedback)
         let draft = KanbanTicketDraft(
@@ -1210,17 +1234,40 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             projectName: selectedProject.name,
             projectPath: selectedProject.path,
             progress: nextProgress,
-            prURL: KanbanTicket.cleanedOptional(prURLField.stringValue),
-            branch: branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing.branch,
+            prURL: resolvedPRURL,
+            branch: resolvedBranch,
             jobID: existing.jobID,
             paused: isPaused,
             needsAttention: nextNeedsAttention,
             error: nextError,
             reviewFeedback: dispatchesToAgent ? KanbanTicket.mergedFeedback(existing.reviewFeedback, appending: feedback) : nil,
-            addedReply: newReply
+            addedReply: newReply,
+            changedFields: changed
         )
         dismissIfPresented()
         onSubmit?(draft)
+    }
+
+    private static func diffChangedFields(
+        existing: KanbanTicket,
+        status: KanbanStatus,
+        progress: String?,
+        prURL: String?,
+        branch: String?,
+        paused: Bool,
+        needsAttention: Bool,
+        error: String?,
+        forceStatusAndAttention: Bool = false
+    ) -> Set<String> {
+        var changed: Set<String> = []
+        if forceStatusAndAttention || status != existing.status { changed.insert("status") }
+        if forceStatusAndAttention || progress != KanbanTicket.cleanedOptional(existing.progress) { changed.insert("progress") }
+        if prURL != KanbanTicket.cleanedOptional(existing.prURL) { changed.insert("pr_url") }
+        if branch != KanbanTicket.cleanedOptional(existing.branch) { changed.insert("branch") }
+        if paused != existing.paused { changed.insert("paused") }
+        if forceStatusAndAttention || needsAttention != existing.needsAttention { changed.insert("needs_attention") }
+        if forceStatusAndAttention || error != KanbanTicket.cleanedOptional(existing.error) { changed.insert("error") }
+        return changed
     }
 
     private func dismissIfPresented() {
@@ -1307,15 +1354,37 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         let status = KanbanStatus.allCases[min(statusPicker.selectedIndex, KanbanStatus.allCases.count - 1)]
         let selectedProject = selectedProjectFields()
 
+        let resolvedNeedsAttention = existing?.hasAttentionState == true
+            ? (attentionCheckbox.state == .on)
+            : (existing?.needsAttention ?? false)
         let resolvedError: String?
-        if existing?.hasAttentionState == true {
-            if errorField.superview != nil {
-                resolvedError = attentionCheckbox.state == .on ? KanbanTicket.cleanedOptional(errorField.stringValue) : nil
+        if let existing, existing.hasAttentionState {
+            let userClearedAttention = existing.needsAttention && !resolvedNeedsAttention
+            if userClearedAttention {
+                resolvedError = nil
+            } else if errorField.superview != nil {
+                resolvedError = KanbanTicket.cleanedOptional(errorField.stringValue)
             } else {
-                resolvedError = attentionCheckbox.state == .on ? existing?.error : nil
+                resolvedError = existing.error
             }
         } else {
             resolvedError = existing?.error
+        }
+
+        let resolvedProgress = existing == nil ? nil : KanbanTicket.cleanedOptional(progressField.stringValue)
+        let resolvedPRURL = existing == nil ? nil : KanbanTicket.cleanedOptional(prURLField.stringValue)
+        let resolvedBranch = existing == nil ? nil : (branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing?.branch)
+        let changed = existing.map {
+            Self.diffChangedFields(
+                existing: $0,
+                status: status,
+                progress: resolvedProgress,
+                prURL: resolvedPRURL,
+                branch: resolvedBranch,
+                paused: isPaused,
+                needsAttention: resolvedNeedsAttention,
+                error: resolvedError
+            )
         }
 
         let draft = KanbanTicketDraft(
@@ -1324,14 +1393,15 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
             projectID: selectedProject.id,
             projectName: selectedProject.name,
             projectPath: selectedProject.path,
-            progress: existing == nil ? nil : KanbanTicket.cleanedOptional(progressField.stringValue),
-            prURL: existing == nil ? nil : KanbanTicket.cleanedOptional(prURLField.stringValue),
-            branch: existing == nil ? nil : (branchField.superview != nil ? KanbanTicket.cleanedOptional(branchField.stringValue) : existing?.branch),
+            progress: resolvedProgress,
+            prURL: resolvedPRURL,
+            branch: resolvedBranch,
             jobID: existing?.jobID,
             paused: isPaused,
-            needsAttention: existing?.hasAttentionState == true ? (attentionCheckbox.state == .on) : (existing?.needsAttention ?? false),
+            needsAttention: resolvedNeedsAttention,
             error: resolvedError,
-            reviewFeedback: existing?.reviewFeedback
+            reviewFeedback: nil,
+            changedFields: changed
         )
         dismissIfPresented()
         onSubmit?(draft)
