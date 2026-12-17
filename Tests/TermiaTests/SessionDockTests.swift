@@ -166,6 +166,31 @@ final class SessionDockTests: XCTestCase {
         XCTAssertEqual(result.root.groups.map(\.selected), [a, b])
         XCTAssertFalse(dock.prepareForDragOperation(info), "Drop state is cleared after completion")
     }
+
+    func testDockGroupReattachesSameContentViewAfterExternalReparenting() {
+        _ = NSApplication.shared
+        let session = UUID()
+        let tab = UUID()
+        let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let dock = SessionDockView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let layout = SessionDockLayout(tabs: [tab], selected: tab)
+        let items = [SessionTabBar.Item(id: tab, title: "Agent")]
+
+        dock.update(session: session, layout: layout, items: items, browserAvailable: false) { _ in contentView }
+        XCTAssertNotNil(contentView.superview)
+        let originalHost = contentView.superview
+
+        // Simulate Agents overview adopting the view into an AgentTerminalCard.
+        let cardHost = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        cardHost.addSubview(contentView)
+        XCTAssertTrue(contentView.superview === cardHost)
+
+        // Returning to the session dock must reparent the same view back into its DockGroupView.
+        dock.update(session: session, layout: layout, items: items, browserAvailable: false) { _ in contentView }
+        XCTAssertTrue(contentView.superview === originalHost)
+        XCTAssertTrue(contentView.translatesAutoresizingMaskIntoConstraints)
+    }
 }
 
 private final class DockDragInfo: NSObject, NSDraggingInfo {

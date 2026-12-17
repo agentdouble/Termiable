@@ -91,7 +91,7 @@ extension WorkspaceController {
         leaveTab(restoreSelection: false)
         composer = nil
         let project = document.projects.first { $0.sessions.contains { $0 === record } }
-        sidebar.select(record, expanding: project)
+        selectSessionRecord(record, expanding: project)
         record.selectedChromeTabID = id
         record.selectedChatableTabID = nil
         record.fileExplorerSelected = nil

@@ -80,7 +80,7 @@ enum WorkspaceTheme {
             for view in borders.keyEnumerator().allObjects.compactMap({ $0 as? NSView }) {
                 view.layer?.borderColor = borders.object(forKey: view)?.cgColor
             }
-            for window in NSApp.windows {
+            for window in windows.keyEnumerator().allObjects.compactMap({ $0 as? NSWindow }) {
                 window.backgroundColor = windows.object(forKey: window) ?? canvas
                 if let content = window.contentView { redraw(content) }
             }

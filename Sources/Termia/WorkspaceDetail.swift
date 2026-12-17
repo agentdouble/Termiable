@@ -209,10 +209,11 @@ final class WorkspaceDetail: NSViewController {
             }
             dock.isHidden = false
         } else { dock.isHidden = true }
-        if self.browser !== browser {
-            self.browser?.removeFromSuperview()
+        if self.browser !== browser || (browser != nil && browser?.superview !== terminalBody) {
+            if self.browser?.superview === terminalBody { self.browser?.removeFromSuperview() }
             self.browser = browser
             if let browser {
+                if browser.superview != nil, browser.superview !== terminalBody { browser.removeFromSuperview() }
                 browser.translatesAutoresizingMaskIntoConstraints = false
                 terminalBody.addSubview(browser)
                 NSLayoutConstraint.activate([
@@ -224,10 +225,11 @@ final class WorkspaceDetail: NSViewController {
             }
         }
 
-        if self.terminals !== terminals {
-            self.terminals?.removeFromSuperview()
+        if self.terminals !== terminals || (terminals != nil && terminals?.superview !== terminalBody) {
+            if self.terminals?.superview === terminalBody { self.terminals?.removeFromSuperview() }
             self.terminals = terminals
             if let terminals {
+                if terminals.superview != nil, terminals.superview !== terminalBody { terminals.removeFromSuperview() }
                 terminals.translatesAutoresizingMaskIntoConstraints = false
                 terminalBody.addSubview(terminals)
                 NSLayoutConstraint.activate([

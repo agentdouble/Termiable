@@ -397,16 +397,20 @@ final class WorkspaceController: NSSplitViewController {
             return project
         case .session(let id):
             guard let record = document.activeSessions.first(where: { $0.id == id }),
-                  effectiveConnectionID(sessionIndex[id]?.project?.connectionID ?? record.connectionID) == connectionID else { return nil }
+                  self.connectionID(for: record) == connectionID else { return nil }
             return record
         }
     }
 
-    private func effectiveConnectionID(_ raw: UUID?) -> UUID? {
+    var activeConnection: SSHConnection? {
+        activeConnectionID.flatMap { document.connection(withID: $0) }
+    }
+
+    func effectiveConnectionID(_ raw: UUID?) -> UUID? {
         raw.flatMap { id in document.connections.contains(where: { $0.id == id }) ? id : nil }
     }
 
-    private func connectionID(for item: AnyObject?) -> UUID? {
+    func connectionID(for item: AnyObject?) -> UUID? {
         switch item {
         case let machine as WorkspaceMachine:
             return effectiveConnectionID(machine.id)
@@ -415,9 +419,23 @@ final class WorkspaceController: NSSplitViewController {
         case let project as WorkspaceProject:
             return effectiveConnectionID(project.connectionID)
         case let record as SessionRecord:
-            return effectiveConnectionID(sessionIndex[record.id]?.project?.connectionID ?? record.connectionID)
+            if let project = sessionIndex[record.id]?.project {
+                return effectiveConnectionID(project.connectionID)
+            }
+            return effectiveConnectionID(record.connectionID)
         default:
             return nil
+        }
+    }
+
+    func selectSessionRecord(_ record: SessionRecord, expanding project: WorkspaceProject?) {
+        if connectionID(for: record) != activeConnectionID {
+            updateSidebar(selecting: record, expanding: project)
+        } else {
+            sidebar.select(record, expanding: project)
+            if let current = machineSelection(for: sidebar.selection) {
+                lastSelectionByMachine[activeConnectionID] = current
+            }
         }
     }
 
@@ -539,14 +557,7 @@ final class WorkspaceController: NSSplitViewController {
         guard run.panes[paneID] != nil else { return }
         leaveTab(restoreSelection: false)
         composer = nil
-        if effectiveConnectionID(run.connection?.id) != activeConnectionID {
-            updateSidebar(selecting: run.record, expanding: run.project)
-        } else {
-            sidebar.select(run.record, expanding: run.project)
-            if let current = machineSelection(for: sidebar.selection) {
-                lastSelectionByMachine[activeConnectionID] = current
-            }
-        }
+        selectSessionRecord(run.record, expanding: run.project)
         if let tab = run.tab(containing: paneID) { run.selectTab(tab.id) }
         render()
         run.layout.focus(paneID)

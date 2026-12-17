@@ -26,7 +26,9 @@ extension ProjectSidebar {
         case .space(let id): parent = document.space(withID: id)
         case .project(let id): parent = document.projects.first { $0.id == id }
         }
-        outlineView.setDropItem(parent, dropChildIndex: drop.childIndex)
+        let visibleCount = outlineView.numberOfChildren(ofItem: parent)
+        let clampedIndex = drop.childIndex < 0 ? drop.childIndex : min(drop.childIndex, visibleCount)
+        outlineView.setDropItem(parent, dropChildIndex: clampedIndex)
         return .move
     }
 

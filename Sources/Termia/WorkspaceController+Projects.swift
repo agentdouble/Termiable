@@ -147,11 +147,14 @@ extension WorkspaceController {
         leaveTab()
         composer = .newProject
         let initialConnection = connection ?? document.connection(withID: space?.connectionID)
-        composerConnection = initialConnection
-        let lockedToSpaceMachine = space?.connectionID != nil && initialConnection != nil
-        let initialHeading = lockedToSpaceMachine
-            ? "\(initialConnection!.name) · \(initialConnection!.projectsRoot)"
-            : (initialConnection?.projectsRoot ?? settings.projectsRoot)
+        composerConnection = space != nil ? document.connection(withID: space?.connectionID) : initialConnection
+        let lockedToSpaceMachine = space != nil
+        let initialHeading: String
+        if let conn = composerConnection {
+            initialHeading = lockedToSpaceMachine ? "\(conn.name) · \(conn.projectsRoot)" : conn.projectsRoot
+        } else {
+            initialHeading = settings.projectsRoot
+        }
         detail.compose(title: initialHeading, prompt: "New project", placeholder: "Project name",
                        fieldLabel: "Project name", button: "Create Project",
                        submit: { [weak self] in self?.createProject(named: $0, in: space) },
@@ -160,7 +163,7 @@ extension WorkspaceController {
                            self?.attachProject(in: space, on: self?.composerConnection)
                        },
                        connections: lockedToSpaceMachine ? nil : document.connections,
-                       selectedConnection: initialConnection,
+                       selectedConnection: composerConnection,
                        onMachine: { [weak self] connection in
                            self?.composerConnection = connection
                            self?.detail.updateHeading(connection?.projectsRoot ?? self?.settings.projectsRoot ?? "")
@@ -169,11 +172,14 @@ extension WorkspaceController {
 
     func createProject(named name: String, in space: WorkspaceSpace?) {
         if let connection = composerConnection {
+            let spaceID = space?.id
             remoteQueue.async { [weak self] in
                 let result = Result { try RemoteExecution.createFolder(connection, name: name) }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, !isShuttingDown else { return }
-                    do { try registerProject(URL(fileURLWithPath: result.get()), in: space, connection: connection) }
+                    guard let self, canSave, !isShuttingDown, view.window?.attachedSheet == nil,
+                          document.connections.contains(connection) else { return }
+                    let validSpace = spaceID.flatMap { self.document.space(withID: $0) }
+                    do { try registerProject(URL(fileURLWithPath: result.get()), in: validSpace, connection: connection) }
                     catch { showError("Couldn’t create project", error) }
                 }
             }
@@ -196,19 +202,22 @@ extension WorkspaceController {
         leaveTab()
         composer = .existingFolder
         let initialConnection = connection ?? document.connection(withID: space?.connectionID)
-        composerConnection = initialConnection
-        let lockedToSpaceMachine = space?.connectionID != nil && initialConnection != nil
-        let initialHeading = lockedToSpaceMachine
-            ? "\(initialConnection!.name) · \(initialConnection!.projectsRoot)"
-            : (initialConnection?.projectsRoot ?? "")
+        composerConnection = space != nil ? document.connection(withID: space?.connectionID) : initialConnection
+        let lockedToSpaceMachine = space != nil
+        let initialHeading: String
+        if let conn = composerConnection {
+            initialHeading = lockedToSpaceMachine ? "\(conn.name) · \(conn.projectsRoot)" : conn.projectsRoot
+        } else {
+            initialHeading = ""
+        }
         detail.compose(title: initialHeading, prompt: "Attach a folder",
-                       placeholder: initialConnection?.projectsRoot ?? "/Users/you/Projects/my-project",
+                       placeholder: composerConnection?.projectsRoot ?? "/Users/you/Projects/my-project",
                        fieldLabel: "Project folder path", button: "Add Project", preferredFieldWidth: 520,
                        submit: { [weak self] in self?.addFolder(at: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
                        browse: { [weak self] in self?.browseForProject(in: space) },
                        connections: lockedToSpaceMachine ? nil : document.connections,
-                       selectedConnection: initialConnection,
+                       selectedConnection: composerConnection,
                        onMachine: { [weak self] connection in
                            self?.composerConnection = connection
                            self?.detail.updateHeading(connection?.projectsRoot ?? "")
@@ -242,11 +251,14 @@ extension WorkspaceController {
 
     func addFolder(at input: String, in space: WorkspaceSpace?) {
         if let connection = composerConnection {
+            let spaceID = space?.id
             remoteQueue.async { [weak self] in
                 let result = Result { try RemoteExecution.folders(connection, at: input).path }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, !isShuttingDown else { return }
-                    do { try registerProject(URL(fileURLWithPath: result.get()), in: space, connection: connection) }
+                    guard let self, canSave, !isShuttingDown, view.window?.attachedSheet == nil,
+                          document.connections.contains(connection) else { return }
+                    let validSpace = spaceID.flatMap { self.document.space(withID: $0) }
+                    do { try registerProject(URL(fileURLWithPath: result.get()), in: validSpace, connection: connection) }
                     catch { showError("Couldn’t add project", error) }
                 }
             }
@@ -498,7 +510,7 @@ extension WorkspaceController {
             selection = updated.space(withID: project.spaceID).map { $0 as AnyObject }
                 ?? updated.activeProjects.first(where: { $0.connectionID == project.connectionID }).map { $0 as AnyObject }
                 ?? project.connectionID.flatMap { sidebar.machineNode(for: $0) }
-                ?? updated.projects.first.map { $0 as AnyObject }
+                ?? updated.activeProjects.first.map { $0 as AnyObject }
                 ?? updated.spaces.first
         } else {
             selection = previousSelection as AnyObject?

@@ -152,20 +152,30 @@ final class AgentUsageTests: XCTestCase {
 
     func testFooterFitsTheMinimumSidebarAndExposesAllProviderValues() throws {
         _ = NSApplication.shared
-        let sidebar = ProjectSidebar()
-        sidebar.view.frame = NSRect(x: 0, y: 0, width: 220, height: 640)
-        sidebar.view.layoutSubtreeIfNeeded()
-        let buttons = sidebar.view.subviews.compactMap { $0 as? AgentUsageButton }
+        let rail = WorkspaceRail()
+        rail.view.frame = NSRect(x: 0, y: 0, width: WorkspaceRail.width, height: 640)
+        rail.view.layoutSubtreeIfNeeded()
+        let buttons = rail.usageButtons
         XCTAssertEqual(buttons.map(\.agent), [.codex, .claude, .agy])
         for button in buttons {
             button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
                 AgentUsageWindow(title: "7 days", usedPercent: 38, resetsAt: nil),
             ], capturedAt: Date())))
             XCTAssertEqual(button.accessibilityValue() as? String, "62% remaining")
-            XCTAssertTrue(sidebar.view.bounds.contains(button.frame))
+            let rectInRail = button.convert(button.bounds, to: rail.view)
+            XCTAssertTrue(rail.view.bounds.contains(rectInRail))
         }
         for pair in zip(buttons, buttons.dropFirst()) {
-            XCTAssertLessThanOrEqual(pair.0.frame.maxX, pair.1.frame.minX)
+            let first = pair.0.convert(pair.0.bounds, to: rail.view)
+            let second = pair.1.convert(pair.1.bounds, to: rail.view)
+            XCTAssertLessThanOrEqual(second.maxY, first.minY)
         }
+
+        // Rail must also lay out cleanly at minimum window height (340pt) with many SSH machines.
+        let connections = (1...6).map { SSHConnection(name: "host-\($0)", host: "host-\($0).local") }
+        rail.updateMachines(connections, activeConnectionID: connections.first?.id)
+        rail.view.frame = NSRect(x: 0, y: 0, width: WorkspaceRail.width, height: 340)
+        rail.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(rail.view.hasAmbiguousLayout)
     }
 }

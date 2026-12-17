@@ -59,33 +59,37 @@ enum TerminalKeyboard {
 
         switch event.keyCode {
         case 53: // Escape
-            if kittyFlags.contains(.disambiguate) || kittyFlags.contains(.reportAllKeys) || !eventSuffix.isEmpty {
+            if kittyFlags.contains(.disambiguate) || kittyFlags.contains(.reportAllKeys) {
                 return csiU(codepoint: 27, modifier: modifier, eventSuffix: eventSuffix)
             }
+            if isKeyUp { return nil }
             if modifyOtherKeys >= 1 && modifier > 1 { return "\u{1b}[27;\(modifier);27~" }
             return option ? "\u{1b}\u{1b}" : "\u{1b}"
 
         case 51: // Backspace / Delete
-            if !kittyFlags.isEmpty && (modifier > 1 || kittyFlags.contains(.reportAllKeys) || !eventSuffix.isEmpty) {
+            if !kittyFlags.isEmpty && (modifier > 1 || kittyFlags.contains(.reportAllKeys)) {
                 return csiU(codepoint: 127, modifier: modifier, eventSuffix: eventSuffix)
             }
+            if isKeyUp { return nil }
             if modifyOtherKeys >= 2 && modifier > 1 { return "\u{1b}[27;\(modifier);127~" }
             if option { return "\u{1b}\u{7f}" }
             if control { return "\u{08}" }
             return "\u{7f}"
 
         case 36, 76: // Return / Keypad Enter
-            if !kittyFlags.isEmpty && (modifier > 1 || kittyFlags.contains(.reportAllKeys) || !eventSuffix.isEmpty) {
+            if !kittyFlags.isEmpty && (modifier > 1 || kittyFlags.contains(.reportAllKeys)) {
                 return csiU(codepoint: 13, modifier: modifier, eventSuffix: eventSuffix)
             }
+            if isKeyUp { return nil }
             if modifyOtherKeys >= 1 && modifier > 1 { return "\u{1b}[27;\(modifier);13~" }
             if option { return "\u{1b}\r" }
             return "\r"
 
         case 48: // Tab
-            if !kittyFlags.isEmpty && (modifier > 1 || kittyFlags.contains(.reportAllKeys) || !eventSuffix.isEmpty) {
+            if !kittyFlags.isEmpty && (modifier > 1 || kittyFlags.contains(.reportAllKeys)) {
                 return csiU(codepoint: 9, modifier: modifier, eventSuffix: eventSuffix)
             }
+            if isKeyUp { return nil }
             if shift && !control && !option { return "\u{1b}[Z" }
             if modifyOtherKeys >= 1 && modifier > 1 { return "\u{1b}[27;\(modifier);9~" }
             return "\t"
@@ -97,11 +101,15 @@ enum TerminalKeyboard {
         if control {
             return encodeControlKey(event, modifier: modifier, shift: shift,
                                     kittyFlags: kittyFlags, modifyOtherKeys: modifyOtherKeys,
-                                    eventSuffix: eventSuffix)
+                                    eventSuffix: eventSuffix, isKeyUp: isKeyUp)
         }
 
-        // Report all keys / key-up events when explicitly requested by Kitty keyboard mode.
-        if kittyFlags.contains(.reportAllKeys) || isKeyUp {
+        // Report all keys (and their release events) only when reportAllKeys is explicitly enabled.
+        if kittyFlags.contains(.reportAllKeys) {
+            // Preserve macOS dead keys and IME composition (empty characters on keyDown without Ctrl/Option).
+            if !isKeyUp && !option && (event.characters?.isEmpty ?? false) {
+                return nil
+            }
             guard let (unshifted, shifted) = printableScalars(for: event, shift: shift) else { return nil }
             let base = baseLayoutKey[event.keyCode]
             let keyField = kittyKeyField(
@@ -121,13 +129,13 @@ enum TerminalKeyboard {
 
     private static func encodeControlKey(_ event: NSEvent, modifier: Int, shift: Bool,
                                          kittyFlags: KittyKeyboardFlags, modifyOtherKeys: Int,
-                                         eventSuffix: String) -> String? {
+                                         eventSuffix: String, isKeyUp: Bool) -> String? {
         let scalars = printableScalars(for: event, shift: shift)
         let base = baseLayoutKey[event.keyCode]
-        guard let unshifted = scalars?.unshifted ?? base else { return event.characters }
+        guard let unshifted = scalars?.unshifted ?? base else { return isKeyUp ? nil : event.characters }
         let shifted = shift ? scalars?.shifted : nil
 
-        if kittyFlags.contains(.disambiguate) || kittyFlags.contains(.reportAllKeys) || !eventSuffix.isEmpty {
+        if kittyFlags.contains(.disambiguate) || kittyFlags.contains(.reportAllKeys) {
             let keyField = kittyKeyField(
                 unshifted: unshifted,
                 shifted: shifted,
@@ -136,6 +144,7 @@ enum TerminalKeyboard {
             )
             return csiU(keyField: keyField, modifier: modifier, eventSuffix: eventSuffix)
         }
+        if isKeyUp { return nil }
 
         let target = shifted ?? unshifted
         if modifyOtherKeys >= 2, shift || legacyControlByte(for: unshifted) == nil {
@@ -169,6 +178,16 @@ enum TerminalKeyboard {
         guard let raw = ignoring.unicodeScalars.first, raw.value >= 0x20 else {
             if let base = baseLayoutKey[event.keyCode] { return (base, nil) }
             return nil
+        }
+        if shift,
+           let unshiftedText = event.characters(byApplyingModifiers: []),
+           let unshiftedScalar = unshiftedText.unicodeScalars.first,
+           unshiftedScalar.value >= 0x20 {
+            let lower = String(unshiftedScalar).lowercased().unicodeScalars.first ?? unshiftedScalar
+            if raw != lower {
+                return (lower, raw)
+            }
+            return (lower, nil)
         }
         let lower = String(raw).lowercased().unicodeScalars.first ?? raw
         if shift && raw != lower {

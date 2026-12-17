@@ -253,6 +253,47 @@ final class TerminalCompatibilityTests: XCTestCase {
         session.onOutput = nil
     }
 
+    func testKittyKeyUpDoesNotEmitSpuriousPlainReleasesAndDeadKeysBypassReportAllKeys() throws {
+        _ = NSApplication.shared
+        let terminal = Terminal()
+        // Flags 3 = disambiguate (1) + reportEventTypes (2), WITHOUT reportAllKeys (8)
+        terminal.feed("\u{1b}[>3u".utf8)
+        let plainKeyUp = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyUp, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "a", charactersIgnoringModifiers: "a",
+            isARepeat: false, keyCode: 0
+        ))
+        XCTAssertNil(TerminalKeyboard.specialSequence(for: plainKeyUp, terminal: terminal, isKeyUp: true))
+
+        let plainEnterUp = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyUp, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: false, keyCode: 36
+        ))
+        XCTAssertNil(TerminalKeyboard.specialSequence(for: plainEnterUp, terminal: terminal, isKeyUp: true))
+
+        // Dead key under reportAllKeys (flag 8) returns nil so AppKit NSTextInputClient composes it.
+        terminal.feed("\u{1b}[>8u".utf8)
+        let deadKeyDown = try keyEvent(33, flags: [], characters: "", ignoring: "^")
+        XCTAssertNil(TerminalKeyboard.specialSequence(for: deadKeyDown, terminal: terminal))
+    }
+
+    func testPaletteChangeCallbackObservesPreviousThemeBeforeMutationForMode2031() {
+        _ = NSApplication.shared
+        let appearance = TerminalAppearance(style: .init(theme: .termia), interfaceAppearance: .night)
+        let terminal = Terminal()
+        let view = TerminalView(terminal: terminal, appearance: appearance)
+        var observedPriorLight: Bool?
+        view.onPaletteChanged = { _ in
+            observedPriorLight = terminal.themeColors.background.isLight
+        }
+        appearance.setInterfaceAppearance(.day)
+        XCTAssertEqual(observedPriorLight, false)
+        XCTAssertTrue(terminal.themeColors.background.isLight)
+    }
+
     private func keyEvent(_ code: UInt16, flags: NSEvent.ModifierFlags = [],
                           characters: String = "", ignoring: String = "") throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,

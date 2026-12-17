@@ -71,6 +71,9 @@ final class WorkspaceRail: NSViewController {
     private let codexUsage = AgentUsageButton(agent: .codex)
     private let claudeUsage = AgentUsageButton(agent: .claude)
     private let agyUsage = AgentUsageButton(agent: .agy)
+    var usageButtons: [AgentUsageButton] { [codexUsage, claudeUsage, agyUsage] }
+    private let railScroll = NSScrollView()
+    private let railContent = RailFlippedContentView()
     private let activeIndicator = RailIndicatorView()
     private var indicatorCenterY: NSLayoutConstraint?
     private var activeTab: WorkspaceTab?
@@ -152,9 +155,21 @@ final class WorkspaceRail: NSViewController {
         bottomStack.alignment = .centerX
         bottomStack.spacing = 6
 
-        for child in [topDivider, topStack, usageStack, utilityDivider, bottomStack, activeIndicator] as [NSView] {
+        railScroll.drawsBackground = false
+        railScroll.borderType = .noBorder
+        railScroll.hasVerticalScroller = false
+        railScroll.hasHorizontalScroller = false
+        railScroll.autohidesScrollers = true
+        railScroll.documentView = railContent
+        railScroll.translatesAutoresizingMaskIntoConstraints = false
+        railContent.translatesAutoresizingMaskIntoConstraints = false
+        topDivider.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topDivider)
+        view.addSubview(railScroll)
+
+        for child in [topStack, usageStack, utilityDivider, bottomStack, activeIndicator] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(child)
+            railContent.addSubview(child)
         }
 
         for button in [projectsButton, agentsButton, chatButton, kanbanButton, factoryButton, appearanceButton, archivesButton, settingsButton] {
@@ -164,31 +179,46 @@ final class WorkspaceRail: NSViewController {
             ])
         }
 
+        let matchViewportHeight = railContent.heightAnchor.constraint(equalTo: railScroll.contentView.heightAnchor)
+        matchViewportHeight.priority = .defaultLow
+
         NSLayoutConstraint.activate([
             topDivider.topAnchor.constraint(equalTo: view.topAnchor, constant: 35),
             topDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topDivider.heightAnchor.constraint(equalToConstant: 1),
 
+            railScroll.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
+            railScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            railScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            railScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            railContent.leadingAnchor.constraint(equalTo: railScroll.contentView.leadingAnchor),
+            railContent.trailingAnchor.constraint(equalTo: railScroll.contentView.trailingAnchor),
+            railContent.topAnchor.constraint(equalTo: railScroll.contentView.topAnchor),
+            railContent.widthAnchor.constraint(equalTo: railScroll.contentView.widthAnchor),
+            railContent.heightAnchor.constraint(greaterThanOrEqualTo: railScroll.contentView.heightAnchor),
+            matchViewportHeight,
+
             machineDivider.widthAnchor.constraint(equalToConstant: 24),
             machineDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            topStack.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 10),
-            topStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            topStack.topAnchor.constraint(equalTo: railContent.topAnchor, constant: 10),
+            topStack.centerXAnchor.constraint(equalTo: railContent.centerXAnchor),
 
-            bottomStack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
-            bottomStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bottomStack.bottomAnchor.constraint(equalTo: railContent.bottomAnchor, constant: -10),
+            bottomStack.centerXAnchor.constraint(equalTo: railContent.centerXAnchor),
 
             utilityDivider.bottomAnchor.constraint(equalTo: bottomStack.topAnchor, constant: -8),
-            utilityDivider.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            utilityDivider.centerXAnchor.constraint(equalTo: railContent.centerXAnchor),
             utilityDivider.widthAnchor.constraint(equalToConstant: 24),
             utilityDivider.heightAnchor.constraint(equalToConstant: 1),
 
             usageStack.bottomAnchor.constraint(equalTo: utilityDivider.topAnchor, constant: -8),
-            usageStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            usageStack.centerXAnchor.constraint(equalTo: railContent.centerXAnchor),
             usageStack.topAnchor.constraint(greaterThanOrEqualTo: topStack.bottomAnchor, constant: 12),
 
-            activeIndicator.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            activeIndicator.leadingAnchor.constraint(equalTo: railContent.leadingAnchor),
             activeIndicator.widthAnchor.constraint(equalToConstant: 2.5),
             activeIndicator.heightAnchor.constraint(equalToConstant: 16),
         ])
@@ -321,6 +351,10 @@ final class WorkspaceRail: NSViewController {
     @objc private func openArchivedProjects() { onShowArchivedProjects?() }
     @objc private func openSettings() { onSettings?() }
     @objc private func toggleAppearance() { onToggleAppearance?() }
+}
+
+private final class RailFlippedContentView: NSView {
+    override var isFlipped: Bool { true }
 }
 
 private final class RailIndicatorView: NSView {

@@ -114,7 +114,7 @@ extension WorkspaceController {
         }
 
         if !isSelected(run.record) {
-            sidebar.select(run.record, expanding: run.project)
+            selectSessionRecord(run.record, expanding: run.project)
             document.selectedSessionID = run.record.id
         }
         _ = run.refreshAgentMetadata()
@@ -139,7 +139,7 @@ extension WorkspaceController {
               view.window?.attachedSheet == nil else { return false }
         leaveTab(restoreSelection: false)
         composer = nil
-        sidebar.select(record, expanding: project(containing: record))
+        selectSessionRecord(record, expanding: project(containing: record))
         record.selectedChatableTabID = id
         record.selectedChromeTabID = nil
         record.fileExplorerSelected = nil

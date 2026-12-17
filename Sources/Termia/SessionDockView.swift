@@ -35,11 +35,17 @@ final class SessionDockView: NSView {
         registerForDraggedTypes([DockDrag.type])
         preview.isHidden = true
         addSubview(preview)
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let window, event.window === window,
                   !isHiddenOrHasHiddenAncestor, let model else { return event }
             let point = convert(event.locationInWindow, from: nil)
             if bounds.contains(point), let group = group(at: point), group.id != model.activeGroup {
+                // Let clicks on the inactive group's tab bar handle tab selection/closing directly
+                // without rebuilding the tab bar mid-click or launching a closing dormant pane.
+                if let pane = groups[group.id] {
+                    let barRect = pane.bar.convert(pane.bar.bounds, to: self)
+                    if barRect.contains(point) { return event }
+                }
                 onSelect?(group.selected)
             }
             return event
@@ -214,12 +220,15 @@ private final class DockGroupView: NSView {
     required init?(coder: NSCoder) { nil }
     func highlight(_ active: Bool) { layer?.borderWidth = active ? 1 : 0 }
     func show(_ view: NSView?) {
-        guard content !== view else { (view as? TerminalSplitView)?.mountTerminals(); return }
-        // Another group may already have adopted this view during the same
-        // update (for example a new group inserted before its source).
+        if content === view, view?.superview === self {
+            (view as? TerminalSplitView)?.mountTerminals()
+            return
+        }
+        // Another group (or Agents overview card) may already have adopted this view.
         if content?.superview === self { content?.removeFromSuperview() }
         content = view
         if let view {
+            if view.superview != nil, view.superview !== self { view.removeFromSuperview() }
             view.translatesAutoresizingMaskIntoConstraints = true
             view.autoresizingMask = [.width, .height]
             addSubview(view, positioned: .below, relativeTo: bar)

@@ -46,7 +46,7 @@ extension WorkspaceController {
         guard let record = explorerRecord(id), project(containing: record)?.archivedAt == nil,
               view.window?.attachedSheet == nil else { return false }
         leaveTab(restoreSelection: false); composer = nil
-        sidebar.select(record, expanding: project(containing: record))
+        selectSessionRecord(record, expanding: project(containing: record))
         record.fileExplorerSelected = true; record.gitDiffSelected = nil; record.selectedChromeTabID = nil; record.selectedChatableTabID = nil
         document.selectedSessionID = record.id
         saveExplorerState(); render(focus: true); return true

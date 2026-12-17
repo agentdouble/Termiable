@@ -30,6 +30,8 @@ final class TerminalView: NSView, NSTextInputClient {
     private var selection: ClosedRange<Int>?
     private var pressedLink: URL?
     private var mouseCapturedDown = false
+    private var rightMouseCapturedDown = false
+    private var otherMouseCapturedDown = false
     private var lastReportedMouseCell: (Int, Int)?
     private var hoverTrackingArea: NSTrackingArea?
     private var reportedFocus = false
@@ -75,6 +77,11 @@ final class TerminalView: NSView, NSTextInputClient {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if scrollback > terminal.historyCount {
+            scrollback = terminal.historyCount
+            selection = nil
+            needsDisplay = true
+        }
         if let window {
             NotificationCenter.default.addObserver(self, selector: #selector(windowKeyStateChanged),
                                                    name: NSWindow.didBecomeKeyNotification, object: window)
@@ -95,8 +102,8 @@ final class TerminalView: NSView, NSTextInputClient {
     }
 
     func paletteDidChange(_ palette: TerminalPalette) {
-        terminal.themeColors = palette.themeRGB
         onPaletteChanged?(palette)
+        terminal.themeColors = palette.themeRGB
         needsDisplay = true
     }
 
@@ -541,7 +548,8 @@ final class TerminalView: NSView, NSTextInputClient {
                                       beginsGesture: event.phase.contains(.began), rowHeight: cellHeight)
         guard steps != 0 else { return }
         let (column, row) = cellCoordinates(for: event)
-        if let report = TerminalScrollInput.report(steps: steps, column: column, row: row,
+        if scrollback == 0,
+           let report = TerminalScrollInput.report(steps: steps, column: column, row: row,
                                                   flags: event.modifierFlags, terminal: terminal) {
             // Wheel reports must not reset local scrollback as typing does.
             emitTerminalReport(report)
@@ -633,6 +641,7 @@ final class TerminalView: NSView, NSTextInputClient {
         window?.makeFirstResponder(self)
         if capturesMouse(for: event) {
             let (column, row) = cellCoordinates(for: event)
+            rightMouseCapturedDown = true
             lastReportedMouseCell = (column, row)
             if let report = TerminalMouseInput.report(.press(button: 2), column: column, row: row,
                                                       flags: event.modifierFlags, terminal: terminal) {
@@ -640,11 +649,12 @@ final class TerminalView: NSView, NSTextInputClient {
             }
             return
         }
+        rightMouseCapturedDown = false
         super.rightMouseDown(with: event)
     }
 
     override func rightMouseDragged(with event: NSEvent) {
-        guard capturesMouse(for: event) else { super.rightMouseDragged(with: event); return }
+        guard rightMouseCapturedDown else { super.rightMouseDragged(with: event); return }
         let (column, row) = cellCoordinates(for: event)
         if lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row {
             lastReportedMouseCell = (column, row)
@@ -656,7 +666,8 @@ final class TerminalView: NSView, NSTextInputClient {
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        guard capturesMouse(for: event) else { super.rightMouseUp(with: event); return }
+        guard rightMouseCapturedDown else { super.rightMouseUp(with: event); return }
+        rightMouseCapturedDown = false
         lastReportedMouseCell = nil
         let (column, row) = cellCoordinates(for: event)
         if let report = TerminalMouseInput.report(.release(button: 2), column: column, row: row,
@@ -667,7 +678,12 @@ final class TerminalView: NSView, NSTextInputClient {
 
     override func otherMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard capturesMouse(for: event), event.buttonNumber == 2 else { super.otherMouseDown(with: event); return }
+        guard capturesMouse(for: event), event.buttonNumber == 2 else {
+            otherMouseCapturedDown = false
+            super.otherMouseDown(with: event)
+            return
+        }
+        otherMouseCapturedDown = true
         let (column, row) = cellCoordinates(for: event)
         lastReportedMouseCell = (column, row)
         if let report = TerminalMouseInput.report(.press(button: 1), column: column, row: row,
@@ -677,7 +693,7 @@ final class TerminalView: NSView, NSTextInputClient {
     }
 
     override func otherMouseDragged(with event: NSEvent) {
-        guard capturesMouse(for: event), event.buttonNumber == 2 else { super.otherMouseDragged(with: event); return }
+        guard otherMouseCapturedDown, event.buttonNumber == 2 else { super.otherMouseDragged(with: event); return }
         let (column, row) = cellCoordinates(for: event)
         if lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row {
             lastReportedMouseCell = (column, row)
@@ -689,7 +705,8 @@ final class TerminalView: NSView, NSTextInputClient {
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        guard capturesMouse(for: event), event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        guard otherMouseCapturedDown, event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        otherMouseCapturedDown = false
         lastReportedMouseCell = nil
         let (column, row) = cellCoordinates(for: event)
         if let report = TerminalMouseInput.report(.release(button: 1), column: column, row: row,
@@ -757,21 +774,41 @@ final class TerminalView: NSView, NSTextInputClient {
     private func wordSelection(at event: NSEvent) -> ClosedRange<Int>? {
         let index = cellIndex(for: event)
         let row = index / terminal.columns
-        let column = index % terminal.columns
+        var column = index % terminal.columns
         let line = terminal.line(at: row, scrollback: scrollback)
         guard line.indices.contains(column) else { return index...index }
+        if line[column].width == 0 && column > 0 { column -= 1 }
+        let rowStart = row * terminal.columns
         let isWord: (Cell) -> Bool = { cell in
             guard cell.width > 0, !cell.text.isEmpty else { return false }
             return cell.text.unicodeScalars.allSatisfy { scalar in
                 CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == "-" || scalar == "." || scalar == "/"
             }
         }
-        guard isWord(line[column]) else { return index...index }
+        guard isWord(line[column]) else {
+            let wideEnd = (line[column].width == 2 && column + 1 < line.count && line[column + 1].width == 0) ? column + 1 : column
+            return (rowStart + column)...(rowStart + wideEnd)
+        }
         var start = column
         var end = column
-        while start > 0 && (line[start - 1].width == 0 || isWord(line[start - 1])) { start -= 1 }
-        while end + 1 < line.count && (line[end + 1].width == 0 || isWord(line[end + 1])) { end += 1 }
-        let rowStart = row * terminal.columns
+        if end + 1 < line.count && line[end + 1].width == 0 { end += 1 }
+        while start > 0 {
+            if line[start - 1].width == 0 {
+                if start >= 2 && isWord(line[start - 2]) {
+                    start -= 2
+                } else {
+                    break
+                }
+            } else if isWord(line[start - 1]) {
+                start -= 1
+            } else {
+                break
+            }
+        }
+        while end + 1 < line.count && isWord(line[end + 1]) {
+            end += 1
+            if end + 1 < line.count && line[end + 1].width == 0 { end += 1 }
+        }
         return (rowStart + start)...(rowStart + end)
     }
 

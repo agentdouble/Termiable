@@ -66,7 +66,7 @@ extension WorkspaceController {
               view.window?.attachedSheet == nil else { return false }
         leaveTab(restoreSelection: false)
         composer = nil
-        sidebar.select(record, expanding: project(containing: record))
+        selectSessionRecord(record, expanding: project(containing: record))
         record.gitDiffSelected = true
         record.fileExplorerSelected = nil
         record.selectedChromeTabID = nil

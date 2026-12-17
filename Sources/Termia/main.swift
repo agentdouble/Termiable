@@ -97,17 +97,21 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func addProject(_ sender: Any?) {
-        showWorkspace(nil)
-        workspaceWindow?.workspace.addProject()
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.leaveTab()
+        let activeConn = workspaceWindow?.workspace.activeConnection
+        workspaceWindow?.workspace.addProject(on: activeConn)
     }
 
     @objc private func newSpace(_ sender: Any?) {
-        showWorkspace(nil)
-        workspaceWindow?.workspace.newSpace()
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.leaveTab()
+        let activeConn = workspaceWindow?.workspace.activeConnection
+        workspaceWindow?.workspace.newSpace(on: activeConn)
     }
 
     @objc private func newSession(_ sender: Any?) {
-        showWorkspace(nil)
+        workspaceWindow?.showWindow(nil)
         workspaceWindow?.workspace.newSession()
     }
 
@@ -154,6 +158,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let application = add(AppIdentity.displayName)
         application.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",").target = self
         application.addItem(.separator())
+        application.addItem(withTitle: "Hide \(AppIdentity.displayName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = application.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        application.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        application.addItem(.separator())
         application.addItem(withTitle: "Quit \(AppIdentity.displayName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let shell = add("File")
@@ -169,6 +178,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         addShortcut(.closeWindow, to: shell, selector: #selector(NSWindow.performClose(_:)))
 
         let edit = add("Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(TerminalView.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(TerminalView.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")

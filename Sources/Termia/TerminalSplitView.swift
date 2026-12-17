@@ -84,6 +84,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
     func split(_ sourceID: UUID, direction: TerminalSplitDirection,
                adding id: UUID, number: Int, terminal: TerminalView) -> Bool {
         guard let source = slots[sourceID], source.superview != nil, slots[id] == nil else { return false }
+        pendingFractions = nil
         let branch = TerminalDivider(frame: source.frame, direction: direction)
         let newSlot = TerminalSlot(id: id, number: number, terminal: terminal)
         newSlot.autoresizingMask = [.width, .height]
@@ -113,6 +114,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
     func removePane(_ id: UUID) {
         guard let slot = slots[id], let branch = slot.superview as? TerminalDivider,
               let sibling = branch.arrangedSubviews.first(where: { $0 !== slot }) else { return }
+        pendingFractions = nil
         let wasActive = activeID == id
         let focused = window?.firstResponder as? TerminalView
         sibling.removeFromSuperview()

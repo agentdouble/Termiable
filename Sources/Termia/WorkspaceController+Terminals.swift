@@ -16,15 +16,18 @@ extension WorkspaceController {
         } else if let space = sidebar.selection as? WorkspaceSpace {
             let spaceProjects = projects.filter { $0.spaceID == space.id }
             if spaceProjects.count == 1, let project = spaceProjects.first { newSession(in: project) }
-            else if projects.isEmpty { addProject(in: space) }
+            else if spaceProjects.isEmpty { addProject(in: space) }
         } else if let connID = activeConnectionID, let connection = document.connection(withID: connID) {
             let machineProjects = projects.filter { $0.connectionID == connID }
             if machineProjects.count == 1, let project = machineProjects.first { newSession(in: project) }
             else if machineProjects.isEmpty { addProject(in: nil, on: connection) }
-        } else if projects.count == 1, let project = projects.first {
-            newSession(in: project)
         } else {
-            newTerminal()
+            let localProjects = projects.filter { effectiveConnectionID($0.connectionID) == nil }
+            if localProjects.count == 1, let project = localProjects.first {
+                newSession(in: project)
+            } else {
+                newTerminal()
+            }
         }
     }
 
@@ -384,6 +387,7 @@ extension WorkspaceController {
             handleRemoteShellExit(pane, in: run, status: status)
             return
         }
+        AgentBrowserCoordinator.shared.revoke(pane.id)
         if pane.restartRequested {
             restartPane(pane, in: run)
             return
@@ -402,7 +406,13 @@ extension WorkspaceController {
             }
             pane.state = .failed
             pane.terminal.showMessage("Shell exited again before receiving input (\(ProcessExit.description(status))). Choose Open Shell from the session menu to retry.")
+        } else if run.record.chatableTabs?.isEmpty == false {
+            pane.cancelIdentityProbe()
+            pane.state = .saved
+            pane.program = nil
         } else {
+            fileExplorers.removeValue(forKey: run.record.id)?.checkpoint()
+            gitDiffs.removeValue(forKey: run.record.id)?.stopMonitoring()
             runs.removeValue(forKey: run.record.id)
             if pane.id != run.record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
         }
@@ -418,13 +428,14 @@ extension WorkspaceController {
     }
 
     func removePane(_ pane: WorkspacePane, from run: WorkspaceSession, remoteStopped: Bool = false) {
-        guard run.panes.count > 1 else { return }
+        guard !isShuttingDown, runs[run.record.id] === run, run.panes[pane.id] === pane, run.panes.count > 1 else { return }
         if !remoteStopped, let connection = run.connection {
             endRemotePanes(connection, ids: [pane.id]) { [weak self] in
                 self?.removePane(pane, from: run, remoteStopped: true)
             }
             return
         }
+        let wasActive = run.focusedPane?.id == pane.id
         AgentBrowserCoordinator.shared.revoke(pane.id)
         closeChromeTabs(ownedBy: pane.id, in: run.record)
         pane.cancelIdentityProbe()
@@ -434,7 +445,7 @@ extension WorkspaceController {
         run.removePane(pane)
         detail.agentOverview.removePane(pane.id)
         if pane.showsInAgentOverview || (run.panes.count == 1 && run.hasAgents) { refreshAgentOverview() }
-        refresh(run.record)
+        refresh(run.record, focus: isSelected(run.record) && wasActive)
     }
 
     func sessionActionLabel(_ record: SessionRecord) -> String? {
@@ -489,7 +500,11 @@ extension WorkspaceController {
         } else if run.hasActiveShell {
             stopPanes(Array(run.panes.values), in: run)
         } else if let pane = run.focusedPane {
-            restartPane(pane, in: run)
+            if pane.state == .saved {
+                launch(pane, in: run)
+            } else {
+                restartPane(pane, in: run)
+            }
         }
     }
 

@@ -202,6 +202,8 @@ final class SSHMachineSpacesTests: XCTestCase {
         XCTAssertFalse(WorkspaceMove.canApply(WorkspaceDrop(item: WorkspaceDragItem(radisProject)!, destination: .machine(codein.id), childIndex: -1), to: document))
         XCTAssertFalse(WorkspaceMove.canApply(WorkspaceDrop(item: WorkspaceDragItem(radisB)!, destination: .root, childIndex: -1), to: document))
         XCTAssertFalse(WorkspaceMove.canApply(WorkspaceDrop(item: WorkspaceDragItem(radisB)!, destination: .machine(codein.id), childIndex: -1), to: document))
+        // Remote project must also be rejected when dropped into a local space.
+        XCTAssertFalse(WorkspaceMove.canApply(WorkspaceDrop(item: WorkspaceDragItem(radisProject)!, destination: .space(localSpace.id), childIndex: -1), to: document))
     }
 
     func testSessionIndexOrdersLocalBeforeSSHMachinesAndSpaces() throws {

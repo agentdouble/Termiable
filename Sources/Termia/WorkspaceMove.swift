@@ -108,14 +108,13 @@ enum WorkspaceMove {
             }
         case .space(let id):
             guard let space = document.space(withID: id) else { return false }
+            let targetConnection = resolvedConnection(space.connectionID)
             switch item {
             case is WorkspaceSpace:
                 return false
             case let project as WorkspaceProject:
-                guard let targetConnection = resolvedConnection(space.connectionID) else { return true }
                 return resolvedConnection(project.connectionID) == targetConnection
             case let record as SessionRecord:
-                guard let targetConnection = resolvedConnection(space.connectionID) else { return true }
                 return sessionConnection(record) == targetConnection
             default:
                 return false
@@ -135,8 +134,9 @@ enum WorkspaceMove {
         switch container {
         case .project(let id): return document.activeProjects.first { $0.id == id }?.sessions ?? []
         case .space(let id):
-            return document.activeProjects.filter { $0.spaceID == id }.map { $0 as AnyObject }
-                + document.sessions.filter { $0.spaceID == id }.map { $0 as AnyObject }
+            let targetConnection = resolvedConnection(document.space(withID: id)?.connectionID)
+            return document.activeProjects.filter { $0.spaceID == id && resolvedConnection($0.connectionID) == targetConnection }.map { $0 as AnyObject }
+                + document.sessions.filter { $0.spaceID == id && resolvedConnection($0.connectionID) == targetConnection }.map { $0 as AnyObject }
         case .machine(let id):
             return document.spaces.filter { $0.connectionID == id }.map { $0 as AnyObject }
                 + document.activeProjects.filter { ($0.spaceID == nil || !spaceIDs.contains($0.spaceID!)) && resolvedConnection($0.connectionID) == id }.map { $0 as AnyObject }
