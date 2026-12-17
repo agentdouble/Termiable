@@ -428,4 +428,18 @@ final class SubprocessRunnerTests: XCTestCase {
             }
         }
     }
+
+    func testNormallyExitingProcessWithDescendantHoldingStdoutDoesNotHang() throws {
+        let started = Date()
+        let result = try SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'parent-done'; (sleep 10) &"],
+            timeout: 0.4,
+            killGracePeriod: 0.1
+        )
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertEqual(result.terminationStatus, 0)
+        XCTAssertEqual(String(decoding: result.stdout, as: UTF8.self), "parent-done")
+        XCTAssertLessThan(elapsed, 2.0)
+    }
 }

@@ -46,7 +46,7 @@ enum GitDiffParser {
         var sections: [[String]] = []
         var current: [String] = []
         for line in allLines {
-            if line.hasPrefix("diff --git ") {
+            if line.hasPrefix("diff --git ") || line.hasPrefix("diff --cc ") || line.hasPrefix("diff --combined ") {
                 if !current.isEmpty { sections.append(current) }
                 current = [line]
             } else if !current.isEmpty {
@@ -59,11 +59,33 @@ enum GitDiffParser {
     }
 
     private static func parseFileSection(_ lines: [String], entryByPath: [String: GitStatusEntry], scope: GitDiffScope) -> GitDiffFile? {
-        guard let first = lines.first, first.hasPrefix("diff --git ") else { return nil }
-        let (headerOld, headerNew) = parseDiffHeaderPaths(first)
-        var oldPath: String? = headerOld
-        var newPath: String? = headerNew
+        guard let first = lines.first else { return nil }
+        let isCombined: Bool
+        var oldPath: String?
+        var newPath: String?
         var inferredStatus: GitFileStatus = .modified
+
+        if first.hasPrefix("diff --git ") {
+            isCombined = false
+            let (headerOld, headerNew) = parseDiffHeaderPaths(first)
+            oldPath = headerOld
+            newPath = headerNew
+        } else if first.hasPrefix("diff --cc ") {
+            isCombined = true
+            let path = unquoteIfNeeded(String(first.dropFirst("diff --cc ".count)))
+            oldPath = path
+            newPath = path
+            inferredStatus = .unmerged
+        } else if first.hasPrefix("diff --combined ") {
+            isCombined = true
+            let path = unquoteIfNeeded(String(first.dropFirst("diff --combined ".count)))
+            oldPath = path
+            newPath = path
+            inferredStatus = .unmerged
+        } else {
+            return nil
+        }
+
         var isBinary = false
         var hunks: [GitDiffHunk] = []
         var additions = 0
@@ -73,7 +95,7 @@ enum GitDiffParser {
         var index = 1
         while index < lines.count {
             let line = lines[index]
-            if line.hasPrefix("@@ ") { break }
+            if line.hasPrefix("@@ ") || line.hasPrefix("@@@ ") { break }
             if line.hasPrefix("new file mode ") { inferredStatus = .added }
             else if line.hasPrefix("deleted file mode ") { inferredStatus = .deleted }
             else if line.hasPrefix("rename from ") {
@@ -89,10 +111,10 @@ enum GitDiffParser {
                 newPath = unquoteIfNeeded(String(line.dropFirst("copy to ".count)))
                 inferredStatus = .copied
             } else if line.hasPrefix("--- ") {
-                let raw = String(line.dropFirst(4))
+                let raw = stripHeaderTrailingTab(String(line.dropFirst(4)))
                 if raw != "/dev/null" { oldPath = stripDiffPrefix(unquoteIfNeeded(raw), prefix: "a/") }
             } else if line.hasPrefix("+++ ") {
-                let raw = String(line.dropFirst(4))
+                let raw = stripHeaderTrailingTab(String(line.dropFirst(4)))
                 if raw != "/dev/null" { newPath = stripDiffPrefix(unquoteIfNeeded(raw), prefix: "b/") }
             } else if line.hasPrefix("Binary files ") || line == "GIT binary patch" {
                 isBinary = true
@@ -109,19 +131,58 @@ enum GitDiffParser {
 
         while index < lines.count {
             let line = lines[index]
-            guard line.hasPrefix("@@ ") else {
+            let isCombinedHunk = line.hasPrefix("@@@ ")
+            guard line.hasPrefix("@@ ") || isCombinedHunk else {
                 index += 1
                 continue
             }
-            let (oldStart, oldCount, newStart, newCount) = parseHunkHeader(line)
+            let (oldStart, oldCount, newStart, newCount, prefixColumns) = parseHunkHeader(line, combined: isCombined || isCombinedHunk)
             var oldLine = oldStart
             var newLine = newStart
             var hunkLines: [GitDiffLine] = []
             index += 1
 
-            while index < lines.count, !lines[index].hasPrefix("@@ ") {
+            while index < lines.count, !lines[index].hasPrefix("@@ "), !lines[index].hasPrefix("@@@ ") {
                 let raw = lines[index]
                 index += 1
+                if isCombined || isCombinedHunk {
+                    if raw.hasPrefix("\\ ") {
+                        if parsedLineCount < maxLinesPerFile {
+                            parsedLineCount += 1
+                            hunkLines.append(GitDiffLine(kind: .noNewline, oldLineNumber: nil, newLineNumber: nil, text: raw))
+                        } else {
+                            truncatedFile = true
+                        }
+                        continue
+                    }
+                    let cols = max(2, prefixColumns)
+                    let marker = String(raw.prefix(cols))
+                    let content = raw.count > cols ? String(raw.dropFirst(cols)) : ""
+                    let isAdd = marker.contains("+")
+                    let isDel = !isAdd && marker.contains("-")
+                    if parsedLineCount >= maxLinesPerFile {
+                        truncatedFile = true
+                        if isAdd { additions += 1 } else if isDel { deletions += 1 }
+                        continue
+                    }
+                    if isAdd {
+                        additions += 1
+                        parsedLineCount += 1
+                        hunkLines.append(GitDiffLine(kind: .addition, oldLineNumber: nil, newLineNumber: newLine, text: content))
+                        newLine += 1
+                    } else if isDel {
+                        deletions += 1
+                        parsedLineCount += 1
+                        hunkLines.append(GitDiffLine(kind: .deletion, oldLineNumber: oldLine, newLineNumber: nil, text: content))
+                        oldLine += 1
+                    } else {
+                        parsedLineCount += 1
+                        hunkLines.append(GitDiffLine(kind: .context, oldLineNumber: oldLine, newLineNumber: newLine, text: content))
+                        oldLine += 1
+                        newLine += 1
+                    }
+                    continue
+                }
                 if parsedLineCount >= maxLinesPerFile {
                     truncatedFile = true
                     if raw.hasPrefix("+") { additions += 1 }
@@ -395,56 +456,89 @@ enum GitDiffParser {
         return result
     }
 
+    private static func stripHeaderTrailingTab(_ raw: String) -> String {
+        if raw.hasPrefix("\"") {
+            var escaped = false
+            var idx = raw.index(after: raw.startIndex)
+            while idx < raw.endIndex {
+                let ch = raw[idx]
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    return String(raw[...idx])
+                }
+                idx = raw.index(after: idx)
+            }
+            return raw
+        }
+        if let tab = raw.firstIndex(of: "\t") {
+            return String(raw[..<tab])
+        }
+        return raw
+    }
+
     private static func parseDiffHeaderPaths(_ header: String) -> (String?, String?) {
         let rest = String(header.dropFirst("diff --git ".count))
-        // Typical format: "a/path b/path" or quoted "\"a/path\" \"b/path\"".
-        if rest.hasPrefix("\"") {
-            let parts = splitQuotedHeaderPaths(rest)
-            if parts.count == 2 {
-                return (stripDiffPrefix(parts[0], prefix: "a/"), stripDiffPrefix(parts[1], prefix: "b/"))
+        // Fast exact check for symmetric unquoted "a/<path> b/<path>" so paths containing " b/" parse unambiguously.
+        if rest.hasPrefix("a/"), !rest.hasSuffix("\""), rest.count >= 5, (rest.count - 1) % 2 == 0 {
+            let half = (rest.count - 1) / 2
+            let sepIdx = rest.index(rest.startIndex, offsetBy: half)
+            if rest[sepIdx] == " " {
+                let left = String(rest[..<sepIdx])
+                let right = String(rest[rest.index(after: sepIdx)...])
+                if left.hasPrefix("a/"), right.hasPrefix("b/"), left.dropFirst(2) == right.dropFirst(2) {
+                    let path = String(left.dropFirst(2))
+                    return (path, path)
+                }
             }
+        }
+        // Quoted left token (followed by quoted or unquoted right token).
+        if rest.hasPrefix("\"") {
+            if let closeEnd = closingQuoteEndIndex(in: rest), closeEnd < rest.endIndex, rest[closeEnd] == " " {
+                let leftRaw = String(rest[..<closeEnd])
+                let rightRaw = String(rest[rest.index(after: closeEnd)...])
+                return (
+                    stripDiffPrefix(unquoteIfNeeded(leftRaw), prefix: "a/"),
+                    stripDiffPrefix(unquoteIfNeeded(rightRaw), prefix: "b/")
+                )
+            }
+        }
+        // Unquoted left token followed by quoted right token: `a/old path "b/new\tpath"`.
+        if rest.hasSuffix("\""), let range = rest.range(of: " \"b/", options: .backwards) {
+            let leftRaw = String(rest[..<range.lowerBound])
+            let rightRaw = String(rest[rest.index(after: range.lowerBound)...])
+            return (
+                stripDiffPrefix(unquoteIfNeeded(leftRaw), prefix: "a/"),
+                stripDiffPrefix(unquoteIfNeeded(rightRaw), prefix: "b/")
+            )
         }
         // Scan for " b/" boundary; subsequent --- / +++ / rename headers override if ambiguous.
         if let range = rest.range(of: " b/", options: .backwards) {
             let left = String(rest[..<range.lowerBound])
             let right = String(rest[rest.index(after: range.lowerBound)...])
-            return (stripDiffPrefix(left, prefix: "a/"), stripDiffPrefix(right, prefix: "b/"))
+            return (stripDiffPrefix(unquoteIfNeeded(left), prefix: "a/"), stripDiffPrefix(unquoteIfNeeded(right), prefix: "b/"))
         }
         return (nil, nil)
     }
 
-    private static func splitQuotedHeaderPaths(_ text: String) -> [String] {
-        var results: [String] = []
-        var current = ""
-        var inQuotes = false
+    private static func closingQuoteEndIndex(in text: String) -> String.Index? {
+        guard text.hasPrefix("\"") else { return nil }
         var escaped = false
-        for char in text {
+        var idx = text.index(after: text.startIndex)
+        while idx < text.endIndex {
+            let ch = text[idx]
             if escaped {
-                current.append(char)
                 escaped = false
-                continue
-            }
-            if char == "\\" && inQuotes {
-                current.append(char)
+            } else if ch == "\\" {
                 escaped = true
-                continue
+            } else if ch == "\"" {
+                return text.index(after: idx)
             }
-            if char == "\"" {
-                inQuotes.toggle()
-                current.append(char)
-                continue
-            }
-            if char == " " && !inQuotes {
-                if !current.isEmpty {
-                    results.append(unquoteIfNeeded(current))
-                    current = ""
-                }
-                continue
-            }
-            current.append(char)
+            idx = text.index(after: idx)
         }
-        if !current.isEmpty { results.append(unquoteIfNeeded(current)) }
-        return results
+        return nil
     }
 
     private static func stripDiffPrefix(_ value: String, prefix: String) -> String {
@@ -490,17 +584,30 @@ enum GitDiffParser {
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    private static func parseHunkHeader(_ header: String) -> (Int, Int, Int, Int) {
+    private static func parseHunkHeader(_ header: String, combined: Bool = false) -> (Int, Int, Int, Int, Int) {
+        if combined, header.hasPrefix("@@@ ") {
+            let atCount = header.prefix { $0 == "@" }.count
+            let startOffset = min(header.count, atCount + 1)
+            let searchStart = header.index(header.startIndex, offsetBy: startOffset)
+            let closing = " " + String(repeating: "@", count: atCount)
+            guard let end = header.range(of: closing, range: searchStart..<header.endIndex) else {
+                return (1, 0, 1, 0, max(2, atCount - 1))
+            }
+            let tokens = header[searchStart..<end.lowerBound].split(separator: " ")
+            let old = tokens.first(where: { $0.hasPrefix("-") }).map { parseRangeToken($0.dropFirst()) } ?? (1, 0)
+            let new = tokens.last(where: { $0.hasPrefix("+") }).map { parseRangeToken($0.dropFirst()) } ?? (1, 0)
+            return (old.0, old.1, new.0, new.1, max(2, atCount - 1))
+        }
         // Matches: @@ -oldStart[,oldCount] +newStart[,newCount] @@
         guard let end = header.range(of: " @@", range: header.index(header.startIndex, offsetBy: 3)..<header.endIndex) else {
-            return (1, 0, 1, 0)
+            return (1, 0, 1, 0, 1)
         }
         let rangePart = header[header.index(header.startIndex, offsetBy: 3)..<end.lowerBound]
         let tokens = rangePart.split(separator: " ")
-        guard tokens.count >= 2 else { return (1, 0, 1, 0) }
+        guard tokens.count >= 2 else { return (1, 0, 1, 0, 1) }
         let old = parseRangeToken(tokens[0].dropFirst())
         let new = parseRangeToken(tokens[1].dropFirst())
-        return (old.0, old.1, new.0, new.1)
+        return (old.0, old.1, new.0, new.1, 1)
     }
 
     private static func parseRangeToken(_ token: Substring) -> (Int, Int) {

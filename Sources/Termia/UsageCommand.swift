@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import TerminalSession
 
 /// Small, bounded, background-only commands. No shells or credentials in arguments.
 enum UsageCommand {
@@ -21,12 +22,10 @@ enum UsageCommand {
         process.standardError = stderrPipe ?? FileHandle.nullDevice
         process.standardInput = stdin ?? FileHandle.nullDevice
         try process.run()
+        let childPID = process.processIdentifier
         let terminateProcess: @Sendable () -> Void = {
             guard process.isRunning else { return }
-            process.terminate()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            }
+            ProcessTreeTerminator.terminate(rootPID: childPID, initialSignal: SIGTERM, gracePeriod: 1.0)
         }
         let deadline = DispatchWorkItem {
             guard process.isRunning else { return }
@@ -34,33 +33,45 @@ enum UsageCommand {
             terminateProcess()
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: deadline)
-        let stderrGroup = DispatchGroup()
+        let stderrReader: StreamingPipeReader?
         if let stderrPipe, let stopOnStderrMatch {
-            stderrGroup.enter()
-            DispatchQueue.global(qos: .utility).async {
-                defer { stderrGroup.leave() }
-                var text = ""
-                let reader = stderrPipe.fileHandleForReading
-                while true {
-                    let chunk = reader.availableData
-                    if chunk.isEmpty { break }
-                    if text.utf8.count < 16_384 {
-                        text.append(String(decoding: chunk, as: UTF8.self))
-                        if let error = stopOnStderrMatch(text), guardState.recordEarlyError(error) {
-                            terminateProcess()
-                        }
+            var text = ""
+            stderrReader = StreamingPipeReader(pipe: stderrPipe, label: "Mimpli.UsageCommand.stderr") { chunk in
+                if text.utf8.count < 16_384 {
+                    text.append(String(decoding: chunk, as: UTF8.self))
+                    if let error = stopOnStderrMatch(text), guardState.recordEarlyError(error) {
+                        terminateProcess()
                     }
                 }
             }
+        } else {
+            stderrReader = nil
         }
+        var didWait = false
+        var didFinishStderr = false
         defer {
             deadline.cancel()
             try? stdin?.fileHandleForWriting.close()
-            if process.isRunning { process.terminate() }
+            if process.isRunning {
+                terminateProcess()
+            }
+            if !didFinishStderr {
+                stderrReader?.finish(timeout: 0)
+            }
             try? output.fileHandleForReading.close()
-            try? stderrPipe?.fileHandleForReading.close()
+            if !didWait {
+                DispatchQueue.global(qos: .utility).async {
+                    process.waitUntilExit()
+                }
+            }
         }
-        if let input, let stdin { try stdin.fileHandleForWriting.write(contentsOf: input) }
+        if let input, let stdin {
+            let writeFD = stdin.fileHandleForWriting.fileDescriptor
+            if writeFD >= 0 {
+                _ = fcntl(writeFD, F_SETNOSIGPIPE, 1)
+            }
+            try stdin.fileHandleForWriting.write(contentsOf: input)
+        }
         var bytes = Data()
         var pending = Data()
         while true {
@@ -79,7 +90,11 @@ enum UsageCommand {
             }
         }
         process.waitUntilExit()
-        if stderrPipe != nil { _ = stderrGroup.wait(timeout: .now() + 0.5) }
+        didWait = true
+        if let stderrReader {
+            stderrReader.finish(timeout: 0.5)
+            didFinishStderr = true
+        }
         if let error = guardState.earlyError { throw error }
         if guardState.hasExpired { throw AgentUsageError.timedOut }
         guard process.terminationStatus == 0 else { throw AgentUsageError.commandFailed(process.terminationStatus) }

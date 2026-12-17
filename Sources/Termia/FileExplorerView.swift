@@ -214,8 +214,13 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
     func focus() { window?.makeFirstResponder(outline) }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isHiddenOrHasHiddenAncestor,
+              let responder = window?.firstResponder as? NSView,
+              responder.isDescendant(of: self) else {
+            return super.performKeyEquivalent(with: event)
+        }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
-            let side = window?.firstResponder === secondary.textView
+            let side = responder.isDescendant(of: secondary)
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "s": save(side ? sideDocument : selected); return true
             case "w":

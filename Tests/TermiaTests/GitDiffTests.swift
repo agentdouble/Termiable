@@ -534,4 +534,69 @@ final class GitDiffTests: XCTestCase {
         XCTAssertTrue(view.isPollingTimerActive)
         XCTAssertEqual(view.pollingInterval, 2.0)
     }
+
+    func testParserHandlesSpacedHeaderTabsCombinedDiffsAndEmbeddedBSlashPaths() {
+        let diff = """
+        diff --git a/My Notes.md b/My Notes.md
+        --- a/My Notes.md\t
+        +++ b/My Notes.md\t
+        @@ -1,1 +1,1 @@
+        -old
+        +new
+        diff --cc conflict.txt
+        index 1111111,2222222..0000000
+        --- a/conflict.txt
+        +++ b/conflict.txt
+        @@@ -1,1 -1,1 +1,3 @@@
+        ++<<<<<<< HEAD
+         base
+        ++=======
+        diff --git a/Assets/part b/logo.png b/Assets/part b/logo.png
+        Binary files a/Assets/part b/logo.png and b/Assets/part b/logo.png differ
+        """
+        let files = GitDiffParser.parseUnifiedDiff(diff)
+        XCTAssertEqual(files.count, 3)
+        XCTAssertEqual(files[0].path, "My Notes.md")
+        XCTAssertEqual(files[0].hunks.count, 1)
+        XCTAssertEqual(files[1].path, "conflict.txt")
+        XCTAssertEqual(files[1].status, .unmerged)
+        XCTAssertEqual(files[1].hunks.count, 1)
+        XCTAssertEqual(files[2].path, "Assets/part b/logo.png")
+        XCTAssertTrue(files[2].isBinary)
+    }
+
+    func testDiscardRenamedFileRestoresOldPathAndRemovesNewPathAndHandlesDanglingSymlink() throws {
+        let repo = try temporaryDirectory()
+        try initRepo(in: repo)
+        let original = repo.appendingPathComponent("old.txt")
+        let renamed = repo.appendingPathComponent("new.txt")
+        try "hello\n".write(to: original, atomically: true, encoding: .utf8)
+        let service = GitDiffService(connection: nil)
+        _ = try service.runGit(["add", "old.txt"], in: repo.path, allowOptionalLocks: true)
+        _ = try service.runGit(["commit", "-m", "init"], in: repo.path, allowOptionalLocks: true)
+        _ = try service.runGit(["mv", "old.txt", "new.txt"], in: repo.path, allowOptionalLocks: true)
+
+        let snap = try service.snapshot(directories: [repo.path], scope: .all)
+        let renamedFile = try XCTUnwrap(snap.files.first(where: { $0.path == "new.txt" }))
+        XCTAssertEqual(renamedFile.oldPath, "old.txt")
+
+        try service.discard(file: renamedFile, scope: .all, hasHead: snap.hasHead, in: repo.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: renamed.path))
+        let afterSnap = try service.snapshot(directories: [repo.path], scope: .all)
+        XCTAssertTrue(afterSnap.files.isEmpty)
+
+        // Dangling untracked symlink should be removed without throwing or leaving it behind.
+        let dangling = repo.appendingPathComponent("dangling-link")
+        try FileManager.default.createSymbolicLink(atPath: dangling.path, withDestinationPath: "/nonexistent/target")
+        let symSnap = try service.snapshot(directories: [repo.path], scope: .all)
+        let symFile = try XCTUnwrap(symSnap.files.first(where: { $0.path == "dangling-link" }))
+        try service.discard(file: symFile, scope: .all, hasHead: symSnap.hasHead, in: repo.path)
+        var st = stat()
+        XCTAssertNotEqual(lstat(dangling.path, &st), 0)
+
+        // GitDiffWatcher must NOT ignore user Cargo.lock inside a path containing /worktrees/.
+        XCTAssertFalse(GitDiffWatcher.shouldIgnore(path: "/Users/me/worktrees/my-app/Cargo.lock"))
+        XCTAssertTrue(GitDiffWatcher.shouldIgnore(path: "/Users/me/repo/.git/worktrees/feat/index.lock"))
+    }
 }

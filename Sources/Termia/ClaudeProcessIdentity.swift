@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import TerminalPTY
 
 /// Identifies a running Claude Code conversation from its foreground PID session file
 /// (`~/.claude/sessions/<pid>.json`) and verifies that its transcript exists before resuming.
@@ -8,6 +9,7 @@ struct ClaudeProcessIdentity {
         let pid: Int32?
         let sessionId: String?
         let cwd: String?
+        let startedAt: Double?
     }
 
     private let home: URL?
@@ -36,6 +38,9 @@ struct ClaudeProcessIdentity {
             guard let data = try? Data(contentsOf: file),
                   let metadata = try? JSONDecoder().decode(SessionMetadata.self, from: data) else { continue }
             if let recordedPID = metadata.pid, recordedPID != pid { continue }
+            if let startedAt = metadata.startedAt, !Self.matchesLiveProcessStart(pid: pid, recordedStart: startedAt) {
+                continue
+            }
             guard let raw = metadata.sessionId, let id = UUID(uuidString: raw) else { continue }
             if uniqueIDs.insert(id).inserted {
                 matches.append((id: id, cwd: metadata.cwd))
@@ -44,6 +49,15 @@ struct ClaudeProcessIdentity {
         guard matches.count == 1, let match = matches.first else { return nil }
         if requireTranscript && !hasTranscript(for: match.id, cwd: match.cwd) { return nil }
         return match.id
+    }
+
+    private static func matchesLiveProcessStart(pid: pid_t, recordedStart: Double) -> Bool {
+        var entry = termia_process_entry_t(pid: 0, pgid: 0, start_sec: 0, start_usec: 0)
+        guard termia_process_info(pid, &entry) == 0 else { return false }
+        let processStartSec = Double(entry.start_sec) + Double(entry.start_usec) / 1_000_000.0
+        let recordedSec = recordedStart > 1e11 ? recordedStart / 1000.0 : recordedStart
+        // Claude writes its session metadata shortly after launch; reject stale files from recycled PIDs.
+        return abs(recordedSec - processStartSec) <= 30.0
     }
 
     /// Checks whether Claude has written a `.jsonl` transcript for this session ID.

@@ -126,7 +126,7 @@ final class GitDiffWatcher {
 
     static func shouldIgnore(path: String) -> Bool {
         if path.hasSuffix("/.DS_Store") || path == ".DS_Store" { return true }
-        if path.hasSuffix(".lock") && (path.contains("/.git/") || path.contains("/worktrees/")) { return true }
+        if path.hasSuffix(".lock") && (path.contains("/.git/") || path.contains(".git/worktrees/")) { return true }
         if path.contains("/.git/objects/") || path.contains("/.git/logs/") { return true }
         return false
     }

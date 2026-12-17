@@ -216,9 +216,22 @@ enum SubprocessRunner {
             // Stop waiting on any orphan descendant that may have inherited pipe write ends.
             outReader.cancel()
             errReader.cancel()
+            outReader.wait()
+            errReader.wait()
+        } else {
+            // Bound pipe drain after normal exit so a background descendant holding
+            // inherited stdout/stderr open cannot hang SubprocessRunner indefinitely.
+            let drainWindow = max(0.2, min(effectiveTimeout, 1.0))
+            let drainDeadline = DispatchTime.now() + drainWindow
+            if outReader.wait(timeout: drainDeadline) == .timedOut {
+                outReader.cancel()
+                outReader.wait()
+            }
+            if errReader.wait(timeout: drainDeadline) == .timedOut {
+                errReader.cancel()
+                errReader.wait()
+            }
         }
-        outReader.wait()
-        errReader.wait()
 
         let outSnapshot = outReader.snapshot()
         let errSnapshot = errReader.snapshot()
@@ -436,6 +449,10 @@ private final class PipeReader: @unchecked Sendable {
 
     func wait() {
         group.wait()
+    }
+
+    func wait(timeout: DispatchTime) -> DispatchTimeoutResult {
+        group.wait(timeout: timeout)
     }
 
     func snapshot() -> (data: Data, truncated: Bool, exceeded: Bool) {

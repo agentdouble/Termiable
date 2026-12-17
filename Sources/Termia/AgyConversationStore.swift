@@ -28,6 +28,7 @@ struct AgyConversationStore {
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
         guard sqlite3_open_v2(databaseURL.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
+        sqlite3_busy_timeout(database, 150)
         let query = "SELECT substr(title, 1, 240), substr(preview, 1, 240) FROM conversation_summaries WHERE conversation_id = ?"
         return conversationID.uuidString.lowercased().withCString { identifier in
             var statement: OpaquePointer?

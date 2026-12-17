@@ -4,7 +4,7 @@ import PDFKit
 final class FileExplorerEditor: NSView, NSTextViewDelegate {
     let textView = ExplorerTextView()
     let scroll = NSScrollView()
-    private let breadcrumb = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
+    let breadcrumb = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let body = NSView()
     private var document: ExplorerDocument?
@@ -126,6 +126,14 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
         gutter?.updateLines(); colorize(); updateStatus()
     }
 
+    func refreshMetadata() {
+        breadcrumb.stringValue = document.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? ""
+        breadcrumb.toolTip = document?.path
+        if document?.text != nil {
+            colorize()
+        }
+    }
+
     private func mount(_ view: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(view)
         NSLayoutConstraint.activate([
@@ -195,6 +203,9 @@ final class ExplorerTextView: NSTextView {
     var onClose: (() -> Void)?
     var onSplit: (() -> Void)?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isHiddenOrHasHiddenAncestor, window?.firstResponder === self else {
+            return super.performKeyEquivalent(with: event)
+        }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "s": onSave?(); return true
@@ -262,10 +273,11 @@ private final class ExplorerLineRuler: NSRulerView {
         WorkspaceTheme.canvas.setFill(); rect.fill()
         guard let text, let manager = text.layoutManager, let container = text.textContainer, let scrollView else { return }
         let visible = scrollView.contentView.bounds
-        let glyphs = manager.glyphRange(forBoundingRect: visible, in: container)
+        let verticalBand = NSRect(x: 0, y: visible.minY, width: max(text.bounds.width, visible.width), height: visible.height)
+        let glyphs = manager.glyphRange(forBoundingRect: verticalBand, in: container)
         let characters = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         guard characters.location != NSNotFound else { return }
-        let first = firstStart(after: max(0, characters.location - 1) - 1)
+        let first = max(0, firstStart(after: characters.location) - 1)
         let last = firstStart(after: NSMaxRange(characters))
         let length = text.textStorage?.length ?? 0
         let attributes: [NSAttributedString.Key: Any] = [.font: WorkspaceTheme.mono(12), .foregroundColor: WorkspaceTheme.muted]

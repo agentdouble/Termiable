@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Fetches Git status and unified diffs locally or over SSH without acquiring optional Git locks.
@@ -25,15 +26,43 @@ struct GitDiffService {
         _ = try runGit(["add", "--", path], in: repoRoot, allowOptionalLocks: true)
     }
 
-    func unstage(path: String, hasHead: Bool, in repoRoot: String) throws {
+    func unstage(path: String, oldPath: String? = nil, hasHead: Bool, in repoRoot: String) throws {
+        var paths = [path]
+        if let oldPath, !oldPath.isEmpty, oldPath != path {
+            paths.append(oldPath)
+        }
         if connection != nil {
-            _ = try runRemote(action: "unstage", repoRoot: repoRoot, extra: hasHead ? "1\n\(path)" : "0\n\(path)")
+            let payload = try JSONSerialization.data(withJSONObject: [
+                "paths": paths,
+                "hasHead": hasHead,
+            ])
+            _ = try runRemote(action: "unstage", repoRoot: repoRoot, input: payload)
             return
         }
         if hasHead {
-            _ = try runGit(["reset", "HEAD", "--", path], in: repoRoot, allowOptionalLocks: true)
+            _ = try runGit(["reset", "HEAD", "--"] + paths, in: repoRoot, allowOptionalLocks: true)
         } else {
-            _ = try runGit(["rm", "--cached", "--", path], in: repoRoot, allowOptionalLocks: true)
+            _ = try runGit(["rm", "--cached", "--"] + paths, in: repoRoot, allowOptionalLocks: true)
+        }
+    }
+
+    private func localEntryExists(atPath path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0
+    }
+
+    private func trashLocalItem(at url: URL) throws {
+        guard localEntryExists(atPath: url.path) else { return }
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } catch {
+            // Broken symlinks can occasionally fail Finder trashItem; fall back to unlink.
+            var st = stat()
+            if lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK {
+                try FileManager.default.removeItem(at: url)
+            } else {
+                throw error
+            }
         }
     }
 
@@ -41,6 +70,7 @@ struct GitDiffService {
         if connection != nil {
             let payload = try JSONEncoder().encode([
                 "path": file.path,
+                "oldPath": file.oldPath ?? "",
                 "status": file.status.rawValue,
                 "scope": scope.rawValue,
                 "hasHead": hasHead ? "1" : "0",
@@ -50,24 +80,34 @@ struct GitDiffService {
         }
         let targetURL = URL(fileURLWithPath: repoRoot).appendingPathComponent(file.path)
         if file.status == .untracked {
-            if FileManager.default.fileExists(atPath: targetURL.path) {
-                try FileManager.default.trashItem(at: targetURL, resultingItemURL: nil)
-            }
+            try trashLocalItem(at: targetURL)
             return
         }
         switch scope {
         case .staged:
-            try unstage(path: file.path, hasHead: hasHead, in: repoRoot)
+            try unstage(path: file.path, oldPath: file.oldPath, hasHead: hasHead, in: repoRoot)
         case .unstaged:
             _ = try runGit(["checkout", "--", file.path], in: repoRoot, allowOptionalLocks: true)
         case .all:
-            let existsInHead = hasHead && (try? runGit(["cat-file", "-e", "HEAD:\(file.path)"], in: repoRoot)) != nil
-            if existsInHead {
-                _ = try runGit(["checkout", "HEAD", "--", file.path], in: repoRoot, allowOptionalLocks: true)
+            if let oldPath = file.oldPath, !oldPath.isEmpty, oldPath != file.path {
+                try? unstage(path: file.path, oldPath: oldPath, hasHead: hasHead, in: repoRoot)
+                let oldInHead = hasHead && (try? runGit(["cat-file", "-e", "HEAD:\(oldPath)"], in: repoRoot)) != nil
+                if oldInHead {
+                    _ = try runGit(["checkout", "HEAD", "--", oldPath], in: repoRoot, allowOptionalLocks: true)
+                }
+                let newInHead = hasHead && (try? runGit(["cat-file", "-e", "HEAD:\(file.path)"], in: repoRoot)) != nil
+                if newInHead {
+                    _ = try runGit(["checkout", "HEAD", "--", file.path], in: repoRoot, allowOptionalLocks: true)
+                } else {
+                    try trashLocalItem(at: targetURL)
+                }
             } else {
-                try? unstage(path: file.path, hasHead: hasHead, in: repoRoot)
-                if FileManager.default.fileExists(atPath: targetURL.path) {
-                    try FileManager.default.trashItem(at: targetURL, resultingItemURL: nil)
+                let existsInHead = hasHead && (try? runGit(["cat-file", "-e", "HEAD:\(file.path)"], in: repoRoot)) != nil
+                if existsInHead {
+                    _ = try runGit(["checkout", "HEAD", "--", file.path], in: repoRoot, allowOptionalLocks: true)
+                } else {
+                    try? unstage(path: file.path, hasHead: hasHead, in: repoRoot)
+                    try trashLocalItem(at: targetURL)
                 }
             }
         }
@@ -397,7 +437,7 @@ struct GitDiffService {
     }
 
     private static let remoteScript = #"""
-    import base64, json, os, subprocess, sys, uuid
+    import base64, json, os, shutil, subprocess, sys, threading, uuid
 
     action, repo_root, extra = sys.argv[1:]
     base_env = {k: v for k, v in os.environ.items() if k not in (
@@ -411,62 +451,105 @@ struct GitDiffService {
         if not optional_locks:
             env['GIT_OPTIONAL_LOCKS'] = '0'
         proc = subprocess.Popen(['git', '-C', cwd] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        err_chunks = []
+        def drain_stderr():
+            try:
+                while True:
+                    c = proc.stderr.read(65536)
+                    if not c:
+                        break
+                    if sum(len(x) for x in err_chunks) < 2 * 1024 * 1024:
+                        err_chunks.append(c)
+            except Exception:
+                pass
+        stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+        stderr_thread.start()
         chunks = []
         total = 0
         truncated = False
-        while True:
-            chunk = proc.stdout.read(65536)
-            if not chunk:
-                break
-            if max_bytes is not None and total + len(chunk) > max_bytes:
-                rem = max_bytes - total
-                if rem > 0:
-                    chunks.append(chunk[:rem])
-                truncated = True
-                proc.terminate()
-                break
-            chunks.append(chunk)
-            total += len(chunk)
-        err = proc.stderr.read()
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                if max_bytes is not None and total + len(chunk) > max_bytes:
+                    rem = max_bytes - total
+                    if rem > 0:
+                        chunks.append(chunk[:rem])
+                    truncated = True
+                    proc.terminate()
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+        finally:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
         proc.wait()
-        return proc.returncode, b''.join(chunks), err, truncated
+        stderr_thread.join(timeout=2.0)
+        return proc.returncode, b''.join(chunks), b''.join(err_chunks), truncated
 
     try:
         if action == 'stage':
             code, _, err, _ = run_git(repo_root, ['add', '--', extra], optional_locks=True)
             if code != 0: raise RuntimeError(err.decode('utf-8', 'replace').strip() or 'git add failed')
         elif action == 'unstage':
-            has_head, path = extra.split('\n', 1)
-            args = ['reset', 'HEAD', '--', path] if has_head == '1' else ['rm', '--cached', '--', path]
+            raw_in = sys.stdin.buffer.read()
+            if raw_in:
+                req = json.loads(raw_in.decode('utf-8'))
+                has_head = bool(req.get('hasHead'))
+                paths = [p for p in req.get('paths', []) if p]
+            else:
+                hh, path = extra.split('\n', 1)
+                has_head = hh == '1'
+                paths = [path]
+            args = (['reset', 'HEAD', '--'] if has_head else ['rm', '--cached', '--']) + paths
             code, _, err, _ = run_git(repo_root, args, optional_locks=True)
             if code != 0: raise RuntimeError(err.decode('utf-8', 'replace').strip() or 'git unstage failed')
         elif action == 'discard':
             req = json.loads(sys.stdin.buffer.read().decode('utf-8'))
-            path = req['path']; status = req['status']; scope = req['scope']; has_head = req['hasHead'] == '1'
+            path = req['path']; old_path = req.get('oldPath') or ''; status = req['status']; scope = req['scope']; has_head = req['hasHead'] == '1'
             full = os.path.join(repo_root, path)
             def move_trash():
                 if os.path.lexists(full):
                     trash = os.path.expanduser('~/.local/share/Trash/files')
                     os.makedirs(trash, mode=0o700, exist_ok=True)
-                    os.rename(full, os.path.join(trash, os.path.basename(full) + '-' + uuid.uuid4().hex))
+                    shutil.move(full, os.path.join(trash, os.path.basename(full) + '-' + uuid.uuid4().hex))
             if status == 'untracked':
                 move_trash()
             elif scope == 'staged':
-                args = ['reset', 'HEAD', '--', path] if has_head else ['rm', '--cached', '--', path]
+                paths = [path] + ([old_path] if old_path and old_path != path else [])
+                args = (['reset', 'HEAD', '--'] if has_head else ['rm', '--cached', '--']) + paths
                 code, _, err, _ = run_git(repo_root, args, optional_locks=True)
                 if code != 0: raise RuntimeError(err.decode('utf-8', 'replace').strip() or 'git unstage failed')
             elif scope == 'unstaged':
                 code, _, err, _ = run_git(repo_root, ['checkout', '--', path], optional_locks=True)
                 if code != 0: raise RuntimeError(err.decode('utf-8', 'replace').strip() or 'git checkout failed')
             else:
-                in_head = has_head and run_git(repo_root, ['cat-file', '-e', 'HEAD:' + path])[0] == 0
-                if in_head:
-                    code, _, err, _ = run_git(repo_root, ['checkout', 'HEAD', '--', path], optional_locks=True)
-                    if code != 0: raise RuntimeError(err.decode('utf-8', 'replace').strip() or 'git checkout failed')
-                else:
-                    args = ['reset', 'HEAD', '--', path] if has_head else ['rm', '--cached', '--', path]
+                if old_path and old_path != path:
+                    paths = [path, old_path]
+                    args = (['reset', 'HEAD', '--'] if has_head else ['rm', '--cached', '--']) + paths
                     run_git(repo_root, args, optional_locks=True)
-                    move_trash()
+                    old_in_head = has_head and run_git(repo_root, ['cat-file', '-e', 'HEAD:' + old_path])[0] == 0
+                    if old_in_head:
+                        code, _, err, _ = run_git(repo_root, ['checkout', 'HEAD', '--', old_path], optional_locks=True)
+                        if code != 0: raise RuntimeError(err.decode('utf-8', 'replace').strip() or 'git checkout failed')
+                    new_in_head = has_head and run_git(repo_root, ['cat-file', '-e', 'HEAD:' + path])[0] == 0
+                    if new_in_head:
+                        code, _, err, _ = run_git(repo_root, ['checkout', 'HEAD', '--', path], optional_locks=True)
+                        if code != 0: raise RuntimeError(err.decode('utf-8', 'replace').strip() or 'git checkout failed')
+                    else:
+                        move_trash()
+                else:
+                    in_head = has_head and run_git(repo_root, ['cat-file', '-e', 'HEAD:' + path])[0] == 0
+                    if in_head:
+                        code, _, err, _ = run_git(repo_root, ['checkout', 'HEAD', '--', path], optional_locks=True)
+                        if code != 0: raise RuntimeError(err.decode('utf-8', 'replace').strip() or 'git checkout failed')
+                    else:
+                        args = ['reset', 'HEAD', '--', path] if has_head else ['rm', '--cached', '--', path]
+                        run_git(repo_root, args, optional_locks=True)
+                        move_trash()
         elif action == 'snapshot':
             req = json.loads(sys.stdin.buffer.read().decode('utf-8'))
             dirs = []

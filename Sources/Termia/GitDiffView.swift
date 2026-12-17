@@ -55,6 +55,8 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     private var isRefreshing = false
     private var needsAnotherRefresh = false
+    private var pendingForceRender = false
+    private var pendingMutationError: String?
     private var refreshToken = UUID()
     private var initialLayout = true
     private var ignoringSelectionChange = false
@@ -221,6 +223,11 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isHiddenOrHasHiddenAncestor,
+              let responder = window?.firstResponder as? NSView,
+              responder.isDescendant(of: self) else {
+            return super.performKeyEquivalent(with: event)
+        }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
@@ -544,9 +551,13 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     // MARK: - Refresh Pipeline
 
-    func refreshNow(forceRender: Bool = false) {
+    func refreshNow(forceRender: Bool = false, preservingError: String? = nil) {
+        if let preservingError {
+            pendingMutationError = preservingError
+        }
         if isRefreshing {
             needsAnotherRefresh = true
+            if forceRender { pendingForceRender = true }
             return
         }
         let dirs = directories?() ?? []
@@ -556,6 +567,8 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         let token = UUID()
         refreshToken = token
         isRefreshing = true
+        let errorToPreserve = pendingMutationError
+        pendingMutationError = nil
 
         queue.async { [weak self, service] in
             let result = Result {
@@ -567,20 +580,22 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
                 if refreshToken == token {
                     switch result {
                     case .success(let newSnapshot):
-                        applySnapshot(newSnapshot, forceRender: forceRender)
+                        applySnapshot(newSnapshot, forceRender: forceRender, preservingError: errorToPreserve)
                     case .failure(let error):
                         showStatusError(error.localizedDescription)
                     }
                 }
                 if needsAnotherRefresh {
+                    let nextForce = pendingForceRender
                     needsAnotherRefresh = false
-                    refreshNow()
+                    pendingForceRender = false
+                    refreshNow(forceRender: nextForce)
                 }
             }
         }
     }
 
-    private func applySnapshot(_ newSnapshot: GitDiffSnapshot, forceRender: Bool) {
+    private func applySnapshot(_ newSnapshot: GitDiffSnapshot, forceRender: Bool, preservingError: String? = nil) {
         // Keep FSEvents attached to the active local repository root and gitDir (including worktrees).
         if service.connection == nil, window != nil {
             if let root = newSnapshot.repositoryRoot {
@@ -600,13 +615,13 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         }
 
         guard changed else {
-            updateLiveIndicator(snapshot: newSnapshot, error: nil)
+            updateLiveIndicator(snapshot: newSnapshot, error: preservingError)
             return
         }
 
         updateTopBar(snapshot: newSnapshot)
         rebuildFilteredFiles(preserveScroll: true)
-        updateLiveIndicator(snapshot: newSnapshot, error: nil)
+        updateLiveIndicator(snapshot: newSnapshot, error: preservingError)
     }
 
     private func updateTopBar(snapshot: GitDiffSnapshot) {
@@ -986,6 +1001,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     func setScope(_ newScope: GitDiffScope) {
         guard scope != newScope else { return }
         scope = newScope
+        refreshToken = UUID()
         updateScopeButtons()
         publishState()
         refreshNow(forceRender: true)
@@ -1022,6 +1038,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     @objc private func repoChanged() {
         guard let root = repoPopup.selectedItem?.representedObject as? String else { return }
         preferredRepoRoot = root
+        refreshToken = UUID()
         selection = .allFiles
         publishState()
         refreshNow(forceRender: true)
@@ -1153,7 +1170,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private func unstage(_ file: GitDiffFile) {
         guard let snapshot, let root = snapshot.repositoryRoot else { return }
         runGitMutation { [service] in
-            try service.unstage(path: file.path, hasHead: snapshot.hasHead, in: root)
+            try service.unstage(path: file.path, oldPath: file.oldPath, hasHead: snapshot.hasHead, in: root)
         }
     }
 
@@ -1162,10 +1179,12 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
             let result = Result(catching: work)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                var errorMessage: String?
                 if case .failure(let error) = result {
+                    errorMessage = error.localizedDescription
                     showStatusError(error.localizedDescription)
                 }
-                refreshNow(forceRender: true)
+                refreshNow(forceRender: true, preservingError: errorMessage)
             }
         }
     }

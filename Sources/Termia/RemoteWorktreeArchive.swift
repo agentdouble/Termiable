@@ -29,7 +29,7 @@ enum RemoteWorktreeArchive {
     import json, os, subprocess, sys, unicodedata
     p = json.loads(sys.argv[1])
     source, dest = p['source'], p['destination']
-    def canonical(path): return unicodedata.normalize('NFC', os.path.realpath(path))
+    def canonical(path): return unicodedata.normalize('NFC', os.path.realpath(os.path.expanduser(path)))
     root = canonical(os.path.expanduser('~/.local/share/termish/archives'))
     expected = os.path.join(root, p['id'], os.path.basename(source))
     def fail(message): raise SystemExit(message)

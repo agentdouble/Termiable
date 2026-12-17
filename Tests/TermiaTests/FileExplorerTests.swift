@@ -396,4 +396,36 @@ final class FileExplorerTests: XCTestCase {
         XCTAssertFalse(view.isPollingTimerActive)
         XCTAssertEqual(directoryQueryCount, countAfterDetach)
     }
+
+    func testLocalListDetectsDirectorySymlinksAndRenameUpdatesEditorMetadata() throws {
+        _ = NSApplication.shared
+        let root = try temporaryDirectory()
+        let realDir = root.appendingPathComponent("target-dir")
+        try FileManager.default.createDirectory(at: realDir, withIntermediateDirectories: true)
+        let linkDir = root.appendingPathComponent("linked-dir")
+        try FileManager.default.createSymbolicLink(at: linkDir, withDestinationURL: realDir)
+
+        let fs = FileExplorerFileSystem(connection: nil)
+        let entries = try fs.list(root.path)
+        let linked = try XCTUnwrap(entries.first(where: { $0.name == "linked-dir" }))
+        XCTAssertTrue(linked.directory)
+        XCTAssertTrue(linked.symbolicLink)
+
+        // Renaming an open file updates breadcrumb & toolTip immediately.
+        let file = root.appendingPathComponent("hello.txt")
+        try "let x = 1\n".write(to: file, atomically: true, encoding: .utf8)
+        let view = FileExplorerView(state: FileExplorerState(), session: UUID(), connection: nil)
+        view.directories = { [root.path] }
+        let window = MockVisibilityWindow(occlusionState: .visible, isMiniaturized: false)
+        window.contentView = view
+        defer { window.close() }
+
+        view.open(file.path, pinned: true)
+        waitUntil { view.selected?.path == file.path }
+        let renamed = root.appendingPathComponent("hello.swift")
+        view.move(file.path, to: renamed.path)
+        waitUntil { view.selected?.path == renamed.path }
+        XCTAssertEqual(view.editor.breadcrumb.stringValue, "hello.swift")
+        XCTAssertEqual(view.editor.breadcrumb.toolTip, renamed.path)
+    }
 }

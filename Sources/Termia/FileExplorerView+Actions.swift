@@ -69,12 +69,28 @@ extension FileExplorerView {
     func move(_ path: String, to destination: String) {
         perform({ [filesystem] in try filesystem.move(path, to: destination) }) { [weak self] _ in
             guard let self else { return }
-            for document in documents where document.path == path || document.path.hasPrefix(path + "/") {
+            let prefix = path + "/"
+            var remappedExpanded = Set<String>()
+            for expanded in expandedPaths {
+                if expanded == path || expanded.hasPrefix(prefix) {
+                    remappedExpanded.insert(destination + expanded.dropFirst(path.count))
+                } else {
+                    remappedExpanded.insert(expanded)
+                }
+            }
+            expandedPaths = remappedExpanded
+            var updatedSelected = false
+            var updatedSide = false
+            for document in documents where document.path == path || document.path.hasPrefix(prefix) {
                 let old = document.path
                 document.path = destination + document.path.dropFirst(path.count)
+                if document === selected { updatedSelected = true }
+                if document === sideDocument { updatedSide = true }
                 persistDraft(document)
                 do { try recovery.remove(old) } catch { show(error) }
             }
+            if updatedSelected { editor.refreshMetadata() }
+            if updatedSide { secondary.refreshMetadata() }
             refreshLoadedDirectories(); updateTabs(); publishState()
         }
     }

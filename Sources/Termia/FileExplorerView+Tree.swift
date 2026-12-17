@@ -27,7 +27,14 @@ extension FileExplorerView {
                 name: URL(fileURLWithPath: path).lastPathComponent, directory: true))
         }
         outline.reloadData()
-        for root in roots { outline.expandItem(root); load(root) }
+        for root in roots {
+            outline.expandItem(root)
+            if root.children != nil {
+                restoreExpansion(root)
+            } else {
+                load(root)
+            }
+        }
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
@@ -149,11 +156,20 @@ extension FileExplorerView {
         refreshRoots(); refreshLoadedDirectories()
         if let selected, !selected.dirty {
             perform({ [filesystem] in try filesystem.read(selected.path) }) { [weak self] file in
-                guard let self, !selected.dirty else { return }
+                guard let self, !selected.dirty,
+                      let index = documents.firstIndex(where: { $0 === selected }) else { return }
                 if selected.original != file.data {
                     let replacement = ExplorerDocument(path: selected.path, file: file, preview: selected.preview)
-                    if let index = documents.firstIndex(where: { $0 === selected }) { documents[index] = replacement }
-                    select(replacement)
+                    documents[index] = replacement
+                    if sideDocument === selected {
+                        sideDocument = replacement
+                        secondary.show(replacement)
+                    }
+                    if self.selected === selected {
+                        select(replacement)
+                    } else {
+                        updateTabs()
+                    }
                 }
             }
         }

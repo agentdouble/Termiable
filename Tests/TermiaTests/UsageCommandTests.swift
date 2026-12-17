@@ -113,4 +113,26 @@ final class UsageCommandTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 3)
         XCTAssertEqual(try String(contentsOf: openStatus, encoding: .utf8), "1")
     }
+
+    func testEarlyReturnResponseTerminatesStubbornChildWithoutCrash() throws {
+        let root = try root()
+        let pidFile = root.appendingPathComponent("child.pid")
+        let server = root.appendingPathComponent("fake-server")
+        try command(server, """
+        echo $$ > "\(pidFile.path)"
+        trap '' TERM
+        printf '{"id":2,"result":{"ok":true}}\\n'
+        exec /bin/sleep 15
+        """)
+        let result = try UsageCommand.run(server, arguments: [], responseID: 2, timeout: 5) { _ in nil }
+        XCTAssertTrue(String(decoding: result, as: UTF8.self).contains("\"id\":2"))
+        // SIGTERM -> SIGKILL escalation via ProcessTreeTerminator must kill the trapped child.
+        let pidText = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let pid = try XCTUnwrap(pid_t(pidText))
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline && kill(pid, 0) == 0 {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        XCTAssertNotEqual(kill(pid, 0), 0, "Trapped early-return subprocess should have been escalated to SIGKILL")
+    }
 }

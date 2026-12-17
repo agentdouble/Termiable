@@ -73,6 +73,12 @@ final class AgentConversationResumeTests: XCTestCase {
         // Mismatched PID in filename vs JSON payload is ignored
         try payload.write(to: sessions.appendingPathComponent("4243.json"), atomically: true, encoding: .utf8)
         XCTAssertNil(identity.sessionID(forForegroundPIDs: [4243]))
+
+        // Stale session file with startedAt far from the live process start time (PID reuse) is rejected.
+        let selfPID = getpid()
+        let stalePayload = #"{"pid":\#(selfPID),"sessionId":"\#(id.uuidString.lowercased())","cwd":"/tmp/my.project","startedAt":1000000000000}"#
+        try stalePayload.write(to: sessions.appendingPathComponent("\(selfPID).json"), atomically: true, encoding: .utf8)
+        XCTAssertNil(identity.sessionID(forForegroundPIDs: [selfPID], requireTranscript: false))
     }
 
     func testLocalTerminalPaneDecodesLegacyCodexAndMultiAgentRecords() throws {

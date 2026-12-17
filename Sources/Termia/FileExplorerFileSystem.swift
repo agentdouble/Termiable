@@ -32,8 +32,16 @@ struct FileExplorerFileSystem {
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         return ExplorerEntry.sorted(try urls.filter { $0.lastPathComponent != ".DS_Store" && $0.lastPathComponent != ".git" }.map {
             let values = try $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            let isSymlink = values.isSymbolicLink == true
+            var isDirectory = values.isDirectory == true
+            if isSymlink && !isDirectory {
+                var targetIsDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: $0.path, isDirectory: &targetIsDir) {
+                    isDirectory = targetIsDir.boolValue
+                }
+            }
             return ExplorerEntry(path: $0.path, name: $0.lastPathComponent,
-                                 directory: values.isDirectory == true, symbolicLink: values.isSymbolicLink == true)
+                                 directory: isDirectory, symbolicLink: isSymlink)
         })
     }
 
@@ -117,13 +125,18 @@ struct FileExplorerFileSystem {
     }
 
     private static let script = #"""
-    import os, sys, json, hashlib, tempfile, subprocess, uuid
+    import os, sys, json, hashlib, shutil, tempfile, subprocess, uuid
     action, path, extra = sys.argv[1:]
     path = os.path.abspath(os.path.expanduser(path))
     limit = 10 * 1024 * 1024
+    def safe_is_dir(entry):
+        try:
+            return entry.is_dir()
+        except OSError:
+            return False
     def list_entries(directory):
         with os.scandir(directory) as entries:
-            return [{'path': e.path, 'name': e.name, 'directory': e.is_dir(), 'symbolicLink': e.is_symlink()}
+            return [{'path': e.path, 'name': e.name, 'directory': safe_is_dir(e), 'symbolicLink': e.is_symlink()}
                     for e in entries if e.name not in ('.git', '.DS_Store')]
     def read():
         if not os.path.isfile(path): raise RuntimeError('This item is not a regular file.')
@@ -157,12 +170,19 @@ struct FileExplorerFileSystem {
         elif action == 'create':
             with open(path, 'xb'): pass
         elif action == 'move':
-            if os.path.lexists(extra): raise RuntimeError('The destination already exists.')
+            if os.path.lexists(extra):
+                same_entry = False
+                try:
+                    same_entry = os.path.samefile(path, extra)
+                except OSError:
+                    same_entry = False
+                if not same_entry:
+                    raise RuntimeError('The destination already exists.')
             os.rename(path, extra)
         elif action == 'trash':
             trash = os.path.expanduser('~/.local/share/Trash/files')
             os.makedirs(trash, mode=0o700, exist_ok=True)
-            os.rename(path, os.path.join(trash, os.path.basename(path) + '-' + uuid.uuid4().hex))
+            shutil.move(path, os.path.join(trash, os.path.basename(path) + '-' + uuid.uuid4().hex))
         elif action == 'roots':
             roots = []
             for pane in extra.split(','):

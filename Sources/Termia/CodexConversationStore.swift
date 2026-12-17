@@ -58,6 +58,7 @@ struct CodexConversationStore {
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
         guard sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [] }
+        sqlite3_busy_timeout(database, 150)
         return parameter.withCString { identifier in
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(database, query, -1, &statement, nil) == SQLITE_OK else { return [] }
