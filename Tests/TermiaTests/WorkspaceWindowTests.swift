@@ -12,6 +12,9 @@ final class WorkspaceWindowTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let controller = WorkspaceWindow(settings: TermiaSettings(defaults: defaults))
         let window = try XCTUnwrap(controller.window)
+        window.alphaValue = 0
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
         controller.showWindow(nil)
         defer { window.orderOut(nil) }
         window.layoutIfNeeded()
@@ -169,7 +172,10 @@ final class WorkspaceWindowTests: XCTestCase {
         window.contentViewController = workspace
         window.setContentSize(NSSize(width: 1040, height: 640))
         window.contentMinSize = NSSize(width: 640, height: 340)
-        window.makeKeyAndOrderFront(nil)
+        window.alphaValue = 0
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.orderFront(nil)
         defer {
             workspace.stopAll()
             window.orderOut(nil)
@@ -458,7 +464,10 @@ final class WorkspaceWindowTests: XCTestCase {
         window.contentViewController = workspace
         window.setContentSize(NSSize(width: 640, height: 500))
         window.contentMinSize = NSSize(width: 640, height: 340)
-        window.makeKeyAndOrderFront(nil)
+        window.alphaValue = 0
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.orderFront(nil)
         defer {
             workspace.stopAll()
             window.orderOut(nil)

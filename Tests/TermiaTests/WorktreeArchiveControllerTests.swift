@@ -89,12 +89,18 @@ final class WorktreeArchiveControllerTests: XCTestCase {
         defer { window.close() }
         let content = NSViewController(); content.view = archives; window.contentViewController = content
         window.setContentSize(NSSize(width: 400, height: 360))
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.alphaValue = 0
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
         window.orderFront(nil)
         archives.refresh(); window.layoutIfNeeded()
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         let empty = try XCTUnwrap(descendants(archives).compactMap { $0 as? NSButton }.first { $0.title == "Empty Archives…" })
         empty.performClick(nil)
         let sheet = try XCTUnwrap(window.attachedSheet)
+        sheet.alphaValue = 0
+        sheet.hasShadow = false
         let copy = descendants(try XCTUnwrap(sheet.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
         XCTAssertTrue(copy.contains("uncommitted"))
         XCTAssertTrue(copy.contains("Git branches are kept"))

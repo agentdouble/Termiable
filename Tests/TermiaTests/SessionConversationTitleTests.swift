@@ -63,6 +63,9 @@ final class SessionConversationTitleTests: XCTestCase {
         window.setContentSize(NSSize(width: 900, height: 600))
         defer { window.close() }
         controller.loadProjects()
+        window.alphaValue = 0
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
         window.orderFront(nil)
         window.layoutIfNeeded()
         let run = try XCTUnwrap(controller.runs[record.id])
@@ -129,6 +132,9 @@ final class SessionConversationTitleTests: XCTestCase {
         window.setContentSize(NSSize(width: 900, height: 600))
         defer { window.close() }
         controller.loadProjects()
+        window.alphaValue = 0
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
         window.orderFront(nil)
         window.layoutIfNeeded()
         let run = try XCTUnwrap(controller.runs[record.id])
