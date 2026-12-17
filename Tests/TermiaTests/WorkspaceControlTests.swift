@@ -101,4 +101,46 @@ final class WorkspaceControlTests: XCTestCase {
             XCTFail("Unknown project must fail")
         } catch { XCTAssertTrue(controller.runs.isEmpty); XCTAssertTrue(controller.document.sessions.isEmpty) }
     }
+
+    @MainActor func testControlRejectsRemoteProjectInLocalSpaceAndScopesSessionToSpaceMachine() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let radis = SSHConnection(name: "radis", host: "radis.local", projectsRoot: "~/Projects")
+        let localSpace = try WorkspaceSpace(name: "Local Space")
+        let remoteSpace = try WorkspaceSpace(name: "Remote Space", connectionID: radis.id)
+        var initial = WorkspaceDocument()
+        initial.connections = [radis]
+        initial.spaces = [localSpace, remoteSpace]
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        try store.save(initial)
+
+        let controller = WorkspaceController(settings: TermiaSettings(), store: store)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        do {
+            _ = try await controller.performControl("mimpli_project_create", arguments: [
+                "name": "BadRemote",
+                "space_id": localSpace.id.uuidString,
+                "connection_id": radis.id.uuidString,
+            ])
+            XCTFail("Remote project must not be created inside a local space")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Ce Mac"))
+        }
+
+        // Creating a session inside an SSH space inherits the space's connectionID.
+        let created = try await controller.performControl("mimpli_session_create", arguments: [
+            "name": "Remote Loose",
+            "space_id": remoteSpace.id.uuidString,
+        ])
+        let sessionID = try XCTUnwrap(created["id"] as? String)
+        let savedRecord = try XCTUnwrap(controller.document.sessions.first(where: { $0.id.uuidString == sessionID }))
+        XCTAssertEqual(savedRecord.connectionID, radis.id)
+        XCTAssertEqual(savedRecord.spaceID, remoteSpace.id)
+    }
 }

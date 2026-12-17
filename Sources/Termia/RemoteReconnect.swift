@@ -297,7 +297,7 @@ extension WorkspaceController {
                 let replacement = run.replace(pane, restartedAfterExit: false)
                 replacement.remoteReconnectAttempt = nextAttempt
                 refresh(run.record, focus: run.layout.activeID == pane.id)
-                launch(replacement, in: run, prepared: replacement.remoteSplitSourceID == nil)
+                launch(replacement, in: run, prepared: true)
             case .failure(let error):
                 if RemoteReconnectPolicy.isPermanentFailure(error) {
                     pane.remoteReconnectSuppressed = true

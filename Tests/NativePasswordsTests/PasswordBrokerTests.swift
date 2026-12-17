@@ -34,4 +34,41 @@ final class PasswordBrokerTests: XCTestCase {
         let response = try await action.value
         XCTAssertEqual(response["revision"] as? String, "fixture")
     }
+
+    @MainActor
+    func testStaleRefreshCannotOverwriteDisconnectState() async throws {
+        let key = "pfa.native.enabled.v1"
+        let previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+
+        let stateEntered = expectation(description: "state call entered")
+        let allowStateReturn = DispatchSemaphore(value: 0)
+        let broker = PasswordBroker { request in
+            if request["operation"] as? String == "state" {
+                stateEntered.fulfill()
+                _ = allowStateReturn.wait(timeout: .now() + 3)
+                return ["ok": true, "protocol": 1, "revision": "stale-rev", "accounts": [["id": "old"]]]
+            }
+            return ["ok": true, "protocol": 1, "disconnected": true]
+        }
+
+        let model = PasswordPanelModel(broker: broker)
+        let refreshTask = Task { await model.refresh() }
+        await fulfillment(of: [stateEntered], timeout: 2)
+
+        // User disconnects while stale refresh is in flight.
+        await model.action("disconnect", revision: false)
+        XCTAssertFalse(model.enabled)
+        XCTAssertTrue(model.state.isEmpty)
+
+        // Releasing the stale refresh must NOT resurrect the disconnected state.
+        allowStateReturn.signal()
+        await refreshTask.value
+        XCTAssertTrue(model.state.isEmpty)
+        XCTAssertNil(model.state["revision"])
+    }
 }

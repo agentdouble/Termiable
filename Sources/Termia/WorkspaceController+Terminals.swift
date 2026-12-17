@@ -301,8 +301,31 @@ extension WorkspaceController {
         if let connection = run.connection {
             let startingDirectory = pane.savedDirectory ?? run.workingDirectory
             let sourceID = pane.remoteSplitSourceID
-            if prepared, sourceID == nil {
-                startRemoteSSH(pane, connection: connection, directory: startingDirectory, in: run)
+            let resolveAndStart: () -> Void = { [weak self, weak run, weak pane] in
+                guard let self, let run, let pane, !isShuttingDown,
+                      runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
+                guard let sourceID else {
+                    startRemoteSSH(pane, connection: connection, directory: startingDirectory, in: run)
+                    return
+                }
+                remoteQueue.async { [weak self, weak run, weak pane] in
+                    let dirResult = Result { try RemoteExecution.terminalDirectory(connection, paneID: sourceID) }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, let run, let pane, !isShuttingDown,
+                              runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
+                        switch dirResult {
+                        case .success(let directory):
+                            startRemoteSSH(pane, connection: connection, directory: directory, in: run)
+                        case .failure:
+                            // The split source tmux pane may already have exited; fall back to startingDirectory cleanly.
+                            pane.remoteSplitSourceID = nil
+                            startRemoteSSH(pane, connection: connection, directory: startingDirectory, in: run)
+                        }
+                    }
+                }
+            }
+            if prepared {
+                resolveAndStart()
                 return
             }
             pane.terminal.showMessage("Connecting to \(connection.name)…")
@@ -313,23 +336,7 @@ extension WorkspaceController {
                 case .failure(let error):
                     handleRemoteLaunchFailure(error, for: pane, in: run)
                 case .success:
-                    guard let sourceID else {
-                        startRemoteSSH(pane, connection: connection, directory: startingDirectory, in: run)
-                        return
-                    }
-                    remoteQueue.async { [weak self, weak run, weak pane] in
-                        let dirResult = Result { try RemoteExecution.terminalDirectory(connection, paneID: sourceID) }
-                        DispatchQueue.main.async { [weak self] in
-                            guard let self, let run, let pane, !isShuttingDown,
-                                  runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
-                            switch dirResult {
-                            case .success(let directory):
-                                startRemoteSSH(pane, connection: connection, directory: directory, in: run)
-                            case .failure(let error):
-                                handleRemoteLaunchFailure(error, for: pane, in: run)
-                            }
-                        }
-                    }
+                    resolveAndStart()
                 }
             }
             return

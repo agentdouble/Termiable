@@ -53,12 +53,30 @@
   const expectedTarget = (ref, expected) => {
     if (expected && state.target(ref).fingerprint !== expected) throw Error('Target changed after approval.');
   };
+  const waitForFrame = () => {
+    if (document.hidden) return new Promise(resolve => setTimeout(resolve, 16));
+    return new Promise(resolve => {
+      let settled = false;
+      const done = () => { if (!settled) { settled = true; resolve(); } };
+      const timer = setTimeout(done, 100);
+      requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); done(); }));
+    });
+  };
+  const deepElementFromPoint = (x, y) => {
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    return hit;
+  };
   state.point = async (ref, expected) => {
     expectedTarget(ref, expected);
     const el = state.element(ref);
     if (el.type === 'file') throw Error('File chooser requires user interaction.');
     el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await waitForFrame();
     expectedTarget(ref, expected);
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) throw Error('Element is not visible. Read the page again.');
@@ -66,7 +84,7 @@
   };
   state.verifyPoint = (ref, expected, x, y) => {
     expectedTarget(ref, expected);
-    const el = state.element(ref), hit = document.elementFromPoint(x, y);
+    const el = state.element(ref), hit = deepElementFromPoint(x, y);
     return hit === el || el.contains(hit);
   };
   state.fill = (ref, value, expected) => {

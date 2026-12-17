@@ -111,4 +111,14 @@ final class SkillInstallerTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0)
         XCTAssertEqual(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "--dev\nstate\nspaces\n")
     }
+
+    func testFingerprintsRejectSymlinkNamedDSStoreOrReceipt() throws {
+        let dir = temporary.appendingPathComponent("symlink-skill")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "# skill\n".write(to: dir.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        let outside = temporary.appendingPathComponent("secret.txt")
+        try "secret".write(to: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent(".DS_Store"), withDestinationURL: outside)
+        XCTAssertThrowsError(try SkillReceipt.fingerprints(dir))
+    }
 }

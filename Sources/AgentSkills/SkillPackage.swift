@@ -52,11 +52,12 @@ struct SkillReceipt: Codable {
         }
         var files: [String: String] = [:]
         for case let url as URL in iterator {
-            let path = url.resolvingSymlinksInPath().standardizedFileURL.path
-            let relative = String(path.dropFirst(root.path.count + 1))
-            if relative == filename || url.lastPathComponent == ".DS_Store" { continue }
             let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
             guard values.isSymbolicLink != true else { throw SkillFailure("A managed skill contains a symbolic link.") }
+            let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+            guard path.hasPrefix(root.path + "/") else { throw SkillFailure("A managed skill file escapes its directory.") }
+            let relative = String(path.dropFirst(root.path.count + 1))
+            if relative == filename || url.lastPathComponent == ".DS_Store" { continue }
             if values.isRegularFile == true {
                 let mode = (try manager.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue ?? 0
                 let digest = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()

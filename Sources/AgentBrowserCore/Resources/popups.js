@@ -11,12 +11,18 @@
   globalThis.__termishManualBrowsing = false;
   window.open = function(url, target, features) {
     if (globalThis.__termishManualBrowsing) return originalOpen.call(this, url, target, features);
+    const normTarget = String(target || '').toLowerCase();
+    if (normTarget === '_self') {
+      try { location.assign(new URL(url || 'about:blank', document.baseURI).href); } catch {}
+      return window;
+    }
     open(url); return null;
   };
   document.addEventListener('click', event => {
     if (globalThis.__termishManualBrowsing || event.defaultPrevented) return;
     const anchor = event.composedPath().find(el => el instanceof HTMLAnchorElement);
-    if (!anchor || anchor.download || !anchor.href || !anchor.target || ['_self', '_top', '_parent'].includes(anchor.target)) return;
+    const normTarget = anchor?.target?.toLowerCase() || '';
+    if (!anchor || anchor.download || !anchor.href || !normTarget || ['_self', '_top', '_parent'].includes(normTarget)) return;
     event.preventDefault(); open(anchor.href);
-  }, true);
+  }, false);
 })();

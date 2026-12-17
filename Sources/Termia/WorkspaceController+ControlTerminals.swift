@@ -49,7 +49,7 @@ extension WorkspaceController {
                 run = session; ids = Array(tab.paneIDs)
                 guard run.terminalTabs.count > 1 else { throw ControlFailure("Remove the session to close its last tab.") }
             }
-            if let connection = run.connection { try await controlBackground { try RemoteExecution.terminate(connection, panes: ids) } }
+            if let connection = run.connection { try await controlRemoteBackground { try RemoteExecution.terminate(connection, panes: ids) } }
             try controlCheckWritable()
             guard runs[run.record.id] === run, ids.allSatisfy({ run.panes[$0] != nil }) else { throw ControlFailure("The terminal layout changed. Refresh mimpli_state.") }
             if kind == "pane" {
@@ -76,7 +76,7 @@ extension WorkspaceController {
             if let connectionID {
                 guard let connection = document.connections.first(where: { $0.id == connectionID }) else { throw ControlFailure("The remote session's SSH connection is missing.") }
                 let panes = runs[record.id].map { Array($0.panes.keys) } ?? record.remoteTabs?.flatMap { $0.layout.paneIDs } ?? [record.id]
-                try await controlBackground {
+                try await controlRemoteBackground {
                     try RemoteExecution.terminate(connection, panes: panes)
                     try RemoteSessionCatalog.remove(connection, id: record.id)
                 }

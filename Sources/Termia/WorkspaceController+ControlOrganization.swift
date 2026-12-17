@@ -6,12 +6,16 @@ extension WorkspaceController {
     @MainActor func controlProject(_ tool: String, args: [String: Any]) async throws -> [String: Any] {
         let space = try controlSpace(args)
         var connection = try controlConnection(args)
-        if let spaceConnectionID = space?.connectionID {
-            if let explicit = connection {
-                guard explicit.id == spaceConnectionID else { throw ControlFailure("This space belongs to a different SSH machine.") }
-            } else {
-                guard let resolved = document.connection(withID: spaceConnectionID) else { throw ControlFailure("This space's SSH connection is missing.") }
-                connection = resolved
+        if let space {
+            if let spaceConnectionID = space.connectionID {
+                if let explicit = connection {
+                    guard explicit.id == spaceConnectionID else { throw ControlFailure("This space belongs to a different SSH machine.") }
+                } else {
+                    guard let resolved = document.connection(withID: spaceConnectionID) else { throw ControlFailure("This space's SSH connection is missing.") }
+                    connection = resolved
+                }
+            } else if connection != nil {
+                throw ControlFailure("This space belongs to Ce Mac and cannot contain a remote project.")
             }
         }
         let creating = tool == "mimpli_project_create"
@@ -87,8 +91,11 @@ extension WorkspaceController {
         guard project?.archivedAt == nil else { throw ControlFailure("Restore this project before creating a session.") }
         let space = try controlSpace(args)
         guard project == nil || space == nil else { throw ControlFailure("Choose project_id or space_id, not both.") }
-        let connection = document.connections.first { $0.id == project?.connectionID }
-        guard project?.connectionID == nil || connection != nil else { throw ControlFailure("This project's SSH connection is missing.") }
+        let targetConnectionID = project?.connectionID ?? space?.connectionID
+        let connection = targetConnectionID.flatMap { id in document.connections.first { $0.id == id } }
+        guard targetConnectionID == nil || connection != nil else {
+            throw ControlFailure(project != nil ? "This project's SSH connection is missing." : "This space's SSH connection is missing.")
+        }
         let name = try (args["name"] as? String).map(WorkspaceName.validated)
         let isolated = args["isolated"] as? Bool == true
         guard !isolated || project != nil else { throw ControlFailure("An isolated session needs a project_id.") }
@@ -113,8 +120,12 @@ extension WorkspaceController {
             if let space { _ = try controlObject("space", id: space.id) }
             if let connection, !document.connections.contains(where: { $0 == connection }) { throw ControlFailure("The SSH connection changed. Refresh mimpli_state.") }
             let record = SessionRecord(id: id, title: name ?? defaultTitle(in: project, isolated: isolated), workspace: workspace)
-            record.spaceID = space?.id; record.connectionID = project?.connectionID
-            if project?.connectionID != nil { record.directory = project?.path; record.remoteProjectPath = project?.path }
+            record.spaceID = space?.id; record.connectionID = targetConnectionID
+            if let project, project.connectionID != nil {
+                record.directory = project.path; record.remoteProjectPath = project.path
+            } else if let connection {
+                record.directory = connection.projectsRoot; record.remoteProjectPath = connection.projectsRoot
+            }
             if let project { project.sessions.append(record) } else { document.sessions.append(record) }
             let previous = document.selectedSessionID; document.selectedSessionID = record.id
             do { try store.save(document) } catch {

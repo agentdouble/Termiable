@@ -22,6 +22,7 @@ public final class ChromiumEngine {
     var dialogs: [UUID: [String: Any]] = [:]
     private var surfaces: [UUID: ChromiumSurface] = [:]
     private var created = Set<UUID>()
+    func hasLiveBrowser(_ id: UUID) -> Bool { created.contains(id) }
     private var nativePopups = Set<UUID>()
     private var nativePending = Set<UUID>()
     private var popupSelection: [UUID: UUID] = [:]

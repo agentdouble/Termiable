@@ -130,8 +130,14 @@ extension WorkspaceController {
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result(catching: operation)) }
         }
     }
+    func controlRemoteBackground<T>(_ operation: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            remoteQueue.async { continuation.resume(with: Result(catching: operation)) }
+        }
+    }
     func controlSaveLayout(_ run: WorkspaceSession) throws {
         if run.connection == nil { _ = run.saveLocalState() } else { _ = run.saveRemoteLayout() }
         try store.save(document)
+        if run.connection != nil { publishRemoteSession(run) }
     }
 }

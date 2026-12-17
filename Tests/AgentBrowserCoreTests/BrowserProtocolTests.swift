@@ -291,4 +291,29 @@ final class BrowserProtocolTests: XCTestCase {
         XCTAssertEqual(missingFileCache.script(named: "missing.js"), "")
         XCTAssertEqual(missingFileCache.loadCount(for: "missing.js"), 1)
     }
+
+    func testStandaloneBrowserControllerRejectsPasswordToolsWithoutCrashing() async throws {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("mimpli-browser-ctrl-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let controller = BrowserController(profile: profile, headless: true)
+
+        do {
+            _ = try await controller.perform(session: "s1", label: "S1", tool: "browser_accounts", arguments: [:])
+            XCTFail("browser_accounts should fail cleanly on standalone Chrome backend")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Password for Agents"))
+        }
+
+        do {
+            _ = try await controller.perform(session: "s1", label: "S1", tool: "browser_login", arguments: ["tab": "t1", "account": "a1"])
+            XCTFail("browser_login should fail cleanly on standalone Chrome backend")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Password for Agents"))
+        }
+
+        // Verify page.js includes hidden-tab frame fallback and shadow DOM piercing, and popups.js uses bubble phase.
+        XCTAssertTrue(BrowserResources.pageScript.contains("document.hidden"))
+        XCTAssertTrue(BrowserResources.pageScript.contains("deepElementFromPoint"))
+        XCTAssertTrue(BrowserResources.popupScript.contains("}, false);"))
+    }
 }

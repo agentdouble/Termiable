@@ -80,7 +80,10 @@ enum RemoteExecution {
         import json, os, sys
         path = os.path.realpath(os.path.expanduser(sys.argv[1]))
         if not os.path.isdir(path): raise SystemExit('The remote folder does not exist.')
-        entries = sorted(({'name': e.name, 'path': e.path} for e in os.scandir(path) if e.is_dir()), key=lambda e: e['name'].casefold())
+        def safe_is_dir(entry):
+            try: return entry.is_dir()
+            except OSError: return False
+        entries = sorted(({'name': e.name, 'path': e.path} for e in os.scandir(path) if safe_is_dir(e)), key=lambda e: e['name'].casefold())
         print(json.dumps({'path': path, 'directories': entries}))
         """
         return try JSONDecoder().decode(RemoteFolder.self, from: run(connection, command:

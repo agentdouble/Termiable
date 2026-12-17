@@ -8,6 +8,7 @@ public final class ControlService {
     private let listener: Int32
     private let maxConcurrentConnections: Int
     private let acceptQueue = DispatchQueue(label: "mimpli.control.accept", qos: .utility)
+    private var acceptSource: DispatchSourceRead?
     private let ioQueue = DispatchQueue(label: "mimpli.control.io", qos: .utility, attributes: .concurrent)
     private let lock = NSLock()
     private var running = true
@@ -40,7 +41,19 @@ public final class ControlService {
         guard result == 0, chmod(access.socket, 0o600) == 0, listen(listener, 16) == 0 else {
             close(listener); try? FileManager.default.removeItem(at: directory); throw POSIXError(.EIO)
         }
-        acceptQueue.async { [self] in acceptConnections() }
+        let flags = fcntl(listener, F_GETFL)
+        if flags >= 0 { _ = fcntl(listener, F_SETFL, flags | O_NONBLOCK) }
+        let listenerFD = listener
+        let source = DispatchSource.makeReadSource(fileDescriptor: listenerFD, queue: acceptQueue)
+        self.acceptSource = source
+        source.setEventHandler { [weak self] in
+            self?.drainPendingConnections()
+        }
+        source.setCancelHandler {
+            shutdown(listenerFD, SHUT_RDWR)
+            close(listenerFD)
+        }
+        source.activate()
     }
 
     private enum AcceptDisposition {
@@ -89,15 +102,26 @@ public final class ControlService {
     public func stop() {
         lock.lock()
         guard running else { lock.unlock(); return }
-        running = false; lock.unlock()
-        shutdown(listener, SHUT_RDWR); close(listener)
+        running = false
+        let source = acceptSource
+        acceptSource = nil
+        lock.unlock()
+        source?.cancel()
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func acceptConnections() {
+    private func drainPendingConnections() {
         while isRunning {
             let fd = accept(listener, nil, nil)
-            if fd < 0 { if errno == EINTR { continue }; return }
+            if fd < 0 {
+                if errno == EINTR { continue }
+                return
+            }
+            // macOS/BSD accept() inherits O_NONBLOCK from the listener; restore blocking I/O for client reads/writes.
+            let clientFlags = fcntl(fd, F_GETFL)
+            if clientFlags >= 0 && (clientFlags & O_NONBLOCK) != 0 {
+                _ = fcntl(fd, F_SETFL, clientFlags & ~O_NONBLOCK)
+            }
             switch acquireConnectionSlot() {
             case .stopped:
                 close(fd)

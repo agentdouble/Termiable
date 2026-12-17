@@ -22,7 +22,9 @@ final class ChromiumPasswords {
         self.broker = broker; panel = PasswordPanelModel(broker: broker)
         panel.changed = { [weak self] in
             guard let self else { return }
-            for id in engine.tabs.keys { Task { await self.installCapture(id) } }
+            for id in engine.tabs.keys where engine.hasLiveBrowser(id) || scripts[id] != nil {
+                Task { await self.installCapture(id) }
+            }
         }
     }
     func gesture(_ id: UUID) {
@@ -38,20 +40,41 @@ final class ChromiumPasswords {
         let port = url.port.flatMap { ($0 == 443 && scheme == "https") || ($0 == 80 && scheme == "http") ? nil : ":\($0)" } ?? ""
         return scheme + "://" + normalizedHost.lowercased() + port
     }
+    private func removeCaptureScript(_ id: UUID) async {
+        guard let previous = scripts.removeValue(forKey: id) else { return }
+        if engine.hasLiveBrowser(id) {
+            _ = try? await engine.command(id, "Page.removeScriptToEvaluateOnNewDocument", ["identifier": previous])
+        }
+    }
+
     func installCapture(_ id: UUID) async {
-        guard enabled, installing.insert(id).inserted else { return }
+        guard installing.insert(id).inserted else { return }
         defer { installing.remove(id) }
-        guard let origin = engine.tabs[id].flatMap({ Self.origin($0.url) }) else { return }
+        guard enabled else {
+            await removeCaptureScript(id)
+            return
+        }
+        guard let origin = engine.tabs[id].flatMap({ Self.origin($0.url) }) else {
+            await removeCaptureScript(id)
+            return
+        }
+        guard engine.hasLiveBrowser(id) else { return }
         do {
             let bootstrap = try await broker.call("bootstrap", ["origin": origin])
-            guard engine.tabs[id].flatMap({ Self.origin($0.url) }) == origin else { return }
-            if let previous = scripts.removeValue(forKey: id) { _ = try? await engine.command(id, "Page.removeScriptToEvaluateOnNewDocument", ["identifier": previous]) }
+            guard enabled, engine.tabs[id].flatMap({ Self.origin($0.url) }) == origin else {
+                await removeCaptureScript(id)
+                return
+            }
+            await removeCaptureScript(id)
             guard bootstrap["enabled"] as? Bool == true, let script = bootstrap["script"] as? String else { return }
             _ = try await engine.command(id, "Runtime.enable")
             _ = try await engine.command(id, "Runtime.addBinding", ["name": "__pfaCaptureV1", "executionContextName": "MimpliPFA"])
             let result = try await engine.command(id, "Page.addScriptToEvaluateOnNewDocument", ["source": script, "worldName": "MimpliPFA", "runImmediately": true])
             scripts[id] = result["identifier"] as? String
-        } catch { /* Capture failure never exports page data or credential errors. */ }
+        } catch {
+            await removeCaptureScript(id)
+            /* Capture failure never exports page data or credential errors. */
+        }
     }
     func event(_ id: UUID, _ message: [String: Any]) {
         let method = message["method"] as? String

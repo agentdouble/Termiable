@@ -60,6 +60,14 @@ public final class ChromiumAgentBackend {
             try await engine.open(id)
             return try await passwords.login(tab, account: arguments["account"] as! String)
         }
+        if let dialog = engine.dialogs[id], tool != "browser_dialog" && tool != "browser_close" {
+            let notice = try BrowserTools.text(["dialog": dialog, "next": "Use browser_dialog to accept or dismiss this dialog."])
+            if passwords.enforced {
+                let rev = try await passwords.authorize(tab, tool: "browser_read")
+                return try await passwords.sanitize(notice, tab: tab, revision: rev)
+            }
+            return notice
+        }
         var checkedArguments = arguments
         var revision: String?
         var navigationForUser: String?

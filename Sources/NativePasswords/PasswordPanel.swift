@@ -7,16 +7,26 @@ public final class PasswordPanelModel: ObservableObject {
     @Published public private(set) var state: [String: Any] = [:]
     @Published public private(set) var error: String?
     @Published public private(set) var busy = false
+    private var generation: UInt64 = 0
     public var changed: (() -> Void)?
     public var enabled: Bool { UserDefaults.standard.bool(forKey: "pfa.native.enabled.v1") }
     public init(broker: PasswordBroker) { self.broker = broker }
     public func refresh() async {
         guard enabled, !busy else { return }
-        do { state = try await broker.call("state"); error = nil }
-        catch { self.error = error.localizedDescription }
+        let token = generation
+        do {
+            let latest = try await broker.call("state")
+            guard token == generation, enabled, !busy else { return }
+            state = latest
+            error = nil
+        } catch {
+            guard token == generation, enabled, !busy else { return }
+            self.error = error.localizedDescription
+        }
     }
     public func connect() async {
         guard !busy else { return }
+        generation &+= 1
         busy = true; error = nil
         defer { busy = false }
         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.agentdouble.passwordforagents") {
@@ -33,6 +43,7 @@ public final class PasswordPanelModel: ObservableObject {
     }
     public func action(_ action: String, _ arguments: [String: Any] = [:], revision: Bool = true) async {
         guard !busy else { return }
+        generation &+= 1
         busy = true; error = nil
         defer { busy = false }
         var args = arguments

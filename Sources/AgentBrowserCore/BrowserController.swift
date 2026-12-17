@@ -133,9 +133,12 @@ public actor BrowserController {
         defer { release() }
         guard !terminated else { throw BrowserFailure("Agent Browser is disabled.") }
         try BrowserTools.validate(tool: tool, arguments: arguments)
+        if tool == "browser_accounts" || tool == "browser_login" {
+            throw BrowserFailure("Password for Agents is only available in the embedded Mimpli Chromium browser.")
+        }
         if tool == "browser_tabs" { return try BrowserTools.text(await tabs(session)) }
         if tool == "browser_open" {
-            let url = arguments["url"] as! String
+            guard let url = arguments["url"] as? String else { throw BrowserFailure("Missing url.") }
             try BrowserTools.validateURL(url)
             let tabID = try await extensionCall("open", [session, label, url])
             // Chrome may create the tab before its debuggable target appears.
@@ -146,7 +149,7 @@ public actor BrowserController {
             }
             throw BrowserFailure("Tab opened but is not ready. Use browser_tabs.")
         }
-        let tab = arguments["tab"] as! String
+        guard let tab = arguments["tab"] as? String else { throw BrowserFailure("Missing tab.") }
         let page = try await ownedPage(tab, session: session, label: label)
         if ["browser_click", "browser_fill", "browser_key"].contains(tool) {
             _ = try await extensionCall("activate", [session, tab])
@@ -159,7 +162,7 @@ public actor BrowserController {
             pageSessions.removeValue(forKey: tab)
             return try BrowserTools.text(["closed": tab])
         case "browser_navigate":
-            let url = arguments["url"] as! String
+            guard let url = arguments["url"] as? String else { throw BrowserFailure("Missing url.") }
             try BrowserTools.validateURL(url)
             let result = try await chrome.call("Page.navigate", ["url": url], session: page)
             if let error = result["errorText"] as? String { throw BrowserFailure(error) }

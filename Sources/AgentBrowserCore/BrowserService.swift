@@ -8,6 +8,8 @@ public final class BrowserService {
     private let directory: URL
     private let listener: Int32
     private let maxConcurrentConnections: Int
+    private let acceptQueue = DispatchQueue(label: "com.mimpli.agent-browser.accept", qos: .utility)
+    private var acceptSource: DispatchSourceRead?
     private let ioQueue = DispatchQueue(label: "com.mimpli.agent-browser.io", qos: .utility, attributes: .concurrent)
     private let lock = NSLock()
     private var accesses: [String: BrowserAccess] = [:]
@@ -62,7 +64,18 @@ public final class BrowserService {
         self.socketPath = socketPath
         self.listener = listener
         self.controller = BrowserController(profile: profile, headless: headless)
-        DispatchQueue.global(qos: .utility).async { [self] in acceptConnections() }
+        let flags = fcntl(listener, F_GETFL)
+        if flags >= 0 { _ = fcntl(listener, F_SETFL, flags | O_NONBLOCK) }
+        let source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: acceptQueue)
+        self.acceptSource = source
+        source.setEventHandler { [weak self] in
+            self?.drainPendingConnections()
+        }
+        source.setCancelHandler {
+            shutdown(listener, SHUT_RDWR)
+            close(listener)
+        }
+        source.activate()
     }
 
     public func register(session: String, label: String) -> BrowserAccess {
@@ -82,8 +95,10 @@ public final class BrowserService {
         lock.lock()
         guard running else { lock.unlock(); return }
         running = false; accesses.removeAll()
+        let source = acceptSource
+        acceptSource = nil
         lock.unlock()
-        shutdown(listener, SHUT_RDWR); close(listener)
+        source?.cancel()
         try? FileManager.default.removeItem(at: directory)
         Task { await controller.stop() }
     }
@@ -146,10 +161,18 @@ public final class BrowserService {
         }
     }
 
-    private func acceptConnections() {
+    private func drainPendingConnections() {
         while true {
             let fd = accept(listener, nil, nil)
-            if fd < 0 { if errno == EINTR { continue }; return }
+            if fd < 0 {
+                if errno == EINTR { continue }
+                return
+            }
+            // macOS/BSD accept() inherits O_NONBLOCK from the listener; restore blocking I/O for client reads/writes.
+            let clientFlags = fcntl(fd, F_GETFL)
+            if clientFlags >= 0 && (clientFlags & O_NONBLOCK) != 0 {
+                _ = fcntl(fd, F_SETFL, clientFlags & ~O_NONBLOCK)
+            }
             switch acquireConnectionSlot() {
             case .stopped:
                 close(fd)

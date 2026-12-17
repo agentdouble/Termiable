@@ -7,9 +7,11 @@ final class ChromePipe: @unchecked Sendable {
     private let output: FileHandle
     private let pid: pid_t
     private let lock = NSLock()
+    private let writeLock = NSLock()
     private var nextID = 0
     private var pending: [Int: CheckedContinuation<[String: Any], Error>] = [:]
     private var stopped = false
+    private var reaped = false
     private var eventHandler: (([String: Any]) -> Void)?
 
     func onEvent(_ handler: @escaping ([String: Any]) -> Void) {
@@ -33,7 +35,12 @@ final class ChromePipe: @unchecked Sendable {
         let childInput = fcntl(toChrome[0], F_DUPFD_CLOEXEC, 10)
         let childOutput = fcntl(fromChrome[1], F_DUPFD_CLOEXEC, 10)
         close(toChrome[0]); close(fromChrome[1])
-        guard childInput >= 0, childOutput >= 0 else { throw POSIXError(.EIO) }
+        guard childInput >= 0, childOutput >= 0 else {
+            if childInput >= 0 { close(childInput) }
+            if childOutput >= 0 { close(childOutput) }
+            close(toChrome[1]); close(fromChrome[0])
+            throw POSIXError(.EIO)
+        }
         defer { close(childInput); close(childOutput) }
         _ = fcntl(toChrome[1], F_SETFD, FD_CLOEXEC)
         _ = fcntl(fromChrome[0], F_SETFD, FD_CLOEXEC)
@@ -63,8 +70,18 @@ final class ChromePipe: @unchecked Sendable {
         output = FileHandle(fileDescriptor: fromChrome[0], closeOnDealloc: true)
         let noSignal: Int32 = 1
         _ = fcntl(toChrome[1], F_SETNOSIGPIPE, noSignal)
-        DispatchQueue.global(qos: .utility).async { [self] in readMessages() }
-        DispatchQueue.global(qos: .utility).async { var status: Int32 = 0; while waitpid(child, &status, 0) == -1 && errno == EINTR {} }
+        DispatchQueue.global(qos: .utility).async { [weak self] in self?.readMessages() }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var status: Int32 = 0
+            while waitpid(child, &status, 0) == -1 && errno == EINTR {}
+            self?.markReaped()
+        }
+    }
+
+    private func markReaped() {
+        lock.lock()
+        reaped = true
+        lock.unlock()
     }
 
     func call(_ method: String, _ params: [String: Any] = [:], session: String? = nil) async throws -> [String: Any] {
@@ -74,17 +91,25 @@ final class ChromePipe: @unchecked Sendable {
             nextID += 1
             let id = nextID
             pending[id] = continuation
+            lock.unlock()
             var message: [String: Any] = ["id": id, "method": method, "params": params]
             if let session { message["sessionId"] = session }
             do {
                 var data = try BrowserJSON.encode(message); data.append(0)
-                try input.write(contentsOf: data)
+                writeLock.lock()
+                defer { writeLock.unlock() }
+                lock.lock()
+                let isStopped = stopped
                 lock.unlock()
+                guard !isStopped else {
+                    throw BrowserFailure("Agent Chrome disconnected. Try again to reopen it.")
+                }
+                try input.write(contentsOf: data)
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 25) { [weak self] in
                     self?.resolve(id, .failure(BrowserFailure("Chrome did not respond to \(method).")))
                 }
             } catch {
-                pending.removeValue(forKey: id); lock.unlock(); continuation.resume(throwing: error)
+                resolve(id, .failure(error))
             }
         }
     }
@@ -126,10 +151,15 @@ final class ChromePipe: @unchecked Sendable {
         lock.lock()
         guard !stopped else { lock.unlock(); return }
         stopped = true
+        let shouldKill = !reaped
         let items = Array(pending.values); pending.removeAll()
         lock.unlock()
+        writeLock.lock()
         try? input.close()
-        kill(pid, SIGTERM)
+        writeLock.unlock()
+        if shouldKill {
+            kill(pid, SIGTERM)
+        }
         items.forEach { $0.resume(throwing: BrowserFailure("Agent Chrome disconnected.")) }
     }
 
