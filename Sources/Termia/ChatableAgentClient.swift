@@ -1,5 +1,7 @@
+import AppKit
 import Darwin
 import Foundation
+import Network
 import TerminalSession
 
 struct ChatableTurnRequest: Sendable {
@@ -11,6 +13,12 @@ struct ChatableTurnRequest: Sendable {
     let imagePaths: [String]
     let model: String?
     let effort: String?
+    /// Existing detached remote run identifier to re-attach to (instead of starting a new run).
+    let runID: String?
+    /// Byte offset in the remote `stdout.jsonl` stream already consumed before re-attaching.
+    let resumeOffset: Int64
+    /// Assistant response text already accumulated prior to re-attaching after an app restart.
+    let initialResponseText: String
 
     init(
         agent: SessionAgent,
@@ -20,7 +28,10 @@ struct ChatableTurnRequest: Sendable {
         connection: SSHConnection?,
         imagePaths: [String] = [],
         model: String? = nil,
-        effort: String? = nil
+        effort: String? = nil,
+        runID: String? = nil,
+        resumeOffset: Int64 = 0,
+        initialResponseText: String = ""
     ) {
         self.agent = agent
         self.prompt = prompt
@@ -30,6 +41,9 @@ struct ChatableTurnRequest: Sendable {
         self.imagePaths = imagePaths
         self.model = model
         self.effort = effort
+        self.runID = runID
+        self.resumeOffset = max(0, resumeOffset)
+        self.initialResponseText = initialResponseText
     }
 }
 
@@ -65,6 +79,10 @@ enum ChatableStreamUpdate: Equatable, Sendable {
     case usage(ChatableUsageSummary)
     /// Interactive choices emitted by `ask_question` / `AskUserQuestion`.
     case questionPrompts([ChatableQuestionPrompt])
+    /// Detached remote run started on an SSH machine so the tab can persist its recovery reference.
+    case remoteRunStarted(runID: String)
+    /// Confirmed byte offset processed from a detached remote run's `stdout.jsonl`.
+    case remoteRunProgress(runID: String, stdoutOffset: Int64)
 }
 
 enum ChatableTurnOutcome: Equatable, Sendable {
@@ -75,6 +93,12 @@ enum ChatableTurnOutcome: Equatable, Sendable {
 
 protocol ChatableTurnHandle: AnyObject {
     func cancel()
+    /// Detaches the local viewer without killing a detached remote agent run (e.g. on app quit).
+    func detach()
+}
+
+extension ChatableTurnHandle {
+    func detach() { cancel() }
 }
 
 protocol ChatableAgentRunning: AnyObject {
@@ -595,18 +619,48 @@ enum CodexStreamEvent: Equatable, Sendable {
 // MARK: - Unified Local & SSH CLI Runner
 
 /// Executes `agy`, `claude`, or `codex` in streaming NDJSON mode locally or over SSH.
+/// Over SSH, each turn runs inside a detached remote worker (`setsid`) writing `stdout.jsonl`
+/// so closing the Mac or dropping SSH never kills the agent and automatically resumes streaming.
 final class ChatableCLIClient: ChatableAgentRunning {
+    struct RemoteRunDoneSentinel: Equatable, Sendable {
+        let exitCode: Int32
+        let stderr: String
+        let missing: Bool
+    }
+
+    typealias SSHProcessFactory = @Sendable (SSHConnection, String) -> (executableURL: URL, arguments: [String])
+    typealias RemoteCancelExecutor = @Sendable (SSHConnection, String) -> Void
+
     private let resolveExecutable: @Sendable (SessionAgent) -> URL?
     private let baseEnvironment: @Sendable () -> [String: String]
+    private let sshProcessFactory: SSHProcessFactory
+    private let remoteCancelExecutor: RemoteCancelExecutor
+    private let reconnectDelays: [TimeInterval]
 
     init(
         resolveExecutable: @escaping @Sendable (SessionAgent) -> URL? = { agent in
             UsageCommand.executable(named: agent.rawValue)
         },
-        baseEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }
+        baseEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
+        sshProcessFactory: @escaping SSHProcessFactory = { connection, remoteCmd in
+            (URL(fileURLWithPath: "/usr/bin/ssh"), connection.arguments(interactive: false) + [remoteCmd])
+        },
+        remoteCancelExecutor: @escaping RemoteCancelExecutor = { connection, runID in
+            DispatchQueue.global(qos: .utility).async {
+                _ = try? RemoteExecution.run(
+                    connection,
+                    command: ChatableCLIClient.remoteCancelCommand(runID: runID),
+                    timeout: 8
+                )
+            }
+        },
+        reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15]
     ) {
         self.resolveExecutable = resolveExecutable
         self.baseEnvironment = baseEnvironment
+        self.sshProcessFactory = sshProcessFactory
+        self.remoteCancelExecutor = remoteCancelExecutor
+        self.reconnectDelays = reconnectDelays.isEmpty ? [1] : reconnectDelays
     }
 
     static func promptWithImageContext(_ prompt: String, imagePaths: [String], agent: SessionAgent) -> String {
@@ -678,28 +732,98 @@ final class ChatableCLIClient: ChatableAgentRunning {
         }
     }
 
-    /// Builds a remote command executed over non-interactive SSH.
-    /// The prompt is delivered on `stdin` so arbitrary multiline text never suffers shell quoting issues.
-    static func remoteCommand(for request: ChatableTurnRequest, remoteImagePaths: [String] = []) -> String {
+    static func parseRemoteRunDoneSentinel(_ data: Data) -> RemoteRunDoneSentinel? {
+        guard !data.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["__termia_remote_run_done__"] as? Bool) == true else {
+            return nil
+        }
+        let exitCode: Int32
+        if let n = json["exit_code"] as? Int { exitCode = Int32(clamping: n) }
+        else if let n = json["exit_code"] as? NSNumber { exitCode = n.int32Value }
+        else { exitCode = 0 }
+        let stderr = (json["stderr"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let missing = (json["missing"] as? Bool) ?? false
+        return RemoteRunDoneSentinel(exitCode: exitCode, stderr: stderr, missing: missing)
+    }
+
+    static func remoteCancelCommand(runID: String) -> String {
+        let cancelScript = """
+        import json, os, re, signal, time, sys
+        run_id = sys.argv[1]
+        if not re.fullmatch(r"[a-z0-9-]+", run_id):
+            raise SystemExit(0)
+        run_dir = os.path.join(os.path.expanduser("~/.local/state/termish/chatable-runs"), run_id)
+        meta_path = os.path.join(run_dir, "meta.json")
+        done_path = os.path.join(run_dir, "done.json")
+        if not os.path.isfile(meta_path):
+            raise SystemExit(0)
+        try:
+            meta = json.load(open(meta_path, "r", encoding="utf-8"))
+            pgid = int(meta.get("pgid") or 0)
+            pid = int(meta.get("pid") or 0)
+        except Exception:
+            raise SystemExit(0)
+        def kill_target(sig):
+            if pgid > 1:
+                try:
+                    os.killpg(pgid, sig)
+                    return
+                except OSError:
+                    pass
+            if pid > 1:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
+        kill_target(signal.SIGTERM)
+        deadline = time.time() + 1.0
+        while time.time() < deadline and not os.path.isfile(done_path):
+            if pid > 1:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                except OSError:
+                    break
+            time.sleep(0.05)
+        if not os.path.isfile(done_path):
+            kill_target(signal.SIGKILL)
+            try:
+                tmp = done_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"exit_code": 143, "cancelled": True, "finished_at": time.time()}, f)
+                os.replace(tmp, done_path)
+            except OSError:
+                pass
+        """
+        return RemoteExecution.pathSetup + ShellQuote.command(["python3", "-c", cancelScript, runID])
+    }
+
+    /// Builds an idempotent detached runner & tail command executed over non-interactive SSH.
+    /// Starting with a `runID` spawns a `setsid` worker writing to `stdout.jsonl` so SSH disconnects
+    /// never kill the remote agent; re-invoking with the same `runID` and `offset` seamlessly resumes.
+    static func remoteCommand(
+        for request: ChatableTurnRequest,
+        remoteImagePaths: [String] = [],
+        runID: String = UUID().uuidString.lowercased(),
+        offset: Int64 = 0,
+        attachOnly: Bool = false
+    ) -> String {
         let cid = request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let model = request.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let effort = request.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let imagesJSON = (try? String(data: JSONSerialization.data(withJSONObject: remoteImagePaths), encoding: .utf8)) ?? "[]"
-        let pythonLauncher = """
-        import json, os, shutil, subprocess, sys
-        agent, directory, cid, images_json, model, effort = sys.argv[1:7]
-        images = [p for p in json.loads(images_json) if p]
-        prompt = sys.stdin.read()
-        target = os.path.expanduser(directory)
-        if not os.path.isdir(target):
-            sys.stderr.write(f"Dossier introuvable : {target}\\n")
-            raise SystemExit(1)
+        let mode = attachOnly ? "attach" : "start"
+        let workerSource = """
+        import json, os, signal, subprocess, sys, time
+        run_dir = sys.argv[1]
+        cfg = json.load(open(os.path.join(run_dir, "config.json"), "r", encoding="utf-8"))
+        prompt = open(os.path.join(run_dir, "prompt.txt"), "r", encoding="utf-8").read()
+        agent, exe, target = cfg["agent"], cfg["exe"], cfg["target"]
+        cid, images, add_dirs = cfg["cid"], cfg["images"], cfg["add_dirs"]
+        model, effort = cfg["model"], cfg["effort"]
         os.chdir(target)
-        exe = shutil.which(agent)
-        if not exe:
-            sys.stderr.write(f"La commande `{agent}` est introuvable sur cette machine.\\n")
-            raise SystemExit(127)
-        add_dirs = sorted({os.path.dirname(p) for p in images if os.path.dirname(p)})
         if agent == "agy":
             argv = [exe, "--output-format", "stream-json"]
             if cid:
@@ -711,10 +835,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
             for d in add_dirs:
                 argv += ["--add-dir", d]
             argv += ["-p", prompt]
-            devnull = os.open(os.devnull, os.O_RDONLY)
-            os.dup2(devnull, 0)
-            os.close(devnull)
-            os.execv(exe, argv)
+            use_stdin = False
         elif agent == "claude":
             argv = [exe, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
             if cid:
@@ -726,10 +847,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
             for d in add_dirs:
                 argv += ["--add-dir", d]
             argv += ["--", prompt]
-            devnull = os.open(os.devnull, os.O_RDONLY)
-            os.dup2(devnull, 0)
-            os.close(devnull)
-            os.execv(exe, argv)
+            use_stdin = False
         elif agent == "codex":
             if cid:
                 argv = [exe, "exec", "resume", cid, "--json", "--skip-git-repo-check"]
@@ -742,18 +860,242 @@ final class ChatableCLIClient: ChatableAgentRunning {
             for img in images:
                 argv += ["-i", img]
             argv.append("-")
-            p = subprocess.Popen(argv, stdin=subprocess.PIPE)
-            assert p.stdin is not None
-            p.stdin.write(prompt.encode("utf-8"))
-            p.stdin.close()
-            raise SystemExit(p.wait())
+            use_stdin = True
         else:
-            sys.stderr.write(f"Agent inconnu : {agent}\\n")
             raise SystemExit(2)
+
+        out_f = open(os.path.join(run_dir, "stdout.jsonl"), "ab", buffering=0)
+        err_f = open(os.path.join(run_dir, "stderr.log"), "ab", buffering=0)
+        proc = None
+
+        def write_done(rc, cancelled=False):
+            tmp = os.path.join(run_dir, "done.json.tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"exit_code": int(rc), "cancelled": bool(cancelled), "finished_at": time.time()}, f)
+            os.replace(tmp, os.path.join(run_dir, "done.json"))
+
+        def on_term(_signum, _frame):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            write_done(143, cancelled=True)
+            if proc is not None and proc.poll() is None:
+                try:
+                    os.killpg(os.getpgrp(), signal.SIGTERM)
+                except OSError:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+            os._exit(143)
+
+        signal.signal(signal.SIGTERM, on_term)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        try:
+            if use_stdin:
+                proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=out_f, stderr=err_f)
+            else:
+                proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f)
+            meta_tmp = os.path.join(run_dir, "meta.json.tmp")
+            with open(meta_tmp, "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "child_pid": proc.pid, "pgid": os.getpgrp(), "started_at": time.time()}, f)
+            os.replace(meta_tmp, os.path.join(run_dir, "meta.json"))
+            if use_stdin and proc.stdin is not None:
+                proc.stdin.write(prompt.encode("utf-8"))
+                proc.stdin.close()
+            rc = proc.wait()
+            write_done(rc)
+        except Exception as exc:
+            err_f.write((str(exc) + "\\n").encode("utf-8"))
+            write_done(1)
+        finally:
+            out_f.close()
+            err_f.close()
+        """
+        let workerEncoded = Data(workerSource.utf8).base64EncodedString()
+        let pythonLauncher = """
+        import base64, json, os, re, shutil, subprocess, sys, time
+        agent, directory, cid, images_json, model, effort, run_id, offset_raw, mode, worker_b64 = sys.argv[1:11]
+        if not re.fullmatch(r"[a-z0-9-]+", run_id):
+            sys.stderr.write("Identifiant de session distante invalide.\\n")
+            raise SystemExit(2)
+        offset = max(0, int(offset_raw))
+        attach_only = (mode == "attach")
+        runs_root = os.path.expanduser("~/.local/state/termish/chatable-runs")
+        os.makedirs(runs_root, mode=0o700, exist_ok=True)
+        run_dir = os.path.join(runs_root, run_id)
+
+        if not attach_only:
+            cutoff = time.time() - 86400
+            try:
+                for entry in os.scandir(runs_root):
+                    if entry.name == run_id or not entry.is_dir():
+                        continue
+                    done_marker = os.path.join(entry.path, "done.json")
+                    if os.path.isfile(done_marker) and os.path.getmtime(done_marker) < cutoff:
+                        shutil.rmtree(entry.path, ignore_errors=True)
+            except OSError:
+                pass
+
+        meta_path = os.path.join(run_dir, "meta.json")
+        done_path = os.path.join(run_dir, "done.json")
+        stdout_path = os.path.join(run_dir, "stdout.jsonl")
+        stderr_path = os.path.join(run_dir, "stderr.log")
+        prompt_path = os.path.join(run_dir, "prompt.txt")
+        lock_path = os.path.join(run_dir, "started.lock")
+        worker_path = os.path.join(run_dir, "worker.py")
+
+        def read_stderr_tail():
+            try:
+                with open(stderr_path, "rb") as f:
+                    f.seek(0, os.SEEK_END)
+                    size = f.tell()
+                    f.seek(max(0, size - 16384))
+                    return f.read().decode("utf-8", errors="replace").strip()
+            except OSError:
+                return ""
+
+        def emit_done(exit_code, stderr_text="", missing=False):
+            payload = {
+                "__termia_remote_run_done__": True,
+                "exit_code": int(exit_code),
+                "stderr": stderr_text,
+                "missing": bool(missing),
+            }
+            sys.stdout.buffer.write((json.dumps(payload) + "\\n").encode("utf-8"))
+            sys.stdout.buffer.flush()
+
+        if attach_only:
+            if not os.path.isdir(run_dir):
+                emit_done(1, "La session distante n’existe plus sur cette machine.", missing=True)
+                raise SystemExit(0)
+        else:
+            os.makedirs(run_dir, mode=0o700, exist_ok=True)
+            created = False
+            try:
+                fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                os.close(fd)
+                created = True
+            except FileExistsError:
+                created = False
+
+            if created:
+                prompt = sys.stdin.read()
+                target = os.path.expanduser(directory)
+                if not os.path.isdir(target):
+                    shutil.rmtree(run_dir, ignore_errors=True)
+                    sys.stderr.write(f"Dossier introuvable : {target}\\n")
+                    raise SystemExit(1)
+                exe = shutil.which(agent)
+                if not exe:
+                    shutil.rmtree(run_dir, ignore_errors=True)
+                    sys.stderr.write(f"La commande `{agent}` est introuvable sur cette machine.\\n")
+                    raise SystemExit(127)
+                images = [p for p in json.loads(images_json) if p]
+                add_dirs = sorted({os.path.dirname(p) for p in images if os.path.dirname(p)})
+                with open(prompt_path, "wb") as f:
+                    f.write(prompt.encode("utf-8"))
+                os.chmod(prompt_path, 0o600)
+                open(stdout_path, "ab").close()
+                open(stderr_path, "ab").close()
+                config = {
+                    "agent": agent,
+                    "exe": exe,
+                    "target": target,
+                    "cid": cid,
+                    "images": images,
+                    "add_dirs": add_dirs,
+                    "model": model,
+                    "effort": effort,
+                }
+                config_path = os.path.join(run_dir, "config.json")
+                with open(config_path, "w", encoding="utf-8") as f:
+                    json.dump(config, f)
+                os.chmod(config_path, 0o600)
+                with open(worker_path, "wb") as f:
+                    f.write(base64.b64decode(worker_b64))
+                os.chmod(worker_path, 0o700)
+                subprocess.Popen(
+                    [sys.executable, worker_path, run_dir],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+                deadline = time.time() + 5.0
+                while time.time() < deadline and not os.path.isfile(meta_path) and not os.path.isfile(done_path):
+                    time.sleep(0.02)
+
+        wait_deadline = time.time() + 5.0
+        while not os.path.isfile(stdout_path) and not os.path.isfile(done_path) and time.time() < wait_deadline:
+            time.sleep(0.02)
+
+        fd = os.open(stdout_path, os.O_RDONLY) if os.path.isfile(stdout_path) else -1
+        buf = b""
+        pos = offset
+        last_alive_check = time.time()
+
+        def drain(final=False):
+            global fd, buf, pos
+            if fd < 0 and os.path.isfile(stdout_path):
+                fd = os.open(stdout_path, os.O_RDONLY)
+            if fd >= 0:
+                while True:
+                    chunk = os.pread(fd, 65536, pos)
+                    if not chunk:
+                        break
+                    pos += len(chunk)
+                    buf += chunk
+                    while b"\\n" in buf:
+                        line, buf = buf.split(b"\\n", 1)
+                        sys.stdout.buffer.write(line + b"\\n")
+                        sys.stdout.buffer.flush()
+            if final and buf:
+                sys.stdout.buffer.write(buf + b"\\n")
+                sys.stdout.buffer.flush()
+                buf = b""
+
+        try:
+            while True:
+                drain(final=False)
+                if os.path.isfile(done_path):
+                    drain(final=True)
+                    try:
+                        done_info = json.load(open(done_path, "r", encoding="utf-8"))
+                        rc = done_info.get("exit_code", 0)
+                    except Exception:
+                        rc = 0
+                    emit_done(rc, read_stderr_tail())
+                    raise SystemExit(0)
+                now = time.time()
+                if now - last_alive_check >= 1.0:
+                    last_alive_check = now
+                    if os.path.isfile(meta_path):
+                        try:
+                            pid = int(json.load(open(meta_path, "r", encoding="utf-8")).get("pid", 0))
+                            if pid > 1:
+                                os.kill(pid, 0)
+                        except ProcessLookupError:
+                            time.sleep(0.1)
+                            if not os.path.isfile(done_path):
+                                drain(final=True)
+                                emit_done(1, read_stderr_tail() or "Le processus distant s’est arrêté de façon inattendue.")
+                                raise SystemExit(0)
+                        except (PermissionError, ValueError, OSError):
+                            pass
+                time.sleep(0.05)
+        except BrokenPipeError:
+            raise SystemExit(0)
+        finally:
+            if fd >= 0:
+                os.close(fd)
         """
         let envPrefix = RemoteExecution.pathSetup
             + "export AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=\"${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-1}\"; "
-        return envPrefix + ShellQuote.command(["python3", "-c", pythonLauncher, request.agent.rawValue, request.directory, cid, imagesJSON, model, effort])
+        return envPrefix + ShellQuote.command([
+            "python3", "-c", pythonLauncher,
+            request.agent.rawValue, request.directory, cid, imagesJSON, model, effort,
+            runID, String(max(0, offset)), mode, workerEncoded,
+        ])
     }
 
     private static func uploadRemoteImages(
@@ -799,64 +1141,243 @@ final class ChatableCLIClient: ChatableAgentRunning {
         let handle = ChatableProcessTurnHandle()
         let executableResolver = resolveExecutable
         let envProvider = baseEnvironment
+        let sshFactory = sshProcessFactory
+        let cancelRemote = remoteCancelExecutor
+        let backoffDelays = reconnectDelays
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let process = Process()
-            var stdinDataToWrite: Data?
+            let accumulator = ChatableStreamAccumulator(
+                agent: request.agent,
+                initialConversationID: request.conversationID,
+                initialText: request.initialResponseText,
+                onUpdate: onUpdate
+            )
 
             if let connection = request.connection {
-                do {
-                    if handle.isCancelled {
-                        onComplete(.cancelled)
-                        return
-                    }
-                    let valid = try connection.validated()
-                    let remoteImages: [String]
-                    if !request.imagePaths.isEmpty {
-                        onUpdate(.activity("Envoi de l’image…"))
-                        remoteImages = try Self.uploadRemoteImages(request.imagePaths, to: valid, isCancelled: { handle.isCancelled })
-                        onUpdate(.activity(nil))
-                        if handle.isCancelled {
-                            onComplete(.cancelled)
-                            return
-                        }
-                    } else {
-                        remoteImages = []
-                    }
-                    let remotePrompt = Self.promptWithImageContext(request.prompt, imagePaths: remoteImages, agent: request.agent)
-                    process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-                    process.arguments = valid.arguments(interactive: false) + [Self.remoteCommand(for: request, remoteImagePaths: remoteImages)]
-                    process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-                    stdinDataToWrite = Data(remotePrompt.utf8)
-                } catch {
-                    if handle.isCancelled {
-                        onComplete(.cancelled)
-                        return
-                    }
-                    onComplete(.failure("Connexion SSH invalide : \(error.localizedDescription)"))
-                    return
-                }
-            } else {
-                guard let executable = executableResolver(request.agent) else {
-                    onComplete(.failure("La commande `\(request.agent.rawValue)` est introuvable sur ce Mac."))
-                    return
-                }
-                var isDir = ObjCBool(false)
-                let expandedDir = (request.directory as NSString).expandingTildeInPath
-                guard FileManager.default.fileExists(atPath: expandedDir, isDirectory: &isDir), isDir.boolValue else {
-                    onComplete(.failure("Dossier introuvable : \(request.directory)"))
-                    return
-                }
-                let built = Self.localArguments(for: request)
-                process.executableURL = executable
-                process.arguments = built.arguments
-                process.currentDirectoryURL = URL(fileURLWithPath: expandedDir)
-                process.environment = AgyChatClient.enrichedEnvironment(from: envProvider())
-                if let promptStdin = built.stdinPrompt {
-                    stdinDataToWrite = Data(promptStdin.utf8)
-                }
+                Self.runRemoteTurn(
+                    request: request,
+                    connection: connection,
+                    handle: handle,
+                    accumulator: accumulator,
+                    sshFactory: sshFactory,
+                    cancelRemote: cancelRemote,
+                    reconnectDelays: backoffDelays,
+                    onUpdate: onUpdate,
+                    onComplete: onComplete
+                )
+                return
             }
 
+            Self.runLocalTurn(
+                request: request,
+                handle: handle,
+                accumulator: accumulator,
+                executableResolver: executableResolver,
+                envProvider: envProvider,
+                onComplete: onComplete
+            )
+        }
+
+        return handle
+    }
+
+    private static func runLocalTurn(
+        request: ChatableTurnRequest,
+        handle: ChatableProcessTurnHandle,
+        accumulator: ChatableStreamAccumulator,
+        executableResolver: @Sendable (SessionAgent) -> URL?,
+        envProvider: @Sendable () -> [String: String],
+        onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
+    ) {
+        defer { handle.markFinished() }
+        guard let executable = executableResolver(request.agent) else {
+            onComplete(.failure("La commande `\(request.agent.rawValue)` est introuvable sur ce Mac."))
+            return
+        }
+        var isDir = ObjCBool(false)
+        let expandedDir = (request.directory as NSString).expandingTildeInPath
+        guard FileManager.default.fileExists(atPath: expandedDir, isDirectory: &isDir), isDir.boolValue else {
+            onComplete(.failure("Dossier introuvable : \(request.directory)"))
+            return
+        }
+        let built = Self.localArguments(for: request)
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = built.arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: expandedDir)
+        process.environment = AgyChatClient.enrichedEnvironment(from: envProvider())
+        let stdinDataToWrite = built.stdinPrompt.map { Data($0.utf8) }
+
+        let stdinPipe: Pipe?
+        if stdinDataToWrite != nil {
+            let pipe = Pipe()
+            process.standardInput = pipe
+            stdinPipe = pipe
+        } else {
+            process.standardInput = FileHandle.nullDevice
+            stdinPipe = nil
+        }
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        do {
+            guard try handle.launch(process: process) else {
+                onComplete(.cancelled)
+                return
+            }
+        } catch {
+            onComplete(.failure("Impossible de lancer `\(request.agent.rawValue)` : \(error.localizedDescription)"))
+            return
+        }
+
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
+
+        if let stdinPipe, let data = stdinDataToWrite {
+            let writeHandle = stdinPipe.fileHandleForWriting
+            _ = fcntl(writeHandle.fileDescriptor, F_SETNOSIGPIPE, 1)
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? writeHandle.write(contentsOf: data)
+                try? writeHandle.close()
+            }
+        }
+
+        let stderrCollector = ChatableStderrCollector()
+        let stderrReader = StreamingPipeReader(
+            pipe: stderrPipe,
+            label: "com.agentdouble.termia.chatable.stderr"
+        ) { chunk in
+            stderrCollector.append(chunk)
+        }
+
+        var pending = Data()
+        let stdoutReader = StreamingPipeReader(
+            pipe: stdoutPipe,
+            label: "com.agentdouble.termia.chatable.stdout"
+        ) { chunk in
+            pending.append(chunk)
+            while let newline = pending.firstIndex(of: 0x0a) {
+                let lineData = Data(pending[..<newline])
+                pending.removeSubrange(...newline)
+                accumulator.handleLine(lineData)
+            }
+        }
+
+        process.waitUntilExit()
+        handle.clearProcess()
+        stdoutReader.finish(timeout: 2.0)
+        stderrReader.finish(timeout: 2.0)
+        if !pending.isEmpty {
+            accumulator.handleLine(pending)
+        }
+
+        if handle.isCancelled {
+            onComplete(.cancelled)
+            return
+        }
+
+        let stderrText = stderrCollector.text().trimmingCharacters(in: .whitespacesAndNewlines)
+        onComplete(accumulator.finish(exitCode: process.terminationStatus, stderrText: stderrText))
+    }
+
+    private static func runRemoteTurn(
+        request: ChatableTurnRequest,
+        connection: SSHConnection,
+        handle: ChatableProcessTurnHandle,
+        accumulator: ChatableStreamAccumulator,
+        sshFactory: SSHProcessFactory,
+        cancelRemote: @escaping RemoteCancelExecutor,
+        reconnectDelays: [TimeInterval],
+        onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
+        onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
+    ) {
+        let waiter = ChatableReconnectWaiter()
+        handle.setWakeup { waiter.wake() }
+        defer {
+            waiter.stop()
+            handle.markFinished()
+        }
+
+        if handle.isCancelled {
+            onComplete(.cancelled)
+            return
+        }
+
+        let valid: SSHConnection
+        do {
+            valid = try connection.validated()
+        } catch {
+            onComplete(.failure("Connexion SSH invalide : \(error.localizedDescription)"))
+            return
+        }
+
+        let requestedRunID = request.runID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isResumingExisting = (requestedRunID?.isEmpty == false)
+        let runID = isResumingExisting ? requestedRunID! : UUID().uuidString.lowercased()
+
+        let remoteImages: [String]
+        let remotePromptData: Data?
+        if isResumingExisting {
+            remoteImages = []
+            remotePromptData = nil
+        } else {
+            do {
+                if !request.imagePaths.isEmpty {
+                    onUpdate(.activity("Envoi de l’image…"))
+                    remoteImages = try Self.uploadRemoteImages(request.imagePaths, to: valid, isCancelled: { handle.isCancelled })
+                    onUpdate(.activity(nil))
+                    if handle.isCancelled {
+                        onComplete(.cancelled)
+                        return
+                    }
+                } else {
+                    remoteImages = []
+                }
+            } catch {
+                if handle.isCancelled {
+                    onComplete(.cancelled)
+                    return
+                }
+                onComplete(.failure("Envoi d’image impossible : \(error.localizedDescription)"))
+                return
+            }
+            let remotePrompt = Self.promptWithImageContext(request.prompt, imagePaths: remoteImages, agent: request.agent)
+            remotePromptData = Data(remotePrompt.utf8)
+        }
+
+        onUpdate(.remoteRunStarted(runID: runID))
+        handle.setRemoteCancelHandler {
+            cancelRemote(valid, runID)
+        }
+
+        var confirmedOffset: Int64 = request.resumeOffset
+        var remoteStarted = isResumingExisting
+        var reconnectAttempt = 0
+
+        while true {
+            if handle.isCancelled {
+                onComplete(.cancelled)
+                return
+            }
+
+            let attachOnly = isResumingExisting || remoteStarted
+            let remoteCmd = Self.remoteCommand(
+                for: request,
+                remoteImagePaths: remoteImages,
+                runID: runID,
+                offset: confirmedOffset,
+                attachOnly: attachOnly
+            )
+            let launchSpec = sshFactory(valid, remoteCmd)
+            let process = Process()
+            process.executableURL = launchSpec.executableURL
+            process.arguments = launchSpec.arguments
+            process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+
+            let stdinDataToWrite = attachOnly ? nil : remotePromptData
             let stdinPipe: Pipe?
             if stdinDataToWrite != nil {
                 let pipe = Pipe()
@@ -872,13 +1393,16 @@ final class ChatableCLIClient: ChatableAgentRunning {
             process.standardOutput = stdoutPipe
             process.standardError = stderrPipe
 
+            let attemptStartedAt = Date()
+            let offsetBeforeAttempt = confirmedOffset
+
             do {
                 guard try handle.launch(process: process) else {
                     onComplete(.cancelled)
                     return
                 }
             } catch {
-                onComplete(.failure("Impossible de lancer `\(request.agent.rawValue)` : \(error.localizedDescription)"))
+                onComplete(.failure("Impossible de lancer SSH : \(error.localizedDescription)"))
                 return
             }
 
@@ -897,233 +1421,365 @@ final class ChatableCLIClient: ChatableAgentRunning {
             let stderrCollector = ChatableStderrCollector()
             let stderrReader = StreamingPipeReader(
                 pipe: stderrPipe,
-                label: "com.agentdouble.termia.chatable.stderr"
+                label: "com.agentdouble.termia.chatable.remote.stderr"
             ) { chunk in
                 stderrCollector.append(chunk)
             }
 
-            var capturedConversationID = request.conversationID
-            var accumulatedText = ""
-            var finalResultSuccess: Bool?
-            var finalResultResponse: String?
-            var finalResultError: String?
-            var capturedUsage: ChatableUsageSummary?
-            var capturedPrompts: [ChatableQuestionPrompt] = []
-            var claudeStreamedAnyDelta = false
-            var sawToolSinceLastText = false
-            var lastLoggedActivity: String?
-
-            func updateConversationID(_ cid: String?) {
-                guard let cid, !cid.isEmpty, capturedConversationID != cid else { return }
-                capturedConversationID = cid
-                onUpdate(.conversationID(cid))
-            }
-
-            func recordUsage(_ next: ChatableUsageSummary?) {
-                guard let next, next.hasData else { return }
-                capturedUsage = capturedUsage?.merged(with: next) ?? next
-                if let merged = capturedUsage {
-                    onUpdate(.usage(merged))
-                }
-            }
-
-            func recordActivityLog(_ label: String?) {
-                guard let label, !label.isEmpty, label != lastLoggedActivity else { return }
-                lastLoggedActivity = label
-                onUpdate(.activityLog(label))
-            }
-
-            func appendStreamedDelta(_ delta: String) {
-                if sawToolSinceLastText && !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") && !delta.hasPrefix("\n") {
-                    accumulatedText.append("\n\n")
-                    onUpdate(.textDelta("\n\n"))
-                }
-                sawToolSinceLastText = false
-                accumulatedText.append(delta)
-                onUpdate(.activity(nil))
-                onUpdate(.liveOutput(nil))
-                onUpdate(.textDelta(delta))
-            }
-
-            func handleLine(_ lineData: Data) {
-                switch request.agent {
-                case .agy:
-                    guard let parsed = ChatableAgyStreamEvent.parse(line: lineData) else { return }
-                    switch parsed {
-                    case .initialized(let cid):
-                        updateConversationID(cid)
-                    case .textDelta(let delta, let cid):
-                        updateConversationID(cid)
-                        appendStreamedDelta(delta)
-                    case .toolActive(let label, let cid):
-                        updateConversationID(cid)
-                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                        onUpdate(.activity(label))
-                    case .toolDone(let label, let output, let cid):
-                        updateConversationID(cid)
-                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                        if let output, !output.isEmpty {
-                            onUpdate(.activity(label))
-                            onUpdate(.liveOutput(output))
-                        } else {
-                            onUpdate(.activity(nil))
-                        }
-                    case .questionPrompts(let prompts, let cid):
-                        updateConversationID(cid)
-                        capturedPrompts = prompts
-                        onUpdate(.questionPrompts(prompts))
-                    case .usage(let usage, let cid):
-                        updateConversationID(cid)
-                        recordUsage(usage)
-                    case .result(let cid, let status, let response, let error, let usage):
-                        updateConversationID(cid)
-                        recordUsage(usage)
-                        finalResultSuccess = (status == "SUCCESS")
-                        finalResultResponse = response
-                        finalResultError = error
-                    }
-
-                case .claude:
-                    let events = ClaudeStreamEvent.parseAll(line: lineData)
-                    for parsed in events {
-                        switch parsed {
-                        case .session(let sid):
-                            updateConversationID(sid)
-                        case .textDelta(let delta, let sid):
-                            updateConversationID(sid)
-                            claudeStreamedAnyDelta = true
-                            appendStreamedDelta(delta)
-                        case .toolActivity(let label, let log, let sid):
-                            updateConversationID(sid)
-                            if label != nil, !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                            onUpdate(.activity(label))
-                            recordActivityLog(log)
-                        case .toolOutput(let output, let sid):
-                            updateConversationID(sid)
-                            if !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                            onUpdate(.liveOutput(output))
-                        case .questionPrompts(let prompts, let sid):
-                            updateConversationID(sid)
-                            capturedPrompts = prompts
-                            onUpdate(.questionPrompts(prompts))
-                        case .assistantText(let text, let sid, let usage):
-                            updateConversationID(sid)
-                            recordUsage(usage)
-                            if !claudeStreamedAnyDelta && !text.isEmpty {
-                                if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
-                                    accumulatedText.append("\n\n")
-                                    onUpdate(.textDelta("\n\n"))
-                                }
-                                sawToolSinceLastText = false
-                                accumulatedText.append(text)
-                                onUpdate(.textDelta(text))
-                            }
-                        case .result(let sid, let isError, let text, let error, let usage):
-                            updateConversationID(sid)
-                            recordUsage(usage)
-                            finalResultSuccess = !isError
-                            if !isError { finalResultResponse = text }
-                            if isError { finalResultError = error }
-                        }
-                    }
-
-                case .codex:
-                    guard let parsed = CodexStreamEvent.parse(line: lineData) else { return }
-                    switch parsed {
-                    case .threadStarted(let tid):
-                        updateConversationID(tid)
-                    case .text(let text):
-                        if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
-                            accumulatedText.append("\n\n")
-                            onUpdate(.textDelta("\n\n"))
-                        }
-                        accumulatedText.append(text)
-                        onUpdate(.activity(nil))
-                        onUpdate(.liveOutput(nil))
-                        onUpdate(.textDelta(text))
-                    case .toolActivity(let label, let log):
-                        onUpdate(.activity(label))
-                        recordActivityLog(log)
-                    case .toolOutput(let output):
-                        onUpdate(.liveOutput(output))
-                    case .turnCompleted(let usage):
-                        recordUsage(usage)
-                        finalResultSuccess = true
-                    case .turnFailed(let msg):
-                        finalResultSuccess = false
-                        finalResultError = msg
-                    case .error(let msg):
-                        if finalResultError == nil {
-                            finalResultError = msg
-                        }
-                    }
-                }
-            }
-
             var pending = Data()
+            var doneSentinel: RemoteRunDoneSentinel?
             let stdoutReader = StreamingPipeReader(
                 pipe: stdoutPipe,
-                label: "com.agentdouble.termia.chatable.stdout"
+                label: "com.agentdouble.termia.chatable.remote.stdout"
             ) { chunk in
                 pending.append(chunk)
                 while let newline = pending.firstIndex(of: 0x0a) {
                     let lineData = Data(pending[..<newline])
                     pending.removeSubrange(...newline)
-                    handleLine(lineData)
+                    if let sentinel = Self.parseRemoteRunDoneSentinel(lineData) {
+                        doneSentinel = sentinel
+                        continue
+                    }
+                    confirmedOffset += Int64(lineData.count + 1)
+                    remoteStarted = true
+                    accumulator.handleLine(lineData)
+                    onUpdate(.remoteRunProgress(runID: runID, stdoutOffset: confirmedOffset))
                 }
             }
 
             process.waitUntilExit()
-            handle.markFinished()
-            stdoutReader.finish(timeout: 0.5)
-            stderrReader.finish(timeout: 0.5)
-            if !pending.isEmpty {
-                handleLine(pending)
-            }
+            handle.clearProcess()
+            stdoutReader.finish(timeout: 2.0)
+            stderrReader.finish(timeout: 2.0)
 
             if handle.isCancelled {
                 onComplete(.cancelled)
                 return
             }
 
-            let stderrText = stderrCollector.text().trimmingCharacters(in: .whitespacesAndNewlines)
-            let succeeded = (finalResultSuccess == true) || (finalResultSuccess == nil && process.terminationStatus == 0)
-
-            if succeeded {
-                let finalText: String
-                if !accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    finalText = accumulatedText
-                } else if let response = finalResultResponse, !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    finalText = response
-                } else {
-                    finalText = accumulatedText
-                }
-                let finalPrompts = !capturedPrompts.isEmpty
-                    ? capturedPrompts
-                    : ChatableQuestionDetector.detectFallbackChoices(in: finalText)
-                onComplete(.success(ChatableTurnResult(
-                    conversationID: capturedConversationID,
-                    responseText: finalText,
-                    usage: capturedUsage,
-                    promptChoices: finalPrompts
-                )))
+            if let sentinel = doneSentinel {
+                onComplete(accumulator.finish(exitCode: sentinel.exitCode, stderrText: sentinel.stderr))
                 return
             }
 
-            if let errorMessage = finalResultError, !errorMessage.isEmpty {
-                onComplete(.failure(errorMessage))
-            } else if !stderrText.isEmpty {
-                if request.agent == .agy && AgentUsageSnapshot.isAgySignInMessage(stderrText) {
-                    onComplete(.failure("Session `agy` non connectée. Authentifie-toi dans un terminal avec `agy`."))
+            let sshStderr = stderrCollector.text().trimmingCharacters(in: .whitespacesAndNewlines)
+            if RemoteReconnectPolicy.isPermanentFailureMessage(sshStderr) {
+                onComplete(.failure(sshStderr))
+                return
+            }
+            if !attachOnly,
+               (process.terminationStatus == 1 || process.terminationStatus == 2 || process.terminationStatus == 127),
+               !sshStderr.isEmpty {
+                onComplete(.failure(sshStderr))
+                return
+            }
+
+            // SSH dropped while the detached remote worker is still running on the remote host.
+            // Reconnect seamlessly from `confirmedOffset` without losing output or cancelling the agent.
+            if confirmedOffset > offsetBeforeAttempt || Date().timeIntervalSince(attemptStartedAt) >= 5 {
+                reconnectAttempt = 0
+            }
+            let delay = reconnectDelays[min(reconnectAttempt, reconnectDelays.count - 1)]
+            reconnectAttempt += 1
+            onUpdate(.activity("Connexion coupée — l’agent continue sur \(valid.name), reconnexion…"))
+            waiter.wait(timeout: delay, shouldStop: { handle.isCancelled })
+        }
+    }
+}
+
+private final class ChatableStreamAccumulator {
+    private let agent: SessionAgent
+    private let onUpdate: @Sendable (ChatableStreamUpdate) -> Void
+
+    private var capturedConversationID: String?
+    private var accumulatedText: String
+    private var finalResultSuccess: Bool?
+    private var finalResultResponse: String?
+    private var finalResultError: String?
+    private var capturedUsage: ChatableUsageSummary?
+    private var capturedPrompts: [ChatableQuestionPrompt] = []
+    private var claudeStreamedAnyDelta = false
+    private var sawToolSinceLastText = false
+    private var lastLoggedActivity: String?
+
+    init(
+        agent: SessionAgent,
+        initialConversationID: String?,
+        initialText: String,
+        onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void
+    ) {
+        self.agent = agent
+        self.capturedConversationID = initialConversationID
+        self.accumulatedText = initialText
+        self.onUpdate = onUpdate
+    }
+
+    private func updateConversationID(_ cid: String?) {
+        guard let cid, !cid.isEmpty, capturedConversationID != cid else { return }
+        capturedConversationID = cid
+        onUpdate(.conversationID(cid))
+    }
+
+    private func recordUsage(_ next: ChatableUsageSummary?) {
+        guard let next, next.hasData else { return }
+        capturedUsage = capturedUsage?.merged(with: next) ?? next
+        if let merged = capturedUsage {
+            onUpdate(.usage(merged))
+        }
+    }
+
+    private func recordActivityLog(_ label: String?) {
+        guard let label, !label.isEmpty, label != lastLoggedActivity else { return }
+        lastLoggedActivity = label
+        onUpdate(.activityLog(label))
+    }
+
+    private func appendStreamedDelta(_ delta: String) {
+        if sawToolSinceLastText && !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") && !delta.hasPrefix("\n") {
+            accumulatedText.append("\n\n")
+            onUpdate(.textDelta("\n\n"))
+        }
+        sawToolSinceLastText = false
+        accumulatedText.append(delta)
+        onUpdate(.activity(nil))
+        onUpdate(.liveOutput(nil))
+        onUpdate(.textDelta(delta))
+    }
+
+    func handleLine(_ lineData: Data) {
+        switch agent {
+        case .agy:
+            guard let parsed = ChatableAgyStreamEvent.parse(line: lineData) else { return }
+            switch parsed {
+            case .initialized(let cid):
+                updateConversationID(cid)
+            case .textDelta(let delta, let cid):
+                updateConversationID(cid)
+                appendStreamedDelta(delta)
+            case .toolActive(let label, let cid):
+                updateConversationID(cid)
+                if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                onUpdate(.activity(label))
+            case .toolDone(let label, let output, let cid):
+                updateConversationID(cid)
+                if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                if let output, !output.isEmpty {
+                    onUpdate(.activity(label))
+                    onUpdate(.liveOutput(output))
                 } else {
-                    onComplete(.failure(stderrText))
+                    onUpdate(.activity(nil))
                 }
-            } else {
-                onComplete(.failure("`\(request.agent.rawValue)` s’est terminé avec le code \(process.terminationStatus)."))
+            case .questionPrompts(let prompts, let cid):
+                updateConversationID(cid)
+                capturedPrompts = prompts
+                onUpdate(.questionPrompts(prompts))
+            case .usage(let usage, let cid):
+                updateConversationID(cid)
+                recordUsage(usage)
+            case .result(let cid, let status, let response, let error, let usage):
+                updateConversationID(cid)
+                recordUsage(usage)
+                finalResultSuccess = (status == "SUCCESS")
+                finalResultResponse = response
+                finalResultError = error
+            }
+
+        case .claude:
+            let events = ClaudeStreamEvent.parseAll(line: lineData)
+            for parsed in events {
+                switch parsed {
+                case .session(let sid):
+                    updateConversationID(sid)
+                case .textDelta(let delta, let sid):
+                    updateConversationID(sid)
+                    claudeStreamedAnyDelta = true
+                    appendStreamedDelta(delta)
+                case .toolActivity(let label, let log, let sid):
+                    updateConversationID(sid)
+                    if label != nil, !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                    onUpdate(.activity(label))
+                    recordActivityLog(log)
+                case .toolOutput(let output, let sid):
+                    updateConversationID(sid)
+                    if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                    onUpdate(.liveOutput(output))
+                case .questionPrompts(let prompts, let sid):
+                    updateConversationID(sid)
+                    capturedPrompts = prompts
+                    onUpdate(.questionPrompts(prompts))
+                case .assistantText(let text, let sid, let usage):
+                    updateConversationID(sid)
+                    recordUsage(usage)
+                    if !claudeStreamedAnyDelta && !text.isEmpty {
+                        if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
+                            accumulatedText.append("\n\n")
+                            onUpdate(.textDelta("\n\n"))
+                        }
+                        sawToolSinceLastText = false
+                        accumulatedText.append(text)
+                        onUpdate(.textDelta(text))
+                    }
+                case .result(let sid, let isError, let text, let error, let usage):
+                    updateConversationID(sid)
+                    recordUsage(usage)
+                    finalResultSuccess = !isError
+                    if !isError { finalResultResponse = text }
+                    if isError { finalResultError = error }
+                }
+            }
+
+        case .codex:
+            guard let parsed = CodexStreamEvent.parse(line: lineData) else { return }
+            switch parsed {
+            case .threadStarted(let tid):
+                updateConversationID(tid)
+            case .text(let text):
+                if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
+                    accumulatedText.append("\n\n")
+                    onUpdate(.textDelta("\n\n"))
+                }
+                accumulatedText.append(text)
+                onUpdate(.activity(nil))
+                onUpdate(.liveOutput(nil))
+                onUpdate(.textDelta(text))
+            case .toolActivity(let label, let log):
+                onUpdate(.activity(label))
+                recordActivityLog(log)
+            case .toolOutput(let output):
+                onUpdate(.liveOutput(output))
+            case .turnCompleted(let usage):
+                recordUsage(usage)
+                finalResultSuccess = true
+            case .turnFailed(let msg):
+                finalResultSuccess = false
+                finalResultError = msg
+            case .error(let msg):
+                if finalResultError == nil {
+                    finalResultError = msg
+                }
             }
         }
+    }
 
-        return handle
+    func finish(exitCode: Int32, stderrText: String) -> ChatableTurnOutcome {
+        let succeeded = (finalResultSuccess == true) || (finalResultSuccess == nil && exitCode == 0)
+        if succeeded {
+            let finalText: String
+            if !accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                finalText = accumulatedText
+            } else if let response = finalResultResponse, !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                finalText = response
+            } else {
+                finalText = accumulatedText
+            }
+            let finalPrompts = !capturedPrompts.isEmpty
+                ? capturedPrompts
+                : ChatableQuestionDetector.detectFallbackChoices(in: finalText)
+            return .success(ChatableTurnResult(
+                conversationID: capturedConversationID,
+                responseText: finalText,
+                usage: capturedUsage,
+                promptChoices: finalPrompts
+            ))
+        }
+
+        if let errorMessage = finalResultError, !errorMessage.isEmpty {
+            return .failure(errorMessage)
+        }
+        if !stderrText.isEmpty {
+            if agent == .agy && AgentUsageSnapshot.isAgySignInMessage(stderrText) {
+                return .failure("Session `agy` non connectée. Authentifie-toi dans un terminal avec `agy`.")
+            }
+            return .failure(stderrText)
+        }
+        return .failure("`\(agent.rawValue)` s’est terminé avec le code \(exitCode).")
+    }
+}
+
+/// Interruptible backoff waiter for remote Chatable reconnects; wakes immediately on macOS wake,
+/// screen wake, network recovery, or explicit cancellation/detach.
+private final class ChatableReconnectWaiter: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var signalled = false
+    private var stopped = false
+    private let monitorQueue = DispatchQueue(label: "Mimpli.ChatableReconnect", qos: .utility)
+    private var pathMonitor: NWPathMonitor?
+    private var wakeObserver: NSObjectProtocol?
+    private var screenWakeObserver: NSObjectProtocol?
+    private var lastSignature: String?
+
+    init() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        wakeObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.wake()
+        }
+        screenWakeObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.wake()
+        }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let interfaces = path.availableInterfaces.map { "\($0.name):\($0.type)" }.sorted().joined(separator: ",")
+            let sig = "\(path.status)|\(interfaces)"
+            let previous = self.lastSignature
+            self.lastSignature = sig
+            if previous != nil, previous != sig, path.status == .satisfied {
+                self.wake()
+            }
+        }
+        monitor.start(queue: monitorQueue)
+        pathMonitor = monitor
+    }
+
+    deinit {
+        stop()
+    }
+
+    func wake() {
+        condition.lock()
+        signalled = true
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    func wait(timeout: TimeInterval, shouldStop: () -> Bool) {
+        let deadline = Date().addingTimeInterval(max(0.01, timeout))
+        condition.lock()
+        signalled = false
+        while !stopped && !signalled && !shouldStop() {
+            if !condition.wait(until: deadline) {
+                break
+            }
+        }
+        condition.unlock()
+    }
+
+    func stop() {
+        condition.lock()
+        stopped = true
+        signalled = true
+        condition.broadcast()
+        condition.unlock()
+
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        if let wakeObserver {
+            workspaceCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        if let screenWakeObserver {
+            workspaceCenter.removeObserver(screenWakeObserver)
+            self.screenWakeObserver = nil
+        }
+        pathMonitor?.cancel()
+        pathMonitor = nil
     }
 }
 
@@ -1132,11 +1788,28 @@ private final class ChatableProcessTurnHandle: ChatableTurnHandle, @unchecked Se
     private var process: Process?
     private var cancelled = false
     private var finished = false
+    private var wakeupHandler: (() -> Void)?
+    private var remoteCancelHandler: (() -> Void)?
+    private var remoteCancelSent = false
 
     var isCancelled: Bool {
         lock.lock()
         defer { lock.unlock() }
         return cancelled
+    }
+
+    func setWakeup(_ handler: @escaping () -> Void) {
+        lock.lock()
+        wakeupHandler = handler
+        let alreadyCancelled = cancelled
+        lock.unlock()
+        if alreadyCancelled { handler() }
+    }
+
+    func setRemoteCancelHandler(_ handler: @escaping () -> Void) {
+        lock.lock()
+        remoteCancelHandler = handler
+        lock.unlock()
     }
 
     func launch(process: Process) throws -> Bool {
@@ -1148,30 +1821,57 @@ private final class ChatableProcessTurnHandle: ChatableTurnHandle, @unchecked Se
         return true
     }
 
-    func markFinished() {
+    func clearProcess() {
         lock.lock()
-        finished = true
         process = nil
         lock.unlock()
     }
 
+    func markFinished() {
+        lock.lock()
+        finished = true
+        process = nil
+        wakeupHandler = nil
+        remoteCancelHandler = nil
+        lock.unlock()
+    }
+
     func cancel() {
+        stop(cancelRemoteAgent: true)
+    }
+
+    func detach() {
+        stop(cancelRemoteAgent: false)
+    }
+
+    private func stop(cancelRemoteAgent: Bool) {
         lock.lock()
         cancelled = true
         let running = finished ? nil : process
+        let wakeup = wakeupHandler
+        let remoteCancel: (() -> Void)?
+        if cancelRemoteAgent && !finished && !remoteCancelSent {
+            remoteCancelSent = true
+            remoteCancel = remoteCancelHandler
+        } else {
+            remoteCancel = nil
+        }
         lock.unlock()
 
-        guard let running, running.isRunning else { return }
-        let pid = running.processIdentifier
-        if pid > 1 {
-            ProcessTreeTerminator.terminate(
-                rootPID: pid,
-                initialSignal: SIGTERM,
-                gracePeriod: 1.0
-            )
-        } else {
-            running.terminate()
+        wakeup?()
+        if let running, running.isRunning {
+            let pid = running.processIdentifier
+            if pid > 1 {
+                ProcessTreeTerminator.terminate(
+                    rootPID: pid,
+                    initialSignal: SIGTERM,
+                    gracePeriod: 1.0
+                )
+            } else {
+                running.terminate()
+            }
         }
+        remoteCancel?()
     }
 }
 

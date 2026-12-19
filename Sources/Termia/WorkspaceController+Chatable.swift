@@ -192,7 +192,7 @@ extension WorkspaceController {
 
     func stopAllChatableTurns() {
         for view in chatableViews.values {
-            view.stopCurrentTurn()
+            view.detachCurrentTurn()
         }
     }
 

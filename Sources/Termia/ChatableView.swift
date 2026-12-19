@@ -98,11 +98,13 @@ final class ChatableView: NSView {
     init(
         state: ChatableTabState,
         connection: SSHConnection?,
-        transcriptStore: ChatableTranscriptStore
+        transcriptStore: ChatableTranscriptStore,
+        agentClient: ChatableAgentRunning = ChatableCLIClient()
     ) {
         self.state = state
         self.connection = connection
         self.transcriptStore = transcriptStore
+        self.agentClient = agentClient
         super.init(frame: .zero)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Chatable")
@@ -118,6 +120,11 @@ final class ChatableView: NSView {
         appearanceObservation = observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.refreshThemeColors() }
         }
+        if connection != nil, transcript.activeRemoteRun != nil {
+            DispatchQueue.main.async { [weak self] in
+                self?.resumeActiveRemoteRunIfNeeded()
+            }
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -127,7 +134,7 @@ final class ChatableView: NSView {
             NotificationCenter.default.removeObserver(scrollBoundsObserver)
         }
         appearanceObservation?.invalidate()
-        stopCurrentTurn()
+        activeHandle?.detach()
     }
 
     func setIndexedFilesForTesting(_ files: [String]) {
@@ -160,6 +167,8 @@ final class ChatableView: NSView {
         activeStreamRow = nil
         let wasRunning = isRunning
         isRunning = false
+        let hadRemoteRun = transcript.activeRemoteRun != nil
+        transcript.activeRemoteRun = nil
         if wasRunning, let stoppedID,
            let index = transcript.messages.firstIndex(where: { $0.id == stoppedID }) {
             if streamingBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -170,6 +179,8 @@ final class ChatableView: NSView {
             }
             saveTranscript()
             archiveCurrentConversation()
+        } else if hadRemoteRun {
+            saveTranscript()
         }
         streamingBuffer = ""
         streamingActivity = nil
@@ -180,6 +191,85 @@ final class ChatableView: NSView {
             setAgentState(.idle)
             updateComposerControls()
         }
+    }
+
+    /// Detaches from an in-flight remote SSH turn (e.g. when quitting Termiable) so the
+    /// detached remote agent keeps running and automatically re-attaches on next launch.
+    func detachCurrentTurn() {
+        guard connection != nil, isRunning else {
+            stopCurrentTurn()
+            return
+        }
+        streamRenderWork?.cancel()
+        streamRenderWork = nil
+        activeHandle?.detach()
+        activeHandle = nil
+        if let activeID = activeAssistantMessageID,
+           let index = transcript.messages.firstIndex(where: { $0.id == activeID }) {
+            transcript.messages[index].text = streamingBuffer
+            transcript.messages[index].activities = streamingActivities
+            saveTranscript()
+            archiveCurrentConversation()
+        }
+        activeAssistantMessageID = nil
+        activeStreamRow = nil
+        isRunning = false
+        streamingBuffer = ""
+        streamingActivity = nil
+        streamingLiveOutput = nil
+        streamingActivities = []
+        streamingPromptChoices = []
+    }
+
+    func resumeActiveRemoteRunIfNeeded() {
+        guard !isRunning, let connection, let pending = transcript.activeRemoteRun else { return }
+        guard let index = transcript.messages.firstIndex(where: { $0.id == pending.messageID }) else {
+            transcript.activeRemoteRun = nil
+            saveTranscript()
+            return
+        }
+        let existingMessage = transcript.messages[index]
+        activeAssistantMessageID = pending.messageID
+        streamingBuffer = existingMessage.text
+        streamingActivity = "Reprise de la session sur \(connection.name)…"
+        streamingLiveOutput = nil
+        streamingActivities = existingMessage.activities
+        streamingPromptChoices = []
+        isRunning = true
+        isPinnedToBottom = true
+        updateScrollToBottomButtonVisibility()
+        setAgentState(.working)
+        rebuildTranscript(scrollToBottom: true)
+        updateComposerControls()
+
+        let request = ChatableTurnRequest(
+            agent: pending.agent,
+            prompt: "",
+            conversationID: state.conversationID(for: pending.agent),
+            directory: state.directory,
+            connection: connection,
+            model: state.modelOverride(for: pending.agent),
+            effort: state.effortOverride(for: pending.agent),
+            runID: pending.runID,
+            resumeOffset: pending.stdoutOffset,
+            initialResponseText: existingMessage.text
+        )
+        let targetMessageID = pending.messageID
+        let requestAgent = pending.agent
+
+        activeHandle = agentClient.runTurn(
+            request,
+            onUpdate: { [weak self] update in
+                DispatchQueue.main.async {
+                    self?.handleStreamUpdate(update, messageID: targetMessageID, agent: requestAgent)
+                }
+            },
+            onComplete: { [weak self] outcome in
+                DispatchQueue.main.async {
+                    self?.handleTurnOutcome(outcome, messageID: targetMessageID, agent: requestAgent)
+                }
+            }
+        )
     }
 
     func selectAgent(_ agent: SessionAgent) {
@@ -1265,6 +1355,28 @@ final class ChatableView: NSView {
             }
         case .questionPrompts(let prompts):
             streamingPromptChoices = prompts
+        case .remoteRunStarted(let runID):
+            if transcript.activeRemoteRun?.runID != runID {
+                transcript.activeRemoteRun = ChatableRemoteRunRef(
+                    runID: runID,
+                    agent: agent,
+                    messageID: messageID,
+                    stdoutOffset: 0
+                )
+                saveTranscript()
+            }
+        case .remoteRunProgress(let runID, let stdoutOffset):
+            if var active = transcript.activeRemoteRun, active.runID == runID {
+                active.stdoutOffset = max(active.stdoutOffset, stdoutOffset)
+                transcript.activeRemoteRun = active
+            } else {
+                transcript.activeRemoteRun = ChatableRemoteRunRef(
+                    runID: runID,
+                    agent: agent,
+                    messageID: messageID,
+                    stdoutOffset: stdoutOffset
+                )
+            }
         }
     }
 
@@ -1295,8 +1407,10 @@ final class ChatableView: NSView {
         activeHandle = nil
         activeAssistantMessageID = nil
         isRunning = false
+        transcript.activeRemoteRun = nil
 
         guard let index = transcript.messages.firstIndex(where: { $0.id == messageID }) else {
+            saveTranscript()
             updateComposerControls()
             return
         }

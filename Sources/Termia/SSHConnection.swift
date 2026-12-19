@@ -46,7 +46,7 @@ struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendable {
     }
 
     func arguments(interactive: Bool) -> [String] {
-        var result = ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
+        var result = ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5",
                       "-o", "ServerAliveCountMax=3", "-o", "ForwardAgent=no",
                       "-o", "StrictHostKeyChecking=yes", "-p", String(port)]
         if !identityFile.isEmpty { result += ["-o", "IdentitiesOnly=yes", "-i", identityFile] }

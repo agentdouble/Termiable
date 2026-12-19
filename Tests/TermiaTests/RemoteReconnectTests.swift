@@ -1,4 +1,5 @@
 import AppKit
+import TerminalCore
 import XCTest
 @testable import Termia
 
@@ -315,6 +316,156 @@ final class RemoteReconnectTests: XCTestCase {
         pane.terminal.view.onInput?(Data("\r".utf8))
         wait(for: [reconnected], timeout: 5)
 
+        XCTAssertEqual(launches, 2)
+        XCTAssertEqual(run.focusedPane?.state, .running)
+    }
+
+    func testKittyReturnAndTerminalModeResetAllowManualReconnect() throws {
+        XCTAssertTrue(RemoteReconnectPolicy.isReconnectKeyInput(Data("\r".utf8)))
+        XCTAssertTrue(RemoteReconnectPolicy.isReconnectKeyInput(Data("\n".utf8)))
+        XCTAssertTrue(RemoteReconnectPolicy.isReconnectKeyInput(Data("\u{1b}[13u".utf8)))
+        XCTAssertTrue(RemoteReconnectPolicy.isReconnectKeyInput(Data("\u{1b}[13;2u".utf8)))
+        XCTAssertTrue(RemoteReconnectPolicy.isReconnectKeyInput(Data("\u{1b}[27;2;13~".utf8)))
+        XCTAssertFalse(RemoteReconnectPolicy.isReconnectKeyInput(Data("a".utf8)))
+        XCTAssertFalse(RemoteReconnectPolicy.isReconnectKeyInput(Data("\u{1b}[27u".utf8)))
+
+        let terminal = Terminal()
+        _ = terminal.feed(Array("\u{1b}[>9u\u{1b}[?1000h\u{1b}[?2004h\u{1b}[?1h".utf8))
+        XCTAssertTrue(terminal.kittyKeyboardFlags.contains(.reportAllKeys))
+        XCTAssertNotEqual(terminal.mouseTrackingMode, .disabled)
+        XCTAssertTrue(terminal.bracketedPaste)
+        XCTAssertTrue(terminal.applicationCursor)
+
+        terminal.resetInputModes()
+        XCTAssertTrue(terminal.kittyKeyboardFlags.isEmpty)
+        XCTAssertEqual(terminal.mouseTrackingMode, .disabled)
+        XCTAssertFalse(terminal.bracketedPaste)
+        XCTAssertFalse(terminal.applicationCursor)
+
+        let (controller, record, _) = try makeRemoteController()
+        defer { controller.stopAll() }
+        controller.remoteReconnectPolicy = RemoteReconnectPolicy(delays: [60])
+        controller.remotePrepareCoalescer = RemotePrepareCoalescer { _ in }
+
+        var launches = 0
+        let firstExited = expectation(description: "first shell exited")
+        let reconnected = expectation(description: "reconnected via Kitty CSI-u Return")
+        controller.launchRemoteTerminal = { pane, _, _ in
+            launches += 1
+            if launches == 1 {
+                try pane.terminal.launch(shell: "/bin/sh", directory: NSTemporaryDirectory(), arguments: ["-c", "exit 0"])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { firstExited.fulfill() }
+            } else {
+                try pane.terminal.launch(shell: "/bin/sh", directory: NSTemporaryDirectory(), arguments: ["-c", "sleep 30"])
+                reconnected.fulfill()
+            }
+        }
+
+        controller.loadProjects()
+        wait(for: [firstExited], timeout: 5)
+
+        let run = try XCTUnwrap(controller.runs[record.id])
+        let pane = try XCTUnwrap(run.focusedPane)
+        XCTAssertEqual(pane.state, .failed)
+
+        pane.terminal.view.onInput?(Data("\u{1b}[13u".utf8))
+        wait(for: [reconnected], timeout: 5)
+        XCTAssertEqual(launches, 2)
+    }
+
+    func testWakeAfterSleepProactivelyRecyclesPreSleepRunningSSHPanes() throws {
+        let (controller, record, _) = try makeRemoteController()
+        defer { controller.stopAll() }
+        controller.remoteReconnectPolicy = RemoteReconnectPolicy(delays: [0.05], wakeRecycleMinimumSleep: 10)
+
+        let lock = NSLock()
+        var prepareCalls = 0
+        controller.remotePrepareCoalescer = RemotePrepareCoalescer { _ in
+            lock.lock()
+            prepareCalls += 1
+            lock.unlock()
+        }
+
+        var launches = 0
+        let firstReady = expectation(description: "initial remote pane running")
+        let recycledReady = expectation(description: "pane recycled after wake")
+        controller.launchRemoteTerminal = { pane, _, _ in
+            launches += 1
+            let current = launches
+            try pane.terminal.launch(
+                shell: "/bin/sh",
+                directory: NSTemporaryDirectory(),
+                arguments: ["-c", "printf '\\033]0;Mimpli remote ready\\007'; sleep 30"]
+            )
+            if current == 1 { firstReady.fulfill() }
+            if current == 2 { recycledReady.fulfill() }
+        }
+
+        controller.loadProjects()
+        wait(for: [firstReady], timeout: 5)
+
+        let run = try XCTUnwrap(controller.runs[record.id])
+        let initialPane = try XCTUnwrap(run.focusedPane)
+        XCTAssertEqual(initialPane.state, .running)
+
+        // Short sleep (< wakeRecycleMinimumSleep) must NOT disturb healthy running panes.
+        controller.handleRemoteRecoveryTrigger(.wake(wakeDate: Date().addingTimeInterval(1), sleepDuration: 2))
+        pumpMainRunLoop(for: 0.15)
+        XCTAssertEqual(launches, 1)
+
+        // Real sleep (>= wakeRecycleMinimumSleep) proactively probes and reattaches pre-sleep panes.
+        let wakeDate = Date().addingTimeInterval(1)
+        controller.handleRemoteRecoveryTrigger(.wake(wakeDate: wakeDate, sleepDuration: 120))
+        wait(for: [recycledReady], timeout: 5)
+
+        XCTAssertEqual(launches, 2)
+        XCTAssertEqual(run.focusedPane?.id, record.id)
+        XCTAssertEqual(run.focusedPane?.state, .running)
+        XCTAssertGreaterThanOrEqual(prepareCalls, 2)
+    }
+
+    func testWakeProbeFailureTransitionsStaleRunningPaneIntoRetryBackoffImmediately() throws {
+        let (controller, record, _) = try makeRemoteController()
+        defer { controller.stopAll() }
+        controller.remoteReconnectPolicy = RemoteReconnectPolicy(delays: [0.05, 0.05], wakeRecycleMinimumSleep: 10)
+
+        let lock = NSLock()
+        var online = true
+        controller.remotePrepareCoalescer = RemotePrepareCoalescer { _ in
+            lock.lock()
+            let ok = online
+            lock.unlock()
+            if !ok {
+                throw RemoteFailure("The SSH request timed out. Check that the machine is online.")
+            }
+        }
+
+        var launches = 0
+        let firstReady = expectation(description: "initial pane running")
+        let recovered = expectation(description: "recovered once online again")
+        controller.launchRemoteTerminal = { pane, _, _ in
+            launches += 1
+            let current = launches
+            try pane.terminal.launch(shell: "/bin/sh", directory: NSTemporaryDirectory(), arguments: ["-c", "sleep 30"])
+            if current == 1 { firstReady.fulfill() }
+            if current == 2 { recovered.fulfill() }
+        }
+
+        controller.loadProjects()
+        wait(for: [firstReady], timeout: 5)
+
+        lock.lock(); online = false; lock.unlock()
+        controller.handleRemoteRecoveryTrigger(.wake(wakeDate: Date().addingTimeInterval(1), sleepDuration: 60))
+        pumpMainRunLoop(for: 0.3)
+
+        let run = try XCTUnwrap(controller.runs[record.id])
+        XCTAssertEqual(run.focusedPane?.state, .failed)
+        XCTAssertFalse(run.focusedPane?.remoteReconnectSuppressed ?? true)
+
+        lock.lock(); online = true; lock.unlock()
+        // Periodic recovery rescues paused panes even without a new NWPathMonitor event.
+        controller.handleRemoteRecoveryTrigger(.periodic)
+        wait(for: [recovered], timeout: 5)
         XCTAssertEqual(launches, 2)
         XCTAssertEqual(run.focusedPane?.state, .running)
     }

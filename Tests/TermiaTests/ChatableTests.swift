@@ -989,4 +989,263 @@ final class ChatableTests: XCTestCase {
         let strColor = stringSample.attribute(.foregroundColor, at: 1, effectiveRange: nil) as? NSColor
         XCTAssertNotEqual(fnColor, strColor, "Rust lifetime 'a must not swallow following tokens into a string")
     }
+
+    func testDetachedRemoteChatableRunnerSurvivesDisconnectAndResumesWithoutLoss() throws {
+        // 1. Sentinel parsing
+        let sentinelLine = Data(#"{"__termia_remote_run_done__":true,"exit_code":0,"stderr":"","missing":false}"#.utf8)
+        let parsed = try XCTUnwrap(ChatableCLIClient.parseRemoteRunDoneSentinel(sentinelLine))
+        XCTAssertEqual(parsed, .init(exitCode: 0, stderr: "", missing: false))
+        XCTAssertNil(ChatableCLIClient.parseRemoteRunDoneSentinel(Data(#"{"event":"init"}"#.utf8)))
+
+        // 2. Real end-to-end detached worker execution + simulated SSH drop mid-stream + seamless byte-offset resume
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chatable-detached-\(UUID().uuidString)", isDirectory: true)
+        let fakeHome = tempRoot.appendingPathComponent("home", isDirectory: true)
+        let fakeBin = fakeHome.appendingPathComponent(".local/bin", isDirectory: true)
+        let workDir = tempRoot.appendingPathComponent("project", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeBin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let fakeAgy = fakeBin.appendingPathComponent("agy")
+        let agyScript = """
+        #!/usr/bin/env python3
+        import json, sys, time
+        print(json.dumps({"event": "init", "conversation_id": "cid-detached"}), flush=True)
+        print(json.dumps({"event": "step_update", "step_update": {"conversation_id": "cid-detached", "step_type": "agent_response", "text_delta": "Premiere partie. "}}), flush=True)
+        time.sleep(0.6)
+        print(json.dumps({"event": "step_update", "step_update": {"conversation_id": "cid-detached", "step_type": "agent_response", "text_delta": "Seconde partie."}}), flush=True)
+        print(json.dumps({"event": "result", "result": {"conversation_id": "cid-detached", "status": "SUCCESS", "response": "Premiere partie. Seconde partie."}}), flush=True)
+        """
+        try agyScript.write(to: fakeAgy, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeAgy.path)
+
+        final class CaptureBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var sshInvocations = 0
+            var didDropFirstConnection = false
+            var streamedText = ""
+            var sawReconnectActivity = false
+            var completedOutcome: ChatableTurnOutcome?
+
+            func nextInvocation() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                sshInvocations += 1
+                return sshInvocations
+            }
+
+            func recordDelta(_ delta: String) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                streamedText.append(delta)
+                if !didDropFirstConnection && streamedText.contains("Premiere partie.") {
+                    didDropFirstConnection = true
+                    return true
+                }
+                return false
+            }
+
+            func markReconnectActivity() {
+                lock.lock()
+                defer { lock.unlock() }
+                sawReconnectActivity = true
+            }
+
+            func setOutcome(_ outcome: ChatableTurnOutcome) {
+                lock.lock()
+                defer { lock.unlock() }
+                completedOutcome = outcome
+            }
+
+            func snapshot() -> (invocations: Int, text: String, sawReconnect: Bool, outcome: ChatableTurnOutcome?) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (sshInvocations, streamedText, sawReconnectActivity, completedOutcome)
+            }
+        }
+
+        let box = CaptureBox()
+        let firstChunkArrived = expectation(description: "first delta arrived before simulated SSH drop")
+        let fakeHomePath = fakeHome.path
+
+        // First invocation simulates an abrupt SSH drop (exit 255) right after flushing the first 2 NDJSON lines,
+        // while the detached setsid worker keeps running in the background and finishes writing to stdout.jsonl.
+        let client = ChatableCLIClient(
+            sshProcessFactory: { _, remoteCmd in
+                let attempt = box.nextInvocation()
+                let envWrapped = "export HOME=\(ShellQuote.quote(fakeHomePath)); \(remoteCmd)"
+                if attempt == 1 {
+                    let dropWrapper = """
+                    import subprocess, sys
+                    p = subprocess.Popen(["/bin/sh", "-c", sys.argv[1]], stdin=sys.stdin, stdout=subprocess.PIPE, stderr=sys.stderr)
+                    lines = 0
+                    while True:
+                        line = p.stdout.readline()
+                        if not line:
+                            break
+                        sys.stdout.buffer.write(line)
+                        sys.stdout.buffer.flush()
+                        lines += 1
+                        if lines >= 2:
+                            p.terminate()
+                            p.wait()
+                            sys.stderr.write("client_loop: send disconnect: Broken pipe\\n")
+                            sys.exit(255)
+                    sys.exit(p.wait())
+                    """
+                    return (URL(fileURLWithPath: "/usr/bin/python3"), ["-c", dropWrapper, envWrapped])
+                }
+                return (URL(fileURLWithPath: "/bin/sh"), ["-c", envWrapped])
+            },
+            remoteCancelExecutor: { _, _ in },
+            reconnectDelays: [0.05, 0.05]
+        )
+
+        let connection = SSHConnection(name: "agentia", host: "agentia.invalid")
+        let request = ChatableTurnRequest(
+            agent: .agy,
+            prompt: "Continue apres veille",
+            conversationID: nil,
+            directory: workDir.path,
+            connection: connection
+        )
+
+        let done = expectation(description: "detached remote turn completed after reconnect")
+
+        let handle = client.runTurn(
+            request,
+            onUpdate: { update in
+                switch update {
+                case .textDelta(let delta):
+                    if box.recordDelta(delta) {
+                        firstChunkArrived.fulfill()
+                    }
+                case .activity(let label):
+                    if label?.contains("reconnexion") == true {
+                        box.markReconnectActivity()
+                    }
+                default:
+                    break
+                }
+            },
+            onComplete: { outcome in
+                box.setOutcome(outcome)
+                done.fulfill()
+            }
+        )
+        _ = handle
+
+        wait(for: [firstChunkArrived, done], timeout: 15)
+
+        let snap = box.snapshot()
+        XCTAssertGreaterThanOrEqual(snap.invocations, 2, "Client must reconnect after mid-turn SSH drop")
+        XCTAssertTrue(snap.sawReconnect, "User should see reconnect status while remote worker continues")
+        XCTAssertEqual(snap.text, "Premiere partie. Seconde partie.", "Resume must not duplicate or lose streamed deltas")
+        guard case .success(let result) = snap.outcome else {
+            return XCTFail("Expected success outcome, got \(String(describing: snap.outcome))")
+        }
+        XCTAssertEqual(result.conversationID, "cid-detached")
+        XCTAssertEqual(result.responseText, "Premiere partie. Seconde partie.")
+    }
+
+    func testChatableViewDetachesRemoteRunOnQuitAndResumesOnReload() throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chatable-resume-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        final class DetachableHandle: ChatableTurnHandle {
+            var cancelCount = 0
+            var detachCount = 0
+            func cancel() { cancelCount += 1 }
+            func detach() { detachCount += 1 }
+        }
+
+        final class ResumableRunner: ChatableAgentRunning {
+            var requests: [ChatableTurnRequest] = []
+            var handles: [DetachableHandle] = []
+            var updateCallbacks: [@Sendable (ChatableStreamUpdate) -> Void] = []
+            var completeCallbacks: [@Sendable (ChatableTurnOutcome) -> Void] = []
+
+            func runTurn(
+                _ request: ChatableTurnRequest,
+                onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
+                onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
+            ) -> ChatableTurnHandle {
+                requests.append(request)
+                let handle = DetachableHandle()
+                handles.append(handle)
+                updateCallbacks.append(onUpdate)
+                completeCallbacks.append(onComplete)
+                return handle
+            }
+        }
+
+        let store = ChatableTranscriptStore(url: tempDir.appendingPathComponent("remote-tab.json"))
+        let connection = SSHConnection(name: "agentia", host: "agentia.invalid")
+        let initialState = ChatableTabState(directory: "/home/agentia/Projects", agent: .agy)
+        let firstRunner = ResumableRunner()
+        let firstView = ChatableView(
+            state: initialState,
+            connection: connection,
+            transcriptStore: store,
+            agentClient: firstRunner
+        )
+
+        firstView.submit(prompt: "Travaille en arriere-plan")
+        XCTAssertEqual(firstRunner.requests.count, 1)
+        firstRunner.updateCallbacks[0](.remoteRunStarted(runID: "run-abc-123"))
+        firstRunner.updateCallbacks[0](.conversationID("conv-remote-1"))
+        firstRunner.updateCallbacks[0](.textDelta("Debut "))
+        firstRunner.updateCallbacks[0](.remoteRunProgress(runID: "run-abc-123", stdoutOffset: 128))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // Simulate app quit -> detach ONLY, never cancel remote agent.
+        firstView.detachCurrentTurn()
+        XCTAssertEqual(firstRunner.handles[0].detachCount, 1)
+        XCTAssertEqual(firstRunner.handles[0].cancelCount, 0)
+
+        let saved = store.load()
+        XCTAssertEqual(saved.activeRemoteRun?.runID, "run-abc-123")
+        XCTAssertEqual(saved.activeRemoteRun?.stdoutOffset, 128)
+        XCTAssertEqual(saved.messages.last?.text, "Debut ")
+
+        // Simulate relaunch -> ChatableView automatically re-attaches from saved byte offset.
+        let resumedRunner = ResumableRunner()
+        let reloadedView = ChatableView(
+            state: firstView.state,
+            connection: connection,
+            transcriptStore: store,
+            agentClient: resumedRunner
+        )
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertEqual(resumedRunner.requests.count, 1)
+        XCTAssertEqual(resumedRunner.requests[0].runID, "run-abc-123")
+        XCTAssertEqual(resumedRunner.requests[0].resumeOffset, 128)
+        XCTAssertEqual(resumedRunner.requests[0].initialResponseText, "Debut ")
+        XCTAssertTrue(reloadedView.isRunning)
+
+        resumedRunner.updateCallbacks[0](.textDelta("et fin."))
+        resumedRunner.completeCallbacks[0](.success(ChatableTurnResult(
+            conversationID: "conv-remote-1",
+            responseText: "Debut et fin."
+        )))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertFalse(reloadedView.isRunning)
+        XCTAssertEqual(reloadedView.transcript.messages.last?.text, "Debut et fin.")
+        XCTAssertNil(store.load().activeRemoteRun)
+
+        // Explicit Stop MUST call cancel() (not detach()) and clear activeRemoteRun.
+        reloadedView.submit(prompt: "Autre tour")
+        resumedRunner.updateCallbacks[1](.remoteRunStarted(runID: "run-stop-456"))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        reloadedView.stopCurrentTurn()
+        XCTAssertEqual(resumedRunner.handles[1].cancelCount, 1)
+        XCTAssertEqual(resumedRunner.handles[1].detachCount, 0)
+        XCTAssertNil(store.load().activeRemoteRun)
+    }
 }

@@ -69,6 +69,7 @@ final class TerminalPane {
             guard let self else { return }
             cancelSyncFlush()
             self.session = nil
+            terminal.resetInputModes()
             onProgramUpdate?(nil, nil)
             onExit?(status)
         }

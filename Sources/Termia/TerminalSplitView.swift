@@ -7,6 +7,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
     var onSplit: ((UUID, TerminalSplitDirection) -> Void)?
     var onClosePane: ((UUID) -> Void)?
     var onActivePaneChanged: ((UUID) -> Void)?
+    var onPaneFocused: ((UUID) -> Void)?
     private var pendingFractions: [Double]?
 
     init(id: UUID, terminal: TerminalView) {
@@ -184,6 +185,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         activeID = slot.id
         slot.highlight(slots.count > 1)
         if changed { onActivePaneChanged?(slot.id) }
+        onPaneFocused?(slot.id)
     }
 
     private func label(_ slot: TerminalSlot) {

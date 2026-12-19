@@ -1,5 +1,8 @@
 import importlib.util
+import os
 import pathlib
+import stat
+import subprocess
 import tempfile
 import unittest
 
@@ -58,6 +61,67 @@ class MetadataTests(unittest.TestCase):
         # Non-tmux mode passes through without tmux wrapping
         plain_stream = module.MetadataStream(in_tmux=False)
         self.assertEqual(plain_stream.feed(termia), termia)
+
+
+class SessionScriptTests(unittest.TestCase):
+    def _run_session_with_fake_tmux(self, has_session_after_attach: bool, attach_exit: int = 0) -> int:
+        script = pathlib.Path(__file__).with_name('session.sh')
+        with tempfile.TemporaryDirectory() as root:
+            root_path = pathlib.Path(root)
+            fake_bin = root_path / 'bin'
+            fake_bin.mkdir()
+            state_file = root_path / 'attached'
+            fake_tmux = fake_bin / 'tmux'
+            after_code = '0' if has_session_after_attach else '1'
+            fake_tmux.write_text(
+                f"""#!/bin/sh
+# Skip -L termish (and optional -f /dev/null)
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -L|-f) shift 2 ;;
+        *) break ;;
+    esac
+done
+cmd="$1"
+case "$cmd" in
+    has-session)
+        if [ -f "{state_file}" ]; then exit {after_code}; fi
+        exit 0
+        ;;
+    set-option|bind-key)
+        exit 0
+        ;;
+    attach-session)
+        touch "{state_file}"
+        exit {attach_exit}
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+""",
+                encoding='utf-8',
+            )
+            fake_tmux.chmod(stat.S_IRWXU)
+            env = os.environ.copy()
+            env['HOME'] = str(root_path)
+            env['PATH'] = f"{fake_bin}:{env.get('PATH', '')}"
+            proc = subprocess.run(
+                ['/bin/sh', str(script), 'pane-1234', str(root_path)],
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            return proc.returncode
+
+    def test_session_returns_75_when_tmux_still_alive_after_clean_detach(self):
+        self.assertEqual(self._run_session_with_fake_tmux(has_session_after_attach=True, attach_exit=0), 75)
+
+    def test_session_returns_0_when_tmux_ended_cleanly(self):
+        self.assertEqual(self._run_session_with_fake_tmux(has_session_after_attach=False, attach_exit=0), 0)
+
+    def test_session_preserves_nonzero_attach_exit_status(self):
+        self.assertEqual(self._run_session_with_fake_tmux(has_session_after_attach=True, attach_exit=129), 129)
 
 
 if __name__ == '__main__':

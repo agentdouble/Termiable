@@ -480,25 +480,44 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Tracks an in-flight detached Chatable turn on a remote SSH host so disconnects,
+/// sleep/wake, or app restarts seamlessly resume streaming without losing the agent turn.
+struct ChatableRemoteRunRef: Codable, Equatable, Sendable {
+    let runID: String
+    let agent: SessionAgent
+    let messageID: UUID
+    var stdoutOffset: Int64
+
+    init(runID: String, agent: SessionAgent, messageID: UUID, stdoutOffset: Int64 = 0) {
+        self.runID = runID
+        self.agent = agent
+        self.messageID = messageID
+        self.stdoutOffset = max(0, stdoutOffset)
+    }
+}
+
 struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
     var version: Int = 1
     var threadID: UUID = UUID()
     var messages: [ChatableMessage] = []
     var usage: ChatableUsageSummary? = nil
     var usageByAgent: [String: ChatableUsageSummary]? = nil
+    var activeRemoteRun: ChatableRemoteRunRef? = nil
 
     init(
         version: Int = 1,
         threadID: UUID = UUID(),
         messages: [ChatableMessage] = [],
         usage: ChatableUsageSummary? = nil,
-        usageByAgent: [String: ChatableUsageSummary]? = nil
+        usageByAgent: [String: ChatableUsageSummary]? = nil,
+        activeRemoteRun: ChatableRemoteRunRef? = nil
     ) {
         self.version = version
         self.threadID = threadID
         self.messages = messages
         self.usage = usage
         self.usageByAgent = usageByAgent
+        self.activeRemoteRun = activeRemoteRun
     }
 
     func usage(for agent: SessionAgent) -> ChatableUsageSummary? {
@@ -520,7 +539,7 @@ struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, threadID, messages, usage, usageByAgent
+        case version, threadID, messages, usage, usageByAgent, activeRemoteRun
     }
 
     init(from decoder: Decoder) throws {
@@ -530,6 +549,7 @@ struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         messages = try container.decodeIfPresent([ChatableMessage].self, forKey: .messages) ?? []
         usage = try container.decodeIfPresent(ChatableUsageSummary.self, forKey: .usage)
         usageByAgent = try container.decodeIfPresent([String: ChatableUsageSummary].self, forKey: .usageByAgent)
+        activeRemoteRun = try container.decodeIfPresent(ChatableRemoteRunRef.self, forKey: .activeRemoteRun)
     }
 }
 

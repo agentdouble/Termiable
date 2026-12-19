@@ -194,6 +194,10 @@ extension WorkspaceController {
             else { reconnectPausedRemotePaneIfNeeded(pane, in: run) }
             persistTerminalState(run)
         }
+        layout.onPaneFocused = { [weak self, weak run] id in
+            guard let self, let run, let pane = run.panes[id] else { return }
+            reconnectPausedRemotePaneIfNeeded(pane, in: run)
+        }
         layout.onSplit = { [weak self, weak run] id, direction in
             guard let self, let run, let pane = run.addPane(beside: id, direction: direction) else { return }
             launch(pane, in: run)

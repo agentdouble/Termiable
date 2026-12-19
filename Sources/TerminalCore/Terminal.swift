@@ -176,6 +176,22 @@ public final class Terminal {
         damage = 0...(rows - 1)
     }
 
+    /// Clears transient input and reporting modes left active when a PTY disconnects abruptly.
+    public func resetInputModes() {
+        primary.kittyKeyboardStack.removeAll()
+        alternate?.kittyKeyboardStack.removeAll()
+        applicationCursor = false
+        applicationKeypad = false
+        bracketedPaste = false
+        mouseTrackingMode = .disabled
+        sgrMouseReporting = false
+        alternateScroll = false
+        focusReporting = false
+        synchronizedOutput = false
+        colorSchemeReporting = false
+        modifyOtherKeys = 0
+    }
+
     /// Consumes PTY output and returns any protocol replies to send to the PTY.
     @discardableResult
     public func feed(_ bytes: some Sequence<UInt8>) -> [UInt8] {
