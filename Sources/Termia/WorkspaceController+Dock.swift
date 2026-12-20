@@ -138,8 +138,8 @@ extension WorkspaceController {
                                needsAttention: ChromiumEngine.shared.needsAttention($0.id))
         }
         detail.show(docked: true)
-        detail.dock.update(session: run.record.id, layout: layout, items: terminals + chatableTabItems(run) + browsers + explorerTabItems(run) + gitDiffTabItems(run),
-                           browserAvailable: run.connection == nil) { id in
+        let resolvePaneView: (UUID) -> NSView? = { [weak self] id in
+            guard let self else { return nil }
             if let tab = run.terminalTabs.first(where: { $0.id == id }) { return tab.layout }
             if let tab = run.record.chatableTabs?.first(where: { $0.id == id }) { return chatableView(for: tab, in: run) }
             if let tab = run.record.chromeTabs?.first(where: { $0.id == id }) { return chromeView(for: tab) }
@@ -147,12 +147,15 @@ extension WorkspaceController {
             if run.record.gitDiff?.id == id, run.record.gitDiff?.isOpen == true { return gitDiffView(in: run) }
             return nil
         }
+        detail.dock.update(session: run.record.id, layout: layout, items: terminals + chatableTabItems(run) + browsers + explorerTabItems(run) + gitDiffTabItems(run),
+                           browserAvailable: run.connection == nil, content: resolvePaneView)
         if focus {
-            if selectedGitDiffID(run) != nil { gitDiffView(in: run).focus() }
-            else if selectedExplorerID(run) != nil { fileExplorerView(in: run).focus() }
-            else if let id = selectedChatableTabID(run), let chat = chatableViews[id] { chat.focus() }
-            else if let id = run.record.selectedChromeTabID, let page = chromeViews[id] { page.focus() }
-            else { run.layout.focus() }
+            let activeDockTabID = selectedGitDiffID(run) ?? selectedExplorerID(run) ?? selectedChatableTabID(run) ?? run.record.selectedChromeTabID ?? run.selectedTabID
+            if let focusable = resolvePaneView(activeDockTabID) as? DockFocusablePane {
+                focusable.focus()
+            } else {
+                run.layout.focus()
+            }
         }
     }
 }

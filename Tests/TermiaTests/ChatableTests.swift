@@ -3,6 +3,7 @@ import XCTest
 import TerminalCore
 import MimpliControlCore
 @testable import Termia
+@testable import ChatableModule
 
 private final class FakeChatableTurnHandle: ChatableTurnHandle {
     var cancelled = false

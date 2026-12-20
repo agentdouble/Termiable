@@ -1,20 +1,23 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
 import CryptoKit
 import Foundation
 
 /// Persisted metadata for a Chatable tab inside a workspace session.
-struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
-    let id: UUID
-    var directory: String
-    var agent: SessionAgent
-    var title: String?
+public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var directory: String
+    public var agent: SessionAgent
+    public var title: String?
     /// Per-agent CLI conversation/session/thread IDs so each agent can resume cleanly.
-    var conversationIDs: [String: String]
+    public var conversationIDs: [String: String]
     /// Per-agent explicit model overrides (`nil` = agent's own configured default).
-    var modelOverrides: [String: String]
+    public var modelOverrides: [String: String]
     /// Per-agent explicit reasoning effort overrides (`nil` = agent's own configured default).
-    var effortOverrides: [String: String]
+    public var effortOverrides: [String: String]
 
-    init(
+    public init(
         id: UUID = UUID(),
         directory: String,
         agent: SessionAgent = .agy,
@@ -36,7 +39,7 @@ struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         case id, directory, agent, title, conversationIDs, modelOverrides, effortOverrides
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         directory = try container.decode(String.self, forKey: .directory)
@@ -47,13 +50,13 @@ struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         effortOverrides = try container.decodeIfPresent([String: String].self, forKey: .effortOverrides) ?? [:]
     }
 
-    func modelOverride(for agent: SessionAgent) -> String? {
+    public func modelOverride(for agent: SessionAgent) -> String? {
         guard let raw = modelOverrides[agent.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else { return nil }
         return raw
     }
 
-    mutating func setModelOverride(_ value: String?, for agent: SessionAgent) {
+    public mutating func setModelOverride(_ value: String?, for agent: SessionAgent) {
         if let cleaned = value?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty {
             modelOverrides[agent.rawValue] = cleaned
         } else {
@@ -61,13 +64,13 @@ struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    func effortOverride(for agent: SessionAgent) -> String? {
+    public func effortOverride(for agent: SessionAgent) -> String? {
         guard let raw = effortOverrides[agent.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else { return nil }
         return raw
     }
 
-    mutating func setEffortOverride(_ value: String?, for agent: SessionAgent) {
+    public mutating func setEffortOverride(_ value: String?, for agent: SessionAgent) {
         if let cleaned = value?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty {
             effortOverrides[agent.rawValue] = cleaned
         } else {
@@ -75,27 +78,27 @@ struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    var folderName: String {
+    public var folderName: String {
         let trimmed = directory.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "Chatable" }
         let name = URL(fileURLWithPath: trimmed).lastPathComponent
         return name.isEmpty || name == "/" ? trimmed : name
     }
 
-    var tabTitle: String {
+    public var tabTitle: String {
         if let custom = title?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
             return custom
         }
         return "\(agent.title) · \(folderName)"
     }
 
-    func conversationID(for agent: SessionAgent) -> String? {
+    public func conversationID(for agent: SessionAgent) -> String? {
         guard let raw = conversationIDs[agent.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else { return nil }
         return raw
     }
 
-    mutating func setConversationID(_ id: String?, for agent: SessionAgent) {
+    public mutating func setConversationID(_ id: String?, for agent: SessionAgent) {
         if let cleaned = id?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty {
             conversationIDs[agent.rawValue] = cleaned
         } else {
@@ -105,13 +108,13 @@ struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// Image attached to a user message in Chatable, persisted locally under App Support.
-struct ChatableImageAttachment: Codable, Equatable, Identifiable, Sendable {
-    let id: UUID
-    var filename: String
-    var localPath: String
-    var mimeType: String
+public struct ChatableImageAttachment: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var filename: String
+    public var localPath: String
+    public var mimeType: String
 
-    init(
+    public init(
         id: UUID = UUID(),
         filename: String,
         localPath: String,
@@ -123,11 +126,11 @@ struct ChatableImageAttachment: Codable, Equatable, Identifiable, Sendable {
         self.mimeType = mimeType
     }
 
-    static let supportedExtensions: Set<String> = [
+    public static let supportedExtensions: Set<String> = [
         "png", "jpg", "jpeg", "webp", "gif", "heic", "tiff", "tif", "bmp",
     ]
 
-    static func mimeType(forExtension ext: String) -> String {
+    public static func mimeType(forExtension ext: String) -> String {
         switch ext.lowercased() {
         case "jpg", "jpeg": return "image/jpeg"
         case "webp": return "image/webp"
@@ -141,16 +144,16 @@ struct ChatableImageAttachment: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// Token usage & context window summary reported by an agent turn or session.
-struct ChatableUsageSummary: Codable, Equatable, Sendable {
-    var inputTokens: Int
-    var outputTokens: Int
-    var cachedInputTokens: Int
-    var costUSD: Double?
-    var contextWindow: Int?
+public struct ChatableUsageSummary: Codable, Equatable, Sendable {
+    public var inputTokens: Int
+    public var outputTokens: Int
+    public var cachedInputTokens: Int
+    public var costUSD: Double?
+    public var contextWindow: Int?
     /// True for providers (such as OpenAI / Codex) whose `input_tokens` already includes `cached_input_tokens`.
-    var cachedIncludedInInput: Bool?
+    public var cachedIncludedInInput: Bool?
 
-    init(
+    public init(
         inputTokens: Int = 0,
         outputTokens: Int = 0,
         cachedInputTokens: Int = 0,
@@ -166,19 +169,19 @@ struct ChatableUsageSummary: Codable, Equatable, Sendable {
         self.cachedIncludedInInput = cachedIncludedInInput
     }
 
-    var totalContextTokens: Int {
+    public var totalContextTokens: Int {
         cachedIncludedInInput == true ? inputTokens : (inputTokens + cachedInputTokens)
     }
 
-    var totalTokens: Int {
+    public var totalTokens: Int {
         totalContextTokens + outputTokens
     }
 
-    var hasData: Bool {
+    public var hasData: Bool {
         totalTokens > 0 || (costUSD ?? 0) > 0
     }
 
-    func merged(with newer: ChatableUsageSummary) -> ChatableUsageSummary {
+    public func merged(with newer: ChatableUsageSummary) -> ChatableUsageSummary {
         let hasNewInput = newer.inputTokens > 0 || newer.cachedInputTokens > 0
         return ChatableUsageSummary(
             inputTokens: hasNewInput ? newer.inputTokens : inputTokens,
@@ -190,7 +193,7 @@ struct ChatableUsageSummary: Codable, Equatable, Sendable {
         )
     }
 
-    func effectiveContextWindow(agent: SessionAgent, modelHint: String?) -> Int? {
+    public func effectiveContextWindow(agent: SessionAgent, modelHint: String?) -> Int? {
         if let contextWindow, contextWindow > 0 { return contextWindow }
         let lower = (modelHint ?? "").lowercased()
         if lower.contains("1m") || lower.contains("gemini") { return 1_000_000 }
@@ -207,7 +210,7 @@ struct ChatableUsageSummary: Codable, Equatable, Sendable {
         }
     }
 
-    func compactDisplay(agent: SessionAgent, modelHint: String?) -> String? {
+    public func compactDisplay(agent: SessionAgent, modelHint: String?) -> String? {
         guard hasData else { return nil }
         var parts: [String] = []
         let contextLoad = totalContextTokens > 0 ? totalContextTokens : totalTokens
@@ -224,7 +227,7 @@ struct ChatableUsageSummary: Codable, Equatable, Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    func detailedTooltip(agent: SessionAgent, modelHint: String?) -> String {
+    public func detailedTooltip(agent: SessionAgent, modelHint: String?) -> String {
         var lines: [String] = []
         if inputTokens > 0 { lines.append("Entrée : \(inputTokens) tokens") }
         if cachedInputTokens > 0 { lines.append("Cache : \(cachedInputTokens) tokens") }
@@ -238,7 +241,7 @@ struct ChatableUsageSummary: Codable, Equatable, Sendable {
         return lines.joined(separator: "\n")
     }
 
-    static func formatTokenCount(_ count: Int) -> String {
+    public static func formatTokenCount(_ count: Int) -> String {
         if count >= 1_000_000 {
             return String(format: "%.1fM", Double(count) / 1_000_000.0)
         }
@@ -250,23 +253,23 @@ struct ChatableUsageSummary: Codable, Equatable, Sendable {
 }
 
 /// Clickable choice presented under an assistant message when the agent asks for a decision or approval.
-struct ChatablePromptOption: Codable, Equatable, Sendable {
-    var label: String
-    var value: String
-    var isRecommended: Bool
+public struct ChatablePromptOption: Codable, Equatable, Sendable {
+    public var label: String
+    public var value: String
+    public var isRecommended: Bool
 
-    init(label: String, value: String? = nil, isRecommended: Bool = false) {
+    public init(label: String, value: String? = nil, isRecommended: Bool = false) {
         self.label = label
         self.value = value ?? label
         self.isRecommended = isRecommended
     }
 }
 
-struct ChatableQuestionPrompt: Codable, Equatable, Sendable {
-    var question: String?
-    var options: [ChatablePromptOption]
+public struct ChatableQuestionPrompt: Codable, Equatable, Sendable {
+    public var question: String?
+    public var options: [ChatablePromptOption]
 
-    init(question: String? = nil, options: [ChatablePromptOption]) {
+    public init(question: String? = nil, options: [ChatablePromptOption]) {
         self.question = question
         self.options = options
     }
@@ -274,8 +277,8 @@ struct ChatableQuestionPrompt: Codable, Equatable, Sendable {
 
 /// Extracts interactive choices from structured tool payloads (`ask_question` / `AskUserQuestion`)
 /// or from finished assistant Markdown messages ending with clear choices or a confirmation prompt.
-enum ChatableQuestionDetector {
-    static func parseStructuredQuestions(from parameters: [String: Any]?) -> [ChatableQuestionPrompt] {
+public enum ChatableQuestionDetector {
+    public static func parseStructuredQuestions(from parameters: [String: Any]?) -> [ChatableQuestionPrompt] {
         guard let questions = parameters?["questions"] as? [[String: Any]] else { return [] }
         var prompts: [ChatableQuestionPrompt] = []
         for entry in questions {
@@ -312,7 +315,7 @@ enum ChatableQuestionDetector {
         return prompts
     }
 
-    static func detectFallbackChoices(in markdown: String) -> [ChatableQuestionPrompt] {
+    public static func detectFallbackChoices(in markdown: String) -> [ChatableQuestionPrompt] {
         let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
@@ -411,12 +414,12 @@ enum ChatableQuestionDetector {
 }
 
 /// Queued user prompt waiting for the active agent turn to finish.
-struct ChatableQueuedPrompt: Equatable, Identifiable, Sendable {
-    let id: UUID
-    var text: String
-    var attachments: [ChatableImageAttachment]
+public struct ChatableQueuedPrompt: Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var text: String
+    public var attachments: [ChatableImageAttachment]
 
-    init(id: UUID = UUID(), text: String, attachments: [ChatableImageAttachment] = []) {
+    public init(id: UUID = UUID(), text: String, attachments: [ChatableImageAttachment] = []) {
         self.id = id
         self.text = text
         self.attachments = attachments
@@ -424,23 +427,23 @@ struct ChatableQueuedPrompt: Equatable, Identifiable, Sendable {
 }
 
 /// One user or assistant message inside a Chatable tab transcript.
-struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
-    enum Role: String, Codable, Equatable, Sendable {
+public struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
+    public enum Role: String, Codable, Equatable, Sendable {
         case user
         case assistant
     }
 
-    let id: UUID
-    let role: Role
-    var agent: SessionAgent?
-    var text: String
-    var activities: [String]
-    var attachments: [ChatableImageAttachment]
-    var promptChoices: [ChatableQuestionPrompt]
-    var error: String?
-    let createdAt: Date
+    public let id: UUID
+    public let role: Role
+    public var agent: SessionAgent?
+    public var text: String
+    public var activities: [String]
+    public var attachments: [ChatableImageAttachment]
+    public var promptChoices: [ChatableQuestionPrompt]
+    public var error: String?
+    public let createdAt: Date
 
-    init(
+    public init(
         id: UUID = UUID(),
         role: Role,
         agent: SessionAgent? = nil,
@@ -466,7 +469,7 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         case id, role, agent, text, activities, attachments, promptChoices, error, createdAt
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         role = try container.decode(Role.self, forKey: .role)
@@ -482,13 +485,13 @@ struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
 
 /// Tracks an in-flight detached Chatable turn on a remote SSH host so disconnects,
 /// sleep/wake, or app restarts seamlessly resume streaming without losing the agent turn.
-struct ChatableRemoteRunRef: Codable, Equatable, Sendable {
-    let runID: String
-    let agent: SessionAgent
-    let messageID: UUID
-    var stdoutOffset: Int64
+public struct ChatableRemoteRunRef: Codable, Equatable, Sendable {
+    public let runID: String
+    public let agent: SessionAgent
+    public let messageID: UUID
+    public var stdoutOffset: Int64
 
-    init(runID: String, agent: SessionAgent, messageID: UUID, stdoutOffset: Int64 = 0) {
+    public init(runID: String, agent: SessionAgent, messageID: UUID, stdoutOffset: Int64 = 0) {
         self.runID = runID
         self.agent = agent
         self.messageID = messageID
@@ -496,15 +499,15 @@ struct ChatableRemoteRunRef: Codable, Equatable, Sendable {
     }
 }
 
-struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
-    var version: Int = 1
-    var threadID: UUID = UUID()
-    var messages: [ChatableMessage] = []
-    var usage: ChatableUsageSummary? = nil
-    var usageByAgent: [String: ChatableUsageSummary]? = nil
-    var activeRemoteRun: ChatableRemoteRunRef? = nil
+public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
+    public var version: Int = 1
+    public var threadID: UUID = UUID()
+    public var messages: [ChatableMessage] = []
+    public var usage: ChatableUsageSummary? = nil
+    public var usageByAgent: [String: ChatableUsageSummary]? = nil
+    public var activeRemoteRun: ChatableRemoteRunRef? = nil
 
-    init(
+    public init(
         version: Int = 1,
         threadID: UUID = UUID(),
         messages: [ChatableMessage] = [],
@@ -520,7 +523,7 @@ struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         self.activeRemoteRun = activeRemoteRun
     }
 
-    func usage(for agent: SessionAgent) -> ChatableUsageSummary? {
+    public func usage(for agent: SessionAgent) -> ChatableUsageSummary? {
         if let mapped = usageByAgent?[agent.rawValue] {
             return mapped
         }
@@ -530,7 +533,7 @@ struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         return nil
     }
 
-    mutating func mergeUsage(_ next: ChatableUsageSummary, for agent: SessionAgent) {
+    public mutating func mergeUsage(_ next: ChatableUsageSummary, for agent: SessionAgent) {
         var map = usageByAgent ?? [:]
         let merged = map[agent.rawValue]?.merged(with: next) ?? next
         map[agent.rawValue] = merged
@@ -542,7 +545,7 @@ struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         case version, threadID, messages, usage, usageByAgent, activeRemoteRun
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
         threadID = try container.decodeIfPresent(UUID.self, forKey: .threadID) ?? UUID()
@@ -554,17 +557,17 @@ struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
 }
 
 /// Archived Chatable conversation scoped to a working directory so users can resume previous threads.
-struct ChatableArchivedConversation: Codable, Equatable, Identifiable, Sendable {
-    let id: UUID
-    var directory: String
-    var title: String
-    var agent: SessionAgent
-    var conversationIDs: [String: String]
-    var messages: [ChatableMessage]
-    var usage: ChatableUsageSummary?
-    var updatedAt: Date
+public struct ChatableArchivedConversation: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var directory: String
+    public var title: String
+    public var agent: SessionAgent
+    public var conversationIDs: [String: String]
+    public var messages: [ChatableMessage]
+    public var usage: ChatableUsageSummary?
+    public var updatedAt: Date
 
-    init(
+    public init(
         id: UUID,
         directory: String,
         title: String,
@@ -586,11 +589,11 @@ struct ChatableArchivedConversation: Codable, Equatable, Identifiable, Sendable 
 }
 
 /// Per-directory conversation archive persisted under `<ChatableDir>/History/<hash>.json`.
-struct ChatableConversationArchive {
-    let url: URL
+public struct ChatableConversationArchive {
+    public let url: URL
     private let maxEntries = 30
 
-    init(directory: String, connectionID: UUID? = nil, rootDirectory: URL) {
+    public init(directory: String, connectionID: UUID? = nil, rootDirectory: URL) {
         let trimmed = directory.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedPath: String
         if connectionID == nil {
@@ -616,7 +619,7 @@ struct ChatableConversationArchive {
             .appendingPathComponent("\(hex).json")
     }
 
-    func load() -> [ChatableArchivedConversation] {
+    public func load() -> [ChatableArchivedConversation] {
         guard let data = try? Data(contentsOf: url) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -626,7 +629,7 @@ struct ChatableConversationArchive {
         return []
     }
 
-    func upsert(_ conversation: ChatableArchivedConversation) {
+    public func upsert(_ conversation: ChatableArchivedConversation) {
         guard !conversation.messages.isEmpty else { return }
         var entries = load()
         entries.removeAll { $0.id == conversation.id }
@@ -637,13 +640,13 @@ struct ChatableConversationArchive {
         save(entries)
     }
 
-    func remove(id: UUID) {
+    public func remove(id: UUID) {
         var entries = load()
         entries.removeAll { $0.id == id }
         save(entries)
     }
 
-    func clear() {
+    public func clear() {
         try? FileManager.default.removeItem(at: url)
     }
 
@@ -659,14 +662,14 @@ struct ChatableConversationArchive {
 }
 
 /// JSON payload emitted by `cta` via OSC 7503 (for SSH and fallback local terminals).
-struct ChatableCommandPayload: Codable, Equatable, Sendable {
-    let cwd: String?
-    let directory: String?
-    let agent: String?
-    let prompt: String?
-    let split: Bool?
+public struct ChatableCommandPayload: Codable, Equatable, Sendable {
+    public let cwd: String?
+    public let directory: String?
+    public let agent: String?
+    public let prompt: String?
+    public let split: Bool?
 
-    var resolvedDirectory: String? {
+    public var resolvedDirectory: String? {
         for candidate in [cwd, directory] {
             if let cleaned = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty {
                 return cleaned
@@ -675,46 +678,46 @@ struct ChatableCommandPayload: Codable, Equatable, Sendable {
         return nil
     }
 
-    var resolvedAgent: SessionAgent? {
+    public var resolvedAgent: SessionAgent? {
         guard let raw = agent?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else {
             return nil
         }
         return SessionAgent(rawValue: raw) ?? SessionAgent(application: raw)
     }
 
-    var resolvedPrompt: String? {
+    public var resolvedPrompt: String? {
         guard let cleaned = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !cleaned.isEmpty else {
             return nil
         }
         return cleaned
     }
 
-    static func decode(from rawJSON: String) -> ChatableCommandPayload? {
+    public static func decode(from rawJSON: String) -> ChatableCommandPayload? {
         guard let data = rawJSON.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(ChatableCommandPayload.self, from: data)
     }
 }
 
 /// Atomic per-tab transcript persistence under `<appSupport>/<bundleID>/Chatable/<tab-id>.json`.
-struct ChatableTranscriptStore {
-    let url: URL
+public struct ChatableTranscriptStore {
+    public let url: URL
 
-    init(url: URL) {
+    public init(url: URL) {
         self.url = url
     }
 
-    static func directoryURL(for workspaceStore: WorkspaceStore) -> URL {
-        workspaceStore.url
+    public static func directoryURL(workspaceFileURL: URL) -> URL {
+        workspaceFileURL
             .deletingLastPathComponent()
             .appendingPathComponent("Chatable", isDirectory: true)
     }
 
-    static func url(for tabID: UUID, workspaceStore: WorkspaceStore) -> URL {
-        directoryURL(for: workspaceStore)
+    public static func url(for tabID: UUID, workspaceFileURL: URL) -> URL {
+        directoryURL(workspaceFileURL: workspaceFileURL)
             .appendingPathComponent("\(tabID.uuidString.lowercased()).json")
     }
 
-    func load() -> ChatableTranscriptDocument {
+    public func load() -> ChatableTranscriptDocument {
         guard let data = try? Data(contentsOf: url) else {
             return ChatableTranscriptDocument()
         }
@@ -729,7 +732,7 @@ struct ChatableTranscriptStore {
         return ChatableTranscriptDocument()
     }
 
-    func save(_ document: ChatableTranscriptDocument) throws {
+    public func save(_ document: ChatableTranscriptDocument) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -738,13 +741,13 @@ struct ChatableTranscriptStore {
         try data.write(to: url, options: .atomic)
     }
 
-    var attachmentsDirectoryURL: URL {
+    public var attachmentsDirectoryURL: URL {
         url.deletingLastPathComponent()
             .appendingPathComponent("Attachments", isDirectory: true)
             .appendingPathComponent(url.deletingPathExtension().lastPathComponent, isDirectory: true)
     }
 
-    func saveAttachmentData(_ data: Data, filename: String, fileExtension: String = "png") throws -> ChatableImageAttachment {
+    public func saveAttachmentData(_ data: Data, filename: String, fileExtension: String = "png") throws -> ChatableImageAttachment {
         let dir = attachmentsDirectoryURL
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let id = UUID()
@@ -761,21 +764,21 @@ struct ChatableTranscriptStore {
         )
     }
 
-    func copyAttachmentFile(from sourceURL: URL) throws -> ChatableImageAttachment {
+    public func copyAttachmentFile(from sourceURL: URL) throws -> ChatableImageAttachment {
         let data = try Data(contentsOf: sourceURL)
         let ext = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension.lowercased()
         return try saveAttachmentData(data, filename: sourceURL.lastPathComponent, fileExtension: ext)
     }
 
-    var rootDirectoryURL: URL {
+    public var rootDirectoryURL: URL {
         url.deletingLastPathComponent()
     }
 
-    func conversationArchive(for directory: String, connectionID: UUID? = nil) -> ChatableConversationArchive {
+    public func conversationArchive(for directory: String, connectionID: UUID? = nil) -> ChatableConversationArchive {
         ChatableConversationArchive(directory: directory, connectionID: connectionID, rootDirectory: rootDirectoryURL)
     }
 
-    func remove(preservingAttachmentsIn archive: ChatableConversationArchive? = nil) {
+    public func remove(preservingAttachmentsIn archive: ChatableConversationArchive? = nil) {
         try? FileManager.default.removeItem(at: url)
         guard FileManager.default.fileExists(atPath: attachmentsDirectoryURL.path) else { return }
         if let archive {

@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import Termia
+@testable import CodeToolsModule
 
 final class GitDiffTests: XCTestCase {
     private func temporaryDirectory() throws -> URL {

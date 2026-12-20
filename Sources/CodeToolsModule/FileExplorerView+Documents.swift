@@ -1,7 +1,9 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
 extension FileExplorerView {
-    func open(_ path: String, pinned: Bool, activate: Bool = true, opened: ((ExplorerDocument) -> Void)? = nil) {
+    public func open(_ path: String, pinned: Bool, activate: Bool = true, opened: ((ExplorerDocument) -> Void)? = nil) {
         if let document = documents.first(where: { $0.path == path }) {
             if pinned { document.preview = false }
             if activate { select(document); if pinned { editor.focus() } }
@@ -30,15 +32,15 @@ extension FileExplorerView {
             opened?(document)
         }
     }
-    func select(_ document: ExplorerDocument) {
+    public func select(_ document: ExplorerDocument) {
         selected = document; editor.show(document); updateTabs(); selectInTree(document.path); publishState()
     }
-    func selectInTree(_ path: String) {
+    public func selectInTree(_ path: String) {
         for row in 0..<outline.numberOfRows where (outline.item(atRow: row) as? ExplorerNode)?.entry.path == path {
             outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false); return
         }
     }
-    func updateTabs() {
+    public func updateTabs() {
         for view in tabs.arrangedSubviews { tabs.removeArrangedSubview(view); view.removeFromSuperview() }
         for document in documents { tabs.addArrangedSubview(makeTab(document)) }
         guard window != nil else { return }
@@ -47,7 +49,7 @@ extension FileExplorerView {
             let view = tabs.arrangedSubviews[index]; view.scrollToVisible(view.bounds)
         }
     }
-    func updateEditedTab(_ document: ExplorerDocument) {
+    public func updateEditedTab(_ document: ExplorerDocument) {
         let currentTabs = tabs.arrangedSubviews
         guard let index = documents.firstIndex(where: { $0 === document }),
               currentTabs.indices.contains(index), let tab = currentTabs[index] as? ExplorerFileTab,
@@ -63,7 +65,7 @@ extension FileExplorerView {
         tab.onClose = { [weak self] in self?.close(document) }
         return tab
     }
-    func save(_ document: ExplorerDocument?, completion: (() -> Void)? = nil) {
+    public func save(_ document: ExplorerDocument?, completion: (() -> Void)? = nil) {
         guard let document else { return }
         guard document.dirty else { completion?(); return }
         guard saving.insert(document.id).inserted else { return }
@@ -75,7 +77,7 @@ extension FileExplorerView {
             document.markSaved(data); persistDraft(document); updateTabs(); publishState(); completion?()
         }
     }
-    func close(_ document: ExplorerDocument) {
+    public func close(_ document: ExplorerDocument) {
         if document.dirty {
             let alert = NSAlert(); alert.messageText = "Save changes to \(URL(fileURLWithPath: document.path).lastPathComponent)?"
             alert.informativeText = "Your changes will be lost if you don’t save them."
@@ -86,7 +88,7 @@ extension FileExplorerView {
             }
         } else { remove(document) }
     }
-    func remove(_ document: ExplorerDocument) {
+    public func remove(_ document: ExplorerDocument) {
         guard let index = documents.firstIndex(where: { $0 === document }) else { return }
         draftWork.removeValue(forKey: document.id)?.cancel()
         do { try recovery.remove(document.path) } catch { show(error); return }
@@ -98,7 +100,7 @@ extension FileExplorerView {
         }
         updateTabs(); publishState()
     }
-    func splitEditor() {
+    public func splitEditor() {
         guard let selected else { return }; selected.preview = false
         sideDocument = selected
         if secondary.superview == nil {
@@ -108,24 +110,24 @@ extension FileExplorerView {
         }
         secondary.show(selected); secondary.focus(); updateTabs(); publishState()
     }
-    func closeSide() { sideDocument = nil; secondary.show(nil); secondary.removeFromSuperview(); editors.adjustSubviews() }
-    func persistDraft(_ document: ExplorerDocument) {
+    public func closeSide() { sideDocument = nil; secondary.show(nil); secondary.removeFromSuperview(); editors.adjustSubviews() }
+    public func persistDraft(_ document: ExplorerDocument) {
         draftWork.removeValue(forKey: document.id)?.cancel()
         do { try recovery.save(document) } catch { show(error) }
     }
-    func scheduleDraft(_ document: ExplorerDocument) {
+    public func scheduleDraft(_ document: ExplorerDocument) {
         draftWork[document.id]?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.persistDraft(document) }
         draftWork[document.id] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
-    func checkpoint() { documents.forEach { persistDraft($0) }; publishState() }
-    func publishState() {
+    public func checkpoint() { documents.forEach { persistDraft($0) }; publishState() }
+    public func publishState() {
         state.paths = documents.filter { !$0.preview || $0.dirty }.map(\.path)
         state.selectedPath = selected?.path; state.expandedPaths = expandedPaths.sorted()
         onState?(state)
     }
-    func perform<T>(_ work: @escaping () throws -> T, failed: ((Error) -> Void)? = nil, done: @escaping (T) -> Void) {
+    public func perform<T>(_ work: @escaping () throws -> T, failed: ((Error) -> Void)? = nil, done: @escaping (T) -> Void) {
         queue.async { [weak self] in
             let result = Result(catching: work)
             DispatchQueue.main.async { [weak self] in
@@ -134,8 +136,8 @@ extension FileExplorerView {
             }
         }
     }
-    func show(_ error: Error) { message.stringValue = error.localizedDescription; message.toolTip = error.localizedDescription }
-    func present(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+    public func show(_ error: Error) { message.stringValue = error.localizedDescription; message.toolTip = error.localizedDescription }
+    public func present(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
         if let window { alert.beginSheetModal(for: window, completionHandler: completion) }
         else { completion(alert.runModal()) }
     }

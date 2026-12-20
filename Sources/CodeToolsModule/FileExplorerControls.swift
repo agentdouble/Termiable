@@ -1,16 +1,18 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
-final class ExplorerOutlineView: NSOutlineView {
-    var onOpen: ((Bool) -> Void)?
-    var onRename: (() -> Void)?
-    var onTrash: (() -> Void)?
-    var makeMenu: (() -> NSMenu)?
-    override func menu(for event: NSEvent) -> NSMenu? {
+public final class ExplorerOutlineView: NSOutlineView {
+    public var onOpen: ((Bool) -> Void)?
+    public var onRename: (() -> Void)?
+    public var onTrash: (() -> Void)?
+    public var makeMenu: (() -> NSMenu)?
+    public override func menu(for event: NSEvent) -> NSMenu? {
         let row = row(at: convert(event.locationInWindow, from: nil))
         if row >= 0 { selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
         return makeMenu?()
     }
-    override func keyDown(with event: NSEvent) {
+    public override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 36, 76: onOpen?(true)
         case 96: onRename?()
@@ -22,13 +24,13 @@ final class ExplorerOutlineView: NSOutlineView {
     }
 }
 
-final class ExplorerFileTab: NSView {
-    let preview: Bool
-    let dirty: Bool
-    var onSelect: (() -> Void)?
-    var onPin: (() -> Void)?
-    var onClose: (() -> Void)?
-    init(document: ExplorerDocument, selected: Bool) {
+public final class ExplorerFileTab: NSView {
+    public let preview: Bool
+    public let dirty: Bool
+    public var onSelect: (() -> Void)?
+    public var onPin: (() -> Void)?
+    public var onClose: (() -> Void)?
+    public init(document: ExplorerDocument, selected: Bool) {
         preview = document.preview
         dirty = document.dirty
         super.init(frame: .zero)
@@ -53,13 +55,13 @@ final class ExplorerFileTab: NSView {
             close.widthAnchor.constraint(equalToConstant: 24), close.heightAnchor.constraint(equalToConstant: 24),
         ])
     }
-    required init?(coder: NSCoder) { nil }
-    @objc func selectTab() { onSelect?() }
-    @objc func closeTab() { onClose?() }
+    public required init?(coder: NSCoder) { nil }
+    @objc public func selectTab() { onSelect?() }
+    @objc public func closeTab() { onClose?() }
 }
-final class ExplorerTabButton: NSButton {
-    var onDouble: (() -> Void)?
-    override func mouseDown(with event: NSEvent) {
+public final class ExplorerTabButton: NSButton {
+    public var onDouble: (() -> Void)?
+    public override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { onDouble?() } else { super.mouseDown(with: event) }
     }
 }

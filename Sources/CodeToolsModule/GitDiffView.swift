@@ -1,9 +1,11 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
-final class GitDiffTableView: NSTableView {
-    var makeMenu: (() -> NSMenu?)?
+public final class GitDiffTableView: NSTableView {
+    public var makeMenu: (() -> NSMenu?)?
 
-    override func menu(for event: NSEvent) -> NSMenu? {
+    public override func menu(for event: NSEvent) -> NSMenu? {
         let row = row(at: convert(event.locationInWindow, from: nil))
         if row >= 0 { selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
         return makeMenu?()
@@ -11,7 +13,7 @@ final class GitDiffTableView: NSTableView {
 }
 
 /// Live, real-time Git Diff panel per session; stays synchronized via FSEvents locally and polling over SSH.
-final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, NSTextFieldDelegate {
+public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSplitViewDelegate, NSTextFieldDelegate {
     private enum Selection: Equatable {
         case allFiles
         case file(String)
@@ -21,32 +23,32 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private static let localFallbackPollingInterval: TimeInterval = 2.0
     private static let remotePollingInterval: TimeInterval = 3.5
 
-    let service: GitDiffService
-    let queue = DispatchQueue(label: "Mimpli.GitDiff", qos: .userInitiated)
+    public let service: GitDiffService
+    public let queue = DispatchQueue(label: "Mimpli.GitDiff", qos: .userInitiated)
     private let watcher = GitDiffWatcher()
     private let visibilityObserver = WindowVisibilityObserver()
     private var timer: Timer?
     private var activePollingInterval: TimeInterval?
     private var isAttachingWindow = false
 
-    var isPollingTimerActive: Bool {
+    public var isPollingTimerActive: Bool {
         timer != nil
     }
 
-    var pollingInterval: TimeInterval {
+    public var pollingInterval: TimeInterval {
         if service.connection != nil {
             return Self.remotePollingInterval
         }
         return watcher.isWatching ? Self.localWatchedPollingInterval : Self.localFallbackPollingInterval
     }
 
-    var state: GitDiffState
-    var directories: (() -> [String])?
-    var remotePaneIDs: (() -> [UUID])?
-    var onState: ((GitDiffState) -> Void)?
-    var onOpenFile: ((String) -> Void)?
+    public var state: GitDiffState
+    public var directories: (() -> [String])?
+    public var remotePaneIDs: (() -> [UUID])?
+    public var onState: ((GitDiffState) -> Void)?
+    public var onOpenFile: ((String) -> Void)?
 
-    private(set) var snapshot: GitDiffSnapshot?
+    public private(set) var snapshot: GitDiffSnapshot?
     private var filteredFiles: [GitDiffFile] = []
     private var selection: Selection = .allFiles
     private var scope: GitDiffScope
@@ -75,13 +77,13 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Refresh Git Diff (⌘R)", symbolSize: 12)
 
     // Split body
-    let columns = NSSplitView()
-    let sidebar = NSView()
-    let diffArea = NSView()
+    public let columns = NSSplitView()
+    public let sidebar = NSView()
+    public let diffArea = NSView()
 
     // Sidebar
-    let filterField = NSTextField()
-    let fileTable = GitDiffTableView()
+    public let filterField = NSTextField()
+    public let fileTable = GitDiffTableView()
     private let sidebarStatus = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
 
     // Diff header + code view
@@ -94,9 +96,9 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
     private let stageToggleButton = WorkspaceButton("Stage")
     private let openFileButton = WorkspaceButton(symbol: "doc.text", help: "Open in File Explorer", symbolSize: 12)
     private let copyDiffButton = WorkspaceButton(symbol: "doc.on.doc", help: "Copy Diff", symbolSize: 12)
-    let codeView = GitDiffCodeView()
+    public let codeView = GitDiffCodeView()
 
-    init(state: GitDiffState, connection: SSHConnection?) {
+    public init(state: GitDiffState, connection: SSHConnection?) {
         self.state = state
         self.service = GitDiffService(connection: connection)
         self.scope = state.scope ?? .all
@@ -137,13 +139,13 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         }
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
     deinit {
         stopMonitoring()
     }
 
-    func stopMonitoring() {
+    public func stopMonitoring() {
         watcher.stop()
         stopPollingTimer()
         visibilityObserver.detach()
@@ -172,11 +174,11 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         activePollingInterval = nil
     }
 
-    func focus() {
+    public func focus() {
         window?.makeFirstResponder(fileTable)
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         if initialLayout, bounds.width > 0 {
             initialLayout = false
@@ -193,7 +195,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         fileTable.tableColumns.first?.width = width
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         stopMonitoring()
         guard let window else { return }
@@ -204,7 +206,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         updatePollingTimer()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
+    public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         branchIcon.image = WorkspaceTheme.symbol("arrow.triangle.branch", size: 12, weight: .semibold, color: WorkspaceTheme.muted)
         fileTable.backgroundColor = WorkspaceTheme.sidebar
@@ -222,7 +224,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         }
     }
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard !isHiddenOrHasHiddenAncestor,
               let responder = window?.firstResponder as? NSView,
               responder.isDescendant(of: self) else {
@@ -551,7 +553,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     // MARK: - Refresh Pipeline
 
-    func refreshNow(forceRender: Bool = false, preservingError: String? = nil) {
+    public func refreshNow(forceRender: Bool = false, preservingError: String? = nil) {
         if let preservingError {
             pendingMutationError = preservingError
         }
@@ -893,18 +895,18 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     // MARK: - NSTableViewDataSource / Delegate
 
-    func numberOfRows(in tableView: NSTableView) -> Int {
+    public func numberOfRows(in tableView: NSTableView) -> Int {
         filteredFiles.count + (showsAllChangesRow ? 1 : 0)
     }
 
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if showsAllChangesRow && row == 0 { return 32 }
         let idx = showsAllChangesRow ? row - 1 : row
         guard filteredFiles.indices.contains(idx) else { return 30 }
         return filteredFiles[idx].parentDirectory.isEmpty ? 30 : 40
     }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         if showsAllChangesRow && row == 0 {
             return makeAllChangesCell()
         }
@@ -913,7 +915,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         return makeFileCell(filteredFiles[idx])
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) {
+    public func tableViewSelectionDidChange(_ notification: Notification) {
         guard !ignoringSelectionChange, let next = selection(forRow: fileTable.selectedRow) else { return }
         selection = next
         renderSelectedDiff(preserveScroll: false)
@@ -998,7 +1000,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     // MARK: - Actions & Context Menu
 
-    func setScope(_ newScope: GitDiffScope) {
+    public func setScope(_ newScope: GitDiffScope) {
         guard scope != newScope else { return }
         scope = newScope
         refreshToken = UUID()
@@ -1007,7 +1009,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         refreshNow(forceRender: true)
     }
 
-    func setViewMode(_ newMode: GitDiffViewMode) {
+    public func setViewMode(_ newMode: GitDiffViewMode) {
         guard viewMode != newMode else { return }
         viewMode = newMode
         updateModeButtons()
@@ -1015,7 +1017,7 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         renderSelectedDiff(preserveScroll: true)
     }
 
-    func selectFile(path: String?) {
+    public func selectFile(path: String?) {
         if let path, !path.isEmpty {
             selection = .file(path)
         } else {
@@ -1191,19 +1193,19 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
 
     // MARK: - Filter & Split Delegate
 
-    func controlTextDidChange(_ obj: Notification) {
+    public func controlTextDidChange(_ obj: Notification) {
         rebuildFilteredFiles(preserveScroll: false)
     }
 
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         150
     }
 
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         max(150, splitView.bounds.width - 180)
     }
 
-    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+    public func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
         let available = max(0, splitView.bounds.width - splitView.dividerThickness)
         let preferred = min(max(150, sidebar.frame.width), max(150, available - 180))
         let width = min(preferred, available)
@@ -1230,3 +1232,5 @@ final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         onState?(next)
     }
 }
+
+extension GitDiffView: DockFocusablePane {}

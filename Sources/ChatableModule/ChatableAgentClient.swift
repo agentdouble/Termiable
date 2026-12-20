@@ -1,26 +1,29 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
 import AppKit
 import Darwin
 import Foundation
 import Network
 import TerminalSession
 
-struct ChatableTurnRequest: Sendable {
-    let agent: SessionAgent
-    let prompt: String
-    let conversationID: String?
-    let directory: String
-    let connection: SSHConnection?
-    let imagePaths: [String]
-    let model: String?
-    let effort: String?
+public struct ChatableTurnRequest: Sendable {
+    public let agent: SessionAgent
+    public let prompt: String
+    public let conversationID: String?
+    public let directory: String
+    public let connection: SSHConnection?
+    public let imagePaths: [String]
+    public let model: String?
+    public let effort: String?
     /// Existing detached remote run identifier to re-attach to (instead of starting a new run).
-    let runID: String?
+    public let runID: String?
     /// Byte offset in the remote `stdout.jsonl` stream already consumed before re-attaching.
-    let resumeOffset: Int64
+    public let resumeOffset: Int64
     /// Assistant response text already accumulated prior to re-attaching after an app restart.
-    let initialResponseText: String
+    public let initialResponseText: String
 
-    init(
+    public init(
         agent: SessionAgent,
         prompt: String,
         conversationID: String?,
@@ -47,13 +50,13 @@ struct ChatableTurnRequest: Sendable {
     }
 }
 
-struct ChatableTurnResult: Equatable, Sendable {
-    let conversationID: String?
-    let responseText: String
-    let usage: ChatableUsageSummary?
-    let promptChoices: [ChatableQuestionPrompt]
+public struct ChatableTurnResult: Equatable, Sendable {
+    public let conversationID: String?
+    public let responseText: String
+    public let usage: ChatableUsageSummary?
+    public let promptChoices: [ChatableQuestionPrompt]
 
-    init(
+    public init(
         conversationID: String?,
         responseText: String,
         usage: ChatableUsageSummary? = nil,
@@ -66,7 +69,7 @@ struct ChatableTurnResult: Equatable, Sendable {
     }
 }
 
-enum ChatableStreamUpdate: Equatable, Sendable {
+public enum ChatableStreamUpdate: Equatable, Sendable {
     case conversationID(String)
     case textDelta(String)
     /// Live current action shown while an agent is working (replaces previous action; nil clears it).
@@ -85,23 +88,23 @@ enum ChatableStreamUpdate: Equatable, Sendable {
     case remoteRunProgress(runID: String, stdoutOffset: Int64)
 }
 
-enum ChatableTurnOutcome: Equatable, Sendable {
+public enum ChatableTurnOutcome: Equatable, Sendable {
     case success(ChatableTurnResult)
     case failure(String)
     case cancelled
 }
 
-protocol ChatableTurnHandle: AnyObject {
+public protocol ChatableTurnHandle: AnyObject {
     func cancel()
     /// Detaches the local viewer without killing a detached remote agent run (e.g. on app quit).
     func detach()
 }
 
 extension ChatableTurnHandle {
-    func detach() { cancel() }
+    public func detach() { cancel() }
 }
 
-protocol ChatableAgentRunning: AnyObject {
+public protocol ChatableAgentRunning: AnyObject {
     func runTurn(
         _ request: ChatableTurnRequest,
         onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
@@ -113,7 +116,7 @@ protocol ChatableAgentRunning: AnyObject {
 
 /// Enriched NDJSON parser for `agy --output-format stream-json` that surfaces exact tool parameters
 /// and live tool output while the agent is working.
-enum ChatableAgyStreamEvent: Equatable, Sendable {
+public enum ChatableAgyStreamEvent: Equatable, Sendable {
     case initialized(conversationID: String?)
     case textDelta(String, conversationID: String?)
     case toolActive(label: String, conversationID: String?)
@@ -122,7 +125,7 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
     case usage(ChatableUsageSummary, conversationID: String?)
     case result(conversationID: String?, status: String, response: String?, error: String?, usage: ChatableUsageSummary?)
 
-    static func parse(line data: Data) -> ChatableAgyStreamEvent? {
+    public static func parse(line data: Data) -> ChatableAgyStreamEvent? {
         guard !data.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let event = json["event"] as? String else {
@@ -192,7 +195,7 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
         }
     }
 
-    static func parseUsageDict(
+    public static func parseUsageDict(
         _ dict: [String: Any]?,
         extraCost: Double? = nil,
         contextWindow: Int? = nil,
@@ -240,7 +243,7 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
         return nil
     }
 
-    static func describeTool(name: String, parameters: [String: Any]?) -> String {
+    public static func describeTool(name: String, parameters: [String: Any]?) -> String {
         let lower = name.lowercased()
         let pathParam = (parameters?["Path"] as? String)
             ?? (parameters?["path"] as? String)
@@ -277,7 +280,7 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
         }
     }
 
-    static func previewOutput(_ raw: String?) -> String? {
+    public static func previewOutput(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let normalized = raw
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -310,7 +313,7 @@ enum ChatableAgyStreamEvent: Equatable, Sendable {
 // MARK: - Claude NDJSON Parser
 
 /// Pure NDJSON parser for `claude -p --output-format stream-json --verbose --include-partial-messages`.
-enum ClaudeStreamEvent: Equatable, Sendable {
+public enum ClaudeStreamEvent: Equatable, Sendable {
     case session(String)
     case textDelta(String, sessionID: String?)
     case toolActivity(String?, log: String?, sessionID: String?)
@@ -319,11 +322,11 @@ enum ClaudeStreamEvent: Equatable, Sendable {
     case assistantText(String, sessionID: String?, usage: ChatableUsageSummary?)
     case result(sessionID: String?, isError: Bool, text: String?, error: String?, usage: ChatableUsageSummary?)
 
-    static func parse(line data: Data) -> ClaudeStreamEvent? {
+    public static func parse(line data: Data) -> ClaudeStreamEvent? {
         parseAll(line: data).first
     }
 
-    static func parseAll(line data: Data) -> [ClaudeStreamEvent] {
+    public static func parseAll(line data: Data) -> [ClaudeStreamEvent] {
         guard !data.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["type"] as? String else {
@@ -452,7 +455,7 @@ enum ClaudeStreamEvent: Equatable, Sendable {
         }
     }
 
-    static func describeTool(name: String, input: [String: Any]?) -> String {
+    public static func describeTool(name: String, input: [String: Any]?) -> String {
         let lower = name.lowercased()
         let pathParam = (input?["file_path"] as? String)
             ?? (input?["path"] as? String)
@@ -506,7 +509,7 @@ enum ClaudeStreamEvent: Equatable, Sendable {
 // MARK: - Codex NDJSON Parser
 
 /// Pure NDJSON parser for `codex exec --json` and `codex exec resume <id> --json`.
-enum CodexStreamEvent: Equatable, Sendable {
+public enum CodexStreamEvent: Equatable, Sendable {
     case threadStarted(String)
     case text(String)
     case toolActivity(String?, log: String?)
@@ -515,7 +518,7 @@ enum CodexStreamEvent: Equatable, Sendable {
     case turnFailed(String)
     case error(String)
 
-    static func parse(line data: Data) -> CodexStreamEvent? {
+    public static func parse(line data: Data) -> CodexStreamEvent? {
         guard !data.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["type"] as? String else {
@@ -621,15 +624,15 @@ enum CodexStreamEvent: Equatable, Sendable {
 /// Executes `agy`, `claude`, or `codex` in streaming NDJSON mode locally or over SSH.
 /// Over SSH, each turn runs inside a detached remote worker (`setsid`) writing `stdout.jsonl`
 /// so closing the Mac or dropping SSH never kills the agent and automatically resumes streaming.
-final class ChatableCLIClient: ChatableAgentRunning {
-    struct RemoteRunDoneSentinel: Equatable, Sendable {
-        let exitCode: Int32
-        let stderr: String
-        let missing: Bool
+public final class ChatableCLIClient: ChatableAgentRunning {
+    public struct RemoteRunDoneSentinel: Equatable, Sendable {
+        public let exitCode: Int32
+        public let stderr: String
+        public let missing: Bool
     }
 
-    typealias SSHProcessFactory = @Sendable (SSHConnection, String) -> (executableURL: URL, arguments: [String])
-    typealias RemoteCancelExecutor = @Sendable (SSHConnection, String) -> Void
+    public typealias SSHProcessFactory = @Sendable (SSHConnection, String) -> (executableURL: URL, arguments: [String])
+    public typealias RemoteCancelExecutor = @Sendable (SSHConnection, String) -> Void
 
     private let resolveExecutable: @Sendable (SessionAgent) -> URL?
     private let baseEnvironment: @Sendable () -> [String: String]
@@ -637,7 +640,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
     private let remoteCancelExecutor: RemoteCancelExecutor
     private let reconnectDelays: [TimeInterval]
 
-    init(
+    public init(
         resolveExecutable: @escaping @Sendable (SessionAgent) -> URL? = { agent in
             UsageCommand.executable(named: agent.rawValue)
         },
@@ -663,7 +666,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
         self.reconnectDelays = reconnectDelays.isEmpty ? [1] : reconnectDelays
     }
 
-    static func enrichedEnvironment(
+    public static func enrichedEnvironment(
         from base: [String: String],
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [String: String] {
@@ -687,7 +690,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
         return env
     }
 
-    static func promptWithImageContext(_ prompt: String, imagePaths: [String], agent: SessionAgent) -> String {
+    public static func promptWithImageContext(_ prompt: String, imagePaths: [String], agent: SessionAgent) -> String {
         let valid = imagePaths.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !valid.isEmpty else { return prompt }
         let base = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -704,7 +707,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
         """
     }
 
-    static func localArguments(for request: ChatableTurnRequest) -> (arguments: [String], stdinPrompt: String?) {
+    public static func localArguments(for request: ChatableTurnRequest) -> (arguments: [String], stdinPrompt: String?) {
         let cid = request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines)
         let validCID = (cid?.isEmpty == false) ? cid : nil
         let validModel = request.model?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -756,7 +759,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
         }
     }
 
-    static func parseRemoteRunDoneSentinel(_ data: Data) -> RemoteRunDoneSentinel? {
+    public static func parseRemoteRunDoneSentinel(_ data: Data) -> RemoteRunDoneSentinel? {
         guard !data.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (json["__termia_remote_run_done__"] as? Bool) == true else {
@@ -771,7 +774,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
         return RemoteRunDoneSentinel(exitCode: exitCode, stderr: stderr, missing: missing)
     }
 
-    static func remoteCancelCommand(runID: String) -> String {
+    public static func remoteCancelCommand(runID: String) -> String {
         let cancelScript = """
         import json, os, re, signal, time, sys
         run_id = sys.argv[1]
@@ -827,7 +830,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
     /// Builds an idempotent detached runner & tail command executed over non-interactive SSH.
     /// Starting with a `runID` spawns a `setsid` worker writing to `stdout.jsonl` so SSH disconnects
     /// never kill the remote agent; re-invoking with the same `runID` and `offset` seamlessly resumes.
-    static func remoteCommand(
+    public static func remoteCommand(
         for request: ChatableTurnRequest,
         remoteImagePaths: [String] = [],
         runID: String = UUID().uuidString.lowercased(),
@@ -1157,7 +1160,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
         return uploaded
     }
 
-    func runTurn(
+    public func runTurn(
         _ request: ChatableTurnRequest,
         onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
         onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void

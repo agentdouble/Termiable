@@ -1,15 +1,18 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
 import AppKit
 import Foundation
 import TerminalSession
 
 // MARK: - Autocomplete Data Models
 
-enum ChatableAutocompleteTrigger: Equatable, Sendable {
+public enum ChatableAutocompleteTrigger: Equatable, Sendable {
     case file(query: String, range: NSRange)
     case slash(query: String, range: NSRange)
 }
 
-enum ChatableSlashAction: Equatable, Sendable {
+public enum ChatableSlashAction: Equatable, Sendable {
     case newConversation
     case compact
     case plan
@@ -20,18 +23,18 @@ enum ChatableSlashAction: Equatable, Sendable {
     case skill(name: String, path: String)
 }
 
-struct ChatableSlashCommand: Equatable, Sendable {
-    let command: String // e.g. "/compact"
-    let subtitle: String
-    let symbol: String
-    let action: ChatableSlashAction
+public struct ChatableSlashCommand: Equatable, Sendable {
+    public let command: String // e.g. "/compact"
+    public let subtitle: String
+    public let symbol: String
+    public let action: ChatableSlashAction
 }
 
-enum ChatableAutocompleteItem: Equatable, Sendable {
+public enum ChatableAutocompleteItem: Equatable, Sendable {
     case file(relativePath: String)
     case slash(ChatableSlashCommand)
 
-    var title: String {
+    public var title: String {
         switch self {
         case .file(let path):
             return URL(fileURLWithPath: path).lastPathComponent
@@ -40,7 +43,7 @@ enum ChatableAutocompleteItem: Equatable, Sendable {
         }
     }
 
-    var subtitle: String? {
+    public var subtitle: String? {
         switch self {
         case .file(let path):
             let dir = (path as NSString).deletingLastPathComponent
@@ -53,9 +56,9 @@ enum ChatableAutocompleteItem: Equatable, Sendable {
 
 // MARK: - Trigger Detection & Text Replacement
 
-enum ChatableAutocompleteParser {
+public enum ChatableAutocompleteParser {
     /// Detects an active `/` command at the start of input or `@file` token right before `caretLocation`.
-    static func activeTrigger(in text: String, caretLocation: Int) -> ChatableAutocompleteTrigger? {
+    public static func activeTrigger(in text: String, caretLocation: Int) -> ChatableAutocompleteTrigger? {
         let ns = text as NSString
         let safeCaret = max(0, min(caretLocation, ns.length))
         guard safeCaret > 0 else { return nil }
@@ -98,7 +101,7 @@ enum ChatableAutocompleteParser {
     }
 
     /// Formats a file path as an `@mention` relative to `baseDirectory` when inside it.
-    static func mentionToken(for url: URL, relativeTo baseDirectory: String) -> String {
+    public static func mentionToken(for url: URL, relativeTo baseDirectory: String) -> String {
         let targetPath = url.standardizedFileURL.path
         let resolvedTarget = url.resolvingSymlinksInPath().standardizedFileURL.path
         let expandedBase = (baseDirectory as NSString).expandingTildeInPath
@@ -124,8 +127,8 @@ enum ChatableAutocompleteParser {
 
 // MARK: - Slash Command & Local Skills Catalog
 
-enum ChatableSlashCatalog {
-    static let builtInCommands: [ChatableSlashCommand] = [
+public enum ChatableSlashCatalog {
+    public static let builtInCommands: [ChatableSlashCommand] = [
         ChatableSlashCommand(command: "/compact", subtitle: "Résumer et compacter le contexte", symbol: "arrow.down.right.and.arrow.up.left", action: .compact),
         ChatableSlashCommand(command: "/plan", subtitle: "Demander un plan avant d’implémenter", symbol: "list.bullet.clipboard", action: .plan),
         ChatableSlashCommand(command: "/new", subtitle: "Nouvelle discussion", symbol: "plus.bubble", action: .newConversation),
@@ -136,7 +139,7 @@ enum ChatableSlashCatalog {
         ChatableSlashCommand(command: "/terminal", subtitle: "Reprendre dans un terminal", symbol: "terminal", action: .openTerminal),
     ]
 
-    static func discoverAll(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ChatableSlashCommand] {
+    public static func discoverAll(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ChatableSlashCommand] {
         var result = builtInCommands
         var seen = Set(result.map { $0.command.lowercased() })
 
@@ -181,7 +184,7 @@ enum ChatableSlashCatalog {
         return result
     }
 
-    static func filter(_ commands: [ChatableSlashCommand], query raw: String, limit: Int = 9) -> [ChatableSlashCommand] {
+    public static func filter(_ commands: [ChatableSlashCommand], query raw: String, limit: Int = 9) -> [ChatableSlashCommand] {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return Array(commands.prefix(limit)) }
 
@@ -234,14 +237,14 @@ enum ChatableSlashCatalog {
 
 // MARK: - Folder File Indexer (Local & SSH)
 
-enum ChatableFileIndex {
+public enum ChatableFileIndex {
     private static let ignoredDirectories: Set<String> = [
         ".git", ".build", ".swiftpm", "node_modules", "dist", "build",
         "DerivedData", "__pycache__", ".venv", "venv", ".next", ".turbo",
         ".cache", ".DS_Store", "Pods", "target", ".gradle",
     ]
 
-    static func scanLocal(directory: String, maxFiles: Int = 1800, maxDepth: Int = 5) -> [String] {
+    public static func scanLocal(directory: String, maxFiles: Int = 1800, maxDepth: Int = 5) -> [String] {
         let rootURL = URL(fileURLWithPath: (directory as NSString).expandingTildeInPath)
             .resolvingSymlinksInPath()
             .standardizedFileURL
@@ -283,7 +286,7 @@ enum ChatableFileIndex {
         return results
     }
 
-    static func scanRemote(directory: String, connection: SSHConnection, maxFiles: Int = 1200) -> [String] {
+    public static func scanRemote(directory: String, connection: SSHConnection, maxFiles: Int = 1200) -> [String] {
         let script = """
         import os, sys
         root = os.path.expanduser(sys.argv[1])
@@ -319,7 +322,7 @@ enum ChatableFileIndex {
             .filter { !$0.isEmpty }
     }
 
-    static func filter(_ files: [String], query raw: String, limit: Int = 10) -> [String] {
+    public static func filter(_ files: [String], query raw: String, limit: Int = 10) -> [String] {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return Array(files.prefix(limit)) }
 
@@ -347,15 +350,15 @@ enum ChatableFileIndex {
 
 // MARK: - Floating Autocomplete Popup View
 
-final class ChatableInlineMenuView: NSView {
-    var onSelect: ((ChatableAutocompleteItem) -> Void)?
+public final class ChatableInlineMenuView: NSView {
+    public var onSelect: ((ChatableAutocompleteItem) -> Void)?
 
-    private(set) var items: [ChatableAutocompleteItem] = []
-    private(set) var highlightedIndex: Int = 0
+    public private(set) var items: [ChatableAutocompleteItem] = []
+    public private(set) var highlightedIndex: Int = 0
     private var rowViews: [ChatableInlineRowView] = []
     private let stack = NSStackView()
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
@@ -390,14 +393,14 @@ final class ChatableInlineMenuView: NSView {
         ])
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    var highlightedItem: ChatableAutocompleteItem? {
+    public var highlightedItem: ChatableAutocompleteItem? {
         guard items.indices.contains(highlightedIndex) else { return nil }
         return items[highlightedIndex]
     }
 
-    func update(items newItems: [ChatableAutocompleteItem]) {
+    public func update(items newItems: [ChatableAutocompleteItem]) {
         self.items = newItems
         self.highlightedIndex = 0
         for view in stack.arrangedSubviews {
@@ -425,12 +428,12 @@ final class ChatableInlineMenuView: NSView {
         isHidden = newItems.isEmpty
     }
 
-    func dismiss() {
+    public func dismiss() {
         items = []
         isHidden = true
     }
 
-    func moveSelection(by delta: Int) {
+    public func moveSelection(by delta: Int) {
         guard !items.isEmpty else { return }
         let count = items.count
         let next = ((highlightedIndex + delta) % count + count) % count

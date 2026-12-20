@@ -1,49 +1,51 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
-final class ExplorerNode: NSObject {
-    let entry: ExplorerEntry
-    var children: [ExplorerNode]?
-    var loading = false
-    init(_ entry: ExplorerEntry) { self.entry = entry }
+public final class ExplorerNode: NSObject {
+    public let entry: ExplorerEntry
+    public var children: [ExplorerNode]?
+    public var loading = false
+    public init(_ entry: ExplorerEntry) { self.entry = entry }
 }
 
 /// One lazy explorer and its editor buffers per session; switching tabs keeps them alive.
-final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate {
-    let outline = ExplorerOutlineView()
-    let editor = FileExplorerEditor()
-    let secondary = FileExplorerEditor()
-    let columns = NSSplitView()
-    let editors = NSSplitView()
-    let sidebar = NSView()
-    let editorArea = NSView()
-    let tabsScroll = NSScrollView()
-    let tabs = NSStackView()
-    let message = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
-    let filesystem: FileExplorerFileSystem
-    let recovery: ExplorerRecovery
-    let queue = DispatchQueue(label: "Mimpli.FileExplorer", qos: .userInitiated)
-    var roots: [ExplorerNode] = []
-    var documents: [ExplorerDocument] = []
-    var selected: ExplorerDocument?
-    var sideDocument: ExplorerDocument?
-    var request = UUID()
-    var rootRequest = false
-    var draftWork: [UUID: DispatchWorkItem] = [:]
-    var saving: Set<UUID> = []
-    var timer: Timer?
-    let visibilityObserver = WindowVisibilityObserver()
+public final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate {
+    public let outline = ExplorerOutlineView()
+    public let editor = FileExplorerEditor()
+    public let secondary = FileExplorerEditor()
+    public let columns = NSSplitView()
+    public let editors = NSSplitView()
+    public let sidebar = NSView()
+    public let editorArea = NSView()
+    public let tabsScroll = NSScrollView()
+    public let tabs = NSStackView()
+    public let message = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
+    public let filesystem: FileExplorerFileSystem
+    public let recovery: ExplorerRecovery
+    public let queue = DispatchQueue(label: "Mimpli.FileExplorer", qos: .userInitiated)
+    public var roots: [ExplorerNode] = []
+    public var documents: [ExplorerDocument] = []
+    public var selected: ExplorerDocument?
+    public var sideDocument: ExplorerDocument?
+    public var request = UUID()
+    public var rootRequest = false
+    public var draftWork: [UUID: DispatchWorkItem] = [:]
+    public var saving: Set<UUID> = []
+    public var timer: Timer?
+    public let visibilityObserver = WindowVisibilityObserver()
     private var isAttachingWindow = false
-    var isPollingTimerActive: Bool { timer != nil }
-    var pollingInterval: TimeInterval { filesystem.connection == nil ? 2 : 5 }
-    var initialLayout = true
-    var restored = false
-    var expandedPaths: Set<String>
-    var state: FileExplorerState
-    var directories: (() -> [String])?
-    var remotePaneIDs: (() -> [UUID])?
-    var onState: ((FileExplorerState) -> Void)?
+    public var isPollingTimerActive: Bool { timer != nil }
+    public var pollingInterval: TimeInterval { filesystem.connection == nil ? 2 : 5 }
+    public var initialLayout = true
+    public var restored = false
+    public var expandedPaths: Set<String>
+    public var state: FileExplorerState
+    public var directories: (() -> [String])?
+    public var remotePaneIDs: (() -> [UUID])?
+    public var onState: ((FileExplorerState) -> Void)?
 
-    init(state: FileExplorerState, session: UUID, connection: SSHConnection?, recoveryRoot: URL? = nil) {
+    public init(state: FileExplorerState, session: UUID, connection: SSHConnection?, recoveryRoot: URL? = nil) {
         self.state = state; filesystem = FileExplorerFileSystem(connection: connection)
         recovery = ExplorerRecovery(session: session, root: recoveryRoot)
         expandedPaths = Set(state.expandedPaths)
@@ -92,7 +94,7 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
     deinit {
         stopPollingTimer()
         visibilityObserver.detach()
@@ -115,7 +117,7 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         timer?.invalidate()
         timer = nil
     }
-    override func layout() {
+    public override func layout() {
         super.layout()
         if initialLayout, bounds.width > 0 {
             initialLayout = false; columns.adjustSubviews()
@@ -127,7 +129,7 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.setFrameSize(NSSize(width: width, height: outline.frame.height))
         outline.tableColumns.first?.width = width
     }
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         stopPollingTimer()
         guard let window else {
@@ -149,7 +151,7 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
     }
 
-    func buildSidebar() {
+    public func buildSidebar() {
         let title = WorkspaceTheme.label("Explorer", size: 13, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -189,7 +191,7 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         ])
     }
 
-    func buildEditors() {
+    public func buildEditors() {
         tabs.orientation = .horizontal; tabs.spacing = 0
         tabs.translatesAutoresizingMaskIntoConstraints = false
         tabsScroll.documentView = tabs; tabsScroll.drawsBackground = false
@@ -207,13 +209,13 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             editors.topAnchor.constraint(equalTo: tabsScroll.bottomAnchor), editors.bottomAnchor.constraint(equalTo: editorArea.bottomAnchor),
         ])
     }
-    func button(_ symbol: String, _ help: String, _ action: Selector) -> NSButton {
+    public func button(_ symbol: String, _ help: String, _ action: Selector) -> NSButton {
         let button = WorkspaceButton(symbol: symbol, help: help, symbolSize: 12)
         button.target = self; button.action = action
         return button
     }
-    func focus() { window?.makeFirstResponder(outline) }
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    public func focus() { window?.makeFirstResponder(outline) }
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard !isHiddenOrHasHiddenAncestor,
               let responder = window?.firstResponder as? NSView,
               responder.isDescendant(of: self) else {
@@ -235,9 +237,9 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
         return super.performKeyEquivalent(with: event)
     }
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 150 }
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { max(150, splitView.bounds.width - 180) }
-    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+    public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 150 }
+    public func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { max(150, splitView.bounds.width - 180) }
+    public func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
         let available = max(0, splitView.bounds.width - splitView.dividerThickness)
         let preferred = min(max(150, sidebar.frame.width), max(150, available - 180))
         let width = min(preferred, available)
@@ -247,3 +249,5 @@ final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
 }
+
+extension FileExplorerView: DockFocusablePane {}

@@ -1,26 +1,28 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
-enum GitDiffColors {
-    static let additionBackground = dynamic(night: 0x2ea043, nightAlpha: 0.19, day: 0x2da44e, dayAlpha: 0.14)
-    static let additionHighlight = dynamic(night: 0x2ea043, nightAlpha: 0.44, day: 0x2da44e, dayAlpha: 0.34)
-    static let additionText = dynamic(night: 0x7ee787, nightAlpha: 1, day: 0x1a7f37, dayAlpha: 1)
+public enum GitDiffColors {
+    public static let additionBackground = dynamic(night: 0x2ea043, nightAlpha: 0.19, day: 0x2da44e, dayAlpha: 0.14)
+    public static let additionHighlight = dynamic(night: 0x2ea043, nightAlpha: 0.44, day: 0x2da44e, dayAlpha: 0.34)
+    public static let additionText = dynamic(night: 0x7ee787, nightAlpha: 1, day: 0x1a7f37, dayAlpha: 1)
 
-    static let deletionBackground = dynamic(night: 0xf85149, nightAlpha: 0.19, day: 0xcf222e, dayAlpha: 0.13)
-    static let deletionHighlight = dynamic(night: 0xf85149, nightAlpha: 0.44, day: 0xcf222e, dayAlpha: 0.30)
-    static let deletionText = dynamic(night: 0xff948a, nightAlpha: 1, day: 0xcf222e, dayAlpha: 1)
+    public static let deletionBackground = dynamic(night: 0xf85149, nightAlpha: 0.19, day: 0xcf222e, dayAlpha: 0.13)
+    public static let deletionHighlight = dynamic(night: 0xf85149, nightAlpha: 0.44, day: 0xcf222e, dayAlpha: 0.30)
+    public static let deletionText = dynamic(night: 0xff948a, nightAlpha: 1, day: 0xcf222e, dayAlpha: 1)
 
-    static let hunkBackground = dynamic(night: 0x388bfd, nightAlpha: 0.14, day: 0x1f5160, dayAlpha: 0.09)
-    static let hunkText = dynamic(night: 0x8ec5ff, nightAlpha: 1, day: 0x1f5160, dayAlpha: 1)
+    public static let hunkBackground = dynamic(night: 0x388bfd, nightAlpha: 0.14, day: 0x1f5160, dayAlpha: 0.09)
+    public static let hunkText = dynamic(night: 0x8ec5ff, nightAlpha: 1, day: 0x1f5160, dayAlpha: 1)
 
-    static let fileHeaderBackground = WorkspaceTheme.sidebar
-    static let fillerBackground = dynamic(night: 0xf1eed2, nightAlpha: 0.04, day: 0x0e1a33, dayAlpha: 0.045)
-    static let noticeBackground = dynamic(night: 0xf1eed2, nightAlpha: 0.05, day: 0x0e1a33, dayAlpha: 0.05)
+    public static let fileHeaderBackground = WorkspaceTheme.sidebar
+    public static let fillerBackground = dynamic(night: 0xf1eed2, nightAlpha: 0.04, day: 0x0e1a33, dayAlpha: 0.045)
+    public static let noticeBackground = dynamic(night: 0xf1eed2, nightAlpha: 0.05, day: 0x0e1a33, dayAlpha: 0.05)
 
-    static let modifiedBadge = dynamic(night: 0xf2cc60, nightAlpha: 1, day: 0x9a6700, dayAlpha: 1)
-    static let renamedBadge = dynamic(night: 0x79c0ff, nightAlpha: 1, day: 0x0969da, dayAlpha: 1)
-    static let liveDot = dynamic(night: 0x3fb950, nightAlpha: 1, day: 0x1a7f37, dayAlpha: 1)
+    public static let modifiedBadge = dynamic(night: 0xf2cc60, nightAlpha: 1, day: 0x9a6700, dayAlpha: 1)
+    public static let renamedBadge = dynamic(night: 0x79c0ff, nightAlpha: 1, day: 0x0969da, dayAlpha: 1)
+    public static let liveDot = dynamic(night: 0x3fb950, nightAlpha: 1, day: 0x1a7f37, dayAlpha: 1)
 
-    static func statusColor(for status: GitFileStatus) -> NSColor {
+    public static func statusColor(for status: GitFileStatus) -> NSColor {
         switch status {
         case .added, .untracked: return additionText
         case .deleted: return deletionText
@@ -45,8 +47,8 @@ enum GitDiffColors {
     }
 }
 
-struct GitDiffRenderRow {
-    enum Kind {
+public struct GitDiffRenderRow {
+    public enum Kind {
         case fileHeader
         case hunkHeader
         case context
@@ -56,25 +58,25 @@ struct GitDiffRenderRow {
         case filler
     }
 
-    let kind: Kind
-    let oldNumber: Int?
-    let newNumber: Int?
-    let marker: String
-    let utf16Start: Int
-    let isHunkStart: Bool
+    public let kind: Kind
+    public let oldNumber: Int?
+    public let newNumber: Int?
+    public let marker: String
+    public let utf16Start: Int
+    public let isHunkStart: Bool
 }
 
 /// Read-only monospaced text view that paints full-width diff row backgrounds beneath intraline
 /// highlights and native selection.
-final class GitDiffTextView: NSTextView {
-    var rows: [GitDiffRenderRow] = []
+public final class GitDiffTextView: NSTextView {
+    public var rows: [GitDiffRenderRow] = []
 
-    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+    public override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
         super.init(frame: frameRect, textContainer: container)
         configure()
     }
 
-    convenience init() {
+    public convenience init() {
         let storage = NSTextStorage()
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: NSSize(width: CGFloat(1e7), height: CGFloat(1e7)))
@@ -83,7 +85,7 @@ final class GitDiffTextView: NSTextView {
         self.init(frame: .zero, textContainer: container)
     }
 
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         super.init(coder: coder)
         configure()
     }
@@ -109,7 +111,7 @@ final class GitDiffTextView: NSTextView {
         setAccessibilityLabel("Git Diff contents")
     }
 
-    override func drawBackground(in rect: NSRect) {
+    public override func drawBackground(in rect: NSRect) {
         WorkspaceTheme.canvas.setFill()
         rect.fill()
 
@@ -151,7 +153,7 @@ final class GitDiffTextView: NSTextView {
         super.drawBackground(in: rect)
     }
 
-    func rowIndex(at utf16Location: Int) -> Int {
+    public func rowIndex(at utf16Location: Int) -> Int {
         guard !rows.isEmpty else { return 0 }
         var low = 0
         var high = rows.count
@@ -163,7 +165,7 @@ final class GitDiffTextView: NSTextView {
         return max(0, min(rows.count - 1, low - 1))
     }
 
-    func visualLineRect(forRowAt index: Int, manager: NSLayoutManager, textLength: Int) -> NSRect {
+    public func visualLineRect(forRowAt index: Int, manager: NSLayoutManager, textLength: Int) -> NSRect {
         let start = rows[index].utf16Start
         if start < textLength {
             let glyph = manager.glyphIndexForCharacter(at: start)
@@ -172,14 +174,14 @@ final class GitDiffTextView: NSTextView {
         return manager.extraLineFragmentRect
     }
 
-    func yOffset(forRowAt index: Int) -> CGFloat? {
+    public func yOffset(forRowAt index: Int) -> CGFloat? {
         guard rows.indices.contains(index), let manager = layoutManager, let container = textContainer else { return nil }
         manager.ensureLayout(for: container)
         let rect = visualLineRect(forRowAt: index, manager: manager, textLength: textStorage?.length ?? 0)
         return rect.minY + textContainerInset.height
     }
 
-    func backgroundColor(for kind: GitDiffRenderRow.Kind) -> NSColor? {
+    public func backgroundColor(for kind: GitDiffRenderRow.Kind) -> NSColor? {
         switch kind {
         case .addition: return GitDiffColors.additionBackground
         case .deletion: return GitDiffColors.deletionBackground
@@ -192,13 +194,13 @@ final class GitDiffTextView: NSTextView {
     }
 }
 
-final class GitDiffGutterRuler: NSRulerView {
-    enum Mode {
+public final class GitDiffGutterRuler: NSRulerView {
+    public enum Mode {
         case unified
         case splitLeft
         case splitRight
 
-        var thickness: CGFloat {
+        public var thickness: CGFloat {
             switch self {
             case .unified: return 92
             case .splitLeft, .splitRight: return 56
@@ -207,9 +209,9 @@ final class GitDiffGutterRuler: NSRulerView {
     }
 
     private weak var textView: GitDiffTextView?
-    let mode: Mode
+    public let mode: Mode
 
-    init(scrollView: NSScrollView, textView: GitDiffTextView, mode: Mode) {
+    public init(scrollView: NSScrollView, textView: GitDiffTextView, mode: Mode) {
         self.textView = textView
         self.mode = mode
         super.init(scrollView: scrollView, orientation: .verticalRuler)
@@ -217,9 +219,9 @@ final class GitDiffGutterRuler: NSRulerView {
         ruleThickness = mode.thickness
     }
 
-    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    public required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func drawHashMarksAndLabels(in rect: NSRect) {
+    public override func drawHashMarksAndLabels(in rect: NSRect) {
         WorkspaceTheme.canvas.setFill()
         rect.fill()
 
@@ -319,16 +321,16 @@ final class GitDiffGutterRuler: NSRulerView {
 }
 
 /// Renders structured Git diffs in either Unified or synchronized Side-by-Side Split mode.
-final class GitDiffCodeView: NSView, NSSplitViewDelegate {
+public final class GitDiffCodeView: NSView, NSSplitViewDelegate {
     private let unifiedScroll = NSScrollView()
-    let unifiedText = GitDiffTextView()
+    public let unifiedText = GitDiffTextView()
     private var unifiedRuler: GitDiffGutterRuler?
 
     private let splitView = NSSplitView()
     private let leftScroll = NSScrollView()
     private let rightScroll = NSScrollView()
-    let leftText = GitDiffTextView()
-    let rightText = GitDiffTextView()
+    public let leftText = GitDiffTextView()
+    public let rightText = GitDiffTextView()
     private var leftRuler: GitDiffGutterRuler?
     private var rightRuler: GitDiffGutterRuler?
 
@@ -344,7 +346,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
     private var scrollObservers: [NSObjectProtocol] = []
     private var didInitialSplitLayout = false
 
-    override init(frame: NSRect) {
+    public override init(frame: NSRect) {
         super.init(frame: frame.isEmpty ? NSRect(x: 0, y: 0, width: 600, height: 400) : frame)
         clipsToBounds = true
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
@@ -409,7 +411,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
         emptyContainer.isHidden = true
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
     deinit {
         for observer in scrollObservers { NotificationCenter.default.removeObserver(observer) }
@@ -433,7 +435,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
         scroll.rulersVisible = true
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         if !splitView.isHidden && splitView.bounds.width > 0 && !didInitialSplitLayout {
             didInitialSplitLayout = true
@@ -444,14 +446,14 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
         resizeText(rightText, in: rightScroll)
     }
 
-    override func viewDidChangeEffectiveAppearance() {
+    public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         if !currentFiles.isEmpty && emptyContainer.isHidden {
             render(files: currentFiles, mode: currentMode, includeFileHeaders: currentIncludeHeaders, preserveScroll: true)
         }
     }
 
-    func showEmpty(symbol: String, title: String, subtitle: String) {
+    public func showEmpty(symbol: String, title: String, subtitle: String) {
         currentFiles = []
         unifiedScroll.isHidden = true
         splitView.isHidden = true
@@ -462,7 +464,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
         emptySubtitle.isHidden = subtitle.isEmpty
     }
 
-    func render(files: [GitDiffFile], mode: GitDiffViewMode, includeFileHeaders: Bool, preserveScroll: Bool) {
+    public func render(files: [GitDiffFile], mode: GitDiffViewMode, includeFileHeaders: Bool, preserveScroll: Bool) {
         let sameMode = currentMode == mode
         let savedRelativeOrigin: NSPoint? = (preserveScroll && sameMode) ? relativeScrollOrigin(of: activeScrollView) : nil
         currentFiles = files
@@ -489,7 +491,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
         }
     }
 
-    var activeTextView: GitDiffTextView {
+    public var activeTextView: GitDiffTextView {
         currentMode == .split ? rightText : unifiedText
     }
 
@@ -497,7 +499,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
         currentMode == .split ? rightScroll : unifiedScroll
     }
 
-    func jumpToHunk(delta: Int) {
+    public func jumpToHunk(delta: Int) {
         let textView = activeTextView
         let scroll = activeScrollView
         let hunkRows = textView.rows.enumerated().compactMap { $0.element.isHunkStart ? $0.offset : nil }
@@ -522,7 +524,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
         }
     }
 
-    func focusFindBar() {
+    public func focusFindBar() {
         let text = activeTextView
         window?.makeFirstResponder(text)
         let item = NSMenuItem()
@@ -530,7 +532,7 @@ final class GitDiffCodeView: NSView, NSSplitViewDelegate {
         text.performFindPanelAction(item)
     }
 
-    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+    public func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
         let divider = splitView.dividerThickness
         let available = max(0, splitView.bounds.width - divider)
         let leftWidth = (available / 2).rounded()

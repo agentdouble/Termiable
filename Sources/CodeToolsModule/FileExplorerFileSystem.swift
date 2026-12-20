@@ -1,13 +1,15 @@
+import AppUI
+import RemoteSSH
 import Foundation
 import CryptoKit
 
-struct ExplorerEntry: Codable, Hashable {
-    let path: String
-    let name: String
-    let directory: Bool
-    var symbolicLink = false
+public struct ExplorerEntry: Codable, Hashable {
+    public let path: String
+    public let name: String
+    public let directory: Bool
+    public var symbolicLink = false
 
-    static func sorted(_ entries: [Self]) -> [Self] {
+    public static func sorted(_ entries: [Self]) -> [Self] {
         entries.sorted {
             if $0.directory != $1.directory { return $0.directory }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -15,18 +17,18 @@ struct ExplorerEntry: Codable, Hashable {
     }
 }
 
-struct ExplorerFile: Equatable {
-    let data: Data
-    var fingerprint: String { Self.fingerprint(data) }
-    static func fingerprint(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+public struct ExplorerFile: Equatable {
+    public let data: Data
+    public var fingerprint: String { Self.fingerprint(data) }
+    public static func fingerprint(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 }
 
 /// All paths belong to this filesystem's machine. Never resolve SSH paths on the Mac.
-struct FileExplorerFileSystem {
-    let connection: SSHConnection?
-    static let maximumFileSize = 10 * 1024 * 1024
+public struct FileExplorerFileSystem {
+    public let connection: SSHConnection?
+    public static let maximumFileSize = 10 * 1024 * 1024
 
-    func list(_ path: String) throws -> [ExplorerEntry] {
+    public func list(_ path: String) throws -> [ExplorerEntry] {
         if connection != nil { return ExplorerEntry.sorted(try JSONDecoder().decode([ExplorerEntry].self, from: remote("list", path))) }
         let urls = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: path),
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -45,7 +47,7 @@ struct FileExplorerFileSystem {
         })
     }
 
-    func listDirectories(_ paths: [String]) throws -> [Result<[ExplorerEntry], Error>] {
+    public func listDirectories(_ paths: [String]) throws -> [Result<[ExplorerEntry], Error>] {
         struct Listing: Decodable {
             let entries: [ExplorerEntry]?
             let error: String?
@@ -62,7 +64,7 @@ struct FileExplorerFileSystem {
         }
     }
 
-    func read(_ path: String) throws -> ExplorerFile {
+    public func read(_ path: String) throws -> ExplorerFile {
         if connection != nil { return ExplorerFile(data: try remote("read", path)) }
         let attributes = try FileManager.default.attributesOfItem(atPath: URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
         guard attributes[.type] as? FileAttributeType == .typeRegular else {
@@ -75,7 +77,7 @@ struct FileExplorerFileSystem {
         return ExplorerFile(data: data)
     }
 
-    func write(_ path: String, data: Data, expected: String) throws {
+    public func write(_ path: String, data: Data, expected: String) throws {
         if connection != nil { _ = try remote("write", path, extra: expected, input: data); return }
         guard try read(path).fingerprint == expected else { throw RemoteFailure("The file changed on disk. Your edits are kept; reopen the disk version before saving.") }
         // Resolve links so saving through one never replaces the link itself.
@@ -85,13 +87,13 @@ struct FileExplorerFileSystem {
         if let mode = attributes[.posixPermissions] { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path) }
     }
 
-    static func validateName(_ name: String) throws {
+    public static func validateName(_ name: String) throws {
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
             throw RemoteFailure("Enter a file or folder name without a slash.")
         }
     }
 
-    func create(in parent: String, name: String, directory: Bool) throws -> String {
+    public func create(in parent: String, name: String, directory: Bool) throws -> String {
         try Self.validateName(name)
         let path = URL(fileURLWithPath: parent).appendingPathComponent(name).path
         if connection != nil { _ = try remote(directory ? "mkdir" : "create", path); return path }
@@ -103,18 +105,18 @@ struct FileExplorerFileSystem {
         return path
     }
 
-    func move(_ path: String, to destination: String) throws {
+    public func move(_ path: String, to destination: String) throws {
         guard destination != path, !destination.hasPrefix(path + "/") else { throw RemoteFailure("Choose a different destination.") }
         if connection != nil { _ = try remote("move", path, extra: destination); return }
         try FileManager.default.moveItem(atPath: path, toPath: destination)
     }
 
-    func trash(_ path: String) throws {
+    public func trash(_ path: String) throws {
         if connection != nil { _ = try remote("trash", path); return }
         try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
     }
 
-    func remoteDirectories(panes: [UUID], fallback: String) throws -> [String] {
+    public func remoteDirectories(panes: [UUID], fallback: String) throws -> [String] {
         guard connection != nil else { return [fallback] }
         return try JSONDecoder().decode([String].self, from: remote("roots", fallback, extra: panes.map { $0.uuidString.lowercased() }.joined(separator: ",")))
     }

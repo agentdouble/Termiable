@@ -1,24 +1,26 @@
+import AppUI
+import RemoteSSH
 import Darwin
 import Foundation
 
 /// Fetches Git status and unified diffs locally or over SSH without acquiring optional Git locks.
-struct GitDiffService {
-    let connection: SSHConnection?
-    static let maxDiffBytes = 4 * 1024 * 1024
+public struct GitDiffService {
+    public let connection: SSHConnection?
+    public static let maxDiffBytes = 4 * 1024 * 1024
 
-    struct Failure: LocalizedError {
-        let message: String
-        var errorDescription: String? { message }
+    public struct Failure: LocalizedError {
+        public let message: String
+        public var errorDescription: String? { message }
     }
 
-    func snapshot(directories: [String], remotePanes: [UUID] = [], preferredRoot: String? = nil, scope: GitDiffScope) throws -> GitDiffSnapshot {
+    public func snapshot(directories: [String], remotePanes: [UUID] = [], preferredRoot: String? = nil, scope: GitDiffScope) throws -> GitDiffSnapshot {
         if connection != nil {
             return try remoteSnapshot(directories: directories, remotePanes: remotePanes, preferredRoot: preferredRoot, scope: scope)
         }
         return try localSnapshot(directories: directories, preferredRoot: preferredRoot, scope: scope)
     }
 
-    func stage(path: String, in repoRoot: String) throws {
+    public func stage(path: String, in repoRoot: String) throws {
         if connection != nil {
             _ = try runRemote(action: "stage", repoRoot: repoRoot, extra: path)
             return
@@ -26,7 +28,7 @@ struct GitDiffService {
         _ = try runGit(["add", "--", path], in: repoRoot, allowOptionalLocks: true)
     }
 
-    func unstage(path: String, oldPath: String? = nil, hasHead: Bool, in repoRoot: String) throws {
+    public func unstage(path: String, oldPath: String? = nil, hasHead: Bool, in repoRoot: String) throws {
         var paths = [path]
         if let oldPath, !oldPath.isEmpty, oldPath != path {
             paths.append(oldPath)
@@ -66,7 +68,7 @@ struct GitDiffService {
         }
     }
 
-    func discard(file: GitDiffFile, scope: GitDiffScope, hasHead: Bool, in repoRoot: String) throws {
+    public func discard(file: GitDiffFile, scope: GitDiffScope, hasHead: Bool, in repoRoot: String) throws {
         if connection != nil {
             let payload = try JSONEncoder().encode([
                 "path": file.path,
@@ -277,15 +279,15 @@ struct GitDiffService {
         }
     }
 
-    static let defaultGitTimeout: TimeInterval = 30
+    public static let defaultGitTimeout: TimeInterval = 30
 
-    struct GitOutput {
-        let data: Data
-        let truncated: Bool
-        var text: String { String(decoding: data, as: UTF8.self) }
+    public struct GitOutput {
+        public let data: Data
+        public let truncated: Bool
+        public var text: String { String(decoding: data, as: UTF8.self) }
     }
 
-    func runGit(
+    public func runGit(
         _ arguments: [String],
         in directory: String,
         maxBytes: Int = 8 * 1024 * 1024,

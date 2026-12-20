@@ -1,19 +1,22 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
 import Foundation
 
-struct ChatableModelOption: Equatable, Sendable {
-    let id: String
-    let label: String
+public struct ChatableModelOption: Equatable, Sendable {
+    public let id: String
+    public let label: String
 }
 
-struct ChatableAgentConfigSnapshot: Equatable, Sendable {
-    let agent: SessionAgent
-    let configuredModel: String?
-    let configuredEffort: String?
-    let availableModels: [ChatableModelOption]
-    let availableEfforts: [String]
-    let isFallback: Bool
+public struct ChatableAgentConfigSnapshot: Equatable, Sendable {
+    public let agent: SessionAgent
+    public let configuredModel: String?
+    public let configuredEffort: String?
+    public let availableModels: [ChatableModelOption]
+    public let availableEfforts: [String]
+    public let isFallback: Bool
 
-    init(
+    public init(
         agent: SessionAgent,
         configuredModel: String?,
         configuredEffort: String?,
@@ -31,8 +34,8 @@ struct ChatableAgentConfigSnapshot: Equatable, Sendable {
 }
 
 /// Discovers each agent's real configured model, reasoning effort, and selectable options (locally or over SSH).
-enum ChatableAgentConfigResolver {
-    static func defaultEfforts(for agent: SessionAgent) -> [String] {
+public enum ChatableAgentConfigResolver {
+    public static func defaultEfforts(for agent: SessionAgent) -> [String] {
         switch agent {
         case .agy: return ["none", "low", "medium", "high", "xhigh", "max"]
         case .claude: return ["low", "medium", "high", "xhigh", "max"]
@@ -40,7 +43,7 @@ enum ChatableAgentConfigResolver {
         }
     }
 
-    static func loadLocal(
+    public static func loadLocal(
         for agent: SessionAgent,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         includeCLIDiscovery: Bool = true
@@ -102,7 +105,7 @@ enum ChatableAgentConfigResolver {
         }
     }
 
-    static func loadRemote(for agent: SessionAgent, connection: SSHConnection) -> ChatableAgentConfigSnapshot {
+    public static func loadRemote(for agent: SessionAgent, connection: SSHConnection) -> ChatableAgentConfigSnapshot {
         let script = """
         import json, os, shutil, subprocess, sys
         agent = sys.argv[1]
@@ -224,7 +227,7 @@ enum ChatableAgentConfigResolver {
 
     // MARK: - Pure Parsers (Unit-Tested)
 
-    static func parseAgySettings(_ data: Data?) -> (model: String?, effort: String?) {
+    public static func parseAgySettings(_ data: Data?) -> (model: String?, effort: String?) {
         guard let data,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return (nil, nil)
@@ -234,7 +237,7 @@ enum ChatableAgentConfigResolver {
         return (model, explicitEffort ?? inferredEffort(fromAgyModelLabel: model))
     }
 
-    static func inferredEffort(fromAgyModelLabel label: String?) -> String? {
+    public static func inferredEffort(fromAgyModelLabel label: String?) -> String? {
         guard let label else { return nil }
         let lower = label.lowercased()
         for level in ["xhigh", "high", "medium", "low", "max", "none"] {
@@ -245,7 +248,7 @@ enum ChatableAgentConfigResolver {
         return nil
     }
 
-    static func parseAgyModelsOutput(_ output: String) -> [ChatableModelOption] {
+    public static func parseAgyModelsOutput(_ output: String) -> [ChatableModelOption] {
         var result: [ChatableModelOption] = []
         var seen = Set<String>()
         for line in output.components(separatedBy: .newlines) {
@@ -262,7 +265,7 @@ enum ChatableAgentConfigResolver {
         return result
     }
 
-    static func parseClaudeSettings(_ data: Data?) -> (model: String?, effort: String?) {
+    public static func parseClaudeSettings(_ data: Data?) -> (model: String?, effort: String?) {
         guard let data,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return (nil, nil)
@@ -282,7 +285,7 @@ enum ChatableAgentConfigResolver {
         return (model, effort)
     }
 
-    static func parseCodexConfig(_ toml: String) -> (model: String?, effort: String?) {
+    public static func parseCodexConfig(_ toml: String) -> (model: String?, effort: String?) {
         var model: String?
         var effort: String?
         for rawLine in toml.components(separatedBy: .newlines) {

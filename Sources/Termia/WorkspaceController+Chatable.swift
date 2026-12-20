@@ -54,7 +54,7 @@ extension WorkspaceController {
         }
         view.onOpenURL = { [weak self] url in
             guard let self else { return }
-            if KanbanTicket.validWebURL(url.absoluteString) != nil || url.isFileURL {
+            if TerminalLinks.webURL(url.absoluteString) != nil || url.isFileURL {
                 _ = openExternalURL(url)
             }
         }
@@ -301,5 +301,15 @@ extension WorkspaceController {
         guard canSave else { return }
         do { try store.save(document) }
         catch { showError("Couldn’t save Chatable state", error) }
+    }
+}
+
+extension ChatableTranscriptStore {
+    static func directoryURL(for workspaceStore: WorkspaceStore) -> URL {
+        directoryURL(workspaceFileURL: workspaceStore.url)
+    }
+
+    static func url(for tabID: UUID, workspaceStore: WorkspaceStore) -> URL {
+        url(for: tabID, workspaceFileURL: workspaceStore.url)
     }
 }

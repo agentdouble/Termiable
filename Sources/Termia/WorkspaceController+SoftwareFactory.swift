@@ -7,7 +7,7 @@ extension WorkspaceController {
             self?.selectKanbanMachine(connectionID: connectionID)
         }
         detail.softwareFactory.onOpenURL = { [weak self] url in
-            guard let self, KanbanTicket.validWebURL(url.absoluteString) != nil else { return }
+            guard let self, TerminalLinks.webURL(url.absoluteString) != nil else { return }
             _ = openExternalURL(url)
         }
         detail.softwareFactory.onVisibilityChanged = { [weak self] visible in

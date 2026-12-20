@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import Termia
+@testable import CodeToolsModule
 
 final class FileExplorerTests: XCTestCase {
     private func temporaryDirectory() throws -> URL {

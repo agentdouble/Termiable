@@ -98,3 +98,5 @@ public final class AgentBrowserCoordinator {
 
     public func stop() { service?.stop(); service = nil }
 }
+
+extension ChromiumPageView: DockFocusablePane {}

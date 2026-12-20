@@ -1,12 +1,14 @@
+import AppUI
+import RemoteSSH
 import Foundation
 
-enum GitDiffParser {
-    static let maxUntrackedFileBytes = 512 * 1024
-    static let maxLinesPerFile = 12_000
+public enum GitDiffParser {
+    public static let maxUntrackedFileBytes = 512 * 1024
+    public static let maxLinesPerFile = 12_000
 
     /// Parses `git status --porcelain=v1 -z -uall` output, preserving literal unicode,
     /// spaces, and rename/copy origins without C-quoting.
-    static func parseStatusPorcelainZ(_ data: Data) -> [GitStatusEntry] {
+    public static func parseStatusPorcelainZ(_ data: Data) -> [GitStatusEntry] {
         guard !data.isEmpty else { return [] }
         let parts = data.split(separator: 0, omittingEmptySubsequences: false)
         var entries: [GitStatusEntry] = []
@@ -38,7 +40,7 @@ enum GitDiffParser {
     }
 
     /// Parses unified `git diff --no-ext-diff --no-color -M` output into structured files and hunks.
-    static func parseUnifiedDiff(_ text: String, entries: [GitStatusEntry] = [], scope: GitDiffScope = .all) -> [GitDiffFile] {
+    public static func parseUnifiedDiff(_ text: String, entries: [GitStatusEntry] = [], scope: GitDiffScope = .all) -> [GitDiffFile] {
         let entryByPath = Dictionary(entries.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         guard !text.isEmpty else { return [] }
 
@@ -251,7 +253,7 @@ enum GitDiffParser {
         )
     }
 
-    static func makeUntrackedFileDiff(path: String, data: Data?, fileSize: Int64? = nil, maxBytes: Int = maxUntrackedFileBytes) -> GitDiffFile {
+    public static func makeUntrackedFileDiff(path: String, data: Data?, fileSize: Int64? = nil, maxBytes: Int = maxUntrackedFileBytes) -> GitDiffFile {
         if let fileSize, fileSize > Int64(maxBytes) {
             let formatted = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
             return GitDiffFile(
@@ -349,7 +351,7 @@ enum GitDiffParser {
 
     /// Converts files into side-by-side split rows where adjacent deletion/addition runs
     /// are paired line-by-line with intraline diff highlights.
-    static func splitRows(for files: [GitDiffFile], includeFileHeaders: Bool) -> [GitSplitDiffRow] {
+    public static func splitRows(for files: [GitDiffFile], includeFileHeaders: Bool) -> [GitSplitDiffRow] {
         var rows: [GitSplitDiffRow] = []
         for file in files {
             if includeFileHeaders {
@@ -404,7 +406,7 @@ enum GitDiffParser {
 
     /// Computes UTF-16 ranges highlighting the changed middle region between a paired deletion
     /// and addition line, skipping highlights when lines are unrelated or huge.
-    static func intralineSpans(old: String, new: String) -> (old: [NSRange], new: [NSRange]) {
+    public static func intralineSpans(old: String, new: String) -> (old: [NSRange], new: [NSRange]) {
         guard old != new, !old.isEmpty, !new.isEmpty else { return ([], []) }
         let oldUnits = Array(old.utf16)
         let newUnits = Array(new.utf16)

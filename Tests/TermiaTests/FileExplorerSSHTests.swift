@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import Termia
+@testable import CodeToolsModule
 
 final class FileExplorerSSHTests: XCTestCase {
     func testLiveRemoteFilesAndTerminalDirectories() throws {

@@ -1,7 +1,9 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
 extension FileExplorerView {
-    func contextMenu() -> NSMenu {
+    public func contextMenu() -> NSMenu {
         let menu = NSMenu(); menu.autoenablesItems = false
         func item(_ title: String, _ action: Selector, enabled: Bool = true) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
@@ -20,22 +22,22 @@ extension FileExplorerView {
         item("Refresh", #selector(refreshAll))
         return menu
     }
-    @objc func openPinned() { openSelection(pinned: true) }
-    @objc func openToSide() {
+    @objc public func openPinned() { openSelection(pinned: true) }
+    @objc public func openToSide() {
         guard let node = selectedNode, !node.entry.directory else { return }
         open(node.entry.path, pinned: true) { [weak self] _ in self?.splitEditor() }
     }
-    @objc func copyPath() {
+    @objc public func copyPath() {
         guard let path = selectedNode?.entry.path else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(path, forType: .string)
     }
-    @objc func reveal() { if let path = selectedNode?.entry.path { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } }
-    @objc func openExternal() { if let path = selectedNode?.entry.path { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } }
-    var parentDirectory: String? {
+    @objc public func reveal() { if let path = selectedNode?.entry.path { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } }
+    @objc public func openExternal() { if let path = selectedNode?.entry.path { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } }
+    public var parentDirectory: String? {
         guard let entry = selectedNode?.entry else { return roots.first?.entry.path }
         return entry.directory ? entry.path : URL(fileURLWithPath: entry.path).deletingLastPathComponent().path
     }
-    func namePrompt(title: String, value: String = "", action: @escaping (String) -> Void) {
+    public func namePrompt(title: String, value: String = "", action: @escaping (String) -> Void) {
         let alert = NSAlert(); alert.messageText = title
         let field = NSTextField(string: value); field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
         field.setAccessibilityLabel("Name"); alert.accessoryView = field
@@ -43,9 +45,9 @@ extension FileExplorerView {
         alert.window.initialFirstResponder = field
         present(alert) { result in if result == .alertFirstButtonReturn { action(field.stringValue) } }
     }
-    @objc func createFile() { create(directory: false) }
-    @objc func createFolder() { create(directory: true) }
-    func create(directory: Bool) {
+    @objc public func createFile() { create(directory: false) }
+    @objc public func createFolder() { create(directory: true) }
+    public func create(directory: Bool) {
         guard let parent = parentDirectory else { return }
         namePrompt(title: directory ? "New Folder" : "New File") { [weak self] name in
             guard let self else { return }
@@ -56,7 +58,7 @@ extension FileExplorerView {
             }
         }
     }
-    @objc func renameItem(_ sender: Any?) {
+    @objc public func renameItem(_ sender: Any?) {
         guard let node = selectedNode, !roots.contains(node) else { return }
         let entry = node.entry
         namePrompt(title: "Rename", value: entry.name) { [weak self] name in
@@ -66,7 +68,7 @@ extension FileExplorerView {
             move(entry.path, to: destination)
         }
     }
-    func move(_ path: String, to destination: String) {
+    public func move(_ path: String, to destination: String) {
         perform({ [filesystem] in try filesystem.move(path, to: destination) }) { [weak self] _ in
             guard let self else { return }
             let prefix = path + "/"
@@ -94,7 +96,7 @@ extension FileExplorerView {
             refreshLoadedDirectories(); updateTabs(); publishState()
         }
     }
-    @objc func trashItem(_ sender: Any?) {
+    @objc public func trashItem(_ sender: Any?) {
         guard let node = selectedNode, !roots.contains(node) else { return }
         let path = node.entry.path
         let buffers = documents.filter { $0.path == path || $0.path.hasPrefix(path + "/") }
@@ -111,18 +113,18 @@ extension FileExplorerView {
             }
         }
     }
-    static let dragType = NSPasteboard.PasteboardType("com.agentdouble.mimpli.explorer-path")
-    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+    public static let dragType = NSPasteboard.PasteboardType("com.agentdouble.mimpli.explorer-path")
+    public func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
         guard let node = item as? ExplorerNode, !roots.contains(node) else { return nil }
         let data = NSPasteboardItem(); data.setString(node.entry.path, forType: Self.dragType); return data
     }
-    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+    public func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         guard info.draggingSource as? NSOutlineView === outline, let node = item as? ExplorerNode, node.entry.directory,
               let path = info.draggingPasteboard.string(forType: Self.dragType), node.entry.path != path,
               !node.entry.path.hasPrefix(path + "/") else { return [] }
         outline.setDropItem(node, dropChildIndex: NSOutlineViewDropOnItemIndex); return .move
     }
-    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+    public func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         guard let node = item as? ExplorerNode, let path = info.draggingPasteboard.string(forType: Self.dragType) else { return false }
         move(path, to: URL(fileURLWithPath: node.entry.path).appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent).path)
         return true

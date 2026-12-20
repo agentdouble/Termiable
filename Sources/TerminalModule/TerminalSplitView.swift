@@ -264,3 +264,9 @@ private final class TerminalDivider: NSSplitView, NSSplitViewDelegate {
         proposedMaximumPosition - minimumPaneSize
     }
 }
+
+extension TerminalSplitView: DockFocusablePane {
+    public func focus() {
+        focus(nil)
+    }
+}

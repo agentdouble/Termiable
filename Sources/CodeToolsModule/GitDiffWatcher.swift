@@ -1,8 +1,10 @@
+import AppUI
+import RemoteSSH
 import CoreServices
 import Foundation
 
 /// Watches local repository and `.git` directories with macOS FSEvents so Git Diff updates in real time.
-final class GitDiffWatcher {
+public final class GitDiffWatcher {
     private final class WeakBox {
         weak var watcher: GitDiffWatcher?
         init(_ watcher: GitDiffWatcher) { self.watcher = watcher }
@@ -10,16 +12,16 @@ final class GitDiffWatcher {
 
     private let callbackQueue = DispatchQueue(label: "Mimpli.GitDiff.FSEvents", qos: .utility)
     private var stream: FSEventStreamRef?
-    var isWatching: Bool { stream != nil }
+    public var isWatching: Bool { stream != nil }
     private var watchedPaths: [String] = []
     private var pendingDebounce: DispatchWorkItem?
-    var onChange: (() -> Void)?
+    public var onChange: (() -> Void)?
 
     deinit {
         stop()
     }
 
-    func watch(paths: [String]) {
+    public func watch(paths: [String]) {
         let normalized = Self.canonicalWatchRoots(paths)
         guard normalized != watchedPaths else { return }
         stop()
@@ -79,7 +81,7 @@ final class GitDiffWatcher {
         }
     }
 
-    func stop() {
+    public func stop() {
         pendingDebounce?.cancel()
         pendingDebounce = nil
         watchedPaths = []
@@ -106,7 +108,7 @@ final class GitDiffWatcher {
 
     /// Removes redundant child paths when a parent directory is already watched (e.g. `.git` inside `repoRoot`),
     /// while preserving separate worktree git directories outside `repoRoot`.
-    static func canonicalWatchRoots(_ paths: [String]) -> [String] {
+    public static func canonicalWatchRoots(_ paths: [String]) -> [String] {
         var resolved: [String] = []
         for raw in paths where !raw.isEmpty {
             let path = URL(fileURLWithPath: raw).resolvingSymlinksInPath().standardizedFileURL.path
@@ -124,7 +126,7 @@ final class GitDiffWatcher {
         return minimal
     }
 
-    static func shouldIgnore(path: String) -> Bool {
+    public static func shouldIgnore(path: String) -> Bool {
         if path.hasSuffix("/.DS_Store") || path == ".DS_Store" { return true }
         if path.hasSuffix(".lock") && (path.contains("/.git/") || path.contains(".git/worktrees/")) { return true }
         if path.contains("/.git/objects/") || path.contains("/.git/logs/") { return true }

@@ -1,7 +1,9 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
 extension FileExplorerView {
-    func refreshRoots() {
+    public func refreshRoots() {
         let paths = directories?() ?? []
         guard !rootRequest, !paths.isEmpty else { return }
         if filesystem.connection == nil { setRoots(paths); return }
@@ -18,7 +20,7 @@ extension FileExplorerView {
             }
         }
     }
-    func setRoots(_ paths: [String]) {
+    public func setRoots(_ paths: [String]) {
         var unique: [String] = []
         for path in paths where !unique.contains(path) { unique.append(path) }
         guard unique != roots.map({ $0.entry.path }) else { return }
@@ -37,16 +39,16 @@ extension FileExplorerView {
         }
     }
 
-    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+    public func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         guard let node = item as? ExplorerNode else { return roots.count }
         if node.children == nil { load(node) }
         return node.children?.count ?? 0
     }
-    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+    public func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         (item as? ExplorerNode)?.children?[index] ?? roots[index]
     }
-    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? ExplorerNode)?.entry.directory == true }
-    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+    public func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? ExplorerNode)?.entry.directory == true }
+    public func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? ExplorerNode else { return nil }
         let cell = NSTableCellView()
         let icon = NSImageView()
@@ -65,7 +67,7 @@ extension FileExplorerView {
         cell.setAccessibilityLabel(node.entry.name)
         return cell
     }
-    static func icon(_ entry: ExplorerEntry) -> NSImage? {
+    public static func icon(_ entry: ExplorerEntry) -> NSImage? {
         let symbol: String
         let color: NSColor
         if entry.directory { symbol = "folder"; color = .systemBlue }
@@ -80,13 +82,13 @@ extension FileExplorerView {
         }
         return WorkspaceTheme.symbol(symbol, size: 14, color: color)
     }
-    func outlineViewItemDidExpand(_ notification: Notification) {
+    public func outlineViewItemDidExpand(_ notification: Notification) {
         if let node = notification.userInfo?["NSObject"] as? ExplorerNode { expandedPaths.insert(node.entry.path); load(node); publishState() }
     }
-    func outlineViewItemDidCollapse(_ notification: Notification) {
+    public func outlineViewItemDidCollapse(_ notification: Notification) {
         if let node = notification.userInfo?["NSObject"] as? ExplorerNode { expandedPaths.remove(node.entry.path); publishState() }
     }
-    func load(_ node: ExplorerNode, refresh: Bool = false) {
+    public func load(_ node: ExplorerNode, refresh: Bool = false) {
         guard node.entry.directory, !node.loading, refresh || node.children == nil else { return }
         node.loading = true
         queue.async { [weak self, filesystem, weak node] in
@@ -115,12 +117,12 @@ extension FileExplorerView {
             show(error)
         }
     }
-    func restoreExpansion(_ node: ExplorerNode) {
+    public func restoreExpansion(_ node: ExplorerNode) {
         for child in node.children ?? [] where expandedPaths.contains(child.entry.path) {
             outline.expandItem(child); load(child); restoreExpansion(child)
         }
     }
-    func refreshLoadedDirectories() {
+    public func refreshLoadedDirectories() {
         var pending: [(path: String, complete: (Result<[ExplorerEntry], Error>) -> Void)] = []
         func visit(_ node: ExplorerNode) {
             if filesystem.connection == nil {
@@ -152,7 +154,7 @@ extension FileExplorerView {
             }
         }
     }
-    @objc func refreshAll() {
+    @objc public func refreshAll() {
         refreshRoots(); refreshLoadedDirectories()
         if let selected, !selected.dirty {
             perform({ [filesystem] in try filesystem.read(selected.path) }) { [weak self] file in
@@ -174,13 +176,13 @@ extension FileExplorerView {
             }
         }
     }
-    @objc func collapseAll() {
+    @objc public func collapseAll() {
         expandedPaths.removeAll(); outline.collapseItem(nil, collapseChildren: true); publishState()
     }
-    var selectedNode: ExplorerNode? { outline.item(atRow: outline.selectedRow) as? ExplorerNode }
-    @objc func clicked() { openSelection(pinned: false) }
-    @objc func doubleClicked() { openSelection(pinned: true) }
-    func openSelection(pinned: Bool) {
+    public var selectedNode: ExplorerNode? { outline.item(atRow: outline.selectedRow) as? ExplorerNode }
+    @objc public func clicked() { openSelection(pinned: false) }
+    @objc public func doubleClicked() { openSelection(pinned: true) }
+    public func openSelection(pinned: Bool) {
         guard let node = selectedNode else { return }
         if node.entry.directory {
             if pinned {

@@ -1,21 +1,23 @@
+import AppUI
+import RemoteSSH
 import AppKit
 import PDFKit
 
-final class FileExplorerEditor: NSView, NSTextViewDelegate {
-    let textView = ExplorerTextView()
-    let scroll = NSScrollView()
-    let breadcrumb = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
+public final class FileExplorerEditor: NSView, NSTextViewDelegate {
+    public let textView = ExplorerTextView()
+    public let scroll = NSScrollView()
+    public let breadcrumb = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let body = NSView()
     private var document: ExplorerDocument?
     private var coloring: DispatchWorkItem?
     private var gutter: ExplorerLineRuler?
-    var onEdit: ((ExplorerDocument) -> Void)?
-    var onSave: (() -> Void)?
-    var onClose: (() -> Void)?
-    var onSplit: (() -> Void)?
+    public var onEdit: ((ExplorerDocument) -> Void)?
+    public var onSave: (() -> Void)?
+    public var onClose: (() -> Void)?
+    public var onSplit: (() -> Void)?
 
-    override init(frame: NSRect) {
+    public override init(frame: NSRect) {
         super.init(frame: frame)
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
         let split = WorkspaceButton(symbol: "rectangle.split.2x1", help: "Split Editor (⌘\\)")
@@ -62,10 +64,10 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
         scroll.hasVerticalRuler = true; scroll.rulersVisible = true
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
     deinit { coloring?.cancel() }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         resizeText()
     }
@@ -78,7 +80,7 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
         if textView.frame.size != frameSize { textView.setFrameSize(frameSize) }
     }
 
-    func show(_ document: ExplorerDocument?) {
+    public func show(_ document: ExplorerDocument?) {
         if self.document === document { return }
         if let previous = self.document, previous.text != nil {
             previous.selection = textView.selectedRange(); previous.scrollY = scroll.contentView.bounds.minY
@@ -118,7 +120,7 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
         }
     }
 
-    func synchronize(_ document: ExplorerDocument) {
+    public func synchronize(_ document: ExplorerDocument) {
         guard self.document === document, textView.string != document.text, let text = document.text else { return }
         let range = textView.selectedRange()
         textView.string = text
@@ -126,7 +128,7 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
         gutter?.updateLines(); colorize(); updateStatus()
     }
 
-    func refreshMetadata() {
+    public func refreshMetadata() {
         breadcrumb.stringValue = document.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? ""
         breadcrumb.toolTip = document?.path
         if document?.text != nil {
@@ -142,9 +144,9 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
         ])
     }
 
-    func focus() { if document?.text != nil { window?.makeFirstResponder(textView) } }
+    public func focus() { if document?.text != nil { window?.makeFirstResponder(textView) } }
     @objc private func splitEditor() { onSplit?() }
-    func textDidChange(_ notification: Notification) {
+    public func textDidChange(_ notification: Notification) {
         guard let document else { return }
         document.text = textView.string; document.preview = false
         gutter?.updateLines(); updateStatus()
@@ -154,7 +156,7 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
         let work = DispatchWorkItem { [weak self] in self?.colorize() }
         coloring = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
-    func textViewDidChangeSelection(_ notification: Notification) { updateStatus() }
+    public func textViewDidChangeSelection(_ notification: Notification) { updateStatus() }
 
     private func updateStatus() {
         guard let document, document.text != nil, let gutter, let value = textView.textStorage?.mutableString else { return }
@@ -196,13 +198,13 @@ final class FileExplorerEditor: NSView, NSTextViewDelegate {
     }()
 }
 
-final class ExplorerTextView: NSTextView {
-    var editorUndoManager: UndoManager?
-    override var undoManager: UndoManager? { editorUndoManager }
-    var onSave: (() -> Void)?
-    var onClose: (() -> Void)?
-    var onSplit: (() -> Void)?
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+public final class ExplorerTextView: NSTextView {
+    public var editorUndoManager: UndoManager?
+    public override var undoManager: UndoManager? { editorUndoManager }
+    public var onSave: (() -> Void)?
+    public var onClose: (() -> Void)?
+    public var onSplit: (() -> Void)?
+    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard !isHiddenOrHasHiddenAncestor, window?.firstResponder === self else {
             return super.performKeyEquivalent(with: event)
         }
@@ -223,8 +225,8 @@ final class ExplorerTextView: NSTextView {
         }
         return super.performKeyEquivalent(with: event)
     }
-    override func insertTab(_ sender: Any?) { insertText("    ", replacementRange: selectedRange()) }
-    override func insertNewline(_ sender: Any?) {
+    public override func insertTab(_ sender: Any?) { insertText("    ", replacementRange: selectedRange()) }
+    public override func insertNewline(_ sender: Any?) {
         let source = string as NSString
         let line = source.substring(with: source.lineRange(for: NSRange(location: selectedRange().location, length: 0)))
         let indentation = String(line.prefix { $0 == " " || $0 == "\t" })
