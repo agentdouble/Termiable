@@ -1,11 +1,14 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import AppKit
 
-final class SoftwareFactoryQABugsSectionView: NSStackView {
-    var onSaveQAPolicy: ((String, Bool, Bool) -> Void)?
-    var onRunQA: ((String, Bool, Bool, Bool) -> Void)?
-    var onInspectQARun: ((SFQARunItem) -> Void)?
-    var onRequestReportBug: ((String?) -> Void)?
-    var onResolveBug: ((SFBugItem) -> Void)?
+public final class SoftwareFactoryQABugsSectionView: NSStackView {
+    public var onSaveQAPolicy: ((String, Bool, Bool) -> Void)?
+    public var onRunQA: ((String, Bool, Bool, Bool) -> Void)?
+    public var onInspectQARun: ((SFQARunItem) -> Void)?
+    public var onRequestReportBug: ((String?) -> Void)?
+    public var onResolveBug: ((SFBugItem) -> Void)?
 
     private let qaPolicyContainer = NSStackView()
     private let qaRunsContainer = NSStackView()
@@ -24,7 +27,7 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
     private var bugStatusFilterIndex = 0
     private var isPopulating = false
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         orientation = .vertical
         alignment = .leading
@@ -63,9 +66,9 @@ final class SoftwareFactoryQABugsSectionView: NSStackView {
         }
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
+    public func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
         self.currentSnapshot = snapshot
         self.selectedProjectFilter = selectedProject
         rebuildQAPolicySection(snapshot, selectedProject: selectedProject)

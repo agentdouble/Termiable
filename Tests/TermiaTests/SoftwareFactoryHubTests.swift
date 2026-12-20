@@ -4,6 +4,8 @@ import SQLite3
 import XCTest
 @testable import MimpliControlCore
 @testable import Termia
+@testable import KanbanModule
+@testable import SoftwareFactoryModule
 
 final class SoftwareFactoryHubTests: XCTestCase {
     private static let sampleOverviewEnvelopeJSON = """

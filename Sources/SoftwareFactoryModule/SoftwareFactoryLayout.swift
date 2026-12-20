@@ -1,10 +1,13 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import AppKit
 
 /// Shared AppKit layout primitives for SoftwareFactory Hub sections.
 /// Ensures long dynamic labels wrap or truncate instead of expanding cards
 /// and pushing right-aligned controls off-screen.
-enum SFLayout {
-    static func singleLineLabel(
+public enum SFLayout {
+    public static func singleLineLabel(
         _ value: String,
         size: CGFloat = 12,
         color: NSColor = WorkspaceTheme.text,
@@ -21,7 +24,7 @@ enum SFLayout {
         return field
     }
 
-    static func badgeLabel(
+    public static func badgeLabel(
         _ value: String,
         size: CGFloat = 10.5,
         color: NSColor,
@@ -36,7 +39,7 @@ enum SFLayout {
         return field
     }
 
-    static func wrappingLabel(
+    public static func wrappingLabel(
         _ value: String,
         size: CGFloat = 11.5,
         color: NSColor = WorkspaceTheme.muted,
@@ -57,7 +60,7 @@ enum SFLayout {
 
     /// Vertical stack of text lines where every arranged subview stays bounded
     /// to the column width so wrapping and truncation work deterministically.
-    static func textColumn(_ views: [NSView], spacing: CGFloat = 3) -> NSStackView {
+    public static func textColumn(_ views: [NSView], spacing: CGFloat = 3) -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -72,7 +75,7 @@ enum SFLayout {
     }
 
     /// Horizontal header line combining a fixed-width badge with a truncating title.
-    static func badgeTitleRow(badge: NSView, title: NSView, spacing: CGFloat = 8) -> NSView {
+    public static func badgeTitleRow(badge: NSView, title: NSView, spacing: CGFloat = 8) -> NSView {
         let row = NSView()
         badge.translatesAutoresizingMaskIntoConstraints = false
         title.translatesAutoresizingMaskIntoConstraints = false
@@ -104,7 +107,7 @@ enum SFLayout {
     /// Horizontal row with leading content and optional right-aligned trailing controls.
     /// When `stretchLeading` is true, `leading` receives the exact remaining width so
     /// multi-line labels wrap cleanly without overflowing the card.
-    static func splitRow(
+    public static func splitRow(
         leading: NSView,
         trailing: NSView? = nil,
         spacing: CGFloat = 12,
@@ -155,7 +158,7 @@ enum SFLayout {
         return container
     }
 
-    static func actionCluster(_ views: [NSView], spacing: CGFloat = 6) -> NSStackView {
+    public static func actionCluster(_ views: [NSView], spacing: CGFloat = 6) -> NSStackView {
         let stack = NSStackView(views: views)
         stack.orientation = .horizontal
         stack.alignment = .centerY

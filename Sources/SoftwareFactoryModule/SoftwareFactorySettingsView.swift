@@ -1,6 +1,9 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import AppKit
 
-final class SoftwareFactorySettingsView: NSStackView {
+public final class SoftwareFactorySettingsView: NSStackView {
     private struct RoleRowControls {
         let providerPopup: NSPopUpButton
         let modelPopup: NSPopUpButton
@@ -14,8 +17,8 @@ final class SoftwareFactorySettingsView: NSStackView {
         let maxValue: Int
     }
 
-    let store: SoftwareFactorySettingsStore
-    var onSelectMachine: ((UUID?) -> Void)?
+    public let store: SoftwareFactorySettingsStore
+    public var onSelectMachine: ((UUID?) -> Void)?
 
     private var snapshot: SFSettingsSnapshot
     private var connections: [SSHConnection] = []
@@ -26,29 +29,29 @@ final class SoftwareFactorySettingsView: NSStackView {
     private var isPopulating = false
     private var selectedProjectName: String?
 
-    let machinePopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    public let machinePopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private var roleControls: [SFRoleID: RoleRowControls] = [:]
     private var allocTasksControl: NumericStepperRow!
     private var allocPerProjectControl: NumericStepperRow!
     private var allocWorkersControl: NumericStepperRow!
     private var allocUnblockersControl: NumericStepperRow!
     private let allocationUsageLabel = SFLayout.singleLineLabel("", size: 11.5, color: WorkspaceTheme.muted)
-    let saveAllocationButton = WorkspaceButton("Enregistrer", emphasized: true)
+    public let saveAllocationButton = WorkspaceButton("Enregistrer", emphasized: true)
 
-    let ideasProjectPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
-    let ideasEnabledSwitch = NSSwitch()
+    public let ideasProjectPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    public let ideasEnabledSwitch = NSSwitch()
     private var ideasMaxControl: NumericStepperRow!
-    let ideasGuidanceView = NSTextView()
-    let runIdeasButton = WorkspaceButton(symbol: "sparkles", help: "Générer des idées maintenant", title: "Générer")
-    let saveIdeasButton = WorkspaceButton("Enregistrer", emphasized: true)
+    public let ideasGuidanceView = NSTextView()
+    public let runIdeasButton = WorkspaceButton(symbol: "sparkles", help: "Générer des idées maintenant", title: "Générer")
+    public let saveIdeasButton = WorkspaceButton("Enregistrer", emphasized: true)
     private let emptyProjectsLabel = SFLayout.singleLineLabel("Aucun projet enregistré dans SoftwareFactory.", size: 12, color: WorkspaceTheme.muted)
     private var ideasDetailRows: [NSView] = []
     private var ideasEmptyRow: NSView?
 
-    let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser depuis SoftwareFactory", title: "Actualiser")
-    let statusLabel = SFLayout.wrappingLabel("", size: 11.5, color: WorkspaceTheme.muted, maxLines: 2)
+    public let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser depuis SoftwareFactory", title: "Actualiser")
+    public let statusLabel = SFLayout.wrappingLabel("", size: 11.5, color: WorkspaceTheme.muted, maxLines: 2)
 
-    init(store: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()) {
+    public init(store: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()) {
         self.store = store
         self.snapshot = store.target.isRemote
             ? SFSettingsSnapshot(
@@ -72,11 +75,11 @@ final class SoftwareFactorySettingsView: NSStackView {
         applySnapshot(snapshot, preferredProject: nil)
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
     private var currentTarget: KanbanMachineTarget = .local
 
-    func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
+    public func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
         let targetChanged = currentTarget != selected
         self.connections = connections
         self.currentTarget = selected
@@ -93,7 +96,7 @@ final class SoftwareFactorySettingsView: NSStackView {
         }
     }
 
-    func refresh(preferredProject: String? = nil, announceSync: Bool = false, preservingError: String? = nil) {
+    public func refresh(preferredProject: String? = nil, announceSync: Bool = false, preservingError: String? = nil) {
         switch store.target {
         case .local:
             loadGeneration += 1
@@ -142,7 +145,7 @@ final class SoftwareFactorySettingsView: NSStackView {
         }
     }
 
-    func loadModels() {
+    public func loadModels() {
         guard snapshot.sfAvailable, !loadingModels else { return }
         loadingModels = true
         let generation = loadGeneration

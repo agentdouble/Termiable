@@ -1,45 +1,47 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
-enum KanbanNavigationDirection {
+public enum KanbanNavigationDirection {
     case up, down, left, right
 }
 
-final class KanbanCardView: NSView, NSDraggingSource {
-    static let dragPasteboardType = NSPasteboard.PasteboardType("com.agentdouble.termia.kanban-ticket")
+public final class KanbanCardView: NSView, NSDraggingSource {
+    public static let dragPasteboardType = NSPasteboard.PasteboardType("com.agentdouble.termia.kanban-ticket")
 
-    let ticket: KanbanTicket
-    let projectColor: KanbanProjectColor?
-    let projectColorKey: String?
-    let customProjectColor: KanbanProjectColor?
-    let positionInColumn: Int
-    let columnCount: Int
-    var onEdit: ((KanbanTicket) -> Void)?
-    var onReply: ((KanbanTicket) -> Void)?
-    var onInspectActivity: ((KanbanTicket) -> Void)?
-    var onTogglePause: ((UUID, Bool) -> Void)?
-    var onResume: ((UUID) -> Void)?
-    var onMove: ((UUID, KanbanStatus) -> Void)?
-    var onReorder: ((UUID, Int) -> Void)?
-    var onDelete: ((UUID) -> Void)?
-    var onOpenURL: ((URL) -> Void)?
-    var onNavigate: ((UUID, KanbanNavigationDirection) -> Void)?
-    var onKeyboardMove: ((UUID, KanbanNavigationDirection) -> Void)?
-    var onNewTask: ((KanbanStatus) -> Void)?
-    var onSelectProjectColor: ((String, KanbanProjectColor?) -> Void)?
+    public let ticket: KanbanTicket
+    public let projectColor: KanbanProjectColor?
+    public let projectColorKey: String?
+    public let customProjectColor: KanbanProjectColor?
+    public let positionInColumn: Int
+    public let columnCount: Int
+    public var onEdit: ((KanbanTicket) -> Void)?
+    public var onReply: ((KanbanTicket) -> Void)?
+    public var onInspectActivity: ((KanbanTicket) -> Void)?
+    public var onTogglePause: ((UUID, Bool) -> Void)?
+    public var onResume: ((UUID) -> Void)?
+    public var onMove: ((UUID, KanbanStatus) -> Void)?
+    public var onReorder: ((UUID, Int) -> Void)?
+    public var onDelete: ((UUID) -> Void)?
+    public var onOpenURL: ((URL) -> Void)?
+    public var onNavigate: ((UUID, KanbanNavigationDirection) -> Void)?
+    public var onKeyboardMove: ((UUID, KanbanNavigationDirection) -> Void)?
+    public var onNewTask: ((KanbanStatus) -> Void)?
+    public var onSelectProjectColor: ((String, KanbanProjectColor?) -> Void)?
 
     private var hovered = false { didSet { updateBorder() } }
     private var isFocused = false { didSet { updateBorder() } }
     private var trackingArea: NSTrackingArea?
     private var mouseDownPoint: NSPoint?
     private var didDrag = false
-    private(set) var projectAccentBar: NSView?
-    private(set) var prButtons: [NSButton] = []
-    private(set) var pauseButton: NSButton?
-    private(set) var resumeButton: NSButton?
-    private(set) var replyButton: NSButton?
+    public private(set) var projectAccentBar: NSView?
+    public private(set) var prButtons: [NSButton] = []
+    public private(set) var pauseButton: NSButton?
+    public private(set) var resumeButton: NSButton?
+    public private(set) var replyButton: NSButton?
     private weak var progressLabelView: NSView?
 
-    init(
+    public init(
         ticket: KanbanTicket,
         showProject: Bool,
         projectColor: KanbanProjectColor? = nil,
@@ -308,9 +310,9 @@ final class KanbanCardView: NSView, NSDraggingSource {
             .joined(separator: "\n")
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    static func accessibilitySummary(for ticket: KanbanTicket, showProject: Bool) -> String {
+    public static func accessibilitySummary(for ticket: KanbanTicket, showProject: Bool) -> String {
         var parts: [String] = [ticket.status.title]
         if ticket.paused {
             parts.append("Paused")
@@ -342,21 +344,21 @@ final class KanbanCardView: NSView, NSDraggingSource {
         return parts.joined(separator: ", ")
     }
 
-    override var acceptsFirstResponder: Bool { true }
-    override var canBecomeKeyView: Bool { true }
-    override var focusRingMaskBounds: NSRect { bounds }
+    public override var acceptsFirstResponder: Bool { true }
+    public override var canBecomeKeyView: Bool { true }
+    public override var focusRingMaskBounds: NSRect { bounds }
 
-    override func drawFocusRingMask() {
+    public override func drawFocusRingMask() {
         NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8).fill()
     }
 
-    override func becomeFirstResponder() -> Bool {
+    public override func becomeFirstResponder() -> Bool {
         isFocused = true
         scrollToVisible(bounds)
         return true
     }
 
-    override func resignFirstResponder() -> Bool {
+    public override func resignFirstResponder() -> Bool {
         isFocused = false
         return true
     }
@@ -381,7 +383,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
         WorkspaceTheme.setBorder(self, color: color)
     }
 
-    override func updateTrackingAreas() {
+    public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let trackingArea { removeTrackingArea(trackingArea) }
         let area = NSTrackingArea(
@@ -393,10 +395,10 @@ final class KanbanCardView: NSView, NSDraggingSource {
         addTrackingArea(area)
     }
 
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
+    public override func mouseEntered(with event: NSEvent) { hovered = true }
+    public override func mouseExited(with event: NSEvent) { hovered = false }
 
-    override func mouseDown(with event: NSEvent) {
+    public override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let actionButtons: [NSButton] = prButtons
             + (resumeButton.map { [$0] } ?? [])
@@ -411,7 +413,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
         didDrag = false
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    public override func mouseDragged(with event: NSEvent) {
         guard let origin = mouseDownPoint, !didDrag else { return }
         let current = convert(event.locationInWindow, from: nil)
         guard hypot(current.x - origin.x, current.y - origin.y) >= 5 else { return }
@@ -431,7 +433,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
         beginDraggingSession(with: [dragItem], event: event, source: self)
     }
 
-    override func mouseUp(with event: NSEvent) {
+    public override func mouseUp(with event: NSEvent) {
         defer { mouseDownPoint = nil; didDrag = false }
         guard mouseDownPoint != nil, !didDrag else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -446,7 +448,7 @@ final class KanbanCardView: NSView, NSDraggingSource {
         }
     }
 
-    override func keyDown(with event: NSEvent) {
+    public override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 {
             onEdit?(ticket)
@@ -492,22 +494,22 @@ final class KanbanCardView: NSView, NSDraggingSource {
         }
     }
 
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+    public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .withinApplication ? .move : []
     }
 
-    override func accessibilityPerformPress() -> Bool {
+    public override func accessibilityPerformPress() -> Bool {
         onEdit?(ticket)
         return true
     }
 
-    override func accessibilityPerformShowMenu() -> Bool {
+    public override func accessibilityPerformShowMenu() -> Bool {
         let menu = makeContextMenu()
         menu.popUp(positioning: nil, at: NSPoint(x: bounds.midX, y: bounds.midY), in: self)
         return true
     }
 
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+    public override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         var actions: [NSAccessibilityCustomAction] = []
         let replyActionTitle: String
         if ticket.canSendFeedback && ticket.hasAttentionState {
@@ -587,11 +589,11 @@ final class KanbanCardView: NSView, NSDraggingSource {
         return actions
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
+    public override func menu(for event: NSEvent) -> NSMenu? {
         makeContextMenu()
     }
 
-    func makeContextMenu() -> NSMenu {
+    public func makeContextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.appearance = NSApp.effectiveAppearance
 

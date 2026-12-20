@@ -1,10 +1,12 @@
+import AppUI
+import RemoteSSH
 import AppKit
 import Foundation
 
 /// Curated per-project card colors tuned for Mimpli's Halftone Night (deep navy ink)
 /// and Day (warm cream paper) themes so every card stays highly legible while remaining
 /// immediately recognizable by project across columns.
-enum KanbanProjectColor: String, Codable, CaseIterable, Equatable, Sendable {
+public enum KanbanProjectColor: String, Codable, CaseIterable, Equatable, Sendable {
     case cobalt
     case teal
     case emerald
@@ -16,7 +18,7 @@ enum KanbanProjectColor: String, Codable, CaseIterable, Equatable, Sendable {
     case sage
     case indigo
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .cobalt: return "Bleu"
         case .teal: return "Sarcelle"
@@ -129,31 +131,31 @@ enum KanbanProjectColor: String, Codable, CaseIterable, Equatable, Sendable {
         }
     }
 
-    var accent: NSColor {
+    public var accent: NSColor {
         Self.dynamic(night: spec.nightAccent, day: spec.dayAccent)
     }
 
-    var pausedAccent: NSColor {
+    public var pausedAccent: NSColor {
         Self.dynamic(night: spec.nightAccent, day: spec.dayAccent, alpha: 0.45)
     }
 
-    var cardFill: NSColor {
+    public var cardFill: NSColor {
         Self.dynamic(night: spec.nightFill, day: spec.dayFill)
     }
 
-    var pausedCardFill: NSColor {
+    public var pausedCardFill: NSColor {
         Self.dynamic(night: spec.nightPausedFill, day: spec.dayPausedFill)
     }
 
-    var cardBorder: NSColor {
+    public var cardBorder: NSColor {
         Self.dynamic(night: spec.nightBorder, day: spec.dayBorder)
     }
 
-    var label: NSColor {
+    public var label: NSColor {
         Self.dynamic(night: spec.nightLabel, day: spec.dayLabel)
     }
 
-    func swatchImage(size: CGFloat = 9) -> NSImage {
+    public func swatchImage(size: CGFloat = 9) -> NSImage {
         let color = accent
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             let inset = rect.insetBy(dx: 0.75, dy: 0.75)
@@ -166,7 +168,7 @@ enum KanbanProjectColor: String, Codable, CaseIterable, Equatable, Sendable {
         return image
     }
 
-    static func makeSelectionMenu(
+    public static func makeSelectionMenu(
         title: String,
         selected: KanbanProjectColor?,
         target: AnyObject,
@@ -210,12 +212,12 @@ enum KanbanProjectColor: String, Codable, CaseIterable, Equatable, Sendable {
 
 /// Resolves deterministic, collision-free (up to palette size) colors per project while honoring
 /// explicit user overrides persisted in `kanban.json`.
-struct KanbanProjectPaletteResolver: Equatable {
+public struct KanbanProjectPaletteResolver: Equatable {
     private let projects: [KanbanProjectOption]
     private let overrides: [String: KanbanProjectColor]
     private let resolvedByKey: [String: KanbanProjectColor]
 
-    init(
+    public init(
         projects: [KanbanProjectOption] = [],
         tickets: [KanbanTicket] = [],
         overrides: [String: KanbanProjectColor] = [:]
@@ -275,15 +277,15 @@ struct KanbanProjectPaletteResolver: Equatable {
         self.resolvedByKey = assigned
     }
 
-    static func projectKey(for project: KanbanProjectOption) -> String {
+    public static func projectKey(for project: KanbanProjectOption) -> String {
         KanbanTicket.standardizedPath(project.path)
     }
 
-    static func projectKey(forPath path: String) -> String {
+    public static func projectKey(forPath path: String) -> String {
         KanbanTicket.standardizedPath(path)
     }
 
-    static func normalizeStorageKey(_ raw: String) -> String? {
+    public static func normalizeStorageKey(_ raw: String) -> String? {
         guard let cleaned = KanbanTicket.cleanedOptional(raw) else { return nil }
         if cleaned.hasPrefix("name:") {
             let suffix = cleaned.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -299,7 +301,7 @@ struct KanbanProjectPaletteResolver: Equatable {
         return "name:\(cleaned.lowercased())"
     }
 
-    static func canonicalKey(for ticket: KanbanTicket, projects: [KanbanProjectOption]) -> String? {
+    public static func canonicalKey(for ticket: KanbanTicket, projects: [KanbanProjectOption]) -> String? {
         if let projectID = ticket.projectID,
            let match = projects.first(where: { $0.id == projectID }) {
             return projectKey(for: match)
@@ -323,11 +325,11 @@ struct KanbanProjectPaletteResolver: Equatable {
         return nil
     }
 
-    func canonicalKey(for ticket: KanbanTicket) -> String? {
+    public func canonicalKey(for ticket: KanbanTicket) -> String? {
         Self.canonicalKey(for: ticket, projects: projects)
     }
 
-    func color(forKey key: String) -> KanbanProjectColor {
+    public func color(forKey key: String) -> KanbanProjectColor {
         if let resolved = resolvedByKey[key] {
             return resolved
         }
@@ -338,24 +340,24 @@ struct KanbanProjectPaletteResolver: Equatable {
         return palette[Int(Self.fnv1a64(key) % UInt64(palette.count))]
     }
 
-    func color(for project: KanbanProjectOption) -> KanbanProjectColor {
+    public func color(for project: KanbanProjectOption) -> KanbanProjectColor {
         color(forKey: Self.projectKey(for: project))
     }
 
-    func color(for ticket: KanbanTicket) -> KanbanProjectColor? {
+    public func color(for ticket: KanbanTicket) -> KanbanProjectColor? {
         guard let key = canonicalKey(for: ticket) else { return nil }
         return color(forKey: key)
     }
 
-    func customColor(forKey key: String) -> KanbanProjectColor? {
+    public func customColor(forKey key: String) -> KanbanProjectColor? {
         Self.lookupOverride(forKey: key, projects: projects, overrides: overrides)
     }
 
-    func customColor(for project: KanbanProjectOption) -> KanbanProjectColor? {
+    public func customColor(for project: KanbanProjectOption) -> KanbanProjectColor? {
         customColor(forKey: Self.projectKey(for: project))
     }
 
-    func customColor(for ticket: KanbanTicket) -> KanbanProjectColor? {
+    public func customColor(for ticket: KanbanTicket) -> KanbanProjectColor? {
         guard let key = canonicalKey(for: ticket) else { return nil }
         return customColor(forKey: key)
     }

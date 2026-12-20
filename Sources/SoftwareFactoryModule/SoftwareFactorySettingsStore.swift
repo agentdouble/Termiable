@@ -1,8 +1,11 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import Darwin
 import Foundation
 import SQLite3
 
-enum SFRoleID: String, CaseIterable, Equatable, Hashable, Sendable {
+public enum SFRoleID: String, CaseIterable, Equatable, Hashable, Sendable {
     case coordinator = "coordinator"
     case worker = "worker"
     case reviewer = "reviewer"
@@ -11,7 +14,7 @@ enum SFRoleID: String, CaseIterable, Equatable, Hashable, Sendable {
     case merger = "merger"
     case unblocker = "unblocker"
 
-    var label: String {
+    public var label: String {
         switch self {
         case .coordinator: return "Coordinateur"
         case .worker: return "Builder"
@@ -23,7 +26,7 @@ enum SFRoleID: String, CaseIterable, Equatable, Hashable, Sendable {
         }
     }
 
-    var fallbackRole: SFRoleID? {
+    public var fallbackRole: SFRoleID? {
         switch self {
         case .bugHunter: return .reviewer
         case .ideator: return .coordinator
@@ -34,13 +37,13 @@ enum SFRoleID: String, CaseIterable, Equatable, Hashable, Sendable {
     }
 }
 
-enum SFProviderID: String, CaseIterable, Equatable, Hashable, Sendable {
+public enum SFProviderID: String, CaseIterable, Equatable, Hashable, Sendable {
     case codex = "codex"
     case claude = "claude"
     case agy = "agy"
     case agy2 = "agy2"
 
-    var label: String {
+    public var label: String {
         switch self {
         case .codex: return "Codex"
         case .claude: return "Claude Code"
@@ -49,7 +52,7 @@ enum SFProviderID: String, CaseIterable, Equatable, Hashable, Sendable {
         }
     }
 
-    var shortLabel: String {
+    public var shortLabel: String {
         switch self {
         case .codex: return "Codex"
         case .claude: return "Claude"
@@ -58,7 +61,7 @@ enum SFProviderID: String, CaseIterable, Equatable, Hashable, Sendable {
         }
     }
 
-    var efforts: [String] {
+    public var efforts: [String] {
         switch self {
         case .codex: return ["low", "medium", "high", "xhigh", "max", "ultra"]
         case .claude, .agy, .agy2: return ["low", "medium", "high", "xhigh", "max"]
@@ -66,26 +69,26 @@ enum SFProviderID: String, CaseIterable, Equatable, Hashable, Sendable {
     }
 }
 
-struct SFModelOption: Equatable, Hashable, Sendable {
-    let id: String
-    let label: String
+public struct SFModelOption: Equatable, Hashable, Sendable {
+    public let id: String
+    public let label: String
 }
 
-struct SFRoleConfig: Equatable, Sendable {
-    var provider: SFProviderID
-    var effort: String
-    var model: String?
+public struct SFRoleConfig: Equatable, Sendable {
+    public var provider: SFProviderID
+    public var effort: String
+    public var model: String?
 }
 
-struct SFAllocationConfig: Equatable, Sendable {
-    var tasks: Int
-    var tasksPerProject: Int
-    var workers: Int
-    var unblockers: Int
-    var tasksRunning: Int
-    var unblockersRunning: Int
+public struct SFAllocationConfig: Equatable, Sendable {
+    public var tasks: Int
+    public var tasksPerProject: Int
+    public var workers: Int
+    public var unblockers: Int
+    public var tasksRunning: Int
+    public var unblockersRunning: Int
 
-    static let `default` = SFAllocationConfig(
+    public static let `default` = SFAllocationConfig(
         tasks: 2,
         tasksPerProject: 0,
         workers: 2,
@@ -95,24 +98,24 @@ struct SFAllocationConfig: Equatable, Sendable {
     )
 }
 
-struct SFProjectIdeasPolicy: Equatable, Sendable {
-    var project: String
-    var repoPath: String
-    var enabled: Bool
-    var maxIdeas: Int
-    var guidance: String
+public struct SFProjectIdeasPolicy: Equatable, Sendable {
+    public var project: String
+    public var repoPath: String
+    public var enabled: Bool
+    public var maxIdeas: Int
+    public var guidance: String
 }
 
-struct SFSettingsSnapshot: Equatable, Sendable {
-    let sfAvailable: Bool
-    let sfBinaryPath: String?
-    let sfHomePath: String
-    let databasePresent: Bool
-    let roles: [SFRoleID: SFRoleConfig]
-    let allocation: SFAllocationConfig
-    let projects: [SFProjectIdeasPolicy]
+public struct SFSettingsSnapshot: Equatable, Sendable {
+    public let sfAvailable: Bool
+    public let sfBinaryPath: String?
+    public let sfHomePath: String
+    public let databasePresent: Bool
+    public let roles: [SFRoleID: SFRoleConfig]
+    public let allocation: SFAllocationConfig
+    public let projects: [SFProjectIdeasPolicy]
 
-    init(
+    public init(
         sfAvailable: Bool,
         sfBinaryPath: String?,
         sfHomePath: String = "~/.local/state/softwarefactory",
@@ -131,17 +134,11 @@ struct SFSettingsSnapshot: Equatable, Sendable {
     }
 }
 
-struct SFCommandResult: Equatable, Sendable {
-    let exitCode: Int32
-    let stdout: String
-    let stderr: String
-}
-
-enum SFSettingsError: LocalizedError, Equatable {
+public enum SFSettingsError: LocalizedError, Equatable {
     case binaryNotFound
     case commandFailed(String)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .binaryNotFound:
             return "Commande `sf` introuvable. Installe SoftwareFactory dans ~/.local/bin/sf."
@@ -151,10 +148,10 @@ enum SFSettingsError: LocalizedError, Equatable {
     }
 }
 
-final class SoftwareFactorySettingsStore {
-    typealias CommandRunner = @Sendable (_ executablePath: String, _ arguments: [String]) -> SFCommandResult
+public final class SoftwareFactorySettingsStore {
+    public typealias CommandRunner = @Sendable (_ executablePath: String, _ arguments: [String]) -> SFCommandResult
 
-    let sfHomeURL: URL
+    public let sfHomeURL: URL
     private let explicitBinaryPath: String?
     private let runner: CommandRunner
     private let stateLock = NSLock()
@@ -162,7 +159,7 @@ final class SoftwareFactorySettingsStore {
     private var _target: KanbanMachineTarget = .local
     private let queue = DispatchQueue(label: "com.agentdouble.termia.sf-settings", qos: .userInitiated)
 
-    var remoteBridge: RemoteKanbanBridge {
+    public var remoteBridge: RemoteKanbanBridge {
         get {
             stateLock.lock()
             defer { stateLock.unlock() }
@@ -175,7 +172,7 @@ final class SoftwareFactorySettingsStore {
         }
     }
 
-    var target: KanbanMachineTarget {
+    public var target: KanbanMachineTarget {
         get {
             stateLock.lock()
             defer { stateLock.unlock() }
@@ -188,7 +185,7 @@ final class SoftwareFactorySettingsStore {
         }
     }
 
-    init(
+    public init(
         sfHomeURL: URL? = nil,
         binaryPath: String? = nil,
         target: KanbanMachineTarget = .local,
@@ -213,7 +210,7 @@ final class SoftwareFactorySettingsStore {
         }
     }
 
-    func resolveBinaryPath() -> String? {
+    public func resolveBinaryPath() -> String? {
         if let explicitBinaryPath {
             return explicitBinaryPath.isEmpty ? nil : explicitBinaryPath
         }
@@ -235,7 +232,7 @@ final class SoftwareFactorySettingsStore {
         return candidates.first { fm.isExecutableFile(atPath: $0) }
     }
 
-    func loadSnapshot() -> SFSettingsSnapshot {
+    public func loadSnapshot() -> SFSettingsSnapshot {
         let binary = resolveBinaryPath()
         let dbURL = sfHomeURL.appendingPathComponent("factory.sqlite3")
         let fm = FileManager.default
@@ -287,7 +284,7 @@ final class SoftwareFactorySettingsStore {
         )
     }
 
-    func loadSnapshotAsync(
+    public func loadSnapshotAsync(
         for explicitTarget: KanbanMachineTarget? = nil,
         completion: @escaping @MainActor (Result<SFSettingsSnapshot, Error>) -> Void
     ) {
@@ -329,7 +326,7 @@ final class SoftwareFactorySettingsStore {
         }
     }
 
-    func fetchAvailableModels(completion: @escaping @MainActor (Result<[SFProviderID: [SFModelOption]], Error>) -> Void) {
+    public func fetchAvailableModels(completion: @escaping @MainActor (Result<[SFProviderID: [SFModelOption]], Error>) -> Void) {
         runSF(["settings", "--list-models", "all"]) { result in
             switch result {
             case .failure(let error):
@@ -340,7 +337,7 @@ final class SoftwareFactorySettingsStore {
         }
     }
 
-    func saveRole(
+    public func saveRole(
         _ role: SFRoleID,
         config: SFRoleConfig,
         completion: @escaping @MainActor (Result<Void, Error>) -> Void
@@ -362,7 +359,7 @@ final class SoftwareFactorySettingsStore {
         }
     }
 
-    func saveAllocation(
+    public func saveAllocation(
         _ allocation: SFAllocationConfig,
         completion: @escaping @MainActor (Result<Void, Error>) -> Void
     ) {
@@ -378,7 +375,7 @@ final class SoftwareFactorySettingsStore {
         }
     }
 
-    func saveIdeasPolicy(
+    public func saveIdeasPolicy(
         _ policy: SFProjectIdeasPolicy,
         completion: @escaping @MainActor (Result<Void, Error>) -> Void
     ) {
@@ -398,7 +395,7 @@ final class SoftwareFactorySettingsStore {
         }
     }
 
-    func runIdeasNow(
+    public func runIdeasNow(
         project: String,
         completion: @escaping @MainActor (Result<String, Error>) -> Void
     ) {
@@ -455,7 +452,7 @@ final class SoftwareFactorySettingsStore {
 
     // MARK: - Parsing helpers
 
-    static func parseRoles(from settings: [String: String]) -> [SFRoleID: SFRoleConfig] {
+    public static func parseRoles(from settings: [String: String]) -> [SFRoleID: SFRoleConfig] {
         let legacyProvider = SFProviderID(rawValue: settings["provider"] ?? "") ?? .codex
         let legacyEffortRaw = settings["effort:\(legacyProvider.rawValue)"] ?? settings["effort"]
         let legacyEffort = normalizedEffort(legacyEffortRaw, for: legacyProvider)
@@ -491,7 +488,7 @@ final class SoftwareFactorySettingsStore {
         return result
     }
 
-    static func parseAllocation(from settings: [String: String], sfHomeURL: URL) -> SFAllocationConfig {
+    public static func parseAllocation(from settings: [String: String], sfHomeURL: URL) -> SFAllocationConfig {
         let fm = FileManager.default
         var tasksRunning = 0
         let runsDir = sfHomeURL.appendingPathComponent("runs", isDirectory: true)
@@ -523,7 +520,7 @@ final class SoftwareFactorySettingsStore {
         return parseAllocation(from: settings, tasksRunning: tasksRunning, unblockersRunning: unblockersRunning)
     }
 
-    static func parseAllocation(
+    public static func parseAllocation(
         from settings: [String: String],
         tasksRunning: Int,
         unblockersRunning: Int
@@ -543,7 +540,7 @@ final class SoftwareFactorySettingsStore {
         )
     }
 
-    static func parseProjectIdeas(name: String, profileJSON: String) -> SFProjectIdeasPolicy {
+    public static func parseProjectIdeas(name: String, profileJSON: String) -> SFProjectIdeasPolicy {
         var repoPath = ""
         var enabled = false
         var maxIdeas = 4
@@ -568,7 +565,7 @@ final class SoftwareFactorySettingsStore {
         )
     }
 
-    static func parseModelsJSON(_ stdout: String) -> [SFProviderID: [SFModelOption]] {
+    public static func parseModelsJSON(_ stdout: String) -> [SFProviderID: [SFModelOption]] {
         guard let data = stdout.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let modelsDict = root["models"] as? [String: Any] else {
@@ -588,7 +585,7 @@ final class SoftwareFactorySettingsStore {
         return result
     }
 
-    static func parseIdeasRunSummary(_ stdout: String) -> String {
+    public static func parseIdeasRunSummary(_ stdout: String) -> String {
         if let data = stdout.data(using: .utf8),
            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let created = root["created"] as? [Any] {

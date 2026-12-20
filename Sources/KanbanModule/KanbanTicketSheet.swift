@@ -1,77 +1,85 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
-struct KanbanProjectOption: Equatable {
-    let id: UUID
-    let name: String
-    let path: String
+public struct KanbanProjectOption: Equatable, Sendable {
+    public let id: UUID
+    public let name: String
+    public let path: String
+
+    public init(id: UUID, name: String, path: String) {
+        self.id = id
+        self.name = name
+        self.path = path
+    }
 }
 
-struct KanbanTicketDraft: Equatable {
-    var request: String
-    var status: KanbanStatus
-    var projectID: UUID?
-    var projectName: String?
-    var projectPath: String?
-    var progress: String?
-    var prURL: String?
-    var branch: String?
-    var jobID: String?
-    var paused: Bool = false
-    var needsAttention: Bool
-    var error: String?
-    var reviewFeedback: String? = nil
-    var addedReply: KanbanReply? = nil
+public struct KanbanTicketDraft: Equatable {
+    public var request: String
+    public var status: KanbanStatus
+    public var projectID: UUID?
+    public var projectName: String?
+    public var projectPath: String?
+    public var progress: String?
+    public var prURL: String?
+    public var branch: String?
+    public var jobID: String?
+    public var paused: Bool = false
+    public var needsAttention: Bool
+    public var error: String?
+    public var reviewFeedback: String? = nil
+    public var addedReply: KanbanReply? = nil
     /// When editing an existing ticket, tracks which metadata fields were explicitly changed in the sheet
     /// so concurrent SoftwareFactory updates to untouched fields are preserved. `nil` applies all fields.
-    var changedFields: Set<String>? = nil
+    public var changedFields: Set<String>? = nil
 }
 
-enum KanbanSheetTab: Int, Equatable {
+public enum KanbanSheetTab: Int, Equatable {
     case task = 0
     case activity = 1
 }
 
-final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextViewDelegate {
+public final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextViewDelegate {
     private let existing: KanbanTicket?
     private let projects: [KanbanProjectOption]
-    let initialStatus: KanbanStatus
+    public let initialStatus: KanbanStatus
     private let initialProjectID: UUID?
-    let focusReply: Bool
-    let initialTab: KanbanSheetTab
+    public let focusReply: Bool
+    public let initialTab: KanbanSheetTab
     private let sfHomeURL: URL?
     private let machineTarget: KanbanMachineTarget
     private let remoteBridge: RemoteKanbanBridge
     private let hostWindowSize: NSSize?
     private let colorResolver: KanbanProjectPaletteResolver?
 
-    var onSubmit: ((KanbanTicketDraft) -> Void)?
-    var onDelete: ((UUID) -> Void)?
-    var onTogglePause: ((UUID, Bool) -> Void)?
-    var onResume: ((UUID) -> Void)?
-    var onOpenURL: ((URL) -> Void)?
+    public var onSubmit: ((KanbanTicketDraft) -> Void)?
+    public var onDelete: ((UUID) -> Void)?
+    public var onTogglePause: ((UUID, Bool) -> Void)?
+    public var onResume: ((UUID) -> Void)?
+    public var onOpenURL: ((URL) -> Void)?
 
-    let requestView = KanbanRequestTextView()
-    let requestMarkdownView = KanbanMarkdownTextView()
+    public let requestView = KanbanRequestTextView()
+    public let requestMarkdownView = KanbanMarkdownTextView()
     private let heroContainer = NSView()
     private let requestFrame = NSView()
     private var requestScroll: NSScrollView?
     private var requestMarkdownScroll: NSScrollView?
-    private(set) var isEditingRequest: Bool
-    private(set) var isPaused: Bool
-    private(set) var selectedTab: KanbanSheetTab
-    private(set) var viewModePicker: SegmentedPill?
-    private(set) var activityView: KanbanAgentActivityView?
-    let pauseToggleButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre cette tâche en pause (stoppe le pipeline)", title: "Pause", symbolSize: 11)
-    let resumeBlockedButton = WorkspaceButton(symbol: "play.fill", help: "Reprendre cette tâche bloquée", title: "Reprendre", emphasized: true, symbolSize: 11)
-    let editToggleButton = WorkspaceButton(symbol: "pencil", help: "Edit task (⌘E)", title: "Edit", symbolSize: 11.5)
+    public private(set) var isEditingRequest: Bool
+    public private(set) var isPaused: Bool
+    public private(set) var selectedTab: KanbanSheetTab
+    public private(set) var viewModePicker: SegmentedPill?
+    public private(set) var activityView: KanbanAgentActivityView?
+    public let pauseToggleButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre cette tâche en pause (stoppe le pipeline)", title: "Pause", symbolSize: 11)
+    public let resumeBlockedButton = WorkspaceButton(symbol: "play.fill", help: "Reprendre cette tâche bloquée", title: "Reprendre", emphasized: true, symbolSize: 11)
+    public let editToggleButton = WorkspaceButton(symbol: "pencil", help: "Edit task (⌘E)", title: "Edit", symbolSize: 11.5)
 
-    let agentMessageView = KanbanMarkdownTextView()
-    let repliesView = KanbanMarkdownTextView()
-    let feedbackView = KanbanRequestTextView()
+    public let agentMessageView = KanbanMarkdownTextView()
+    public let repliesView = KanbanMarkdownTextView()
+    public let feedbackView = KanbanRequestTextView()
     private let feedbackFrame = NSView()
-    let sendFeedbackButton = WorkspaceButton("Send", emphasized: true)
-    let projectPopup: NSPopUpButton = WorkspacePopUpButton()
-    let statusPicker: SegmentedPill
+    public let sendFeedbackButton = WorkspaceButton("Send", emphasized: true)
+    public let projectPopup: NSPopUpButton = WorkspacePopUpButton()
+    public let statusPicker: SegmentedPill
     private let progressField = NSTextField()
     private let prURLField = NSTextField()
     private let openPRButton = WorkspaceButton(symbol: "arrow.up.right", help: "Open PR", symbolSize: 11)
@@ -79,14 +87,14 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     private let errorField = NSTextField()
     private let attentionCheckbox = NSButton(checkboxWithTitle: "Attention", target: nil, action: nil)
     private var deleteButton: WorkspaceButton?
-    let cancelButton = WorkspaceButton("Cancel")
-    let submitButton: WorkspaceButton
+    public let cancelButton = WorkspaceButton("Cancel")
+    public let submitButton: WorkspaceButton
     private var fieldFrames: [ObjectIdentifier: NSView] = [:]
-    private(set) var targetSheetSize = NSSize(width: 880, height: 640)
-    private(set) var minSheetSize = NSSize(width: 680, height: 420)
+    public private(set) var targetSheetSize = NSSize(width: 880, height: 640)
+    public private(set) var minSheetSize = NSSize(width: 680, height: 420)
     private var didConfigureWindow = false
 
-    init(
+    public init(
         existing: KanbanTicket? = nil,
         projects: [KanbanProjectOption],
         defaultStatus: KanbanStatus = .todo,
@@ -126,9 +134,9 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         activityView?.stopPolling()
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    static func preferredSheetSize(
+    public static func preferredSheetSize(
         isExisting: Bool,
         hostWindowSize: NSSize?,
         estimatedBodyHeight: CGFloat,
@@ -167,7 +175,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         }
     }
 
-    override func loadView() {
+    public override func loadView() {
         let root = KanbanSheetContainerView()
         root.onCommandReturn = { [weak self] in self?.submitAction() }
         root.onEscape = { [weak self] in self?.cancelAction() }
@@ -617,7 +625,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         view = root
     }
 
-    override func viewWillAppear() {
+    public override func viewWillAppear() {
         super.viewWillAppear()
         if let window = view.window, !didConfigureWindow {
             didConfigureWindow = true
@@ -633,12 +641,12 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         }
     }
 
-    override func viewWillDisappear() {
+    public override func viewWillDisappear() {
         super.viewWillDisappear()
         activityView?.stopPolling()
     }
 
-    override func viewDidAppear() {
+    public override func viewDidAppear() {
         super.viewDidAppear()
         let initial: NSView
         if existing == nil {
@@ -654,7 +662,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         view.window?.makeFirstResponder(initial)
     }
 
-    func selectTab(_ tab: KanbanSheetTab, synchronous: Bool = false) {
+    public func selectTab(_ tab: KanbanSheetTab, synchronous: Bool = false) {
         let effective: KanbanSheetTab = (activityView != nil) ? tab : .task
         selectedTab = effective
         if let viewModePicker, viewModePicker.selectedIndex != effective.rawValue {
@@ -683,7 +691,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         rebuildKeyViewLoop()
     }
 
-    override func viewDidLayout() {
+    public override func viewDidLayout() {
         super.viewDidLayout()
         if let editScroll = requestScroll {
             let minH = max(120, editScroll.contentSize.height)
@@ -699,13 +707,13 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         }
     }
 
-    func setEditingRequest(_ editing: Bool, focus: Bool = true) {
+    public func setEditingRequest(_ editing: Bool, focus: Bool = true) {
         guard existing != nil else { return }
         isEditingRequest = editing
         applyRequestDisplayMode(focus: focus)
     }
 
-    func toggleRequestEditMode() {
+    public func toggleRequestEditMode() {
         setEditingRequest(!isEditingRequest, focus: true)
     }
 
@@ -1118,14 +1126,14 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         WorkspaceTheme.setBorder(frame, color: focused ? WorkspaceTheme.spark : WorkspaceTheme.border)
     }
 
-    func textDidChange(_ notification: Notification) {
+    public func textDidChange(_ notification: Notification) {
         requestView.needsDisplay = true
         feedbackView.needsDisplay = true
         updateSubmitState()
         updateFeedbackButton()
     }
 
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+    public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url: URL?
         if let direct = link as? URL {
             url = KanbanTicket.validWebURL(direct.absoluteString)
@@ -1139,17 +1147,17 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         return true
     }
 
-    func controlTextDidBeginEditing(_ obj: Notification) {
+    public func controlTextDidBeginEditing(_ obj: Notification) {
         guard let field = obj.object as? NSTextField, let frame = fieldFrames[ObjectIdentifier(field)] else { return }
         setFrameFocused(frame, focused: true)
     }
 
-    func controlTextDidEndEditing(_ obj: Notification) {
+    public func controlTextDidEndEditing(_ obj: Notification) {
         guard let field = obj.object as? NSTextField, let frame = fieldFrames[ObjectIdentifier(field)] else { return }
         setFrameFocused(frame, focused: false)
     }
 
-    func controlTextDidChange(_ obj: Notification) {
+    public func controlTextDidChange(_ obj: Notification) {
         refreshOpenPRButton()
     }
 
@@ -1170,7 +1178,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         onOpenURL?(url)
     }
 
-    @objc func sendFeedbackAction() {
+    @objc public func sendFeedbackAction() {
         guard let existing else { return }
         guard let feedback = KanbanTicket.cleanedOptional(feedbackView.string) else { return }
         let request = requestView.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1296,7 +1304,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         resumeBlockedButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
-    @objc func resumeBlockedAction() {
+    @objc public func resumeBlockedAction() {
         guard let existing else { return }
         let id = existing.id
         dismissIfPresented()
@@ -1328,7 +1336,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         }
     }
 
-    @objc func togglePauseAction() {
+    @objc public func togglePauseAction() {
         guard let existing else { return }
         isPaused.toggle()
         updatePauseToggleButton()
@@ -1344,7 +1352,7 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
         onTogglePause?(existing.id, isPaused)
     }
 
-    @objc func submitAction() {
+    @objc public func submitAction() {
         if existing != nil, KanbanTicket.cleanedOptional(feedbackView.string) != nil {
             sendFeedbackAction()
             return
@@ -1408,33 +1416,33 @@ final class KanbanTicketSheet: NSViewController, NSTextFieldDelegate, NSTextView
     }
 }
 
-final class KanbanRequestTextView: NSTextView {
-    var placeholder: String = "" { didSet { needsDisplay = true } }
-    var onFocusChanged: ((Bool) -> Void)?
-    var onReturnSubmit: (() -> Void)?
+public final class KanbanRequestTextView: NSTextView {
+    public var placeholder: String = "" { didSet { needsDisplay = true } }
+    public var onFocusChanged: ((Bool) -> Void)?
+    public var onReturnSubmit: (() -> Void)?
 
-    override var string: String {
+    public override var string: String {
         didSet { needsDisplay = true }
     }
 
-    override func becomeFirstResponder() -> Bool {
+    public override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted { onFocusChanged?(true) }
         return accepted
     }
 
-    override func resignFirstResponder() -> Bool {
+    public override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned { onFocusChanged?(false) }
         return resigned
     }
 
-    override func didChangeText() {
+    public override func didChangeText() {
         super.didChangeText()
         needsDisplay = true
     }
 
-    override func insertNewline(_ sender: Any?) {
+    public override func insertNewline(_ sender: Any?) {
         let modifiers = NSApp?.currentEvent?.modifierFlags.intersection([.shift, .option, .control, .command]) ?? []
         if let onReturnSubmit, modifiers.isEmpty {
             onReturnSubmit()
@@ -1443,7 +1451,7 @@ final class KanbanRequestTextView: NSTextView {
         super.insertNewline(sender)
     }
 
-    override func insertTab(_ sender: Any?) {
+    public override func insertTab(_ sender: Any?) {
         if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
             super.insertTab(sender)
             return
@@ -1451,11 +1459,11 @@ final class KanbanRequestTextView: NSTextView {
         window?.selectNextKeyView(self)
     }
 
-    override func insertBacktab(_ sender: Any?) {
+    public override func insertBacktab(_ sender: Any?) {
         window?.selectPreviousKeyView(self)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [

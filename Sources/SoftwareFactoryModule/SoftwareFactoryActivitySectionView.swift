@@ -1,24 +1,27 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import AppKit
 
-final class SoftwareFactoryActivitySectionView: NSStackView {
-    var onServiceStop: (() -> Void)?
-    var onServiceLaunch: (() -> Void)?
-    var onServiceSync: (() -> Void)?
-    var onServiceRestart: (() -> Void)?
-    var onServiceInstallToggle: ((Bool) -> Void)?
-    var onToggleAutoMergeAll: ((Bool) -> Void)?
-    var onToggleProjectAutoMerge: ((String, Bool) -> Void)?
-    var onToggleProjectFullAuto: ((String, Bool) -> Void)?
-    var onSelectProjectBranch: ((String, String) -> Void)?
-    var onPromptCustomProjectBranch: ((SFProjectSummary) -> Void)?
-    var onToggleProjectPause: ((String, Bool) -> Void)?
-    var onInspectJobLogs: ((SFJobSummary) -> Void)?
-    var onResumeJob: ((SFJobSummary) -> Void)?
-    var onReviseOrAnswerJob: ((SFJobSummary) -> Void)?
-    var onUnblockJob: ((SFJobSummary) -> Void)?
-    var onToggleJobPause: ((SFJobSummary, Bool) -> Void)?
-    var onOpenURL: ((URL) -> Void)?
-    var onCancelMergeEntry: ((SFMergeQueueEntry) -> Void)?
+public final class SoftwareFactoryActivitySectionView: NSStackView {
+    public var onServiceStop: (() -> Void)?
+    public var onServiceLaunch: (() -> Void)?
+    public var onServiceSync: (() -> Void)?
+    public var onServiceRestart: (() -> Void)?
+    public var onServiceInstallToggle: ((Bool) -> Void)?
+    public var onToggleAutoMergeAll: ((Bool) -> Void)?
+    public var onToggleProjectAutoMerge: ((String, Bool) -> Void)?
+    public var onToggleProjectFullAuto: ((String, Bool) -> Void)?
+    public var onSelectProjectBranch: ((String, String) -> Void)?
+    public var onPromptCustomProjectBranch: ((SFProjectSummary) -> Void)?
+    public var onToggleProjectPause: ((String, Bool) -> Void)?
+    public var onInspectJobLogs: ((SFJobSummary) -> Void)?
+    public var onResumeJob: ((SFJobSummary) -> Void)?
+    public var onReviseOrAnswerJob: ((SFJobSummary) -> Void)?
+    public var onUnblockJob: ((SFJobSummary) -> Void)?
+    public var onToggleJobPause: ((SFJobSummary, Bool) -> Void)?
+    public var onOpenURL: ((URL) -> Void)?
+    public var onCancelMergeEntry: ((SFMergeQueueEntry) -> Void)?
 
     private let serviceCard = NSStackView()
     private let projectsSectionContainer = NSStackView()
@@ -28,7 +31,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
     private var currentSnapshot: SFOverviewSnapshot?
     private var selectedProject: String?
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         orientation = .vertical
         alignment = .leading
@@ -46,9 +49,9 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         }
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
+    public func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
         self.currentSnapshot = snapshot
         self.selectedProject = selectedProject
         rebuildServiceSection(snapshot)
@@ -516,7 +519,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         }
     }
 
-    static func color(forState state: String, isLive: Bool, paused: Bool) -> NSColor {
+    public static func color(forState state: String, isLive: Bool, paused: Bool) -> NSColor {
         if paused { return WorkspaceTheme.muted }
         if isLive || state == "running" { return WorkspaceTheme.accent }
         switch state {
@@ -529,7 +532,7 @@ final class SoftwareFactoryActivitySectionView: NSStackView {
         }
     }
 
-    static func formatCompact(_ value: Int) -> String {
+    public static func formatCompact(_ value: Int) -> String {
         if value >= 1_000_000 { return String(format: "%.1fM", Double(value) / 1_000_000) }
         if value >= 1_000 { return String(format: "%.1fk", Double(value) / 1_000) }
         return "\(value)"

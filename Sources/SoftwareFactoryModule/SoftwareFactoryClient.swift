@@ -1,14 +1,17 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import Foundation
 import SQLite3
 
 // MARK: - Typed SoftwareFactory RPC v1 Models
 
-struct SFRPCEnvelope<T: Decodable>: Decodable {
-    let ok: Bool
-    let schemaVersion: Int?
-    let method: String?
-    let data: T?
-    let error: String?
+public struct SFRPCEnvelope<T: Decodable>: Decodable {
+    public let ok: Bool
+    public let schemaVersion: Int?
+    public let method: String?
+    public let data: T?
+    public let error: String?
 
     private enum CodingKeys: String, CodingKey {
         case ok, method, data, error
@@ -16,18 +19,18 @@ struct SFRPCEnvelope<T: Decodable>: Decodable {
     }
 }
 
-struct SFVersionInfo: Decodable, Equatable, Sendable {
-    let commit: String
-    let branch: String
-    let repo: String
+public struct SFVersionInfo: Decodable, Equatable, Sendable {
+    public let commit: String
+    public let branch: String
+    public let repo: String
 
-    init(commit: String = "", branch: String = "", repo: String = "") {
+    public init(commit: String = "", branch: String = "", repo: String = "") {
         self.commit = commit
         self.branch = branch
         self.repo = repo
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         commit = (try? c.decode(String.self, forKey: .commit)) ?? ""
         branch = (try? c.decode(String.self, forKey: .branch)) ?? ""
@@ -37,21 +40,21 @@ struct SFVersionInfo: Decodable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey { case commit, branch, repo }
 }
 
-struct SFServiceStatus: Decodable, Equatable, Sendable {
-    let enabled: Bool
-    let loaded: Bool
-    let plistInstalled: Bool
-    let plist: String
-    let kanbanFile: String
-    let linkedJobs: Int
-    let tickets: Int
-    let pausedAll: Bool
-    let pausedProjects: [String]
-    let autoMergeAll: Bool
-    let autoMergeProjects: [String]
-    let errorLogTail: String
+public struct SFServiceStatus: Decodable, Equatable, Sendable {
+    public let enabled: Bool
+    public let loaded: Bool
+    public let plistInstalled: Bool
+    public let plist: String
+    public let kanbanFile: String
+    public let linkedJobs: Int
+    public let tickets: Int
+    public let pausedAll: Bool
+    public let pausedProjects: [String]
+    public let autoMergeAll: Bool
+    public let autoMergeProjects: [String]
+    public let errorLogTail: String
 
-    init(
+    public init(
         enabled: Bool = false,
         loaded: Bool = false,
         plistInstalled: Bool = false,
@@ -79,7 +82,7 @@ struct SFServiceStatus: Decodable, Equatable, Sendable {
         self.errorLogTail = errorLogTail
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
         loaded = (try? c.decode(Bool.self, forKey: .loaded)) ?? false
@@ -108,15 +111,15 @@ struct SFServiceStatus: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFUnblockPolicy: Decodable, Equatable, Sendable {
-    var enabled: Bool
-    var autoFixSF: Bool
-    var maxAttemptsPerJob: Int
-    var cooldownSeconds: Int
-    var maxParallel: Int
-    var sfRepo: String
+public struct SFUnblockPolicy: Decodable, Equatable, Sendable {
+    public var enabled: Bool
+    public var autoFixSF: Bool
+    public var maxAttemptsPerJob: Int
+    public var cooldownSeconds: Int
+    public var maxParallel: Int
+    public var sfRepo: String
 
-    init(
+    public init(
         enabled: Bool = false,
         autoFixSF: Bool = true,
         maxAttemptsPerJob: Int = 2,
@@ -132,7 +135,7 @@ struct SFUnblockPolicy: Decodable, Equatable, Sendable {
         self.sfRepo = sfRepo
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
         autoFixSF = (try? c.decode(Bool.self, forKey: .autoFixSF)) ?? true
@@ -152,18 +155,18 @@ struct SFUnblockPolicy: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFProjectIdeasState: Decodable, Equatable, Sendable {
-    let enabled: Bool
-    let maxIdeas: Int
-    let guidance: String
+public struct SFProjectIdeasState: Decodable, Equatable, Sendable {
+    public let enabled: Bool
+    public let maxIdeas: Int
+    public let guidance: String
 
-    init(enabled: Bool = false, maxIdeas: Int = 4, guidance: String = "") {
+    public init(enabled: Bool = false, maxIdeas: Int = 4, guidance: String = "") {
         self.enabled = enabled
         self.maxIdeas = maxIdeas
         self.guidance = guidance
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
         maxIdeas = (try? c.decode(Int.self, forKey: .maxIdeas)) ?? 4
@@ -176,26 +179,26 @@ struct SFProjectIdeasState: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFProjectSummary: Decodable, Equatable, Sendable {
-    let name: String
-    let repo: String
-    let branch: String
-    let availableBranches: [String]
-    let ideas: SFProjectIdeasState
-    let bugHunt: Bool
-    let webHealth: Bool
-    let autoMerge: Bool
-    let autoMergeExplicit: Bool
-    let fullAuto: Bool
-    let paused: Bool
-    let pausedExplicit: Bool
-    let designConfigured: Bool
-    let jobsTotal: Int
-    let jobsActive: Int
-    let bugsOpen: Int
-    let memoryJourneys: Int
+public struct SFProjectSummary: Decodable, Equatable, Sendable {
+    public let name: String
+    public let repo: String
+    public let branch: String
+    public let availableBranches: [String]
+    public let ideas: SFProjectIdeasState
+    public let bugHunt: Bool
+    public let webHealth: Bool
+    public let autoMerge: Bool
+    public let autoMergeExplicit: Bool
+    public let fullAuto: Bool
+    public let paused: Bool
+    public let pausedExplicit: Bool
+    public let designConfigured: Bool
+    public let jobsTotal: Int
+    public let jobsActive: Int
+    public let bugsOpen: Int
+    public let memoryJourneys: Int
 
-    init(
+    public init(
         name: String,
         repo: String = "",
         branch: String = "dev",
@@ -233,7 +236,7 @@ struct SFProjectSummary: Decodable, Equatable, Sendable {
         self.memoryJourneys = memoryJourneys
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         repo = (try? c.decode(String.self, forKey: .repo)) ?? ""
@@ -273,25 +276,25 @@ struct SFProjectSummary: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFJobSummary: Decodable, Equatable, Sendable {
-    let id: String
-    let project: String
-    let source: String
-    let state: String
-    let attempt: Int
-    let title: String
-    let requestPreview: String
-    let candidate: String
-    let feedback: String
-    let isLive: Bool
-    let paused: Bool
-    let prURLs: [String]
-    let lastEventKind: String
-    let lastEventTime: String
-    let costUSD: Double
-    let totalTokens: Int
+public struct SFJobSummary: Decodable, Equatable, Sendable {
+    public let id: String
+    public let project: String
+    public let source: String
+    public let state: String
+    public let attempt: Int
+    public let title: String
+    public let requestPreview: String
+    public let candidate: String
+    public let feedback: String
+    public let isLive: Bool
+    public let paused: Bool
+    public let prURLs: [String]
+    public let lastEventKind: String
+    public let lastEventTime: String
+    public let costUSD: Double
+    public let totalTokens: Int
 
-    init(
+    public init(
         id: String,
         project: String,
         source: String = "",
@@ -327,7 +330,7 @@ struct SFJobSummary: Decodable, Equatable, Sendable {
         self.totalTokens = totalTokens
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? ""
         project = (try? c.decode(String.self, forKey: .project)) ?? ""
@@ -359,19 +362,19 @@ struct SFJobSummary: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFMergeQueueEntry: Decodable, Equatable, Sendable {
-    let seq: Int
-    let slug: String
-    let number: Int
-    let title: String
-    let head: String
-    let mode: String
-    let provider: String
-    let project: String
-    let state: String
-    let detail: String
+public struct SFMergeQueueEntry: Decodable, Equatable, Sendable {
+    public let seq: Int
+    public let slug: String
+    public let number: Int
+    public let title: String
+    public let head: String
+    public let mode: String
+    public let provider: String
+    public let project: String
+    public let state: String
+    public let detail: String
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         seq = (try? c.decode(Int.self, forKey: .seq)) ?? 0
         slug = (try? c.decode(String.self, forKey: .slug)) ?? ""
@@ -390,20 +393,20 @@ struct SFMergeQueueEntry: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFUnblockRunItem: Decodable, Equatable, Sendable {
-    let id: String
-    let jobID: String
-    let project: String
-    let state: String
-    let category: String
-    let action: String
-    let summary: String
-    let sfCommit: String
-    let sfBranch: String
-    let error: String
-    let createdAt: String
+public struct SFUnblockRunItem: Decodable, Equatable, Sendable {
+    public let id: String
+    public let jobID: String
+    public let project: String
+    public let state: String
+    public let category: String
+    public let action: String
+    public let summary: String
+    public let sfCommit: String
+    public let sfBranch: String
+    public let error: String
+    public let createdAt: String
 
-    init(
+    public init(
         id: String,
         jobID: String,
         project: String = "",
@@ -429,7 +432,7 @@ struct SFUnblockRunItem: Decodable, Equatable, Sendable {
         self.createdAt = createdAt
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? ""
         jobID = (try? c.decode(String.self, forKey: .jobID)) ?? ""
@@ -453,17 +456,17 @@ struct SFUnblockRunItem: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFQARunItem: Decodable, Equatable, Sendable {
-    let id: String
-    let project: String
-    let rev: String
-    let sha: String
-    let state: String
-    let summary: String
-    let createdAt: String
-    let reportPath: String
+public struct SFQARunItem: Decodable, Equatable, Sendable {
+    public let id: String
+    public let project: String
+    public let rev: String
+    public let sha: String
+    public let state: String
+    public let summary: String
+    public let createdAt: String
+    public let reportPath: String
 
-    init(
+    public init(
         id: String,
         project: String,
         rev: String = "dev",
@@ -483,7 +486,7 @@ struct SFQARunItem: Decodable, Equatable, Sendable {
         self.reportPath = reportPath
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? ""
         project = (try? c.decode(String.self, forKey: .project)) ?? ""
@@ -502,23 +505,23 @@ struct SFQARunItem: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFBugItem: Decodable, Equatable, Sendable {
-    let id: String
-    let project: String
-    let source: String
-    let severity: String
-    let category: String
-    let title: String
-    let observed: String
-    let expected: String
-    let file: String
-    let escaped: Bool
-    let status: String
-    let jobID: String
-    let guardrail: String
-    let createdAt: String
+public struct SFBugItem: Decodable, Equatable, Sendable {
+    public let id: String
+    public let project: String
+    public let source: String
+    public let severity: String
+    public let category: String
+    public let title: String
+    public let observed: String
+    public let expected: String
+    public let file: String
+    public let escaped: Bool
+    public let status: String
+    public let jobID: String
+    public let guardrail: String
+    public let createdAt: String
 
-    init(
+    public init(
         id: String,
         project: String,
         source: String = "human",
@@ -550,7 +553,7 @@ struct SFBugItem: Decodable, Equatable, Sendable {
         self.createdAt = createdAt
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? ""
         project = (try? c.decode(String.self, forKey: .project)) ?? ""
@@ -581,17 +584,17 @@ struct SFBugItem: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFUsageBucket: Decodable, Equatable, Sendable {
-    let calls: Int
-    let inputTokens: Int
-    let outputTokens: Int
-    let cacheReadTokens: Int
-    let cacheCreationTokens: Int
-    let totalTokens: Int
-    let costUSD: Double
-    let durationSeconds: Double
+public struct SFUsageBucket: Decodable, Equatable, Sendable {
+    public let calls: Int
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let cacheReadTokens: Int
+    public let cacheCreationTokens: Int
+    public let totalTokens: Int
+    public let costUSD: Double
+    public let durationSeconds: Double
 
-    init(
+    public init(
         calls: Int = 0,
         inputTokens: Int = 0,
         outputTokens: Int = 0,
@@ -611,7 +614,7 @@ struct SFUsageBucket: Decodable, Equatable, Sendable {
         self.durationSeconds = durationSeconds
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         calls = (try? c.decode(Int.self, forKey: .calls)) ?? 0
         inputTokens = (try? c.decode(Int.self, forKey: .inputTokens)) ?? 0
@@ -636,37 +639,37 @@ struct SFUsageBucket: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFUsagePoint: Equatable, Sendable {
-    let timestamp: Date
-    let project: String
-    let role: String
-    let inputTokens: Int
-    let outputTokens: Int
-    let thinkingTokens: Int
-    let cacheReadTokens: Int
-    let cacheCreationTokens: Int
-    let costUSD: Double
+public struct SFUsagePoint: Equatable, Sendable {
+    public let timestamp: Date
+    public let project: String
+    public let role: String
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let thinkingTokens: Int
+    public let cacheReadTokens: Int
+    public let cacheCreationTokens: Int
+    public let costUSD: Double
 
-    var totalTokens: Int {
+    public var totalTokens: Int {
         inputTokens + outputTokens + cacheReadTokens + cacheCreationTokens
     }
 
-    var uncachedTokens: Int {
+    public var uncachedTokens: Int {
         inputTokens + outputTokens
     }
 }
 
-struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
-    struct JobsStats: Decodable, Equatable, Sendable {
-        let total: Int
-        let verified: Int
-        let verifiedFirstTry: Int
-        let repairedThenVerified: Int
-        let failed: Int
-        let clarify: Int
-        let active: Int
+public struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
+    public struct JobsStats: Decodable, Equatable, Sendable {
+        public let total: Int
+        public let verified: Int
+        public let verifiedFirstTry: Int
+        public let repairedThenVerified: Int
+        public let failed: Int
+        public let clarify: Int
+        public let active: Int
 
-        init(total: Int = 0, verified: Int = 0, verifiedFirstTry: Int = 0, repairedThenVerified: Int = 0, failed: Int = 0, clarify: Int = 0, active: Int = 0) {
+        public init(total: Int = 0, verified: Int = 0, verifiedFirstTry: Int = 0, repairedThenVerified: Int = 0, failed: Int = 0, clarify: Int = 0, active: Int = 0) {
             self.total = total; self.verified = verified; self.verifiedFirstTry = verifiedFirstTry
             self.repairedThenVerified = repairedThenVerified; self.failed = failed; self.clarify = clarify; self.active = active
         }
@@ -678,16 +681,16 @@ struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
         }
     }
 
-    struct ProofsStats: Decodable, Equatable, Sendable {
-        let total: Int
-        let passed: Int
-        let failed: Int
-        let inconclusive: Int
-        let inconclusiveRate: Double
-        let regressionRuns: Int
-        let regressionsCaught: Int
+    public struct ProofsStats: Decodable, Equatable, Sendable {
+        public let total: Int
+        public let passed: Int
+        public let failed: Int
+        public let inconclusive: Int
+        public let inconclusiveRate: Double
+        public let regressionRuns: Int
+        public let regressionsCaught: Int
 
-        init(total: Int = 0, passed: Int = 0, failed: Int = 0, inconclusive: Int = 0, inconclusiveRate: Double = 0, regressionRuns: Int = 0, regressionsCaught: Int = 0) {
+        public init(total: Int = 0, passed: Int = 0, failed: Int = 0, inconclusive: Int = 0, inconclusiveRate: Double = 0, regressionRuns: Int = 0, regressionsCaught: Int = 0) {
             self.total = total; self.passed = passed; self.failed = failed; self.inconclusive = inconclusive
             self.inconclusiveRate = inconclusiveRate; self.regressionRuns = regressionRuns; self.regressionsCaught = regressionsCaught
         }
@@ -700,16 +703,16 @@ struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
         }
     }
 
-    struct BugsStats: Decodable, Equatable, Sendable {
-        let total: Int
-        let caughtBySF: Int
-        let escapedToHuman: Int
-        let detectionRate: Double?
-        let open: Int
-        let fixed: Int
-        let guardrailsCount: Int
+    public struct BugsStats: Decodable, Equatable, Sendable {
+        public let total: Int
+        public let caughtBySF: Int
+        public let escapedToHuman: Int
+        public let detectionRate: Double?
+        public let open: Int
+        public let fixed: Int
+        public let guardrailsCount: Int
 
-        init(total: Int = 0, caughtBySF: Int = 0, escapedToHuman: Int = 0, detectionRate: Double? = nil, open: Int = 0, fixed: Int = 0, guardrailsCount: Int = 0) {
+        public init(total: Int = 0, caughtBySF: Int = 0, escapedToHuman: Int = 0, detectionRate: Double? = nil, open: Int = 0, fixed: Int = 0, guardrailsCount: Int = 0) {
             self.total = total; self.caughtBySF = caughtBySF; self.escapedToHuman = escapedToHuman
             self.detectionRate = detectionRate; self.open = open; self.fixed = fixed; self.guardrailsCount = guardrailsCount
         }
@@ -723,16 +726,16 @@ struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
         }
     }
 
-    struct UsageSummary: Decodable, Equatable, Sendable {
-        let totals: SFUsageBucket
-        let byProvider: [String: SFUsageBucket]
-        let byRole: [String: SFUsageBucket]
+    public struct UsageSummary: Decodable, Equatable, Sendable {
+        public let totals: SFUsageBucket
+        public let byProvider: [String: SFUsageBucket]
+        public let byRole: [String: SFUsageBucket]
 
-        init(totals: SFUsageBucket = .init(), byProvider: [String: SFUsageBucket] = [:], byRole: [String: SFUsageBucket] = [:]) {
+        public init(totals: SFUsageBucket = .init(), byProvider: [String: SFUsageBucket] = [:], byRole: [String: SFUsageBucket] = [:]) {
             self.totals = totals; self.byProvider = byProvider; self.byRole = byRole
         }
 
-        init(from decoder: Decoder) throws {
+        public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let nested = try? c.decode(SFUsageBucket.self, forKey: .totals) {
                 totals = nested
@@ -750,14 +753,14 @@ struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
         }
     }
 
-    let project: String
-    let jobs: JobsStats
-    let proofs: ProofsStats
-    let bugs: BugsStats
-    let projectMemoryJourneys: Int
-    let usage: UsageSummary
+    public let project: String
+    public let jobs: JobsStats
+    public let proofs: ProofsStats
+    public let bugs: BugsStats
+    public let projectMemoryJourneys: Int
+    public let usage: UsageSummary
 
-    init(
+    public init(
         project: String = "all",
         jobs: JobsStats = .init(),
         proofs: ProofsStats = .init(),
@@ -773,7 +776,7 @@ struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
         self.usage = usage
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         project = (try? c.decode(String.self, forKey: .project)) ?? "all"
         jobs = (try? c.decode(JobsStats.self, forKey: .jobs)) ?? .init()
@@ -789,16 +792,16 @@ struct SFMetricsSnapshot: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFMemoryJourney: Decodable, Equatable, Sendable {
-    let id: String
-    let criterion: String
-    let expected: String
-    let steps: [String]
-    let command: [String]
-    let firstVerifiedJob: String
-    let lastVerifiedJob: String
+public struct SFMemoryJourney: Decodable, Equatable, Sendable {
+    public let id: String
+    public let criterion: String
+    public let expected: String
+    public let steps: [String]
+    public let command: [String]
+    public let firstVerifiedJob: String
+    public let lastVerifiedJob: String
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? ""
         criterion = (try? c.decode(String.self, forKey: .criterion)) ?? ""
@@ -816,34 +819,34 @@ struct SFMemoryJourney: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFMemoryResponse: Decodable, Equatable, Sendable {
-    let project: String
-    let journeys: [SFMemoryJourney]
+public struct SFMemoryResponse: Decodable, Equatable, Sendable {
+    public let project: String
+    public let journeys: [SFMemoryJourney]
 }
 
-struct SFDesignResponse: Decodable, Equatable, Sendable {
-    struct Policy: Decodable, Equatable, Sendable {
-        struct ViewSpec: Decodable, Equatable, Sendable {
-            let id: String
-            let path: String
+public struct SFDesignResponse: Decodable, Equatable, Sendable {
+    public struct Policy: Decodable, Equatable, Sendable {
+        public struct ViewSpec: Decodable, Equatable, Sendable {
+            public let id: String
+            public let path: String
         }
-        let font: String?
-        let views: [ViewSpec]?
+        public let font: String?
+        public let views: [ViewSpec]?
     }
-    let project: String
-    let configured: Bool
-    let policy: Policy?
+    public let project: String
+    public let configured: Bool
+    public let policy: Policy?
 }
 
-struct SFAllocationRPC: Decodable, Equatable, Sendable {
-    let tasks: Int
-    let tasksPerProject: Int
-    let workers: Int
-    let unblockers: Int
-    let tasksRunning: Int
-    let unblockersRunning: Int
+public struct SFAllocationRPC: Decodable, Equatable, Sendable {
+    public let tasks: Int
+    public let tasksPerProject: Int
+    public let workers: Int
+    public let unblockers: Int
+    public let tasksRunning: Int
+    public let unblockersRunning: Int
 
-    init(
+    public init(
         tasks: Int = 2,
         tasksPerProject: Int = 0,
         workers: Int = 2,
@@ -859,7 +862,7 @@ struct SFAllocationRPC: Decodable, Equatable, Sendable {
         self.unblockersRunning = unblockersRunning
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         tasks = (try? c.decode(Int.self, forKey: .tasks)) ?? 2
         tasksPerProject = (try? c.decode(Int.self, forKey: .tasksPerProject)) ?? 0
@@ -877,24 +880,24 @@ struct SFAllocationRPC: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFOverviewSnapshot: Decodable, Equatable, Sendable {
-    let schemaVersion: Int
-    let version: SFVersionInfo
-    let sfHome: String
-    let bugSeverities: [String]
-    let bugCategories: [String]
-    let service: SFServiceStatus
-    let allocation: SFAllocationRPC
-    let unblockPolicy: SFUnblockPolicy
-    let projects: [SFProjectSummary]
-    let jobs: [SFJobSummary]
-    let mergeQueue: [SFMergeQueueEntry]
-    let unblockRuns: [SFUnblockRunItem]
-    let qaRuns: [SFQARunItem]
-    let bugs: [SFBugItem]
-    let metrics: SFMetricsSnapshot
+public struct SFOverviewSnapshot: Decodable, Equatable, Sendable {
+    public let schemaVersion: Int
+    public let version: SFVersionInfo
+    public let sfHome: String
+    public let bugSeverities: [String]
+    public let bugCategories: [String]
+    public let service: SFServiceStatus
+    public let allocation: SFAllocationRPC
+    public let unblockPolicy: SFUnblockPolicy
+    public let projects: [SFProjectSummary]
+    public let jobs: [SFJobSummary]
+    public let mergeQueue: [SFMergeQueueEntry]
+    public let unblockRuns: [SFUnblockRunItem]
+    public let qaRuns: [SFQARunItem]
+    public let bugs: [SFBugItem]
+    public let metrics: SFMetricsSnapshot
 
-    init(
+    public init(
         schemaVersion: Int = 1,
         version: SFVersionInfo = .init(),
         sfHome: String = "",
@@ -928,7 +931,7 @@ struct SFOverviewSnapshot: Decodable, Equatable, Sendable {
         self.metrics = metrics
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = (try? c.decode(Int.self, forKey: .schemaVersion)) ?? 1
         version = (try? c.decode(SFVersionInfo.self, forKey: .version)) ?? .init()
@@ -961,31 +964,31 @@ struct SFOverviewSnapshot: Decodable, Equatable, Sendable {
     }
 }
 
-struct SFActionAck: Decodable, Equatable, Sendable {
-    let id: String?
-    let state: String?
-    let launched: Bool?
-    let project: String?
+public struct SFActionAck: Decodable, Equatable, Sendable {
+    public let id: String?
+    public let state: String?
+    public let launched: Bool?
+    public let project: String?
 }
 
-struct SFBugReportDraft: Sendable {
-    var project: String
-    var title: String
-    var observed: String
-    var expected: String
-    var severity: String
-    var category: String
-    var file: String
-    var guardrail: String
-    var submitJob: Bool
+public struct SFBugReportDraft: Sendable {
+    public var project: String
+    public var title: String
+    public var observed: String
+    public var expected: String
+    public var severity: String
+    public var category: String
+    public var file: String
+    public var guardrail: String
+    public var submitJob: Bool
 }
 
-enum SoftwareFactoryClientError: LocalizedError, Equatable {
+public enum SoftwareFactoryClientError: LocalizedError, Equatable {
     case binaryNotFound
     case rpcFailed(String)
     case decodingFailed(String)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .binaryNotFound:
             return "Commande `sf` introuvable. Installe SoftwareFactory dans ~/.local/bin/sf."
@@ -999,9 +1002,9 @@ enum SoftwareFactoryClientError: LocalizedError, Equatable {
 
 // MARK: - Unified Local + SSH RPC Client
 
-final class SoftwareFactoryClient: @unchecked Sendable {
-    typealias Transport = @Sendable (_ target: KanbanMachineTarget, _ method: String, _ payload: Data, _ timeout: TimeInterval) throws -> Data
-    typealias UsageHistoryLoader = @Sendable (_ target: KanbanMachineTarget, _ sfHome: String) throws -> [SFUsagePoint]
+public final class SoftwareFactoryClient: @unchecked Sendable {
+    public typealias Transport = @Sendable (_ target: KanbanMachineTarget, _ method: String, _ payload: Data, _ timeout: TimeInterval) throws -> Data
+    public typealias UsageHistoryLoader = @Sendable (_ target: KanbanMachineTarget, _ sfHome: String) throws -> [SFUsagePoint]
 
     private let sfHomeURL: URL
     private let explicitBinaryPath: String?
@@ -1009,7 +1012,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
     private let usageHistoryLoader: UsageHistoryLoader
     private let queue = DispatchQueue(label: "com.agentdouble.termia.sf-client", qos: .userInitiated)
 
-    init(
+    public init(
         sfHomeURL: URL? = nil,
         binaryPath: String? = nil,
         transport: Transport? = nil,
@@ -1043,7 +1046,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         }
     }
 
-    static func resolveLocalBinary(explicitPath: String? = nil) -> String? {
+    public static func resolveLocalBinary(explicitPath: String? = nil) -> String? {
         if let explicitPath {
             return explicitPath.isEmpty ? nil : explicitPath
         }
@@ -1091,7 +1094,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         }
     }
 
-    func callSync<T: Decodable>(
+    public func callSync<T: Decodable>(
         target: KanbanMachineTarget,
         method: String,
         params: [String: Any] = [:],
@@ -1129,7 +1132,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         }
     }
 
-    func call<T: Decodable & Sendable>(
+    public func call<T: Decodable & Sendable>(
         target: KanbanMachineTarget,
         method: String,
         params: [String: Any] = [:],
@@ -1173,7 +1176,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         }
     }
 
-    func callRawJSON(
+    public func callRawJSON(
         target: KanbanMachineTarget,
         method: String,
         params: [String: Any] = [:],
@@ -1219,7 +1222,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
 
     // MARK: - High-Level Operations
 
-    func fetchOverview(
+    public func fetchOverview(
         target: KanbanMachineTarget,
         project: String? = nil,
         completion: @escaping @MainActor (Result<SFOverviewSnapshot, Error>) -> Void
@@ -1229,7 +1232,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "overview", params: params, as: SFOverviewSnapshot.self, completion: completion)
     }
 
-    func serviceAction(
+    public func serviceAction(
         target: KanbanMachineTarget,
         action: String,
         params: [String: Any] = [:],
@@ -1238,14 +1241,14 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "service.\(action)", params: params, as: SFServiceStatus.self, completion: completion)
     }
 
-    func syncKanban(
+    public func syncKanban(
         target: KanbanMachineTarget,
         completion: @escaping @MainActor (Result<SFActionAck, Error>) -> Void
     ) {
         call(target: target, method: "service.sync", params: [:], as: SFActionAck.self, completion: completion)
     }
 
-    func submitJob(
+    public func submitJob(
         target: KanbanMachineTarget,
         project: String,
         request: String,
@@ -1261,7 +1264,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func resumeJob(
+    public func resumeJob(
         target: KanbanMachineTarget,
         jobID: String,
         feedback: String = "",
@@ -1276,7 +1279,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func reviseJob(
+    public func reviseJob(
         target: KanbanMachineTarget,
         jobID: String,
         feedback: String,
@@ -1291,7 +1294,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func answerJob(
+    public func answerJob(
         target: KanbanMachineTarget,
         jobID: String,
         text: String,
@@ -1306,7 +1309,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func setPause(
+    public func setPause(
         target: KanbanMachineTarget,
         all: Bool = false,
         project: String? = nil,
@@ -1321,7 +1324,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "policy.pause.set", params: params, as: SFActionAck.self, completion: completion)
     }
 
-    func setAutoMerge(
+    public func setAutoMerge(
         target: KanbanMachineTarget,
         all: Bool = false,
         project: String? = nil,
@@ -1334,7 +1337,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "policy.auto_merge.set", params: params, as: SFActionAck.self, completion: completion)
     }
 
-    func setFullAuto(
+    public func setFullAuto(
         target: KanbanMachineTarget,
         project: String,
         enabled: Bool,
@@ -1346,7 +1349,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "policy.full_auto.set", params: params, as: SFActionAck.self, completion: completion)
     }
 
-    func setProjectBranch(
+    public func setProjectBranch(
         target: KanbanMachineTarget,
         project: String,
         branch: String,
@@ -1361,7 +1364,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func saveQAPolicy(
+    public func saveQAPolicy(
         target: KanbanMachineTarget,
         project: String,
         bugHunt: Bool,
@@ -1377,7 +1380,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func runQA(
+    public func runQA(
         target: KanbanMachineTarget,
         project: String,
         staticOnly: Bool,
@@ -1400,7 +1403,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func reportBug(
+    public func reportBug(
         target: KanbanMachineTarget,
         draft: SFBugReportDraft,
         completion: @escaping @MainActor (Result<SFActionAck, Error>) -> Void
@@ -1425,7 +1428,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func resolveBug(
+    public func resolveBug(
         target: KanbanMachineTarget,
         bugID: String,
         status: String = "fixed",
@@ -1437,7 +1440,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "bugs.resolve", params: params, as: SFBugItem.self, completion: completion)
     }
 
-    func saveUnblockPolicy(
+    public func saveUnblockPolicy(
         target: KanbanMachineTarget,
         policy: SFUnblockPolicy,
         completion: @escaping @MainActor (Result<SFUnblockPolicy, Error>) -> Void
@@ -1457,7 +1460,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func runUnblock(
+    public func runUnblock(
         target: KanbanMachineTarget,
         jobID: String? = nil,
         force: Bool = false,
@@ -1468,7 +1471,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "unblock.run", params: params, as: SFActionAck.self, completion: completion)
     }
 
-    func cancelMergeQueue(
+    public func cancelMergeQueue(
         target: KanbanMachineTarget,
         slug: String,
         number: Int,
@@ -1483,7 +1486,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         )
     }
 
-    func fetchMemory(
+    public func fetchMemory(
         target: KanbanMachineTarget,
         project: String,
         completion: @escaping @MainActor (Result<SFMemoryResponse, Error>) -> Void
@@ -1491,7 +1494,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "memory.list", params: ["project": project], as: SFMemoryResponse.self, completion: completion)
     }
 
-    func fetchDesign(
+    public func fetchDesign(
         target: KanbanMachineTarget,
         project: String,
         completion: @escaping @MainActor (Result<SFDesignResponse, Error>) -> Void
@@ -1499,7 +1502,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         call(target: target, method: "design.show", params: ["project": project], as: SFDesignResponse.self, completion: completion)
     }
 
-    func fetchUsageHistory(
+    public func fetchUsageHistory(
         target: KanbanMachineTarget,
         sfHome: String = "",
         completion: @escaping @MainActor (Result<[SFUsagePoint], Error>) -> Void
@@ -1516,7 +1519,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         }
     }
 
-    static func defaultLoadUsageHistory(
+    public static func defaultLoadUsageHistory(
         target: KanbanMachineTarget,
         sfHome: String,
         defaultLocalHome: URL
@@ -1551,7 +1554,7 @@ final class SoftwareFactoryClient: @unchecked Sendable {
         }
     }
 
-    static func readUsageHistorySQLite(at url: URL) throws -> [SFUsagePoint] {
+    public static func readUsageHistorySQLite(at url: URL) throws -> [SFUsagePoint] {
         var db: OpaquePointer?
         let rc = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil)
         guard rc == SQLITE_OK, let db else {

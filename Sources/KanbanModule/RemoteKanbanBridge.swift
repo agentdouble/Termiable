@@ -1,73 +1,87 @@
+import AppUI
+import RemoteSSH
 import CryptoKit
 import Foundation
 
 /// Identifies which machine owns the active Kanban board and SoftwareFactory state.
-enum KanbanMachineTarget: Equatable, Hashable, Sendable {
+public enum KanbanMachineTarget: Equatable, Hashable, Sendable {
     case local
     case remote(SSHConnection)
 
-    var connectionID: UUID? {
+    public var connectionID: UUID? {
         switch self {
         case .local: return nil
         case .remote(let connection): return connection.id
         }
     }
 
-    var connection: SSHConnection? {
+    public var connection: SSHConnection? {
         switch self {
         case .local: return nil
         case .remote(let connection): return connection
         }
     }
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
         case .local: return "Ce Mac"
         case .remote(let connection): return connection.name
         }
     }
 
-    var isRemote: Bool {
+    public var isRemote: Bool {
         if case .remote = self { return true }
         return false
     }
 }
 
-struct RemoteKanbanProject: Codable, Equatable, Sendable {
-    let id: String?
-    let name: String
-    let path: String
+public struct RemoteKanbanProject: Codable, Equatable, Sendable {
+    public let id: String?
+    public let name: String
+    public let path: String
 }
 
-struct RemoteKanbanLoadResult: Equatable, Sendable {
-    let kanbanPath: String
-    let fingerprint: String
-    let unchanged: Bool
-    let document: KanbanBoardDocument?
-    let rawData: Data?
-    let projects: [RemoteKanbanProject]
+public struct RemoteKanbanLoadResult: Equatable, Sendable {
+    public let kanbanPath: String
+    public let fingerprint: String
+    public let unchanged: Bool
+    public let document: KanbanBoardDocument?
+    public let rawData: Data?
+    public let projects: [RemoteKanbanProject]
 }
 
-struct RemoteKanbanMutateResult: Equatable, Sendable {
-    let kanbanPath: String
-    let fingerprint: String
-    let document: KanbanBoardDocument
-    let rawData: Data
+public struct RemoteKanbanMutateResult: Equatable, Sendable {
+    public let kanbanPath: String
+    public let fingerprint: String
+    public let document: KanbanBoardDocument
+    public let rawData: Data
 }
 
-struct RemoteSFSettingsPayload: Decodable, Equatable, Sendable {
-    struct ProjectRow: Decodable, Equatable, Sendable {
-        let name: String
-        let profile: String
+public struct SFCommandResult: Equatable, Sendable {
+    public let exitCode: Int32
+    public let stdout: String
+    public let stderr: String
+
+    public init(exitCode: Int32, stdout: String, stderr: String) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+    }
+}
+
+public struct RemoteSFSettingsPayload: Decodable, Equatable, Sendable {
+    public struct ProjectRow: Decodable, Equatable, Sendable {
+        public let name: String
+        public let profile: String
     }
 
-    let sfBinary: String?
-    let sfHome: String
-    let dbPresent: Bool
-    let settings: [String: String]
-    let projects: [ProjectRow]
-    let tasksRunning: Int
-    let unblockersRunning: Int
+    public let sfBinary: String?
+    public let sfHome: String
+    public let dbPresent: Bool
+    public let settings: [String: String]
+    public let projects: [ProjectRow]
+    public let tasksRunning: Int
+    public let unblockersRunning: Int
 
     private enum CodingKeys: String, CodingKey {
         case sfBinary = "sf_binary"
@@ -80,28 +94,28 @@ struct RemoteSFSettingsPayload: Decodable, Equatable, Sendable {
     }
 }
 
-struct RemoteActivitySnapshotPayload: Decodable, Equatable, Sendable {
-    struct PlanTask: Decodable, Equatable, Sendable {
-        let id: String
-        let instructions: String
+public struct RemoteActivitySnapshotPayload: Decodable, Equatable, Sendable {
+    public struct PlanTask: Decodable, Equatable, Sendable {
+        public let id: String
+        public let instructions: String
     }
 
-    struct EventRow: Decodable, Equatable, Sendable {
-        let seq: Int
-        let time: String
-        let kind: String
-        let detail: String
+    public struct EventRow: Decodable, Equatable, Sendable {
+        public let seq: Int
+        public let time: String
+        public let kind: String
+        public let detail: String
     }
 
-    struct UnblockRow: Decodable, Equatable, Sendable {
-        let id: String
-        let state: String
-        let action: String
-        let summary: String
-        let sfCommit: String
-        let sfBranch: String
-        let error: String
-        let createdAt: String
+    public struct UnblockRow: Decodable, Equatable, Sendable {
+        public let id: String
+        public let state: String
+        public let action: String
+        public let summary: String
+        public let sfCommit: String
+        public let sfBranch: String
+        public let error: String
+        public let createdAt: String
 
         private enum CodingKeys: String, CodingKey {
             case id, state, action, summary, error
@@ -111,15 +125,15 @@ struct RemoteActivitySnapshotPayload: Decodable, Equatable, Sendable {
         }
     }
 
-    struct SourceRow: Decodable, Equatable, Sendable {
-        let path: String
-        let title: String
-        let kind: String
-        let mtime: Double
-        let size: Int
-        let isLive: Bool
-        let attemptTag: String?
-        let messagePath: String?
+    public struct SourceRow: Decodable, Equatable, Sendable {
+        public let path: String
+        public let title: String
+        public let kind: String
+        public let mtime: Double
+        public let size: Int
+        public let isLive: Bool
+        public let attemptTag: String?
+        public let messagePath: String?
 
         private enum CodingKeys: String, CodingKey {
             case path, title, kind, mtime, size
@@ -129,18 +143,18 @@ struct RemoteActivitySnapshotPayload: Decodable, Equatable, Sendable {
         }
     }
 
-    let jobID: String
-    let state: String
-    let attempt: Int
-    let isControllerLive: Bool
-    let feedback: String?
-    let activeUnblockRunID: String?
-    let activeUnblockStage: String?
-    let planTasks: [PlanTask]
-    let planCriteria: [String]
-    let events: [EventRow]
-    let unblockRuns: [UnblockRow]
-    let sources: [SourceRow]
+    public let jobID: String
+    public let state: String
+    public let attempt: Int
+    public let isControllerLive: Bool
+    public let feedback: String?
+    public let activeUnblockRunID: String?
+    public let activeUnblockStage: String?
+    public let planTasks: [PlanTask]
+    public let planCriteria: [String]
+    public let events: [EventRow]
+    public let unblockRuns: [UnblockRow]
+    public let sources: [SourceRow]
 
     private enum CodingKeys: String, CodingKey {
         case state, attempt, feedback, events, sources
@@ -157,8 +171,8 @@ struct RemoteActivitySnapshotPayload: Decodable, Equatable, Sendable {
 /// Stateless SSH bridge for remote Kanban boards, live SoftwareFactory activity logs,
 /// and SoftwareFactory settings. Uses stdlib-only Python 3 on the remote host with
 /// atomic sibling `.kanban.json.lock` flock coordination and stdin JSON payloads.
-struct RemoteKanbanBridge: Sendable {
-    typealias CommandExecutor = @Sendable (
+public struct RemoteKanbanBridge: Sendable {
+    public typealias CommandExecutor = @Sendable (
         _ connection: SSHConnection,
         _ command: String,
         _ timeout: TimeInterval,
@@ -167,9 +181,9 @@ struct RemoteKanbanBridge: Sendable {
 
     private let executor: CommandExecutor
 
-    static let shared = RemoteKanbanBridge()
+    public static let shared = RemoteKanbanBridge()
 
-    init(executor: @escaping CommandExecutor = { connection, command, timeout, input in
+    public init(executor: @escaping CommandExecutor = { connection, command, timeout, input in
         try RemoteExecution.run(connection, command: command, timeout: timeout, input: input)
     }) {
         self.executor = executor
@@ -178,7 +192,7 @@ struct RemoteKanbanBridge: Sendable {
     // MARK: - Stable project IDs
 
     /// Deterministic UUID for a remote project path so UI filter selection stays stable across polls.
-    static func stableProjectUUID(connectionID: UUID, path: String) -> UUID {
+    public static func stableProjectUUID(connectionID: UUID, path: String) -> UUID {
         let normalized = KanbanTicket.standardizedPath(path)
         let seed = "mimpli-remote-project:\(connectionID.uuidString.lowercased()):\(normalized)"
         let digest = Array(SHA256.hash(data: Data(seed.utf8)))
@@ -195,7 +209,7 @@ struct RemoteKanbanBridge: Sendable {
 
     // MARK: - Board Load & Mutations
 
-    func loadBoard(
+    public func loadBoard(
         _ connection: SSHConnection,
         previousFingerprint: String? = nil,
         timeout: TimeInterval = 20
@@ -242,7 +256,7 @@ struct RemoteKanbanBridge: Sendable {
         )
     }
 
-    func mutateBoard(
+    public func mutateBoard(
         _ connection: SSHConnection,
         payload: [String: Any],
         timeout: TimeInterval = 25
@@ -261,7 +275,7 @@ struct RemoteKanbanBridge: Sendable {
         )
     }
 
-    func createTicket(_ connection: SSHConnection, ticket: KanbanTicket) throws -> RemoteKanbanMutateResult {
+    public func createTicket(_ connection: SSHConnection, ticket: KanbanTicket) throws -> RemoteKanbanMutateResult {
         let encoder = JSONEncoder()
         let ticketData = try encoder.encode(ticket)
         guard let ticketObject = try JSONSerialization.jsonObject(with: ticketData) as? [String: Any] else {
@@ -273,7 +287,7 @@ struct RemoteKanbanBridge: Sendable {
         ])
     }
 
-    func updateTicket(
+    public func updateTicket(
         _ connection: SSHConnection,
         id: UUID,
         title: String,
@@ -314,7 +328,7 @@ struct RemoteKanbanBridge: Sendable {
         ])
     }
 
-    func moveTicket(
+    public func moveTicket(
         _ connection: SSHConnection,
         id: UUID,
         to status: KanbanStatus,
@@ -335,21 +349,21 @@ struct RemoteKanbanBridge: Sendable {
         return try mutateBoard(connection, payload: payload)
     }
 
-    func deleteTicket(_ connection: SSHConnection, id: UUID) throws -> RemoteKanbanMutateResult {
+    public func deleteTicket(_ connection: SSHConnection, id: UUID) throws -> RemoteKanbanMutateResult {
         try mutateBoard(connection, payload: [
             "op": "delete",
             "id": id.uuidString,
         ])
     }
 
-    func deleteTickets(_ connection: SSHConnection, ids: [UUID]) throws -> RemoteKanbanMutateResult {
+    public func deleteTickets(_ connection: SSHConnection, ids: [UUID]) throws -> RemoteKanbanMutateResult {
         try mutateBoard(connection, payload: [
             "op": "delete_many",
             "ids": ids.map(\.uuidString),
         ])
     }
 
-    func setProjectPaused(
+    public func setProjectPaused(
         _ connection: SSHConnection,
         paused: Bool,
         name: String,
@@ -366,7 +380,7 @@ struct RemoteKanbanBridge: Sendable {
         return try mutateBoard(connection, payload: payload)
     }
 
-    func setAllPaused(
+    public func setAllPaused(
         _ connection: SSHConnection,
         paused: Bool,
         clearProjects: Bool,
@@ -380,7 +394,7 @@ struct RemoteKanbanBridge: Sendable {
         ])
     }
 
-    func setTicketPaused(
+    public func setTicketPaused(
         _ connection: SSHConnection,
         id: UUID,
         paused: Bool,
@@ -394,7 +408,7 @@ struct RemoteKanbanBridge: Sendable {
         ])
     }
 
-    func resumeTicket(
+    public func resumeTicket(
         _ connection: SSHConnection,
         id: UUID,
         updatedAt: Date = Date()
@@ -406,7 +420,7 @@ struct RemoteKanbanBridge: Sendable {
         ])
     }
 
-    func setProjectColor(
+    public func setProjectColor(
         _ connection: SSHConnection,
         color: KanbanProjectColor?,
         projectKey: String,
@@ -425,7 +439,7 @@ struct RemoteKanbanBridge: Sendable {
 
     // MARK: - Live Activity
 
-    func loadActivitySnapshot(
+    public func loadActivitySnapshot(
         _ connection: SSHConnection,
         jobID: String,
         prURLs: [String] = [],
@@ -445,7 +459,7 @@ struct RemoteKanbanBridge: Sendable {
         return Self.buildActivitySnapshot(from: payload)
     }
 
-    func readActivityLogTail(
+    public func readActivityLogTail(
         _ connection: SSHConnection,
         remotePath: String,
         maxBytes: Int = 262_144,
@@ -467,7 +481,7 @@ struct RemoteKanbanBridge: Sendable {
 
     // MARK: - SoftwareFactory Settings
 
-    func loadSFSettings(
+    public func loadSFSettings(
         _ connection: SSHConnection,
         timeout: TimeInterval = 20
     ) throws -> RemoteSFSettingsPayload {
@@ -480,7 +494,7 @@ struct RemoteKanbanBridge: Sendable {
         return try JSONDecoder().decode(RemoteSFSettingsPayload.self, from: data)
     }
 
-    func runSFCommand(
+    public func runSFCommand(
         _ connection: SSHConnection,
         arguments: [String],
         timeout: TimeInterval = 60
@@ -520,7 +534,7 @@ struct RemoteKanbanBridge: Sendable {
         )
     }
 
-    static func buildActivitySnapshot(from payload: RemoteActivitySnapshotPayload) -> KanbanTaskActivitySnapshot {
+    public static func buildActivitySnapshot(from payload: RemoteActivitySnapshotPayload) -> KanbanTaskActivitySnapshot {
         let timeline = payload.events.compactMap { row -> KanbanTimelineEntry? in
             guard let summary = KanbanAgentActivityStore.formatEventSummary(kind: row.kind, detail: row.detail) else {
                 return nil
@@ -652,9 +666,9 @@ struct RemoteKanbanBridge: Sendable {
 
     // MARK: - Embedded Python 3 bridge scripts (stdlib only)
 
-    static var kanbanBridgeScript: String { RemotePythonScripts.source(named: "kanban_bridge.py") }
+    public static var kanbanBridgeScript: String { RemotePythonScripts.source(named: "kanban_bridge.py") }
 
-    static var activityBridgeScript: String { RemotePythonScripts.source(named: "sf_activity.py") }
+    public static var activityBridgeScript: String { RemotePythonScripts.source(named: "sf_activity.py") }
 
-    static var sfSettingsBridgeScript: String { RemotePythonScripts.source(named: "sf_settings.py") }
+    public static var sfSettingsBridgeScript: String { RemotePythonScripts.source(named: "sf_settings.py") }
 }

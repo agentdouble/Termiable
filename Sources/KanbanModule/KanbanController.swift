@@ -1,59 +1,61 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
-enum KanbanRemoteSyncState: Equatable {
+public enum KanbanRemoteSyncState: Equatable {
     case idle
     case loading
     case error(String)
 }
 
-final class KanbanController: NSViewController {
-    var onCreateTicket: ((KanbanTicketDraft) -> Void)?
-    var onUpdateTicket: ((UUID, KanbanTicketDraft) -> Void)?
-    var onMoveTicket: ((UUID, KanbanStatus, Int?) -> Void)?
-    var onDeleteTicket: ((UUID) -> Void)?
-    var onDeleteTickets: (([UUID]) -> Void)?
-    var onOpenURL: ((URL) -> Void)?
-    var onToggleProjectPause: ((String, String?, Bool) -> Void)?
-    var onToggleAllPause: ((Bool, Bool) -> Void)?
-    var onToggleTicketPause: ((UUID, Bool) -> Void)?
-    var onResumeTicket: ((UUID) -> Void)?
-    var onOpenSFSettings: ((String?) -> Void)?
-    var onSelectProjectColor: ((String, KanbanProjectColor?) -> Void)?
-    var onSelectMachine: ((UUID?) -> Void)?
-    var onRefreshRemote: (() -> Void)?
-    var onVisibilityChanged: ((Bool) -> Void)?
-    var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
+public final class KanbanController: NSViewController {
+    public var onCreateTicket: ((KanbanTicketDraft) -> Void)?
+    public var onUpdateTicket: ((UUID, KanbanTicketDraft) -> Void)?
+    public var onMoveTicket: ((UUID, KanbanStatus, Int?) -> Void)?
+    public var onDeleteTicket: ((UUID) -> Void)?
+    public var onDeleteTickets: (([UUID]) -> Void)?
+    public var onOpenURL: ((URL) -> Void)?
+    public var onToggleProjectPause: ((String, String?, Bool) -> Void)?
+    public var onToggleAllPause: ((Bool, Bool) -> Void)?
+    public var onToggleTicketPause: ((UUID, Bool) -> Void)?
+    public var onResumeTicket: ((UUID) -> Void)?
+    public var onOpenSFSettings: ((String?) -> Void)?
+    public var onSelectProjectColor: ((String, KanbanProjectColor?) -> Void)?
+    public var onSelectMachine: ((UUID?) -> Void)?
+    public var onRefreshRemote: (() -> Void)?
+    public var onVisibilityChanged: ((Bool) -> Void)?
+    public var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
-    private(set) var tickets: [KanbanTicket] = []
-    private(set) var projects: [KanbanProjectOption] = []
-    private(set) var pauseState = KanbanPauseState()
-    private(set) var projectColors: [String: KanbanProjectColor] = [:]
-    private(set) var colorResolver = KanbanProjectPaletteResolver()
-    private(set) var selectedProjectID: UUID?
-    private(set) var connections: [SSHConnection] = []
-    private(set) var machineTarget: KanbanMachineTarget = .local
-    private(set) var remoteSyncState: KanbanRemoteSyncState = .idle
-    var remoteBridge: RemoteKanbanBridge = .shared
-    var defaultCreateProjectID: UUID?
+    public private(set) var tickets: [KanbanTicket] = []
+    public private(set) var projects: [KanbanProjectOption] = []
+    public private(set) var pauseState = KanbanPauseState()
+    public private(set) var projectColors: [String: KanbanProjectColor] = [:]
+    public private(set) var colorResolver = KanbanProjectPaletteResolver()
+    public private(set) var selectedProjectID: UUID?
+    public private(set) var connections: [SSHConnection] = []
+    public private(set) var machineTarget: KanbanMachineTarget = .local
+    public private(set) var remoteSyncState: KanbanRemoteSyncState = .idle
+    public var remoteBridge: RemoteKanbanBridge = .shared
+    public var defaultCreateProjectID: UUID?
 
     private let topBar = NSView()
     private let leftControls = NSStackView()
     private var leftControlsLeading: NSLayoutConstraint?
     private var headerInset: CGFloat = 0
-    let machineSelector: NSPopUpButton = WorkspacePopUpButton()
+    public let machineSelector: NSPopUpButton = WorkspacePopUpButton()
     private let projectFilter: NSPopUpButton = WorkspacePopUpButton()
-    let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
-    let columnsButton = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Afficher ou replier des colonnes", title: "Colonnes")
-    let remoteStatusButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser le Kanban distant", title: "")
-    let sfSettingsButton = WorkspaceButton(symbol: "slider.horizontal.3", help: "Réglages SoftwareFactory", title: "")
+    public let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
+    public let columnsButton = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Afficher ou replier des colonnes", title: "Colonnes")
+    public let remoteStatusButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser le Kanban distant", title: "")
+    public let sfSettingsButton = WorkspaceButton(symbol: "slider.horizontal.3", help: "Réglages SoftwareFactory", title: "")
     private let newButton = WorkspaceButton(symbol: "plus", help: "New Task", title: "New", emphasized: true)
-    let boardScroll = KanbanBoardScrollView()
+    public let boardScroll = KanbanBoardScrollView()
     private let boardContent = KanbanDoubleClickView()
     private let columnsStack = NSStackView()
     private var columnViews: [KanbanStatus: KanbanColumnView] = [:]
     private var columnWidthConstraints: [NSLayoutConstraint] = []
-    private(set) var collapsedColumns: Set<KanbanStatus> = [.rejected]
-    var isRejectedColumnCollapsed: Bool { collapsedColumns.contains(.rejected) }
+    public private(set) var collapsedColumns: Set<KanbanStatus> = [.rejected]
+    public var isRejectedColumnCollapsed: Bool { collapsedColumns.contains(.rejected) }
 
     private var pendingFocusTicketID: UUID?
     private var pendingFallbackFocus: (status: KanbanStatus, index: Int)?
@@ -67,7 +69,7 @@ final class KanbanController: NSViewController {
         }
     }
 
-    override func loadView() {
+    public override func loadView() {
         let root = KanbanBoardRootView()
         root.onNewTaskShortcut = { [weak self] in self?.presentEditor(existing: nil, status: .todo) }
         root.onArrowEnter = { [weak self] in self?.focusFirstCard() }
@@ -299,7 +301,7 @@ final class KanbanController: NSViewController {
         boardScroll.syncDocumentFrame()
     }
 
-    func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
+    public func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
         self.connections = connections
         self.machineTarget = selected
         guard isViewLoaded else { return }
@@ -307,7 +309,7 @@ final class KanbanController: NSViewController {
         updateRemoteStatusButton()
     }
 
-    func setRemoteSyncState(_ state: KanbanRemoteSyncState) {
+    public func setRemoteSyncState(_ state: KanbanRemoteSyncState) {
         remoteSyncState = state
         guard isViewLoaded else { return }
         updateRemoteStatusButton()
@@ -391,7 +393,7 @@ final class KanbanController: NSViewController {
         onRefreshRemote?()
     }
 
-    func update(
+    public func update(
         tickets: [KanbanTicket],
         projects: [KanbanProjectOption],
         pauseState: KanbanPauseState = KanbanPauseState(),
@@ -417,7 +419,7 @@ final class KanbanController: NSViewController {
         boardScroll.syncDocumentFrame()
     }
 
-    func setProjectFilter(_ projectID: UUID?) {
+    public func setProjectFilter(_ projectID: UUID?) {
         if let projectID, projects.contains(where: { $0.id == projectID }) {
             selectedProjectID = projectID
         } else {
@@ -431,7 +433,7 @@ final class KanbanController: NSViewController {
         boardScroll.syncDocumentFrame()
     }
 
-    var filteredTickets: [KanbanTicket] {
+    public var filteredTickets: [KanbanTicket] {
         guard let selectedProjectID else { return tickets }
         let selected = projects.first(where: { $0.id == selectedProjectID })
         let isRemote = machineTarget.isRemote
@@ -469,32 +471,32 @@ final class KanbanController: NSViewController {
         return nil
     }
 
-    func cards(in status: KanbanStatus) -> [KanbanTicket] {
+    public func cards(in status: KanbanStatus) -> [KanbanTicket] {
         filteredTickets.filter { $0.status == status }
     }
 
-    func cardViews(in status: KanbanStatus) -> [KanbanCardView] {
+    public func cardViews(in status: KanbanStatus) -> [KanbanCardView] {
         columnViews[status]?.cardViews ?? []
     }
 
-    func columnView(for status: KanbanStatus) -> NSView? {
+    public func columnView(for status: KanbanStatus) -> NSView? {
         columnViews[status]
     }
 
-    func columnBodyView(for status: KanbanStatus) -> NSView? {
+    public func columnBodyView(for status: KanbanStatus) -> NSView? {
         columnViews[status]?.bodyDocumentView
     }
 
-    func setHeaderInset(_ inset: CGFloat) {
+    public func setHeaderInset(_ inset: CGFloat) {
         headerInset = max(0, inset.rounded())
         leftControlsLeading?.constant = max(14, headerInset > 0 ? headerInset + 10 : 14)
     }
 
-    func setRejectedColumnCollapsed(_ collapsed: Bool) {
+    public func setRejectedColumnCollapsed(_ collapsed: Bool) {
         setColumn(.rejected, collapsed: collapsed)
     }
 
-    func setColumn(_ status: KanbanStatus, collapsed: Bool) {
+    public func setColumn(_ status: KanbanStatus, collapsed: Bool) {
         if collapsed {
             if !collapsedColumns.contains(status) && collapsedColumns.count + 1 >= KanbanStatus.allCases.count {
                 return
@@ -518,7 +520,7 @@ final class KanbanController: NSViewController {
         }
     }
 
-    func minimumBoardWidth() -> CGFloat {
+    public func minimumBoardWidth() -> CGFloat {
         let statuses = KanbanStatus.allCases
         var collapsedCount = 0
         var expandedCount = 0
@@ -545,7 +547,7 @@ final class KanbanController: NSViewController {
         }
     }
 
-    func buildColumnsMenu() -> NSMenu {
+    public func buildColumnsMenu() -> NSMenu {
         let menu = NSMenu(title: "Colonnes")
         for status in KanbanStatus.allCases {
             let visible = !collapsedColumns.contains(status)
@@ -569,12 +571,12 @@ final class KanbanController: NSViewController {
         return menu
     }
 
-    @objc func columnsButtonTapped() {
+    @objc public func columnsButtonTapped() {
         let menu = buildColumnsMenu()
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: columnsButton.bounds.height + 4), in: columnsButton)
     }
 
-    @objc func sfSettingsButtonTapped() {
+    @objc public func sfSettingsButtonTapped() {
         let selectedName = selectedProjectID.flatMap { id in projects.first { $0.id == id }?.name }
         onOpenSFSettings?(selectedName)
     }
@@ -622,7 +624,7 @@ final class KanbanController: NSViewController {
         NSLayoutConstraint.activate(columnWidthConstraints)
     }
 
-    func focusBoard() {
+    public func focusBoard() {
         guard isViewLoaded, let window = view.window, window.attachedSheet == nil else { return }
         if let responder = window.firstResponder as? NSView, responder.isDescendant(of: view) {
             return
@@ -638,34 +640,34 @@ final class KanbanController: NSViewController {
         }
     }
 
-    func handleTicketCreated(_ ticket: KanbanTicket) {
+    public func handleTicketCreated(_ ticket: KanbanTicket) {
         pendingFocusTicketID = ticket.id
         pendingFallbackFocus = nil
         if isViewLoaded { restorePendingFocusIfNeeded() }
         announce("Task created in \(ticket.status.title)")
     }
 
-    func focusTicket(id: UUID) {
+    public func focusTicket(id: UUID) {
         pendingFocusTicketID = id
         pendingFallbackFocus = nil
         if isViewLoaded { restorePendingFocusIfNeeded() }
     }
 
-    func handleTicketUpdated(id: UUID) {
+    public func handleTicketUpdated(id: UUID) {
         pendingFocusTicketID = id
         pendingFallbackFocus = nil
         if isViewLoaded { restorePendingFocusIfNeeded() }
         announce("Task saved")
     }
 
-    func handleTicketMoved(id: UUID, to status: KanbanStatus) {
+    public func handleTicketMoved(id: UUID, to status: KanbanStatus) {
         pendingFocusTicketID = id
         pendingFallbackFocus = nil
         if isViewLoaded { restorePendingFocusIfNeeded() }
         announce("Moved to \(status.title)")
     }
 
-    func handleTicketDeleted() {
+    public func handleTicketDeleted() {
         announce("Task deleted")
     }
 
@@ -896,11 +898,11 @@ final class KanbanController: NSViewController {
         onDeleteTicket?(ticketID)
     }
 
-    func clearAllButton(for status: KanbanStatus) -> WorkspaceButton? {
+    public func clearAllButton(for status: KanbanStatus) -> WorkspaceButton? {
         columnViews[status]?.clearAllButton
     }
 
-    func clearColumn(_ status: KanbanStatus) {
+    public func clearColumn(_ status: KanbanStatus) {
         let ids = filteredTickets.filter { $0.status == status }.map(\.id)
         guard !ids.isEmpty else { return }
         onDeleteTickets?(ids)
@@ -1035,7 +1037,7 @@ final class KanbanController: NSViewController {
         }
     }
 
-    func buildPauseMenu() -> NSMenu {
+    public func buildPauseMenu() -> NSMenu {
         let menu = NSMenu(title: "Pause")
         if pauseState.all {
             let resumeAll = NSMenuItem(title: "Reprendre tout", action: #selector(pauseMenuToggleAll(_:)), keyEquivalent: "")
@@ -1074,7 +1076,7 @@ final class KanbanController: NSViewController {
         return menu
     }
 
-    @objc func pauseButtonTapped() {
+    @objc public func pauseButtonTapped() {
         if let selectedProject, !pauseState.all {
             let isPaused = pauseState.isProjectPaused(name: selectedProject.name, path: selectedProject.path)
             onToggleProjectPause?(selectedProject.name, selectedProject.path, !isPaused)
@@ -1101,7 +1103,7 @@ final class KanbanController: NSViewController {
         presentEditor(existing: nil, status: .todo)
     }
 
-    func makeEditorSheet(
+    public func makeEditorSheet(
         existing: KanbanTicket?,
         status: KanbanStatus,
         focusReply: Bool = false,
@@ -1151,7 +1153,7 @@ final class KanbanController: NSViewController {
         return sheet
     }
 
-    func presentEditor(
+    public func presentEditor(
         existing: KanbanTicket?,
         status: KanbanStatus,
         focusReply: Bool = false,
@@ -1246,15 +1248,15 @@ private final class KanbanDoubleClickView: NSView {
     }
 }
 
-final class KanbanBoardScrollView: NSScrollView {
-    var minimumBoardWidth: () -> CGFloat = { 0 }
+public final class KanbanBoardScrollView: NSScrollView {
+    public var minimumBoardWidth: () -> CGFloat = { 0 }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         syncDocumentFrame()
     }
 
-    func syncDocumentFrame() {
+    public func syncDocumentFrame() {
         guard let doc = documentView else { return }
         let clipSize = contentView.bounds.size
         guard clipSize.width > 0 || clipSize.height > 0 else { return }

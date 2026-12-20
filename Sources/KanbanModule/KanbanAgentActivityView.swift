@@ -1,15 +1,17 @@
+import AppUI
+import RemoteSSH
 import AppKit
 
-final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
-    let jobID: String
-    let prURLs: [String]
-    let store: KanbanAgentActivityStore
-    var onOpenURL: ((URL) -> Void)?
-    var onSnapshotLoaded: ((KanbanTaskActivitySnapshot) -> Void)?
+public final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
+    public let jobID: String
+    public let prURLs: [String]
+    public let store: KanbanAgentActivityStore
+    public var onOpenURL: ((URL) -> Void)?
+    public var onSnapshotLoaded: ((KanbanTaskActivitySnapshot) -> Void)?
 
-    private(set) var snapshot: KanbanTaskActivitySnapshot?
-    private(set) var selectedSourceID: String?
-    private(set) var isRawMode = false
+    public private(set) var snapshot: KanbanTaskActivitySnapshot?
+    public private(set) var selectedSourceID: String?
+    public private(set) var isRawMode = false
     private var userSelectedSource = false
     private var lastRenderedKey = ""
     private var pollTimer: Timer?
@@ -21,10 +23,10 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
     private var pendingReload = false
     private var pendingForceScrollBottom = false
 
-    var loadSnapshot: ((String, [String]) -> KanbanTaskActivitySnapshot)?
-    var loadSourceContent: ((KanbanActivitySource, KanbanTaskActivitySnapshot) -> KanbanParsedLog)?
+    public var loadSnapshot: ((String, [String]) -> KanbanTaskActivitySnapshot)?
+    public var loadSourceContent: ((KanbanActivitySource, KanbanTaskActivitySnapshot) -> KanbanParsedLog)?
 
-    var isPollingActive: Bool {
+    public var isPollingActive: Bool {
         pollTimer != nil
     }
 
@@ -36,14 +38,14 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
     private let detailHeader = NSView()
     private let detailTitleLabel = WorkspaceTheme.label("", size: 12.5, color: WorkspaceTheme.text, weight: .semibold)
     private let detailMetaLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
-    let rawToggleButton = WorkspaceButton(symbol: "chevron.left.forwardslash.chevron.right", help: "Afficher le log brut", title: "Brut", symbolSize: 11)
+    public let rawToggleButton = WorkspaceButton(symbol: "chevron.left.forwardslash.chevron.right", help: "Afficher le log brut", title: "Brut", symbolSize: 11)
 
-    let markdownView = KanbanMarkdownTextView()
+    public let markdownView = KanbanMarkdownTextView()
     private let markdownScroll = NSScrollView()
-    let rawTextView = NSTextView()
+    public let rawTextView = NSTextView()
     private let rawScroll = NSScrollView()
 
-    init(
+    public init(
         jobID: String,
         prURLs: [String] = [],
         sfHomeURL: URL? = nil,
@@ -64,7 +66,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         setupUI()
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
     deinit {
         visibilityObserver.detach()
@@ -250,18 +252,18 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         ])
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         visibilityObserver.attach(to: window)
         reconcilePollTimer()
     }
 
-    override func viewDidHide() {
+    public override func viewDidHide() {
         super.viewDidHide()
         reconcilePollTimer()
     }
 
-    override func viewDidUnhide() {
+    public override func viewDidUnhide() {
         super.viewDidUnhide()
         if pollingRequested && window != nil && visibilityObserver.isVisible && !isHiddenOrHasHiddenAncestor {
             reloadAsync()
@@ -269,7 +271,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         reconcilePollTimer()
     }
 
-    func startPolling() {
+    public func startPolling() {
         pollingRequested = true
         if window != nil && visibilityObserver.isVisible && !isHiddenOrHasHiddenAncestor {
             reloadAsync()
@@ -277,7 +279,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         reconcilePollTimer()
     }
 
-    func stopPolling() {
+    public func stopPolling() {
         pollingRequested = false
         invalidatePollTimer()
     }
@@ -324,7 +326,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         pollTimer = nil
     }
 
-    func reloadSynchronously() {
+    public func reloadSynchronously() {
         loadGeneration += 1
         let snap = loadSnapshot?(jobID, prURLs) ?? store.loadSnapshot(jobID: jobID, prURLs: prURLs)
         let target = resolveSelectedSource(in: snap)
@@ -333,7 +335,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         reconcilePollTimer()
     }
 
-    func selectSource(id: String) {
+    public func selectSource(id: String) {
         loadGeneration += 1
         userSelectedSource = true
         selectedSourceID = id
@@ -341,7 +343,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         reloadAsync(forceScrollBottom: true)
     }
 
-    @objc func toggleRawMode() {
+    @objc public func toggleRawMode() {
         isRawMode.toggle()
         updateRawToggleAppearance()
         lastRenderedKey = ""
@@ -364,7 +366,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         }
     }
 
-    func reloadAsync(forceScrollBottom: Bool = false) {
+    public func reloadAsync(forceScrollBottom: Bool = false) {
         if isLoading {
             pendingReload = true
             pendingForceScrollBottom = pendingForceScrollBottom || forceScrollBottom
@@ -571,7 +573,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         return docHeight <= scrollView.contentView.bounds.height + 8 || (docHeight - visibleMaxY) <= 44
     }
 
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+    public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let raw = (link as? URL)?.absoluteString ?? (link as? String) ?? ""
         if let url = KanbanTicket.validWebURL(raw) {
             onOpenURL?(url)
@@ -580,7 +582,7 @@ final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         return false
     }
 
-    var sourceTitles: [String] {
+    public var sourceTitles: [String] {
         sourceRows.map(\.source.title)
     }
 }

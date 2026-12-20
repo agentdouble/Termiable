@@ -49,39 +49,17 @@ final class WorkspaceController: NSSplitViewController {
     var endingRemotePanes: Set<UUID> = []
     let archiveQueue = DispatchQueue(label: "Mimpli.WorktreeArchives", qos: .utility)
     var archiveOperations = 0
-    var chromeViews: [UUID: ChromiumPageView] = [:]
-    var chromeCheckpoint: DispatchWorkItem?
-    var chatableViews: [UUID: ChatableView] = [:]
-    var chatableIdleSince: [UUID: Date] = [:]
-    var fileExplorers: [UUID: FileExplorerView] = [:]
-    var explorerCheckpoint: DispatchWorkItem?
-    var gitDiffs: [UUID: GitDiffView] = [:]
-    var gitDiffCheckpoint: DispatchWorkItem?
-    var dockCheckpoint: DispatchWorkItem?
-    let kanbanStore: KanbanStore
-    let kanbanWatcher = KanbanWatcher()
-    var kanbanDocument = KanbanBoardDocument()
-    var kanbanLastRawData: Data?
-    var kanbanRetryWork: DispatchWorkItem?
-    var remoteKanbanBridge = RemoteKanbanBridge.shared
-    var kanbanTarget: KanbanMachineTarget = .local
-    var remoteKanbanDocument = KanbanBoardDocument()
-    var remoteKanbanProjects: [RemoteKanbanProject] = []
-    var remoteKanbanFingerprint: String?
-    var remoteKanbanPollTimer: Timer?
-    var remoteKanbanGeneration = 0
-    var remoteKanbanInFlight = false
-    var remoteKanbanPendingPoll = false
-    var kanbanViewVisible = false
-    var sfPollTimer: Timer?
-    var sfViewVisible = false
+    let dockPanesState = SessionPanesWorkspaceState()
+    let kanbanFactoryState: KanbanFactoryWorkspaceState
     var openFolderInFinder: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var openExternalURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), kanbanStore: KanbanStore? = nil) {
         self.settings = settings
         self.store = store
-        self.kanbanStore = kanbanStore ?? KanbanStore(url: KanbanStore.defaultURL(for: store))
+        self.kanbanFactoryState = KanbanFactoryWorkspaceState(
+            kanbanStore: kanbanStore ?? KanbanStore(url: KanbanStore.defaultURL(for: store))
+        )
         detail = WorkspaceDetail(settings: settings)
         super.init(nibName: nil, bundle: nil)
         // The custom split view needs its items before the controller sets it up.
@@ -280,12 +258,7 @@ final class WorkspaceController: NSSplitViewController {
         stopKanban()
         stopAllChatableTurns()
         stopSoftwareFactory()
-        explorerCheckpoint?.cancel(); explorerCheckpoint = nil
-        for explorer in fileExplorers.values { explorer.checkpoint() }
-        gitDiffCheckpoint?.cancel(); gitDiffCheckpoint = nil
-        for gitDiff in gitDiffs.values { gitDiff.stopMonitoring() }
-        chromeCheckpoint?.cancel(); chromeCheckpoint = nil
-        dockCheckpoint?.cancel(); dockCheckpoint = nil
+        dockPanesState.flushAndStopMonitoring()
         document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id ?? document.selectedSessionID
         for run in runs.values {
             if run.connection == nil {

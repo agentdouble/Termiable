@@ -1,10 +1,13 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import AppKit
 
-final class SoftwareFactoryMetricsSectionView: NSStackView {
-    var onLoadProjectArtifacts: ((String) -> Void)?
+public final class SoftwareFactoryMetricsSectionView: NSStackView {
+    public var onLoadProjectArtifacts: ((String) -> Void)?
 
     private let kpiContainer = NSStackView()
-    let roleChartsView = SoftwareFactoryRoleChartsView()
+    public let roleChartsView = SoftwareFactoryRoleChartsView()
     private let usageContainer = NSStackView()
     private let memoryContainer = NSStackView()
 
@@ -17,7 +20,7 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
     private var loadedMemory: SFMemoryResponse?
     private var loadedDesign: SFDesignResponse?
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         orientation = .vertical
         alignment = .leading
@@ -43,9 +46,9 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
         }
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
+    public func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
         self.currentSnapshot = snapshot
         self.selectedProject = selectedProject
         rebuildKPISection(snapshot.metrics)
@@ -54,15 +57,15 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
         rebuildMemorySection(snapshot, selectedProject: selectedProject)
     }
 
-    func setUsageHistoryLoading(_ loading: Bool) {
+    public func setUsageHistoryLoading(_ loading: Bool) {
         roleChartsView.setLoading(loading)
     }
 
-    func updateUsageHistory(_ points: [SFUsagePoint]) {
+    public func updateUsageHistory(_ points: [SFUsagePoint]) {
         roleChartsView.update(points: points, selectedProject: selectedProject)
     }
 
-    func clearProjectArtifacts() {
+    public func clearProjectArtifacts() {
         loadedMemory = nil
         loadedDesign = nil
         activeArtifactProject = nil
@@ -71,7 +74,7 @@ final class SoftwareFactoryMetricsSectionView: NSStackView {
         }
     }
 
-    func updateProjectArtifacts(memory: SFMemoryResponse?, design: SFDesignResponse?) {
+    public func updateProjectArtifacts(memory: SFMemoryResponse?, design: SFDesignResponse?) {
         self.loadedMemory = memory
         self.loadedDesign = design
         if let snapshot = currentSnapshot {

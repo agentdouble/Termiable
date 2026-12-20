@@ -1,26 +1,27 @@
+import AppUI
+import RemoteSSH
 import CoreServices
 import Darwin
 import Foundation
 
-struct KanbanStore {
-    typealias FlockHandler = (Int32, Int32) -> Int32
+public struct KanbanStore {
+    public typealias FlockHandler = (Int32, Int32) -> Int32
 
-    let url: URL
+    public let url: URL
     private let flockHandler: FlockHandler
 
-    init(url: URL, flockHandler: @escaping FlockHandler = { flock($0, $1) }) {
+    public init(url: URL, flockHandler: @escaping FlockHandler = { flock($0, $1) }) {
         self.url = url
         self.flockHandler = flockHandler
     }
 
-    static func defaultURL(for workspaceStore: WorkspaceStore) -> URL {
+    public static func defaultURL(workspaceFileURL: URL, standardWorkspaceFileURL: URL) -> URL {
         if let override = ProcessInfo.processInfo.environment["MIMPLI_KANBAN_FILE"],
            !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return URL(fileURLWithPath: (override as NSString).expandingTildeInPath).standardizedFileURL
         }
-        let standardWorkspace = WorkspaceStore().url.standardizedFileURL
-        if workspaceStore.url.standardizedFileURL != standardWorkspace {
-            return workspaceStore.url.deletingLastPathComponent().appendingPathComponent("kanban.json")
+        if workspaceFileURL.standardizedFileURL != standardWorkspaceFileURL.standardizedFileURL {
+            return workspaceFileURL.deletingLastPathComponent().appendingPathComponent("kanban.json")
         }
         let isProd = Bundle.main.bundleIdentifier == "com.agentdouble.termia"
         let fileName = isProd ? "kanban.json" : "kanban-dev.json"
@@ -29,7 +30,7 @@ struct KanbanStore {
             .appendingPathComponent(fileName)
     }
 
-    func load() throws -> (document: KanbanBoardDocument, rawData: Data?) {
+    public func load() throws -> (document: KanbanBoardDocument, rawData: Data?) {
         let data: Data
         do {
             data = try Data(contentsOf: url)
@@ -44,7 +45,7 @@ struct KanbanStore {
     }
 
     @discardableResult
-    func save(_ document: KanbanBoardDocument) throws -> Data {
+    public func save(_ document: KanbanBoardDocument) throws -> Data {
         let directory = url.deletingLastPathComponent()
         if !FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.createDirectory(
@@ -61,7 +62,7 @@ struct KanbanStore {
         return data
     }
 
-    var lockURL: URL {
+    public var lockURL: URL {
         url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).lock")
     }
 
@@ -91,7 +92,7 @@ struct KanbanStore {
 
     /// Reloads the latest on-disk board before mutating so concurrent external edits (e.g. from `sf` or AI agents)
     /// are preserved, then writes atomically while coordinating with external writers via a sibling `.lock` file.
-    func mutate(_ transform: (inout KanbanBoardDocument) throws -> Void) throws -> (document: KanbanBoardDocument, rawData: Data) {
+    public func mutate(_ transform: (inout KanbanBoardDocument) throws -> Void) throws -> (document: KanbanBoardDocument, rawData: Data) {
         try withFileLock {
             var current = try load().document
             try transform(&current)
@@ -103,7 +104,7 @@ struct KanbanStore {
 
 /// Watches the directory containing `kanban.json` with macOS FSEvents so external edits
 /// (including atomic rewrites from `sf` or AI tools) refresh the board live.
-final class KanbanWatcher {
+public final class KanbanWatcher {
     private final class WeakBox {
         weak var watcher: KanbanWatcher?
         init(_ watcher: KanbanWatcher) { self.watcher = watcher }
@@ -113,13 +114,15 @@ final class KanbanWatcher {
     private var stream: FSEventStreamRef?
     private var watchedFileURL: URL?
     private var pendingDebounce: DispatchWorkItem?
-    var onChange: (() -> Void)?
+    public var onChange: (() -> Void)?
+
+    public init() {}
 
     deinit {
         stop()
     }
 
-    func watch(fileURL: URL) {
+    public func watch(fileURL: URL) {
         let target = fileURL.standardizedFileURL
         guard watchedFileURL != target || stream == nil else { return }
         stop()
@@ -192,7 +195,7 @@ final class KanbanWatcher {
         }
     }
 
-    func stop() {
+    public func stop() {
         pendingDebounce?.cancel()
         pendingDebounce = nil
         if let stream {

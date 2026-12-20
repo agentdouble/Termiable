@@ -1,6 +1,8 @@
 import AppKit
 import XCTest
 @testable import Termia
+@testable import KanbanModule
+@testable import SoftwareFactoryModule
 
 final class KanbanClearIdeasTests: XCTestCase {
     func testIdeasColumnShowsClearAllButtonAndDeletesAllIdeasLocally() throws {

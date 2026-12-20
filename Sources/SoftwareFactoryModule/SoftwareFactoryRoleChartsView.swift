@@ -1,30 +1,33 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import AppKit
 
-enum RoleChartMode: Int, CaseIterable {
+public enum RoleChartMode: Int, CaseIterable {
     case perBucket = 0
     case cumulative = 1
 }
 
-struct RoleTokenSample: Equatable {
-    let timestamp: Date
-    let tokens: Int
-    let calls: Int
+public struct RoleTokenSample: Equatable {
+    public let timestamp: Date
+    public let tokens: Int
+    public let calls: Int
 }
 
-struct RoleTokenSeries: Equatable {
-    let role: String
-    let totalTokens: Int
-    let totalCalls: Int
-    let totalCostUSD: Double
-    let samples: [RoleTokenSample]
-    let maxTokens: Int
-    let startDate: Date
-    let endDate: Date
+public struct RoleTokenSeries: Equatable {
+    public let role: String
+    public let totalTokens: Int
+    public let totalCalls: Int
+    public let totalCostUSD: Double
+    public let samples: [RoleTokenSample]
+    public let maxTokens: Int
+    public let startDate: Date
+    public let endDate: Date
 }
 
-enum RoleTokenSeriesBuilder {
+public enum RoleTokenSeriesBuilder {
     /// Builds one chronological token series per role, sorted by descending total tokens.
-    static func build(
+    public static func build(
         from points: [SFUsagePoint],
         project: String?,
         mode: RoleChartMode
@@ -130,7 +133,7 @@ enum RoleTokenSeriesBuilder {
 }
 
 /// Grid of interactive per-role token evolution charts for SoftwareFactory Metrics.
-final class SoftwareFactoryRoleChartsView: NSStackView {
+public final class SoftwareFactoryRoleChartsView: NSStackView {
     private let modePill = SegmentedPill(
         [("Par période", nil), ("Cumulé", nil)],
         selected: 0,
@@ -143,9 +146,9 @@ final class SoftwareFactoryRoleChartsView: NSStackView {
     private var columns = 2
     private var isLoading = false
 
-    private(set) var renderedSeries: [RoleTokenSeries] = []
+    public private(set) var renderedSeries: [RoleTokenSeries] = []
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         orientation = .vertical
         alignment = .leading
@@ -186,9 +189,9 @@ final class SoftwareFactoryRoleChartsView: NSStackView {
         rebuildGrid()
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         let desired = bounds.width >= 580 ? 2 : 1
         if desired != columns, bounds.width > 0 {
@@ -197,20 +200,20 @@ final class SoftwareFactoryRoleChartsView: NSStackView {
         }
     }
 
-    func setLoading(_ loading: Bool) {
+    public func setLoading(_ loading: Bool) {
         guard isLoading != loading else { return }
         isLoading = loading
         if allPoints.isEmpty { rebuildGrid() }
     }
 
-    func update(points: [SFUsagePoint], selectedProject: String?) {
+    public func update(points: [SFUsagePoint], selectedProject: String?) {
         self.allPoints = points
         self.selectedProject = selectedProject
         self.isLoading = false
         rebuildGrid()
     }
 
-    func updateSelectedProject(_ selectedProject: String?) {
+    public func updateSelectedProject(_ selectedProject: String?) {
         guard self.selectedProject != selectedProject else { return }
         self.selectedProject = selectedProject
         rebuildGrid()
@@ -286,7 +289,7 @@ final class SoftwareFactoryRoleChartsView: NSStackView {
         (0xff6542, 0xd93018), // vermilion
     ]
 
-    static func color(for role: String, index: Int) -> NSColor {
+    public static func color(for role: String, index: Int) -> NSColor {
         let pair = paletteHex[index % paletteHex.count]
         return NSColor(name: nil) { appearance in
             let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? pair.night : pair.day

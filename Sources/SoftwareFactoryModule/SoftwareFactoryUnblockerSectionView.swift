@@ -1,9 +1,12 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import AppKit
 
-final class SoftwareFactoryUnblockerSectionView: NSStackView {
-    var onSavePolicy: ((SFUnblockPolicy) -> Void)?
-    var onRunNow: ((String?, Bool) -> Void)?
-    var onInspectRun: ((SFUnblockRunItem) -> Void)?
+public final class SoftwareFactoryUnblockerSectionView: NSStackView {
+    public var onSavePolicy: ((SFUnblockPolicy) -> Void)?
+    public var onRunNow: ((String?, Bool) -> Void)?
+    public var onInspectRun: ((SFUnblockRunItem) -> Void)?
 
     private let policyContainer = NSStackView()
     private let runsContainer = NSStackView()
@@ -24,7 +27,7 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
     private var currentPolicy = SFUnblockPolicy()
     private var isPopulating = false
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         orientation = .vertical
         alignment = .leading
@@ -58,17 +61,17 @@ final class SoftwareFactoryUnblockerSectionView: NSStackView {
         buildPolicySection()
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
     private var lastAppliedServerPolicy: SFUnblockPolicy?
     private var hasUnsavedPolicyEdits = false
 
-    func resetUnsavedPolicyEdits() {
+    public func resetUnsavedPolicyEdits() {
         lastAppliedServerPolicy = nil
         hasUnsavedPolicyEdits = false
     }
 
-    func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
+    public func update(snapshot: SFOverviewSnapshot, selectedProject: String?) {
         self.currentSnapshot = snapshot
         self.selectedProject = selectedProject
         let policyChanged = lastAppliedServerPolicy != snapshot.unblockPolicy

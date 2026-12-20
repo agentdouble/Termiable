@@ -4,6 +4,8 @@ import Foundation
 import SQLite3
 import XCTest
 @testable import Termia
+@testable import KanbanModule
+@testable import SoftwareFactoryModule
 
 final class RemoteKanbanSSHTests: XCTestCase {
     private var tempRoot: URL!

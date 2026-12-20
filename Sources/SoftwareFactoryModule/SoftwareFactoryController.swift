@@ -1,7 +1,10 @@
+import AppUI
+import RemoteSSH
+import KanbanModule
 import AppKit
 
-final class SoftwareFactoryController: NSViewController {
-    enum Section: Int, CaseIterable {
+public final class SoftwareFactoryController: NSViewController {
+    public enum Section: Int, CaseIterable {
         case activity = 0
         case qaBugs = 1
         case unblocker = 2
@@ -9,26 +12,26 @@ final class SoftwareFactoryController: NSViewController {
         case settings = 4
     }
 
-    let client: SoftwareFactoryClient
-    let settingsStore: SoftwareFactorySettingsStore
-    var remoteBridge: RemoteKanbanBridge = .shared
+    public let client: SoftwareFactoryClient
+    public let settingsStore: SoftwareFactorySettingsStore
+    public var remoteBridge: RemoteKanbanBridge = .shared
 
-    var onSelectMachine: ((UUID?) -> Void)?
-    var onOpenURL: ((URL) -> Void)?
-    var onVisibilityChanged: ((Bool) -> Void)?
+    public var onSelectMachine: ((UUID?) -> Void)?
+    public var onOpenURL: ((URL) -> Void)?
+    public var onVisibilityChanged: ((Bool) -> Void)?
 
-    private(set) var connections: [SSHConnection] = []
-    private(set) var machineTarget: KanbanMachineTarget = .local
-    private(set) var selectedProject: String?
-    private(set) var selectedSection: Section = .activity
-    private(set) var snapshot: SFOverviewSnapshot?
+    public private(set) var connections: [SSHConnection] = []
+    public private(set) var machineTarget: KanbanMachineTarget = .local
+    public private(set) var selectedProject: String?
+    public private(set) var selectedSection: Section = .activity
+    public private(set) var snapshot: SFOverviewSnapshot?
 
-    let topBar = NSView()
+    public let topBar = NSView()
     private var leftClusterLeading: NSLayoutConstraint?
     private var headerInset: CGFloat = 0
-    let machineSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
-    let projectFilter: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
-    let sectionTabs = SegmentedPill(
+    public let machineSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    public let projectFilter: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    public let sectionTabs = SegmentedPill(
         [
             ("Activité", "bolt.horizontal"),
             ("QA & Bugs", "checkmark.shield"),
@@ -39,23 +42,23 @@ final class SoftwareFactoryController: NSViewController {
         selected: 0,
         label: "Sections SoftwareFactory"
     )
-    let serviceToggleButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter le service SoftwareFactory et tous les workers actifs", title: "Stop")
-    let pauseAllButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre SoftwareFactory en pause", title: "Pause")
-    let newJobButton = WorkspaceButton(symbol: "plus", help: "Soumettre une demande à SoftwareFactory", title: "Demande", emphasized: true)
-    let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser SoftwareFactory", title: "")
+    public let serviceToggleButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter le service SoftwareFactory et tous les workers actifs", title: "Stop")
+    public let pauseAllButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre SoftwareFactory en pause", title: "Pause")
+    public let newJobButton = WorkspaceButton(symbol: "plus", help: "Soumettre une demande à SoftwareFactory", title: "Demande", emphasized: true)
+    public let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser SoftwareFactory", title: "")
 
-    let statusBanner = NSView()
+    public let statusBanner = NSView()
     private let statusLabel = SFLayout.wrappingLabel("", size: 11.5, color: WorkspaceTheme.muted, maxLines: 2)
     private let scroll = NSScrollView()
     private let documentContainer = SFFlippedDocumentView()
     private var scrollTopToPillBar: NSLayoutConstraint?
     private var scrollTopToStatusBanner: NSLayoutConstraint?
 
-    let activityView = SoftwareFactoryActivitySectionView()
-    let qaBugsView = SoftwareFactoryQABugsSectionView()
-    let unblockerView = SoftwareFactoryUnblockerSectionView()
-    let metricsView = SoftwareFactoryMetricsSectionView()
-    lazy var settingsView: SoftwareFactorySettingsView = {
+    public let activityView = SoftwareFactoryActivitySectionView()
+    public let qaBugsView = SoftwareFactoryQABugsSectionView()
+    public let unblockerView = SoftwareFactoryUnblockerSectionView()
+    public let metricsView = SoftwareFactoryMetricsSectionView()
+    public lazy var settingsView: SoftwareFactorySettingsView = {
         let view = SoftwareFactorySettingsView(store: settingsStore)
         view.onSelectMachine = { [weak self] id in
             self?.onSelectMachine?(id)
@@ -74,7 +77,7 @@ final class SoftwareFactoryController: NSViewController {
     private var statusPreserveUntil: Date?
     private let visibilityObserver = WindowVisibilityObserver()
 
-    init(
+    public init(
         client: SoftwareFactoryClient = SoftwareFactoryClient(),
         settingsStore: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()
     ) {
@@ -83,13 +86,13 @@ final class SoftwareFactoryController: NSViewController {
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
     deinit {
         visibilityObserver.detach()
     }
 
-    override func loadView() {
+    public override func loadView() {
         let root = SFHubRootView()
         root.onWindowChanged = { [weak self] window in
             self?.visibilityObserver.attach(to: window)
@@ -270,12 +273,12 @@ final class SoftwareFactoryController: NSViewController {
 
     // MARK: - Public API
 
-    func setHeaderInset(_ inset: CGFloat) {
+    public func setHeaderInset(_ inset: CGFloat) {
         headerInset = max(0, inset.rounded())
         leftClusterLeading?.constant = max(14, headerInset > 0 ? headerInset + 10 : 14)
     }
 
-    func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
+    public func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
         let changed = self.machineTarget != selected
         self.connections = connections
         self.machineTarget = selected
@@ -304,7 +307,7 @@ final class SoftwareFactoryController: NSViewController {
         }
     }
 
-    func prepareToShow(section: Section? = nil, project: String? = nil, skipIfAlreadyFetching: Bool = false) {
+    public func prepareToShow(section: Section? = nil, project: String? = nil, skipIfAlreadyFetching: Bool = false) {
         _ = view
         let projectChanged = project != nil && project != selectedProject
         if let project { selectedProject = project }
@@ -315,7 +318,7 @@ final class SoftwareFactoryController: NSViewController {
         refresh(force: snapshot == nil || projectChanged)
     }
 
-    func selectSection(_ section: Section) {
+    public func selectSection(_ section: Section) {
         _ = view
         selectedSection = section
         sectionTabs.selectedIndex = section.rawValue
@@ -329,13 +332,13 @@ final class SoftwareFactoryController: NSViewController {
         }
     }
 
-    func applySnapshotForTesting(_ overview: SFOverviewSnapshot) {
+    public func applySnapshotForTesting(_ overview: SFOverviewSnapshot) {
         _ = view
         self.snapshot = overview
         applySnapshot(overview)
     }
 
-    func refresh(force: Bool = false) {
+    public func refresh(force: Bool = false) {
         _ = view
         if isInFlight {
             pendingReload = true

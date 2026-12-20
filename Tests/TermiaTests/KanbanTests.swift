@@ -3,6 +3,8 @@ import SQLite3
 import XCTest
 import MimpliControlCore
 @testable import Termia
+@testable import KanbanModule
+@testable import SoftwareFactoryModule
 
 final class KanbanTests: XCTestCase {
     func testLenientDecodingAndURLHelpers() throws {

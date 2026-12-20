@@ -1,6 +1,8 @@
+import AppUI
+import RemoteSSH
 import Foundation
 
-enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
+public enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
     case rejected = "rejected"
     case ideas = "ideas"
     case todo = "todo"
@@ -9,7 +11,7 @@ enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
     case merge = "merge"
     case done = "done"
 
-    var title: String {
+    public var title: String {
         switch self {
         case .rejected: return "Idées refusées"
         case .ideas: return "Idées agent"
@@ -21,7 +23,7 @@ enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
         }
     }
 
-    var shortTitle: String {
+    public var shortTitle: String {
         switch self {
         case .rejected: return "Refusées"
         case .ideas: return "Idées"
@@ -33,7 +35,7 @@ enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
         }
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let raw = try container.decode(String.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -60,31 +62,31 @@ enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
         }
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(rawValue)
     }
 }
 
-struct KanbanReply: Codable, Equatable, Identifiable, Sendable {
-    let id: UUID
-    var author: String
-    var text: String
-    let createdAt: Date
+public struct KanbanReply: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var author: String
+    public var text: String
+    public let createdAt: Date
 
     private enum CodingKeys: String, CodingKey {
         case id, author, text
         case createdAt = "created_at"
     }
 
-    init(id: UUID = UUID(), author: String = "user", text: String, createdAt: Date = Date()) {
+    public init(id: UUID = UUID(), author: String = "user", text: String, createdAt: Date = Date()) {
         self.id = id
         self.author = KanbanTicket.cleanedOptional(author) ?? "user"
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         self.createdAt = createdAt
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         if let raw = try? decoder.singleValueContainer().decode(String.self) {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -118,7 +120,7 @@ struct KanbanReply: Codable, Equatable, Identifiable, Sendable {
         createdAt = KanbanDateCodec.decode(from: c, forKey: .createdAt) ?? Date()
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(author, forKey: .author)
@@ -126,7 +128,7 @@ struct KanbanReply: Codable, Equatable, Identifiable, Sendable {
         try c.encode(KanbanDateCodec.string(from: createdAt), forKey: .createdAt)
     }
 
-    func controlDictionary() -> [String: Any] {
+    public func controlDictionary() -> [String: Any] {
         [
             "id": id.uuidString,
             "author": author,
@@ -136,27 +138,27 @@ struct KanbanReply: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
-    let id: UUID
-    var title: String
-    var description: String
-    var status: KanbanStatus
-    var projectID: UUID?
-    var projectName: String?
-    var projectPath: String?
-    var progress: String?
-    var prURL: String?
-    var prURLs: [String]
-    var branch: String?
-    var jobID: String?
-    var paused: Bool
-    var resumeRequested: Bool
-    var needsAttention: Bool
-    var error: String?
-    var reviewFeedback: String?
-    var replies: [KanbanReply]
-    let createdAt: Date
-    var updatedAt: Date
+public struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var title: String
+    public var description: String
+    public var status: KanbanStatus
+    public var projectID: UUID?
+    public var projectName: String?
+    public var projectPath: String?
+    public var progress: String?
+    public var prURL: String?
+    public var prURLs: [String]
+    public var branch: String?
+    public var jobID: String?
+    public var paused: Bool
+    public var resumeRequested: Bool
+    public var needsAttention: Bool
+    public var error: String?
+    public var reviewFeedback: String?
+    public var replies: [KanbanReply]
+    public let createdAt: Date
+    public var updatedAt: Date
 
     private enum CodingKeys: String, CodingKey {
         case id, title, description, request, text, status
@@ -178,7 +180,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         case updatedAt = "updated_at"
     }
 
-    init(
+    public init(
         id: UUID = UUID(),
         title: String,
         description: String = "",
@@ -223,7 +225,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if let uuid = try? c.decode(UUID.self, forKey: .id) {
             id = uuid
@@ -287,7 +289,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         updatedAt = KanbanDateCodec.decode(from: c, forKey: .updatedAt) ?? createdAt
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(title, forKey: .title)
@@ -312,14 +314,14 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         try c.encode(KanbanDateCodec.string(from: updatedAt), forKey: .updatedAt)
     }
 
-    var requestText: String {
+    public var requestText: String {
         let cleanedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         if title.isEmpty { return cleanedDescription }
         if cleanedDescription.isEmpty { return title }
         return "\(title)\n\(cleanedDescription)"
     }
 
-    static func splitRequest(_ raw: String) -> (title: String, description: String) {
+    public static func splitRequest(_ raw: String) -> (title: String, description: String) {
         let normalized = raw
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -337,11 +339,11 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         return (head, tail)
     }
 
-    var effectivePRURLs: [String] {
+    public var effectivePRURLs: [String] {
         Self.normalizedURLs(prURLs, primary: prURL)
     }
 
-    var displayProjectName: String? {
+    public var displayProjectName: String? {
         if let projectName, !projectName.isEmpty { return projectName }
         if let projectPath, !projectPath.isEmpty {
             return URL(fileURLWithPath: projectPath).lastPathComponent
@@ -349,26 +351,26 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         return nil
     }
 
-    var hasAttentionState: Bool {
+    public var hasAttentionState: Bool {
         needsAttention || (error != nil && !error!.isEmpty)
     }
 
-    var canResumeBlocked: Bool {
+    public var canResumeBlocked: Bool {
         hasAttentionState
             && status != .done
             && status != .rejected
             && progress != "Question en attente"
     }
 
-    var supportsCardPause: Bool {
+    public var supportsCardPause: Bool {
         paused || (status != .done && status != .rejected)
     }
 
-    var canSendFeedback: Bool {
+    public var canSendFeedback: Bool {
         jobID != nil && (status == .review || hasAttentionState)
     }
 
-    static func mergedFeedback(_ existing: String?, appending next: String) -> String {
+    public static func mergedFeedback(_ existing: String?, appending next: String) -> String {
         let cleanedNext = next.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let cleanedExisting = cleanedOptional(existing), cleanedExisting != cleanedNext else {
             return cleanedNext
@@ -376,7 +378,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         return "\(cleanedExisting)\n\n\(cleanedNext)"
     }
 
-    func controlDictionary() -> [String: Any] {
+    public func controlDictionary() -> [String: Any] {
         func opt(_ value: String?) -> Any { value ?? NSNull() }
         return [
             "id": id.uuidString,
@@ -402,7 +404,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         ]
     }
 
-    static func cleanedTitle(_ raw: String) -> String {
+    public static func cleanedTitle(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -410,13 +412,13 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
             .joined(separator: " ")
     }
 
-    static func cleanedOptional(_ raw: String?) -> String? {
+    public static func cleanedOptional(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    static func normalizedURLs(_ list: [String], primary: String?) -> [String] {
+    public static func normalizedURLs(_ list: [String], primary: String?) -> [String] {
         var result: [String] = []
         var seen = Set<String>()
         for candidate in ([primary].compactMap { $0 } + list) {
@@ -427,7 +429,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         return result
     }
 
-    static func validWebURL(_ raw: String) -> URL? {
+    public static func validWebURL(_ raw: String) -> URL? {
         guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
@@ -437,7 +439,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         return url
     }
 
-    static func shortPRLabel(for raw: String) -> String {
+    public static func shortPRLabel(for raw: String) -> String {
         guard let url = validWebURL(raw) else { return "PR" }
         let parts = url.pathComponents.filter { $0 != "/" }
         if let index = parts.firstIndex(where: { $0 == "pull" || $0 == "pulls" }),
@@ -453,11 +455,11 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
         return "PR"
     }
 
-    static func standardizedPath(_ path: String) -> String {
+    public static func standardizedPath(_ path: String) -> String {
         standardizedPath(path, isRemote: false)
     }
 
-    static func standardizedPath(_ path: String, isRemote: Bool) -> String {
+    public static func standardizedPath(_ path: String, isRemote: Bool) -> String {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         if isRemote {
             return normalizedRemotePath(trimmed)
@@ -468,7 +470,7 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
             .path
     }
 
-    static func normalizedRemotePath(_ path: String) -> String {
+    public static func normalizedRemotePath(_ path: String) -> String {
         var result = path.trimmingCharacters(in: .whitespacesAndNewlines)
         while result.contains("//") {
             result = result.replacingOccurrences(of: "//", with: "/")
@@ -480,9 +482,9 @@ struct KanbanTicket: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-struct KanbanPausedProject: Codable, Equatable, Sendable {
-    var name: String
-    var path: String?
+public struct KanbanPausedProject: Codable, Equatable, Sendable {
+    public var name: String
+    public var path: String?
 
     private enum CodingKeys: String, CodingKey {
         case name, path
@@ -497,12 +499,12 @@ struct KanbanPausedProject: Codable, Equatable, Sendable {
         return KanbanTicket.standardizedPath(trimmed)
     }
 
-    init(name: String, path: String? = nil) {
+    public init(name: String, path: String? = nil) {
         self.name = KanbanTicket.cleanedOptional(name) ?? (path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "")
         self.path = KanbanTicket.cleanedOptional(path).map(Self.normalizeStoredPath)
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         if let raw = try? decoder.singleValueContainer().decode(String.self) {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -529,13 +531,13 @@ struct KanbanPausedProject: Codable, Equatable, Sendable {
         path = decodedPath
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name)
         try c.encodeIfPresent(path, forKey: .path)
     }
 
-    func matches(name candidateName: String?, path candidatePath: String?) -> Bool {
+    public func matches(name candidateName: String?, path candidatePath: String?) -> Bool {
         if let path, let candidatePath = KanbanTicket.cleanedOptional(candidatePath) {
             if KanbanTicket.standardizedPath(path) == KanbanTicket.standardizedPath(candidatePath) {
                 return true
@@ -549,30 +551,30 @@ struct KanbanPausedProject: Codable, Equatable, Sendable {
         return false
     }
 
-    func controlDictionary() -> [String: Any] {
+    public func controlDictionary() -> [String: Any] {
         var dict: [String: Any] = ["name": name]
         if let path { dict["path"] = path }
         return dict
     }
 }
 
-struct KanbanPauseState: Codable, Equatable, Sendable {
-    var all: Bool
-    var projects: [KanbanPausedProject]
-    var updatedAt: Date?
+public struct KanbanPauseState: Codable, Equatable, Sendable {
+    public var all: Bool
+    public var projects: [KanbanPausedProject]
+    public var updatedAt: Date?
 
     private enum CodingKeys: String, CodingKey {
         case all, projects
         case updatedAt = "updated_at"
     }
 
-    init(all: Bool = false, projects: [KanbanPausedProject] = [], updatedAt: Date? = nil) {
+    public init(all: Bool = false, projects: [KanbanPausedProject] = [], updatedAt: Date? = nil) {
         self.all = all
         self.projects = Self.normalized(projects)
         self.updatedAt = updatedAt
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         all = try c.decodeIfPresent(Bool.self, forKey: .all) ?? false
         if var list = try? c.nestedUnkeyedContainer(forKey: .projects) {
@@ -591,7 +593,7 @@ struct KanbanPauseState: Codable, Equatable, Sendable {
         updatedAt = KanbanDateCodec.decode(from: c, forKey: .updatedAt)
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(all, forKey: .all)
         try c.encode(Self.normalized(projects), forKey: .projects)
@@ -600,19 +602,19 @@ struct KanbanPauseState: Codable, Equatable, Sendable {
         }
     }
 
-    var isEmpty: Bool {
+    public var isEmpty: Bool {
         !all && projects.isEmpty
     }
 
-    func isProjectPaused(name: String?, path: String?) -> Bool {
+    public func isProjectPaused(name: String?, path: String?) -> Bool {
         projects.contains { $0.matches(name: name, path: path) }
     }
 
-    func isEffectivelyPaused(name: String?, path: String?) -> Bool {
+    public func isEffectivelyPaused(name: String?, path: String?) -> Bool {
         all || isProjectPaused(name: name, path: path)
     }
 
-    mutating func setProjectPaused(_ paused: Bool, name: String, path: String?) {
+    public mutating func setProjectPaused(_ paused: Bool, name: String, path: String?) {
         let entry = KanbanPausedProject(name: name, path: path)
         projects.removeAll { $0.matches(name: entry.name, path: entry.path) }
         if paused {
@@ -622,7 +624,7 @@ struct KanbanPauseState: Codable, Equatable, Sendable {
         updatedAt = Date()
     }
 
-    mutating func setAllPaused(_ paused: Bool, clearProjects: Bool = false) {
+    public mutating func setAllPaused(_ paused: Bool, clearProjects: Bool = false) {
         all = paused
         if clearProjects {
             projects = []
@@ -630,7 +632,7 @@ struct KanbanPauseState: Codable, Equatable, Sendable {
         updatedAt = Date()
     }
 
-    func controlDictionary() -> [String: Any] {
+    public func controlDictionary() -> [String: Any] {
         var dict: [String: Any] = [
             "all": all,
             "projects": projects.map { $0.controlDictionary() },
@@ -660,7 +662,7 @@ struct KanbanPauseState: Codable, Equatable, Sendable {
 
 /// Preserves arbitrary extra top-level JSON values (such as SoftwareFactory's `auto_merge`)
 /// across local Kanban load/save cycles without losing external state.
-enum KanbanJSONValue: Codable, Equatable, Sendable {
+public enum KanbanJSONValue: Codable, Equatable, Sendable {
     case null
     case bool(Bool)
     case int(Int)
@@ -669,7 +671,7 @@ enum KanbanJSONValue: Codable, Equatable, Sendable {
     case array([KanbanJSONValue])
     case object([String: KanbanJSONValue])
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
             self = .null
@@ -690,7 +692,7 @@ enum KanbanJSONValue: Codable, Equatable, Sendable {
         }
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         switch self {
         case .null: try container.encodeNil()
@@ -711,12 +713,12 @@ private struct KanbanDynamicCodingKey: CodingKey {
     init?(intValue: Int) { nil }
 }
 
-struct KanbanBoardDocument: Codable, Equatable, Sendable {
-    var version: Int
-    var tickets: [KanbanTicket]
-    var pause: KanbanPauseState?
-    var projectColors: [String: KanbanProjectColor]
-    var extraTopLevel: [String: KanbanJSONValue]
+public struct KanbanBoardDocument: Codable, Equatable, Sendable {
+    public var version: Int
+    public var tickets: [KanbanTicket]
+    public var pause: KanbanPauseState?
+    public var projectColors: [String: KanbanProjectColor]
+    public var extraTopLevel: [String: KanbanJSONValue]
 
     private enum CodingKeys: String, CodingKey {
         case version, tickets, pause
@@ -725,7 +727,7 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
 
     private static let knownTopLevelKeys: Set<String> = ["version", "tickets", "pause", "project_colors"]
 
-    init(
+    public init(
         version: Int = 1,
         tickets: [KanbanTicket] = [],
         pause: KanbanPauseState? = nil,
@@ -739,11 +741,11 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
         self.extraTopLevel = extraTopLevel
     }
 
-    var effectivePause: KanbanPauseState {
+    public var effectivePause: KanbanPauseState {
         pause ?? KanbanPauseState()
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         if let array = try? decoder.singleValueContainer().decode([KanbanTicket].self) {
             version = 1
             tickets = array
@@ -780,7 +782,7 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
         extraTopLevel = extras
     }
 
-    func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(version, forKey: .version)
         try container.encode(tickets, forKey: .tickets)
@@ -810,7 +812,7 @@ struct KanbanBoardDocument: Codable, Equatable, Sendable {
     }
 }
 
-enum KanbanDateCodec {
+public enum KanbanDateCodec {
     private static let lock = NSLock()
     private static let fractionalFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -823,17 +825,17 @@ enum KanbanDateCodec {
         return f
     }()
 
-    static func string(from date: Date) -> String {
+    public static func string(from date: Date) -> String {
         lock.lock(); defer { lock.unlock() }
         return standardFormatter.string(from: date)
     }
 
-    static func date(from string: String) -> Date? {
+    public static func date(from string: String) -> Date? {
         lock.lock(); defer { lock.unlock() }
         return fractionalFormatter.date(from: string) ?? standardFormatter.date(from: string)
     }
 
-    static func decode<K: CodingKey>(from container: KeyedDecodingContainer<K>, forKey key: K) -> Date? {
+    public static func decode<K: CodingKey>(from container: KeyedDecodingContainer<K>, forKey key: K) -> Date? {
         if let raw = try? container.decodeIfPresent(String.self, forKey: key), let parsed = date(from: raw) {
             return parsed
         }

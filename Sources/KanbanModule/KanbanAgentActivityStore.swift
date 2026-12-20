@@ -1,10 +1,12 @@
+import AppUI
+import RemoteSSH
 import CryptoKit
 import Darwin
 import Foundation
 import SQLite3
 
-struct KanbanActivitySource: Equatable, Identifiable, Sendable {
-    enum Kind: String, Equatable, Sendable {
+public struct KanbanActivitySource: Equatable, Identifiable, Sendable {
+    public enum Kind: String, Equatable, Sendable {
         case timeline
         case agent
         case unblocker
@@ -12,70 +14,70 @@ struct KanbanActivitySource: Equatable, Identifiable, Sendable {
         case check
     }
 
-    let id: String
-    let title: String
-    let subtitle: String
-    let kind: Kind
-    let fileURL: URL?
-    let messageURL: URL?
-    let modifiedAt: Date
-    let isLive: Bool
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let kind: Kind
+    public let fileURL: URL?
+    public let messageURL: URL?
+    public let modifiedAt: Date
+    public let isLive: Bool
 }
 
-struct KanbanTimelineEntry: Equatable, Sendable {
-    let seq: Int
-    let time: String
-    let kind: String
-    let summary: String
+public struct KanbanTimelineEntry: Equatable, Sendable {
+    public let seq: Int
+    public let time: String
+    public let kind: String
+    public let summary: String
 }
 
-struct KanbanUnblockSummary: Equatable, Sendable {
-    let id: String
-    let state: String
-    let action: String
-    let summary: String
-    let sfCommit: String
-    let sfBranch: String
-    let error: String
-    let createdAt: String
+public struct KanbanUnblockSummary: Equatable, Sendable {
+    public let id: String
+    public let state: String
+    public let action: String
+    public let summary: String
+    public let sfCommit: String
+    public let sfBranch: String
+    public let error: String
+    public let createdAt: String
 }
 
-struct KanbanTaskActivitySnapshot: Equatable, Sendable {
-    let jobID: String
-    let state: String
-    let attempt: Int
-    let isControllerLive: Bool
-    let feedback: String?
-    let planTasks: [(id: String, instructions: String)]
-    let planCriteria: [String]
-    let timeline: [KanbanTimelineEntry]
-    let unblockRuns: [KanbanUnblockSummary]
-    let sources: [KanbanActivitySource]
-    let fingerprint: String
+public struct KanbanTaskActivitySnapshot: Equatable, Sendable {
+    public let jobID: String
+    public let state: String
+    public let attempt: Int
+    public let isControllerLive: Bool
+    public let feedback: String?
+    public let planTasks: [(id: String, instructions: String)]
+    public let planCriteria: [String]
+    public let timeline: [KanbanTimelineEntry]
+    public let unblockRuns: [KanbanUnblockSummary]
+    public let sources: [KanbanActivitySource]
+    public let fingerprint: String
 
-    static func == (lhs: KanbanTaskActivitySnapshot, rhs: KanbanTaskActivitySnapshot) -> Bool {
+    public static func == (lhs: KanbanTaskActivitySnapshot, rhs: KanbanTaskActivitySnapshot) -> Bool {
         lhs.fingerprint == rhs.fingerprint
     }
 
-    var hasLiveAgent: Bool {
+    public var hasLiveAgent: Bool {
         sources.contains { $0.isLive }
     }
 }
 
-struct KanbanParsedLog: Equatable, Sendable {
-    let model: String?
-    let statusBadge: String?
-    let isFinished: Bool
-    let markdown: String
-    let rawText: String
+public struct KanbanParsedLog: Equatable, Sendable {
+    public let model: String?
+    public let statusBadge: String?
+    public let isFinished: Bool
+    public let markdown: String
+    public let rawText: String
 }
 
-final class KanbanAgentActivityStore {
-    let sfHomeURL: URL
-    let target: KanbanMachineTarget
-    let remoteBridge: RemoteKanbanBridge
+public final class KanbanAgentActivityStore {
+    public let sfHomeURL: URL
+    public let target: KanbanMachineTarget
+    public let remoteBridge: RemoteKanbanBridge
 
-    init(
+    public init(
         sfHomeURL: URL? = nil,
         target: KanbanMachineTarget = .local,
         remoteBridge: RemoteKanbanBridge = .shared
@@ -94,7 +96,7 @@ final class KanbanAgentActivityStore {
         }
     }
 
-    func loadSnapshot(jobID: String, prURLs: [String] = []) -> KanbanTaskActivitySnapshot {
+    public func loadSnapshot(jobID: String, prURLs: [String] = []) -> KanbanTaskActivitySnapshot {
         if case .remote(let connection) = target {
             do {
                 return try remoteBridge.loadActivitySnapshot(connection, jobID: jobID, prURLs: prURLs)
@@ -432,7 +434,7 @@ final class KanbanAgentActivityStore {
         )
     }
 
-    func loadSourceContent(_ source: KanbanActivitySource, snapshot: KanbanTaskActivitySnapshot) -> KanbanParsedLog {
+    public func loadSourceContent(_ source: KanbanActivitySource, snapshot: KanbanTaskActivitySnapshot) -> KanbanParsedLog {
         if source.kind == .timeline {
             let md = Self.formatTimelineMarkdown(snapshot: snapshot)
             return KanbanParsedLog(
@@ -490,7 +492,7 @@ final class KanbanAgentActivityStore {
         return nil
     }
 
-    static func isLockHeld(
+    public static func isLockHeld(
         at url: URL,
         flockHandler: (Int32, Int32) -> Int32 = { flock($0, $1) }
     ) -> Bool {
@@ -624,7 +626,7 @@ final class KanbanAgentActivityStore {
         return false
     }
 
-    static func readTailUTF8(_ url: URL, maxBytes: Int) -> String {
+    public static func readTailUTF8(_ url: URL, maxBytes: Int) -> String {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
         defer { try? handle.close() }
         let endOffset = (try? handle.seekToEnd()) ?? 0
@@ -646,7 +648,7 @@ final class KanbanAgentActivityStore {
         (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
     }
 
-    static func shortTime(_ date: Date) -> String {
+    public static func shortTime(_ date: Date) -> String {
         guard date > Date.distantPast else { return "" }
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
@@ -673,7 +675,7 @@ final class KanbanAgentActivityStore {
         return Int(matched.split(separator: "/").last ?? "")
     }
 
-    static func frenchState(_ state: String) -> String {
+    public static func frenchState(_ state: String) -> String {
         switch state {
         case "queued": return "En file"
         case "running": return "En cours"
@@ -690,7 +692,7 @@ final class KanbanAgentActivityStore {
         }
     }
 
-    static func formatEventSummary(kind: String, detail: String) -> String? {
+    public static func formatEventSummary(kind: String, detail: String) -> String? {
         switch kind {
         case "duration", "agent_spawned", "agent_exited":
             return nil
@@ -774,7 +776,7 @@ final class KanbanAgentActivityStore {
         return String(single.prefix(max(1, limit - 1))) + "…"
     }
 
-    static func formatTimelineMarkdown(snapshot: KanbanTaskActivitySnapshot) -> String {
+    public static func formatTimelineMarkdown(snapshot: KanbanTaskActivitySnapshot) -> String {
         var lines: [String] = []
         let liveText = snapshot.isControllerLive ? " · contrôleur actif" : ""
         lines.append("### État · \(frenchState(snapshot.state)) (tentative \(snapshot.attempt))\(liveText)")
@@ -829,8 +831,8 @@ final class KanbanAgentActivityStore {
     }
 }
 
-enum KanbanAgentLogParser {
-    static func parse(raw: String, isLiveHint: Bool) -> KanbanParsedLog {
+public enum KanbanAgentLogParser {
+    public static func parse(raw: String, isLiveHint: Bool) -> KanbanParsedLog {
         let lines = raw.components(separatedBy: .newlines)
         var jsonObjects: [[String: Any]] = []
         var nonJSONLines: [String] = []
