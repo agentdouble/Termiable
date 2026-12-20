@@ -61,8 +61,3 @@ struct RemoteFailure: LocalizedError {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 }
-
-enum ShellQuote {
-    static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-    static func command(_ arguments: [String]) -> String { arguments.map(quote).joined(separator: " ") }
-}

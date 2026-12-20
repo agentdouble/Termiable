@@ -15,11 +15,6 @@ struct LocalTerminalState: Codable, Equatable {
     }
 }
 
-struct SavedAgentConversation: Codable, Equatable {
-    let agent: SessionAgent
-    let id: UUID
-}
-
 struct LocalTerminalPane: Codable, Equatable {
     let id: UUID
     let directory: String

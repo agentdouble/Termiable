@@ -481,4 +481,32 @@ final class WorkspaceWindowTests: XCTestCase {
         let panelRect = workspace.detail.panel.convert(workspace.detail.panel.bounds, to: nil)
         XCTAssertLessThanOrEqual(panelRect.maxX, window.contentLayoutRect.maxX + 1)
     }
+
+    func testRailFooterFitsMinimumSidebarAndExposesAllProviderValues() throws {
+        _ = NSApplication.shared
+        let rail = WorkspaceRail()
+        rail.view.frame = NSRect(x: 0, y: 0, width: WorkspaceRail.width, height: 640)
+        rail.view.layoutSubtreeIfNeeded()
+        let buttons = rail.usageButtons
+        XCTAssertEqual(buttons.map(\.agent), [.codex, .claude, .agy])
+        for button in buttons {
+            button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
+                AgentUsageWindow(title: "7 days", usedPercent: 38, resetsAt: nil),
+            ], capturedAt: Date())))
+            XCTAssertEqual(button.accessibilityValue() as? String, "62% remaining")
+            let rectInRail = button.convert(button.bounds, to: rail.view)
+            XCTAssertTrue(rail.view.bounds.contains(rectInRail))
+        }
+        for pair in zip(buttons, buttons.dropFirst()) {
+            let first = pair.0.convert(pair.0.bounds, to: rail.view)
+            let second = pair.1.convert(pair.1.bounds, to: rail.view)
+            XCTAssertLessThanOrEqual(second.maxY, first.minY)
+        }
+
+        let connections = (1...6).map { SSHConnection(name: "host-\($0)", host: "host-\($0).local") }
+        rail.updateMachines(connections, activeConnectionID: connections.first?.id)
+        rail.view.frame = NSRect(x: 0, y: 0, width: WorkspaceRail.width, height: 340)
+        rail.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(rail.view.hasAmbiguousLayout)
+    }
 }
