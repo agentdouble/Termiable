@@ -1,34 +1,47 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import Foundation
 
-enum DockEdge: String, CaseIterable {
+public enum DockEdge: String, CaseIterable, Sendable {
     case center, left, right, top, bottom
 }
 
-struct DockGroup: Codable, Equatable {
-    var id = UUID()
-    var tabs: [UUID]
-    var selected: UUID
+public struct DockGroup: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var tabs: [UUID]
+    public var selected: UUID
+
+    public init(id: UUID = UUID(), tabs: [UUID], selected: UUID) {
+        self.id = id
+        self.tabs = tabs
+        self.selected = selected
+    }
 }
 
-indirect enum DockNode: Codable, Equatable {
+public indirect enum DockNode: Codable, Equatable, Sendable {
     case group(DockGroup)
     case split(id: UUID, direction: TerminalSplitDirection, fraction: Double, first: DockNode, second: DockNode)
 
-    var groups: [DockGroup] {
+    public var groups: [DockGroup] {
         switch self {
         case .group(let group): return [group]
         case .split(_, _, _, let first, let second): return first.groups + second.groups
         }
     }
 
-    var structure: String {
+    public var structure: String {
         switch self {
         case .group(let group): return group.id.uuidString
         case .split(let id, _, _, let first, let second): return "\(id)(\(first.structure),\(second.structure))"
         }
     }
 
-    func mapGroups(_ transform: (DockGroup) -> DockGroup?) -> DockNode? {
+    public func mapGroups(_ transform: (DockGroup) -> DockGroup?) -> DockNode? {
         switch self {
         case .group(let group): return transform(group).map(DockNode.group)
         case .split(let id, let direction, let fraction, let first, let second):
@@ -38,7 +51,7 @@ indirect enum DockNode: Codable, Equatable {
         }
     }
 
-    func replacing(_ groupID: UUID, with replacement: DockNode) -> DockNode {
+    public func replacing(_ groupID: UUID, with replacement: DockNode) -> DockNode {
         switch self {
         case .group(let group): return group.id == groupID ? replacement : self
         case .split(let id, let direction, let fraction, let first, let second):
@@ -47,7 +60,7 @@ indirect enum DockNode: Codable, Equatable {
         }
     }
 
-    func resizing(_ splitID: UUID, fraction value: Double) -> DockNode {
+    public func resizing(_ splitID: UUID, fraction value: Double) -> DockNode {
         switch self {
         case .group: return self
         case .split(let id, let direction, let fraction, let first, let second):
@@ -58,21 +71,21 @@ indirect enum DockNode: Codable, Equatable {
 }
 
 /// Only identities and geometry. Moving a tab never recreates its terminal or browser.
-struct SessionDockLayout: Codable, Equatable {
-    var root: DockNode
-    var activeGroup: UUID
+public struct SessionDockLayout: Codable, Equatable {
+    public var root: DockNode
+    public var activeGroup: UUID
 
-    init(tabs: [UUID], selected: UUID) {
+    public init(tabs: [UUID], selected: UUID) {
         let group = DockGroup(tabs: tabs, selected: selected)
         root = .group(group)
         activeGroup = group.id
     }
 
-    var selected: UUID? { root.groups.first { $0.id == activeGroup }?.selected }
+    public var selected: UUID? { root.groups.first { $0.id == activeGroup }?.selected }
 
     /// Old documents start with one group; stale/duplicate references are repaired
     /// without losing newly created tabs or the remaining split arrangement.
-    mutating func reconcile(tabs: [UUID], selected: UUID) {
+    public mutating func reconcile(tabs: [UUID], selected: UUID) {
         guard !tabs.isEmpty else { return }
         let available = Set(tabs)
         var seen = Set<UUID>(), groupIDs = Set<UUID>()
@@ -96,7 +109,7 @@ struct SessionDockLayout: Codable, Equatable {
         select(selected)
     }
 
-    mutating func select(_ tab: UUID) {
+    public mutating func select(_ tab: UUID) {
         guard let group = root.groups.first(where: { $0.tabs.contains(tab) }) else { return }
         activeGroup = group.id
         root = root.mapGroups { original in
@@ -106,14 +119,14 @@ struct SessionDockLayout: Codable, Equatable {
         }!
     }
 
-    func canMove(_ tab: UUID, to groupID: UUID, edge: DockEdge) -> Bool {
+    public func canMove(_ tab: UUID, to groupID: UUID, edge: DockEdge) -> Bool {
         guard let source = root.groups.first(where: { $0.tabs.contains(tab) }),
               root.groups.contains(where: { $0.id == groupID }) else { return false }
         return edge == .center || source.id != groupID || source.tabs.count > 1
     }
 
     @discardableResult
-    mutating func move(_ tab: UUID, to groupID: UUID, edge: DockEdge, index: Int? = nil) -> Bool {
+    public mutating func move(_ tab: UUID, to groupID: UUID, edge: DockEdge, index: Int? = nil) -> Bool {
         guard canMove(tab, to: groupID, edge: edge),
               let source = root.groups.first(where: { $0.tabs.contains(tab) }) else { return false }
         // A same-strip index refers to the original insertion boundary.
@@ -157,7 +170,7 @@ struct SessionDockLayout: Codable, Equatable {
         return true
     }
 
-    mutating func resize(_ splitID: UUID, fraction: Double) {
+    public mutating func resize(_ splitID: UUID, fraction: Double) {
         guard fraction.isFinite else { return }
         root = root.resizing(splitID, fraction: max(0.05, min(0.95, fraction)))
     }

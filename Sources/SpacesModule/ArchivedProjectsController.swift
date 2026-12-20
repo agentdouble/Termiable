@@ -1,14 +1,27 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import AppKit
 
-final class ArchivedProjectsController: NSViewController {
-    var onRestore: ((WorkspaceProject) -> Void)?
+public final class ArchivedProjectsController: NSViewController {
+    public var onRestore: ((WorkspaceProject) -> Void)?
     private let content = ArchiveDocumentView()
     private var projects: [WorkspaceProject] = []
     private var section: NSStackView?
     private var sectionTop: NSLayoutConstraint?
     private var headerInset: CGFloat = 0
 
-    override func loadView() {
+    public init() {
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    public required init?(coder: NSCoder) { nil }
+
+    public override func loadView() {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -24,7 +37,7 @@ final class ArchivedProjectsController: NSViewController {
         view = scroll
     }
 
-    func update(_ document: WorkspaceDocument) {
+    public func update(_ document: WorkspaceDocument) {
         _ = view
         section?.removeFromSuperview()
         projects = document.projects.compactMap { project in project.archivedAt.map { (project, $0) } }
@@ -53,7 +66,7 @@ final class ArchivedProjectsController: NSViewController {
         ])
     }
 
-    func setHeaderInset(_ inset: CGFloat) {
+    public func setHeaderInset(_ inset: CGFloat) {
         headerInset = max(0, inset.rounded())
         sectionTop?.constant = headerInset > 0 ? 44 : 18
     }

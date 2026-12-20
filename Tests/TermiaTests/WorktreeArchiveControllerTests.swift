@@ -112,3 +112,26 @@ final class WorktreeArchiveControllerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: entry.workspace.rootPath))
     }
 }
+
+private struct ArchiveFixture {
+    let root: URL
+    let source: URL
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("Mimpli.Archives.\(UUID())").resolvingSymlinksInPath()
+        source = root.appendingPathComponent("Dépot ' $ test")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try GitWorktree.git(["init", "-b", "dev"], in: source.path)
+        try "initial".write(to: source.appendingPathComponent("tracked"), atomically: true, encoding: .utf8)
+        try ".env\n".write(to: source.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try GitWorktree.git(["add", "."], in: source.path)
+        try GitWorktree.git(["-c", "commit.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Fixture"], in: source.path)
+    }
+    func worktree() throws -> (ArchivedWorktree, URL) {
+        let id = UUID()
+        let creation = try GitWorktree.create(projectPath: source.path, projectID: UUID(), sessionID: id,
+                                              under: root.appendingPathComponent("Worktrees"))
+        return (ArchivedWorktree(id: id, name: "Fixture", workspace: creation.workspace, connectionID: nil, archivedAt: Date()),
+                URL(fileURLWithPath: creation.workspace.rootPath))
+    }
+    func cleanUp() { try? FileManager.default.removeItem(at: root) }
+}

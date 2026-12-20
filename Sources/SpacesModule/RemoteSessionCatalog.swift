@@ -1,20 +1,27 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import Foundation
 
 /// Remote session descriptors let another Mimpli installation discover the same running PTYs.
 /// Agent histories and authentication files are never transferred.
-enum RemoteSessionCatalog {
-    struct Entry: Codable {
-        let projectPath: String
-        let paneIDs: [UUID]
-        let session: SessionRecord
+public enum RemoteSessionCatalog {
+    public struct Entry: Codable {
+        public let projectPath: String
+        public let paneIDs: [UUID]
+        public let session: SessionRecord
     }
 
-    static func encode(_ record: SessionRecord, projectPath: String) throws -> Data {
+    public static func encode(_ record: SessionRecord, projectPath: String) throws -> Data {
         try JSONEncoder().encode(Entry(projectPath: projectPath,
             paneIDs: record.remoteTabs?.flatMap { $0.layout.paneIDs } ?? [record.id], session: record))
     }
 
-    static func publish(_ connection: SSHConnection, id: UUID, data: Data) throws {
+    public static func publish(_ connection: SSHConnection, id: UUID, data: Data) throws {
         let script = """
         import base64, os, sys
         root = os.path.expanduser('~/.local/share/termish/catalog')
@@ -29,7 +36,7 @@ enum RemoteSessionCatalog {
             "python3", "-c", script, id.uuidString.lowercased(), data.base64EncodedString()]))
     }
 
-    static func sessions(_ connection: SSHConnection, projectPath: String) throws -> [SessionRecord] {
+    public static func sessions(_ connection: SSHConnection, projectPath: String) throws -> [SessionRecord] {
         let script = """
         import glob, json, os, subprocess, sys, uuid
         found = []
@@ -47,7 +54,7 @@ enum RemoteSessionCatalog {
             command: ShellQuote.command(["python3", "-c", script, projectPath]))).map(\.session)
     }
 
-    static func remove(_ connection: SSHConnection, id: UUID) throws {
+    public static func remove(_ connection: SSHConnection, id: UUID) throws {
         _ = try RemoteExecution.run(connection, command: "rm -f \"$HOME/.local/share/termish/catalog/" + id.uuidString.lowercased() + ".json\"")
     }
 }

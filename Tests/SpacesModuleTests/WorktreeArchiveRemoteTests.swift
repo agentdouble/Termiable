@@ -1,5 +1,12 @@
 import XCTest
-@testable import Termia
+@testable import SpacesModule
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 
 final class WorktreeArchiveRemoteTests: XCTestCase {
     func testLiveSSHArchiveAndEmptyKeepFilesAndTheBranch() throws {

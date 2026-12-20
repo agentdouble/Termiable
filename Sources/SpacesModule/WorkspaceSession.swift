@@ -1,61 +1,68 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import Foundation
 import TerminalCore
 
-final class WorkspacePane {
-    enum State {
+public final class WorkspacePane {
+    public enum State {
         case running, stopping, failed, saved
 
-        var isActive: Bool { self == .running || self == .stopping }
+        public var isActive: Bool { self == .running || self == .stopping }
     }
 
-    let id: UUID
-    let number: Int
-    let terminal: TerminalPane
-    let restartedAfterExit: Bool
-    var restartRequested = false
-    var state = State.running
-    var program: TerminalProgramStatus?
-    var programStateChangedAt: Date?
-    var conversationTitle: String?
-    var codexThreadID: UUID?
-    var codexThreadPrefix: String?
-    var claudeSessionID: UUID?
-    var agyConversationID: UUID?
-    var agyTitleIsFinal = false
-    var identityProbeWork: DispatchWorkItem?
-    var savedDirectory: String?
-    var remoteSplitSourceID: UUID?
-    var remoteReconnectWork: DispatchWorkItem?
-    var remoteReconnectAttempt = 0
-    var remoteConnected = false
-    var remoteLaunchedAt: Date?
-    var remoteReconnectSuppressed = false
-    var isRemoteReconnecting = false
-    var resumeConversation: SavedAgentConversation?
-    var resumeCodexThreadID: UUID? {
+    public let id: UUID
+    public let number: Int
+    public let terminal: TerminalPane
+    public let restartedAfterExit: Bool
+    public var restartRequested = false
+    public var state = State.running
+    public var program: TerminalProgramStatus?
+    public var programStateChangedAt: Date?
+    public var conversationTitle: String?
+    public var codexThreadID: UUID?
+    public var codexThreadPrefix: String?
+    public var claudeSessionID: UUID?
+    public var agyConversationID: UUID?
+    public var agyTitleIsFinal = false
+    public var identityProbeWork: DispatchWorkItem?
+    public var savedDirectory: String?
+    public var remoteSplitSourceID: UUID?
+    public var remoteReconnectWork: DispatchWorkItem?
+    public var remoteReconnectAttempt = 0
+    public var remoteConnected = false
+    public var remoteLaunchedAt: Date?
+    public var remoteReconnectSuppressed = false
+    public var isRemoteReconnecting = false
+    public var resumeConversation: SavedAgentConversation?
+    public var resumeCodexThreadID: UUID? {
         get { resumeConversation?.agent == .codex ? resumeConversation?.id : nil }
         set { resumeConversation = newValue.map { SavedAgentConversation(agent: .codex, id: $0) } }
     }
-    var hasLaunched = false
-    var showsInAgentOverview: Bool { state == .running && program != nil }
+    public var hasLaunched = false
+    public var showsInAgentOverview: Bool { state == .running && program != nil }
 
     deinit {
         identityProbeWork?.cancel()
         remoteReconnectWork?.cancel()
     }
 
-    func cancelIdentityProbe() {
+    public func cancelIdentityProbe() {
         identityProbeWork?.cancel()
         identityProbeWork = nil
     }
 
-    func cancelRemoteReconnect() {
+    public func cancelRemoteReconnect() {
         remoteReconnectWork?.cancel()
         remoteReconnectWork = nil
         isRemoteReconnecting = false
     }
 
-    init(id: UUID = UUID(), number: Int, appearance: TerminalAppearance, restartedAfterExit: Bool = false) {
+    public init(id: UUID = UUID(), number: Int, appearance: TerminalAppearance, restartedAfterExit: Bool = false) {
         self.id = id
         self.number = number
         terminal = TerminalPane(appearance: appearance)
@@ -63,22 +70,22 @@ final class WorkspacePane {
     }
 }
 
-final class WorkspaceSession {
-    let record: SessionRecord
-    private(set) var project: WorkspaceProject?
-    let connection: SSHConnection?
-    var workingDirectory: String { record.workingDirectory(in: project) }
-    lazy var codexProjectNames = projectNames()
-    private(set) var terminalTabs: [SessionTerminalTab]
-    private(set) var selectedTabID: UUID
-    var selectedTerminalTab: SessionTerminalTab { terminalTabs.first { $0.id == selectedTabID }! }
-    var layout: TerminalSplitView { selectedTerminalTab.layout }
+public final class WorkspaceSession {
+    public let record: SessionRecord
+    public private(set) var project: WorkspaceProject?
+    public let connection: SSHConnection?
+    public var workingDirectory: String { record.workingDirectory(in: project) }
+    public lazy var codexProjectNames = projectNames()
+    public private(set) var terminalTabs: [SessionTerminalTab]
+    public private(set) var selectedTabID: UUID
+    public var selectedTerminalTab: SessionTerminalTab { terminalTabs.first { $0.id == selectedTabID }! }
+    public var layout: TerminalSplitView { selectedTerminalTab.layout }
     private let appearance: TerminalAppearance
-    private(set) var panes: [UUID: WorkspacePane]
+    public private(set) var panes: [UUID: WorkspacePane]
     private var nextNumber = 2
     private var nextTabNumber = 2
 
-    init(record: SessionRecord, project: WorkspaceProject?, appearance: TerminalAppearance, connection: SSHConnection? = nil) {
+    public init(record: SessionRecord, project: WorkspaceProject?, appearance: TerminalAppearance, connection: SSHConnection? = nil) {
         self.record = record
         if let selected = record.selectedChromeTabID, record.chromeTabs?.contains(where: { $0.id == selected }) != true {
             record.selectedChromeTabID = nil
@@ -122,16 +129,16 @@ final class WorkspaceSession {
         }
     }
 
-    var focusedPane: WorkspacePane? { panes[layout.activeID] }
-    var hasActiveShell: Bool { panes.values.contains { $0.state.isActive } }
-    var hasAgents: Bool {
+    public var focusedPane: WorkspacePane? { panes[layout.activeID] }
+    public var hasActiveShell: Bool { panes.values.contains { $0.state.isActive } }
+    public var hasAgents: Bool {
         panes.values.contains { $0.showsInAgentOverview }
             || (record.chatableTabs?.isEmpty == false)
     }
 
     /// Agent titles and identities describe live panes, never a previous conversation.
     @discardableResult
-    func refreshAgentMetadata() -> Bool {
+    public func refreshAgentMetadata() -> Bool {
         for pane in panes.values where !pane.showsInAgentOverview {
             pane.conversationTitle = nil
             pane.programStateChangedAt = nil
@@ -161,7 +168,7 @@ final class WorkspaceSession {
         return true
     }
 
-    func move(to project: WorkspaceProject?) {
+    public func move(to project: WorkspaceProject?) {
         self.project = project
         codexProjectNames = projectNames()
     }
@@ -175,7 +182,7 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func saveRemoteLayout() -> Bool {
+    public func saveRemoteLayout() -> Bool {
         guard connection != nil else { return false }
         let tabs = terminalTabs.map { RemoteTerminalTab(id: $0.id, number: $0.number,
             layout: $0.layout.snapshot, activePaneID: $0.layout.activeID, dividerFractions: $0.layout.dividerFractions) }
@@ -186,7 +193,7 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func saveLocalState(inspectForeground: Bool = true) -> Bool {
+    public func saveLocalState(inspectForeground: Bool = true) -> Bool {
         guard connection == nil else { return false }
         let tabs = terminalTabs.map { TerminalTabSnapshot(id: $0.id, number: $0.number,
             layout: $0.layout.snapshot, activePaneID: $0.layout.activeID, dividerFractions: $0.layout.dividerFractions) }
@@ -234,7 +241,7 @@ final class WorkspaceSession {
         return true
     }
 
-    func addPane(beside sourceID: UUID, direction: TerminalSplitDirection) -> WorkspacePane? {
+    public func addPane(beside sourceID: UUID, direction: TerminalSplitDirection) -> WorkspacePane? {
         guard let source = panes[sourceID], let tab = tab(containing: sourceID) else { return nil }
         let pane = WorkspacePane(number: nextNumber, appearance: appearance)
         if connection == nil {
@@ -250,7 +257,7 @@ final class WorkspaceSession {
         return pane
     }
 
-    func addTerminalTab() -> WorkspacePane {
+    public func addTerminalTab() -> WorkspacePane {
         record.selectedChromeTabID = nil
         record.selectedChatableTabID = nil
         record.fileExplorerSelected = nil
@@ -266,7 +273,7 @@ final class WorkspaceSession {
     }
 
     @discardableResult
-    func selectTab(_ id: UUID) -> Bool {
+    public func selectTab(_ id: UUID) -> Bool {
         guard terminalTabs.contains(where: { $0.id == id }) else { return false }
         record.selectedChromeTabID = nil
         record.selectedChatableTabID = nil
@@ -276,19 +283,19 @@ final class WorkspaceSession {
         return true
     }
 
-    func tab(containing paneID: UUID) -> SessionTerminalTab? {
+    public func tab(containing paneID: UUID) -> SessionTerminalTab? {
         terminalTabs.first { $0.paneIDs.contains(paneID) }
     }
 
     /// Returns detached panes so the controller can stop their shells and forget agent cards.
-    func removeTab(_ id: UUID) -> [WorkspacePane] {
+    public func removeTab(_ id: UUID) -> [WorkspacePane] {
         guard terminalTabs.count > 1, let index = terminalTabs.firstIndex(where: { $0.id == id }) else { return [] }
         let tab = terminalTabs.remove(at: index)
         if selectedTabID == id { selectedTabID = terminalTabs[min(index, terminalTabs.count - 1)].id }
         return tab.paneIDs.compactMap { panes.removeValue(forKey: $0) }
     }
 
-    func replace(_ pane: WorkspacePane, restartedAfterExit: Bool) -> WorkspacePane {
+    public func replace(_ pane: WorkspacePane, restartedAfterExit: Bool) -> WorkspacePane {
         pane.cancelRemoteReconnect()
         let replacement = WorkspacePane(id: pane.id, number: pane.number, appearance: appearance,
                                         restartedAfterExit: restartedAfterExit)
@@ -299,7 +306,7 @@ final class WorkspaceSession {
         return replacement
     }
 
-    func removePane(_ pane: WorkspacePane) {
+    public func removePane(_ pane: WorkspacePane) {
         guard let tab = tab(containing: pane.id) else { return }
         if tab.paneIDs.count == 1 {
             _ = removeTab(tab.id)
@@ -310,7 +317,7 @@ final class WorkspaceSession {
         panes.removeValue(forKey: pane.id)
     }
 
-    func agentTitle(for pane: WorkspacePane) -> String {
+    public func agentTitle(for pane: WorkspacePane) -> String {
         let fallback = panes.count == 1 ? record.displayTitle : "\(record.title) · Pane \(pane.number)"
         let title = pane.conversationTitle ?? fallback
         let components = [pane.program.flatMap { SessionAgent(application: $0.application) == .agy ? SessionAgent.agy.title : nil },
@@ -318,7 +325,7 @@ final class WorkspaceSession {
         return components.compactMap { $0 }.joined(separator: " · ")
     }
 
-    func sidebarAgentTitle(for pane: WorkspacePane) -> String {
+    public func sidebarAgentTitle(for pane: WorkspacePane) -> String {
         let conversation = pane.conversationTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let conversation, !conversation.isEmpty {
             if let projectName = project?.name, !projectName.isEmpty {
@@ -332,7 +339,7 @@ final class WorkspaceSession {
         return record.displayTitle
     }
 
-    func sidebarAgentTitle(for tab: ChatableTabState) -> String {
+    public func sidebarAgentTitle(for tab: ChatableTabState) -> String {
         let trimmed = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let trimmed, !trimmed.isEmpty {
             if let projectName = project?.name, !projectName.isEmpty {
@@ -358,7 +365,7 @@ final class WorkspaceSession {
 }
 
 extension TerminalSplitView {
-    func restore(_ snapshot: TerminalLayoutSnapshot, panes: [UUID: WorkspacePane], active: UUID,
+    public func restore(_ snapshot: TerminalLayoutSnapshot, panes: [UUID: WorkspacePane], active: UUID,
                  fractions: [Double]? = nil) {
         restore(snapshot, active: active, fractions: fractions) { id in
             panes[id].map { ($0.number, $0.terminal.view) }

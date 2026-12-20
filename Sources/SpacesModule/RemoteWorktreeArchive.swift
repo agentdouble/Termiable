@@ -1,7 +1,14 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import Foundation
 
-enum RemoteWorktreeArchive {
-    static func inspect(_ entry: ArchivedWorktree, destination: String, references: [ArchiveReference],
+public enum RemoteWorktreeArchive {
+    public static func inspect(_ entry: ArchivedWorktree, destination: String, references: [ArchiveReference],
                         connection: SSHConnection, move: Bool) throws -> WorktreeArchiveInfo {
         let data = try run(entry, destination: destination, references: references, connection: connection, action: move ? "archive" : "inspect")
         struct Snapshot: Decodable { let path: String; let bytes: Int64; let dirty: Bool; let removable: Bool }
@@ -10,7 +17,7 @@ enum RemoteWorktreeArchive {
                                   hasChanges: result.dirty, canRemove: result.removable)
     }
 
-    static func remove(_ entry: ArchivedWorktree, destination: String, references: [ArchiveReference], connection: SSHConnection) throws {
+    public static func remove(_ entry: ArchivedWorktree, destination: String, references: [ArchiveReference], connection: SSHConnection) throws {
         _ = try run(entry, destination: destination, references: references, connection: connection, action: "remove")
     }
 
@@ -25,5 +32,5 @@ enum RemoteWorktreeArchive {
     }
 
     // Arguments are data, never shell source. Kept separate for local fixture verification.
-    static var script: String { RemotePythonScripts.source(named: "worktree_archive.py") }
+    public static var script: String { RemotePythonScripts.source(named: "worktree_archive.py") }
 }

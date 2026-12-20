@@ -1,14 +1,26 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import Foundation
 
-struct WorkspaceDragItem: Codable, Equatable {
-    enum Kind: String, Codable {
+public struct WorkspaceDragItem: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
         case space, project, session
-        var order: Int { switch self { case .space: return 0; case .project: return 1; case .session: return 2 } }
+        public var order: Int { switch self { case .space: return 0; case .project: return 1; case .session: return 2 } }
     }
-    let kind: Kind
-    let id: UUID
+    public let kind: Kind
+    public let id: UUID
 
-    init?(_ object: Any) {
+    public init(kind: Kind, id: UUID) {
+        self.kind = kind
+        self.id = id
+    }
+
+    public init?(_ object: Any) {
         switch object {
         case let space as WorkspaceSpace: kind = .space; id = space.id
         case let project as WorkspaceProject: kind = .project; id = project.id
@@ -18,10 +30,10 @@ struct WorkspaceDragItem: Codable, Equatable {
     }
 }
 
-enum WorkspaceContainer: Equatable {
+public enum WorkspaceContainer: Equatable, Sendable {
     case root, machine(UUID), space(UUID), project(UUID)
 
-    init?(_ object: Any?) {
+    public init?(_ object: Any?) {
         switch object {
         case nil: self = .root
         case let machine as WorkspaceMachine: self = .machine(machine.id)
@@ -31,29 +43,35 @@ enum WorkspaceContainer: Equatable {
         }
     }
 
-    var spaceID: UUID? { if case .space(let id) = self { return id }; return nil }
-    var machineID: UUID? { if case .machine(let id) = self { return id }; return nil }
+    public var spaceID: UUID? { if case .space(let id) = self { return id }; return nil }
+    public var machineID: UUID? { if case .machine(let id) = self { return id }; return nil }
 }
 
-struct WorkspaceDrop {
-    let item: WorkspaceDragItem
-    let destination: WorkspaceContainer
+public struct WorkspaceDrop: Sendable {
+    public let item: WorkspaceDragItem
+    public let destination: WorkspaceContainer
     /// Index among the visible children, or -1 to append to the container.
-    let childIndex: Int
+    public let childIndex: Int
+
+    public init(item: WorkspaceDragItem, destination: WorkspaceContainer, childIndex: Int) {
+        self.item = item
+        self.destination = destination
+        self.childIndex = childIndex
+    }
 }
 
 /// Mutates only the saved hierarchy. The caller keeps the running terminal objects alive.
-enum WorkspaceMove {
-    struct Undo {
+public enum WorkspaceMove {
+    public struct Undo {
         fileprivate let restore: (inout WorkspaceDocument) -> Void
-        func apply(to document: inout WorkspaceDocument) { restore(&document) }
+        public func apply(to document: inout WorkspaceDocument) { restore(&document) }
     }
 
-    struct InvalidMove: LocalizedError {
-        var errorDescription: String? { "This item cannot be placed here." }
+    public struct InvalidMove: LocalizedError {
+        public var errorDescription: String? { "This item cannot be placed here." }
     }
 
-    static func object(_ item: WorkspaceDragItem, in document: WorkspaceDocument) -> AnyObject? {
+    public static func object(_ item: WorkspaceDragItem, in document: WorkspaceDocument) -> AnyObject? {
         switch item.kind {
         case .space: return document.space(withID: item.id)
         case .project: return document.activeProjects.first { $0.id == item.id }
@@ -63,7 +81,7 @@ enum WorkspaceMove {
         }
     }
 
-    static func canApply(_ drop: WorkspaceDrop, to document: WorkspaceDocument) -> Bool {
+    public static func canApply(_ drop: WorkspaceDrop, to document: WorkspaceDocument) -> Bool {
         guard let item = object(drop.item, in: document) else { return false }
         let connectionIDs = Set(document.connections.map(\.id))
         func resolvedConnection(_ id: UUID?) -> UUID? {
@@ -124,7 +142,7 @@ enum WorkspaceMove {
         }
     }
 
-    static func children(in container: WorkspaceContainer, of document: WorkspaceDocument) -> [AnyObject] {
+    public static func children(in container: WorkspaceContainer, of document: WorkspaceDocument) -> [AnyObject] {
         let spaceIDs = Set(document.spaces.map(\.id))
         let connectionIDs = Set(document.connections.map(\.id))
         func resolvedConnection(_ id: UUID?) -> UUID? {
@@ -148,7 +166,7 @@ enum WorkspaceMove {
         }
     }
 
-    static func apply(_ drop: WorkspaceDrop, to document: inout WorkspaceDocument) throws -> Undo {
+    public static func apply(_ drop: WorkspaceDrop, to document: inout WorkspaceDocument) throws -> Undo {
         guard canApply(drop, to: document) else { throw InvalidMove() }
         let children = children(in: drop.destination, of: document)
         let index = drop.childIndex < 0 ? children.count : min(drop.childIndex, children.count)

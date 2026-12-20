@@ -73,13 +73,18 @@ targets += [
         dependencies: ["AppUI", "RemoteSSH", "AgentsCore", "TerminalCore", "TerminalSession"],
         swiftSettings: compactRelease
     ),
+    .target(
+        name: "SpacesModule",
+        dependencies: ["AppUI", "RemoteSSH", "AgentsCore", "TerminalModule", "CodeToolsModule", "ChatableModule", "BrowserModel", "TerminalCore"],
+        swiftSettings: compactRelease
+    ),
     .executableTarget(name: "MimpliPasswordsFixture", dependencies: ["ChromiumBrowser", "NativePasswords", "AgentBrowserCore"], path: "Tests/PasswordsFixture"),
     .executableTarget(name: "MimpliChromiumHelper", dependencies: ["NativeChromium"]),
     .executableTarget(name: "MimpliControl", dependencies: ["MimpliControlCore", "AgentSkills"], swiftSettings: compactRelease),
     .executableTarget(name: "MimpliBrowser", dependencies: ["AgentBrowserCore"], swiftSettings: compactRelease),
     .executableTarget(
         name: "Termia",
-        dependencies: ["AppUI", "RemoteSSH", "AgentsCore", "TerminalModule", "BrowserModule", "CodeToolsModule", "ChatableModule", "TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore", "AgentSkills", "ChromiumBrowser", "BrowserModel"],
+        dependencies: ["AppUI", "RemoteSSH", "AgentsCore", "TerminalModule", "BrowserModule", "CodeToolsModule", "ChatableModule", "SpacesModule", "TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore", "AgentSkills", "ChromiumBrowser", "BrowserModel"],
         swiftSettings: compactRelease,
         linkerSettings: [.linkedLibrary("sqlite3")]
     ),
@@ -90,8 +95,9 @@ targets += [
     .testTarget(name: "BrowserModuleTests", dependencies: ["BrowserModule", "AppUI", "AgentBrowserCore", "ChromiumBrowser"]),
     .testTarget(name: "CodeToolsModuleTests", dependencies: ["CodeToolsModule", "AppUI", "RemoteSSH"]),
     .testTarget(name: "ChatableModuleTests", dependencies: ["ChatableModule", "AppUI", "RemoteSSH", "AgentsCore", "TerminalCore"]),
+    .testTarget(name: "SpacesModuleTests", dependencies: ["SpacesModule", "AppUI", "RemoteSSH", "AgentsCore", "TerminalModule", "CodeToolsModule", "ChatableModule", "BrowserModel", "TerminalCore"]),
     .testTarget(name: "TerminalSessionTests", dependencies: ["TerminalCore", "TerminalSession"]),
-    .testTarget(name: "TermiaTests", dependencies: ["Termia", "AppUI", "RemoteSSH", "AgentsCore", "TerminalModule", "BrowserModule", "CodeToolsModule", "ChatableModule"]),
+    .testTarget(name: "TermiaTests", dependencies: ["Termia", "AppUI", "RemoteSSH", "AgentsCore", "TerminalModule", "BrowserModule", "CodeToolsModule", "ChatableModule", "SpacesModule"]),
     .testTarget(name: "AgentBrowserCoreTests", dependencies: ["AgentBrowserCore"]),
     .testTarget(name: "MimpliControlCoreTests", dependencies: ["MimpliControlCore"]),
     .testTarget(name: "AgentSkillsTests", dependencies: ["AgentSkills"]),

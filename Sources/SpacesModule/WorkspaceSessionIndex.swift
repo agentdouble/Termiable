@@ -1,15 +1,22 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import Foundation
 
 /// The saved project and display order of each session, including inactive ones.
-struct WorkspaceSessionIndex {
-    struct Location {
-        let project: WorkspaceProject?
-        let order: Int
+public struct WorkspaceSessionIndex {
+    public struct Location {
+        public let project: WorkspaceProject?
+        public let order: Int
     }
 
     private var locations: [UUID: Location] = [:]
 
-    init(projects: [WorkspaceProject] = [], sessions: [SessionRecord] = [],
+    public init(projects: [WorkspaceProject] = [], sessions: [SessionRecord] = [],
          spaces: [WorkspaceSpace] = [], connections: [SSHConnection] = []) {
         locations.reserveCapacity(projects.reduce(sessions.count) { $0 + $1.sessions.count })
         let projectsBySpace = Dictionary(grouping: projects, by: \.spaceID)
@@ -45,5 +52,5 @@ struct WorkspaceSessionIndex {
         }
     }
 
-    subscript(id: UUID) -> Location? { locations[id] }
+    public subscript(id: UUID) -> Location? { locations[id] }
 }

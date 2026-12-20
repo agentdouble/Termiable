@@ -5,3 +5,4 @@
 @_exported import BrowserModule
 @_exported import CodeToolsModule
 @_exported import ChatableModule
+@_exported import SpacesModule

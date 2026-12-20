@@ -1,9 +1,16 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import AppKit
 
-final class WorktreeArchivesView: NSStackView {
-    var onRefresh: ((@escaping ([WorktreeArchiveInfo]) -> Void) -> Void)?
-    var onEmpty: (([UUID], @escaping (String?) -> Void) -> Void)?
-    var onOpenFolder: (() -> Void)?
+public final class WorktreeArchivesView: NSStackView {
+    public var onRefresh: ((@escaping ([WorktreeArchiveInfo]) -> Void) -> Void)?
+    public var onEmpty: (([UUID], @escaping (String?) -> Void) -> Void)?
+    public var onOpenFolder: (() -> Void)?
     private let summary = WorkspaceTheme.label("", size: 13)
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let open = WorkspaceButton(symbol: "folder", help: "Open Local Archives", title: "Open Local Folder")
@@ -11,7 +18,7 @@ final class WorktreeArchivesView: NSStackView {
     private var entries: [WorktreeArchiveInfo] = []
     private var generation = 0
 
-    override init(frame frameRect: NSRect) {
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         orientation = .vertical; alignment = .leading
         open.target = self; open.action = #selector(openFolder)
@@ -26,9 +33,9 @@ final class WorktreeArchivesView: NSStackView {
         empty.isEnabled = false
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func refresh() {
+    public func refresh() {
         generation += 1
         let request = generation
         summary.stringValue = "Loading…"; empty.isEnabled = false

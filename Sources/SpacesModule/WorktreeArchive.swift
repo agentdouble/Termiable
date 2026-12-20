@@ -1,26 +1,58 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import Foundation
 import Darwin
 
-struct ArchiveReference {
-    let path: String
-    let connectionID: UUID?
+public struct ArchiveReference: Sendable {
+    public let path: String
+    public let connectionID: UUID?
+
+    public init(path: String, connectionID: UUID?) {
+        self.path = path
+        self.connectionID = connectionID
+    }
 }
 
-struct WorktreeArchiveInfo {
-    let entry: ArchivedWorktree
-    var path: String
-    var bytes: Int64 = 0
-    var hasChanges = false
-    var canRemove = false
-    var issue: String?
+public struct WorktreeArchiveInfo: Sendable {
+    public let entry: ArchivedWorktree
+    public var path: String
+    public var bytes: Int64
+    public var hasChanges: Bool
+    public var canRemove: Bool
+    public var issue: String?
+
+    public init(
+        entry: ArchivedWorktree,
+        path: String,
+        bytes: Int64 = 0,
+        hasChanges: Bool = false,
+        canRemove: Bool = false,
+        issue: String? = nil
+    ) {
+        self.entry = entry
+        self.path = path
+        self.bytes = bytes
+        self.hasChanges = hasChanges
+        self.canRemove = canRemove
+        self.issue = issue
+    }
 }
 
 /// The document records an archive before any session is stopped or folder is moved.
 /// A deterministic destination lets an interrupted move be recovered on the next refresh.
-struct WorktreeArchive {
-    let root: URL
+public struct WorktreeArchive: Sendable {
+    public let root: URL
 
-    func inspect(_ entry: ArchivedWorktree, references: [ArchiveReference],
+    public init(root: URL) {
+        self.root = root
+    }
+
+    public func inspect(_ entry: ArchivedWorktree, references: [ArchiveReference],
                  connection: SSHConnection? = nil, move: Bool = true) -> WorktreeArchiveInfo {
         let destination = entry.destination(under: root)
         var info = WorktreeArchiveInfo(entry: entry, path: entry.workspace.rootPath)
@@ -58,7 +90,7 @@ struct WorktreeArchive {
         return info
     }
 
-    func remove(_ entry: ArchivedWorktree, references: [ArchiveReference], connection: SSHConnection? = nil) throws {
+    public func remove(_ entry: ArchivedWorktree, references: [ArchiveReference], connection: SSHConnection? = nil) throws {
         let destination = entry.destination(under: root)
         if entry.connectionID != nil {
             guard let connection else { throw RemoteFailure("The archive's SSH connection is missing.") }

@@ -1,15 +1,22 @@
+import AppUI
+import RemoteSSH
+import AgentsCore
+import TerminalModule
+import CodeToolsModule
+import ChatableModule
+import BrowserModel
 import Foundation
 
 /// Shared order for the Agents overview and its numbered keyboard shortcuts.
-struct AgentNavigation {
-    struct Target {
-        let session: WorkspaceSession
-        let pane: WorkspacePane
+public struct AgentNavigation {
+    public struct Target {
+        public let session: WorkspaceSession
+        public let pane: WorkspacePane
     }
 
-    let targets: [Target]
+    public let targets: [Target]
 
-    init(sessions: [WorkspaceSession], index: WorkspaceSessionIndex,
+    public init(sessions: [WorkspaceSession], index: WorkspaceSessionIndex,
          visibleSessionIDs: Set<UUID>? = nil, visiblePaneIDs: Set<UUID>? = nil) {
         targets = sessions.compactMap { session -> (Int, WorkspaceSession)? in
             guard session.hasAgents, let location = index[session.record.id],
@@ -23,7 +30,7 @@ struct AgentNavigation {
         }
     }
 
-    subscript(number: Int) -> Target? {
+    public subscript(number: Int) -> Target? {
         guard number > 0, number <= targets.count else { return nil }
         return targets[number - 1]
     }
