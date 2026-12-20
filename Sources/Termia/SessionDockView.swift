@@ -209,6 +209,7 @@ private final class DockPreview: NSView {
 private final class DockGroupView: NSView {
     let bar = SessionTabBar()
     private var content: NSView?
+    private var contentConstraints: [NSLayoutConstraint] = []
     override var isFlipped: Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame.isEmpty ? NSRect(x: 0, y: 0, width: 320, height: 200) : frame)
@@ -224,14 +225,26 @@ private final class DockGroupView: NSView {
             (view as? TerminalSplitView)?.mountTerminals()
             return
         }
-        // Another group (or Agents overview card) may already have adopted this view.
+        NSLayoutConstraint.deactivate(contentConstraints)
+        contentConstraints = []
+        // Another group may already have adopted this view.
         if content?.superview === self { content?.removeFromSuperview() }
         content = view
         if let view {
             if view.superview != nil, view.superview !== self { view.removeFromSuperview() }
-            view.translatesAutoresizingMaskIntoConstraints = true
-            view.autoresizingMask = [.width, .height]
+            view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view, positioned: .below, relativeTo: bar)
+            let top = view.topAnchor.constraint(equalTo: topAnchor, constant: 36)
+            top.priority = NSLayoutConstraint.Priority(999)
+            let bottom = view.bottomAnchor.constraint(equalTo: bottomAnchor)
+            bottom.priority = NSLayoutConstraint.Priority(999)
+            contentConstraints = [
+                view.leadingAnchor.constraint(equalTo: leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: trailingAnchor),
+                top,
+                bottom,
+            ]
+            NSLayoutConstraint.activate(contentConstraints)
             (view as? TerminalSplitView)?.mountTerminals()
         }
         needsLayout = true
@@ -239,7 +252,6 @@ private final class DockGroupView: NSView {
     override func layout() {
         super.layout()
         bar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: min(36, bounds.height))
-        content?.frame = NSRect(x: 0, y: 36, width: bounds.width, height: max(0, bounds.height - 36))
     }
 }
 

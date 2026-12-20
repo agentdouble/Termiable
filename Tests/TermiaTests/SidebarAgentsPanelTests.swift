@@ -130,6 +130,61 @@ final class SidebarAgentsPanelTests: XCTestCase {
         XCTAssertFalse(controller.sidebar.view.hasAmbiguousLayout)
     }
 
+    func testOpeningChatableNeverGrowsOrShiftsWindowFrame() throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Mimpli.ChatableWindow.\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let project = WorkspaceProject(path: folder.path)
+        let session = SessionRecord(title: "Terminal")
+        project.sessions = [session]
+        var document = WorkspaceDocument()
+        document.projects = [project]
+        document.selectedSessionID = session.id
+
+        let suite = "Mimpli.ChatableWindow.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(url: folder.appendingPathComponent("workspace.json"))
+        try store.save(document)
+
+        let controller = WorkspaceController(settings: TermiaSettings(defaults: defaults), store: store)
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1040, height: 640),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        WorkspaceTheme.style(window, titleBar: WorkspaceTheme.skyTop, fullHeight: true)
+        window.setContentSize(NSSize(width: 1040, height: 640))
+        defer {
+            controller.stopAll()
+            window.close()
+        }
+        controller.loadProjects()
+        window.layoutIfNeeded()
+
+        let beforeFrame = window.frame
+        let loadedSession = try XCTUnwrap(controller.document.projects.first?.sessions.first)
+        let run = try XCTUnwrap(controller.runs[loadedSession.id])
+
+        _ = controller.openChatable(in: run, directory: folder.path, agent: .agy)
+        window.layoutIfNeeded()
+
+        let afterFrame = window.frame
+        XCTAssertEqual(afterFrame.width, beforeFrame.width, accuracy: 1, "Opening Chatable must not widen window")
+        XCTAssertEqual(afterFrame.height, beforeFrame.height, accuracy: 1, "Opening Chatable must not grow window height")
+        XCTAssertEqual(afterFrame.maxY, beforeFrame.maxY, accuracy: 1, "Opening Chatable must not push window top off-screen")
+
+        _ = controller.openChatable(in: run, directory: folder.path, agent: .claude, split: true)
+        window.layoutIfNeeded()
+
+        let afterSplitFrame = window.frame
+        XCTAssertEqual(afterSplitFrame.width, beforeFrame.width, accuracy: 1, "Opening split Chatable must not widen window")
+        XCTAssertEqual(afterSplitFrame.height, beforeFrame.height, accuracy: 1, "Opening split Chatable must not grow window height")
+        XCTAssertEqual(afterSplitFrame.maxY, beforeFrame.maxY, accuracy: 1, "Opening split Chatable must not push window top off-screen")
+    }
+
     private func makeItem(agent: SessionAgent, title: String, state: SidebarAgentState, changedAt: Date) -> SidebarAgentItem {
         SidebarAgentItem(
             id: UUID(),
