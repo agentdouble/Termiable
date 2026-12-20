@@ -45,6 +45,11 @@ targets += [
         swiftSettings: compactRelease,
         linkerSettings: [.linkedLibrary("sqlite3")]
     ),
+    .target(
+        name: "TerminalModule",
+        dependencies: ["AppUI", "AgentsCore", "TerminalCore", "TerminalPTY", "TerminalSession"],
+        swiftSettings: compactRelease
+    ),
     .target(name: "AgentBrowserCore", resources: [.copy("Resources")], swiftSettings: compactRelease),
     .target(name: "MimpliControlCore", swiftSettings: compactRelease),
     .target(name: "AgentSkills", swiftSettings: compactRelease),
@@ -53,21 +58,28 @@ targets += [
     .target(name: "NativeChromium", cxxSettings: [.unsafeFlags(chromiumFlags + ["-fobjc-arc", "-DNDEBUG", "-DUSING_CEF_SHARED", "-fno-rtti"])],
             linkerSettings: [.linkedFramework("AppKit"), .unsafeFlags(chromiumReady ? [chromiumSDK.appendingPathComponent("libcef_dll_wrapper.a").path] : [])]),
     .target(name: "ChromiumBrowser", dependencies: ["NativeChromium", "AgentBrowserCore", "BrowserModel", "NativePasswords"], resources: [.copy("Resources")], swiftSettings: compactRelease),
+    .target(
+        name: "BrowserModule",
+        dependencies: ["AppUI", "AgentBrowserCore", "ChromiumBrowser", "BrowserModel", "NativePasswords"],
+        swiftSettings: compactRelease
+    ),
     .executableTarget(name: "MimpliPasswordsFixture", dependencies: ["ChromiumBrowser", "NativePasswords", "AgentBrowserCore"], path: "Tests/PasswordsFixture"),
     .executableTarget(name: "MimpliChromiumHelper", dependencies: ["NativeChromium"]),
     .executableTarget(name: "MimpliControl", dependencies: ["MimpliControlCore", "AgentSkills"], swiftSettings: compactRelease),
     .executableTarget(name: "MimpliBrowser", dependencies: ["AgentBrowserCore"], swiftSettings: compactRelease),
     .executableTarget(
         name: "Termia",
-        dependencies: ["AppUI", "RemoteSSH", "AgentsCore", "TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore", "AgentSkills", "ChromiumBrowser", "BrowserModel"],
+        dependencies: ["AppUI", "RemoteSSH", "AgentsCore", "TerminalModule", "BrowserModule", "TerminalCore", "TerminalSession", "AgentBrowserCore", "MimpliControlCore", "AgentSkills", "ChromiumBrowser", "BrowserModel"],
         swiftSettings: compactRelease,
         linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .testTarget(name: "AppUITests", dependencies: ["AppUI"]),
     .testTarget(name: "RemoteSSHTests", dependencies: ["RemoteSSH", "AppUI"]),
     .testTarget(name: "AgentsCoreTests", dependencies: ["AgentsCore", "AppUI"]),
+    .testTarget(name: "TerminalModuleTests", dependencies: ["TerminalModule", "AppUI", "AgentsCore", "TerminalCore", "TerminalSession"]),
+    .testTarget(name: "BrowserModuleTests", dependencies: ["BrowserModule", "AppUI", "AgentBrowserCore", "ChromiumBrowser"]),
     .testTarget(name: "TerminalSessionTests", dependencies: ["TerminalCore", "TerminalSession"]),
-    .testTarget(name: "TermiaTests", dependencies: ["Termia", "AppUI", "RemoteSSH", "AgentsCore"]),
+    .testTarget(name: "TermiaTests", dependencies: ["Termia", "AppUI", "RemoteSSH", "AgentsCore", "TerminalModule", "BrowserModule"]),
     .testTarget(name: "AgentBrowserCoreTests", dependencies: ["AgentBrowserCore"]),
     .testTarget(name: "MimpliControlCoreTests", dependencies: ["MimpliControlCore"]),
     .testTarget(name: "AgentSkillsTests", dependencies: ["AgentSkills"]),

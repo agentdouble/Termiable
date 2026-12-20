@@ -1,16 +1,18 @@
+import AppUI
+import AgentsCore
 import CoreGraphics
 import TerminalCore
 
-struct TerminalPalette {
-    let background: CGColor
-    let foreground: CGColor
-    let selection: CGColor
+public struct TerminalPalette {
+    public let background: CGColor
+    public let foreground: CGColor
+    public let selection: CGColor
     /// Solid cursor color; `nil` inverts the cell under the cursor.
-    let cursor: CGColor?
-    let themeRGB: TerminalThemeRGB
+    public let cursor: CGColor?
+    public let themeRGB: TerminalThemeRGB
     private let base: [CGColor]
 
-    init(colors: TerminalThemeColors, ansi: [UInt32]? = nil, cursor: UInt32? = nil) {
+    public init(colors: TerminalThemeColors, ansi: [UInt32]? = nil, cursor: UInt32? = nil) {
         background = Self.rgb(colors.background)
         foreground = Self.rgb(colors.text)
         selection = Self.rgb(colors.selection)
@@ -24,20 +26,20 @@ struct TerminalPalette {
     }
 
     /// Basic colors on carbon obsidian: crisp contrast with warm Mistral amber & flame accents.
-    static let inkANSI: [UInt32] = [
+    public static let inkANSI: [UInt32] = [
         0x27272b, 0xff6542, 0x5fd38d, 0xffaf01, 0x55b3fb, 0xc99cf4, 0x56d3c8, 0xe4e4e7,
         0x71717a, 0xff825c, 0x86e3ab, 0xffca4b, 0x82c8ff, 0xddb9ff, 0x80e5dc, 0xfafaf4,
     ]
 
     /// Basic colors on alabaster paper, crisp carbon inks with solar orange/amber tones.
-    static let paperInkANSI: [UInt32] = [
+    public static let paperInkANSI: [UInt32] = [
         0x18181b, 0xd93018, 0x1d7a42, 0xb86200, 0x0066c4, 0x7a3eb1, 0x0f717a, 0x6d6d78,
         0x52525b, 0xfa500f, 0x249250, 0xd47700, 0x0082e6, 0x9152cc, 0x148a94, 0x8c8c96,
     ]
 
     /// Mistral solar orange cursor in both Night and Day modes.
-    static let inkCursor: UInt32 = 0xff8204
-    static let paperCursor: UInt32 = 0xfa500f
+    public static let inkCursor: UInt32 = 0xff8204
+    public static let paperCursor: UInt32 = 0xfa500f
 
     private static let darkANSI = [
         0x20252d, 0xe27079, 0x90c78e, 0xe0ba7a, 0x7da9e4, 0xc697dd, 0x79c8ca, 0xc5cdd8,
@@ -64,7 +66,7 @@ struct TerminalPalette {
         return colors
     }()
 
-    func color(_ value: TerminalColor) -> CGColor {
+    public func color(_ value: TerminalColor) -> CGColor {
         switch value {
         case .indexed(let index):
             return index < 16 ? base[Int(index)] : Self.extended[Int(index) - 16]
@@ -72,7 +74,7 @@ struct TerminalPalette {
         }
     }
 
-    static func rgb(_ hex: UInt32) -> CGColor {
+    public static func rgb(_ hex: UInt32) -> CGColor {
         rgb(UInt8(truncatingIfNeeded: hex >> 16), UInt8(truncatingIfNeeded: hex >> 8), UInt8(truncatingIfNeeded: hex))
     }
 

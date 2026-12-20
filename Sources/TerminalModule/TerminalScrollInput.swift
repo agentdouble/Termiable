@@ -1,11 +1,13 @@
+import AppUI
+import AgentsCore
 import AppKit
 import TerminalCore
 
 /// Keeps trackpad fractions and encodes wheel input only when the application requests it.
-struct TerminalScrollInput {
+public struct TerminalScrollInput {
     private var remainder: CGFloat = 0
 
-    mutating func steps(delta: CGFloat, precise: Bool, beginsGesture: Bool, rowHeight: CGFloat) -> Int {
+    public mutating func steps(delta: CGFloat, precise: Bool, beginsGesture: Bool, rowHeight: CGFloat) -> Int {
         guard delta.isFinite else { return 0 }
         if beginsGesture { remainder = 0 }
         let lines = min(20_000, max(-20_000, delta / (precise ? rowHeight / 2 : 1)))
@@ -19,7 +21,7 @@ struct TerminalScrollInput {
         return steps
     }
 
-    static func report(steps: Int, column: Int, row: Int, flags: NSEvent.ModifierFlags,
+    public static func report(steps: Int, column: Int, row: Int, flags: NSEvent.ModifierFlags,
                        terminal: Terminal) -> Data? {
         // Shift keeps the terminal's own scrollback available when an app captures input.
         guard !flags.contains(.shift) else { return nil }

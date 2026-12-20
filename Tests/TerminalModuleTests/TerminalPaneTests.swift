@@ -1,6 +1,8 @@
 import AppKit
 import XCTest
-@testable import Termia
+@testable import TerminalModule
+import AppUI
+import AgentsCore
 
 final class TerminalPaneTests: XCTestCase {
     func testAgentClearReturnsToTheShellForBothNativeAndLegacyProtocols() throws {

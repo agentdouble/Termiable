@@ -1,24 +1,25 @@
+import AppUI
 import AppKit
 import AgentBrowserCore
 import ChromiumBrowser
 
 /// App-owned lifecycle. The native broker and Chrome are started only when needed;
 /// profiles are private to each installed channel, never the user's normal Chrome.
-final class AgentBrowserCoordinator {
-    static let shared = AgentBrowserCoordinator()
-    static let changed = Notification.Name("MimpliAgentBrowserChanged")
+public final class AgentBrowserCoordinator {
+    public static let shared = AgentBrowserCoordinator()
+    public static let changed = Notification.Name("MimpliAgentBrowserChanged")
     private let root: URL
     private var service: BrowserService?
     private var sessions: [UUID: String] = [:]
     private var embeddedPanes = Set<UUID>()
 
-    init() {
+    public init() {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.agentdouble.termish.dev")
             .appendingPathComponent("AgentBrowser")
     }
 
-    static var helper: URL? {
+    public static var helper: URL? {
         guard let url = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("MimpliBrowser"),
               FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
         return url
@@ -28,7 +29,7 @@ final class AgentBrowserCoordinator {
     private func agyWorkspace(_ id: UUID) -> URL { BrowserAgentLaunch.agyWorkspaceDirectory(for: configuration(id).path) }
     private func piExtension(_ id: UUID) -> URL { BrowserAgentLaunch.piExtensionFile(for: configuration(id).path) }
 
-    func configure(enabled: Bool) throws {
+    public func configure(enabled: Bool) throws {
         if !enabled {
             service?.stop(); service = nil
             for id in sessions.keys {
@@ -65,14 +66,14 @@ final class AgentBrowserCoordinator {
         NotificationCenter.default.post(name: Self.changed, object: nil)
     }
 
-    func environment(session id: UUID, label: String, workspace: UUID? = nil) throws -> [String: String] {
+    public func environment(session id: UUID, label: String, workspace: UUID? = nil) throws -> [String: String] {
         if workspace != nil { embeddedPanes.insert(id) }
         sessions[id] = label
         if let service { try service.register(session: id.uuidString, label: label).write(to: configuration(id)) }
         return ["TERMISH_BROWSER_CONFIG": configuration(id).path]
     }
 
-    func revoke(_ id: UUID) {
+    public func revoke(_ id: UUID) {
         embeddedPanes.remove(id)
         sessions.removeValue(forKey: id); service?.revoke(session: id.uuidString)
         try? FileManager.default.removeItem(at: configuration(id))
@@ -80,7 +81,7 @@ final class AgentBrowserCoordinator {
         try? FileManager.default.removeItem(at: piExtension(id))
     }
 
-    func show(_ id: UUID, in window: NSWindow?) {
+    public func show(_ id: UUID, in window: NSWindow?) {
         guard let service else { return }
         let label = sessions[id] ?? "Agent"
         Task {
@@ -95,5 +96,5 @@ final class AgentBrowserCoordinator {
         }
     }
 
-    func stop() { service?.stop(); service = nil }
+    public func stop() { service?.stop(); service = nil }
 }

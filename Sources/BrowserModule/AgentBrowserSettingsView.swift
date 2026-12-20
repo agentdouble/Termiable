@@ -1,14 +1,20 @@
 import AppKit
+import AppUI
 import AgentBrowserCore
 import ChromiumBrowser
 
-final class AgentBrowserSettingsView: NSStackView {
-    private let settings: TermiaSettings
+public protocol AgentBrowserSettingsControlling: AnyObject {
+    var agentBrowserEnabled: Bool { get }
+    func setAgentBrowserEnabled(_ enabled: Bool) throws
+}
+
+public final class AgentBrowserSettingsView: NSStackView {
+    private let settings: AgentBrowserSettingsControlling
     private let toggle = NSSwitch()
     private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let install = WorkspaceButton("Get Chrome")
 
-    init(settings: TermiaSettings) {
+    public init(settings: AgentBrowserSettingsControlling) {
         self.settings = settings
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = 14
@@ -23,9 +29,9 @@ final class AgentBrowserSettingsView: NSStackView {
         refresh()
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func refresh() {
+    public func refresh() {
         toggle.state = settings.agentBrowserEnabled ? .on : .off
         install.isHidden = ChromiumEngine.available || BrowserController.chromeInstalled
         status.textColor = WorkspaceTheme.muted

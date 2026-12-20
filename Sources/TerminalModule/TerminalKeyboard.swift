@@ -1,10 +1,12 @@
+import AppUI
+import AgentsCore
 import AppKit
 import TerminalCore
 
 /// Encodes native macOS key events using Kitty keyboard protocol, xterm modifyOtherKeys,
 /// and legacy xterm sequences while preserving macOS text composition and Option symbols.
-enum TerminalKeyboard {
-    static func text(for event: NSEvent, applicationCursor: Bool) -> String? {
+public enum TerminalKeyboard {
+    public static func text(for event: NSEvent, applicationCursor: Bool) -> String? {
         if let sequence = specialSequence(for: event, applicationCursor: applicationCursor,
                                           kittyFlags: [], modifyOtherKeys: 0) {
             return sequence
@@ -13,7 +15,7 @@ enum TerminalKeyboard {
         return event.characters
     }
 
-    static func specialSequence(for event: NSEvent, terminal: Terminal, isKeyUp: Bool = false) -> String? {
+    public static func specialSequence(for event: NSEvent, terminal: Terminal, isKeyUp: Bool = false) -> String? {
         specialSequence(
             for: event,
             applicationCursor: terminal.applicationCursor,
@@ -23,7 +25,7 @@ enum TerminalKeyboard {
         )
     }
 
-    static func specialSequence(for event: NSEvent,
+    public static func specialSequence(for event: NSEvent,
                                 applicationCursor: Bool,
                                 kittyFlags: KittyKeyboardFlags,
                                 modifyOtherKeys: Int,

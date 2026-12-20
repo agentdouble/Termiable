@@ -1,16 +1,18 @@
+import AppUI
+import AgentsCore
 import AppKit
 
 /// Owns the native split layout. The sessions supply and keep their own terminal views.
-final class TerminalSplitView: NSView, NSMenuItemValidation {
+public final class TerminalSplitView: NSView, NSMenuItemValidation {
     private var slots: [UUID: TerminalSlot] = [:]
-    private(set) var activeID: UUID
-    var onSplit: ((UUID, TerminalSplitDirection) -> Void)?
-    var onClosePane: ((UUID) -> Void)?
-    var onActivePaneChanged: ((UUID) -> Void)?
-    var onPaneFocused: ((UUID) -> Void)?
+    public private(set) var activeID: UUID
+    public var onSplit: ((UUID, TerminalSplitDirection) -> Void)?
+    public var onClosePane: ((UUID) -> Void)?
+    public var onActivePaneChanged: ((UUID) -> Void)?
+    public var onPaneFocused: ((UUID) -> Void)?
     private var pendingFractions: [Double]?
 
-    init(id: UUID, terminal: TerminalView) {
+    public init(id: UUID, terminal: TerminalView) {
         activeID = id
         super.init(frame: .zero)
         clipsToBounds = true
@@ -21,9 +23,9 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         mountTerminals()
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    var snapshot: TerminalLayoutSnapshot {
+    public var snapshot: TerminalLayoutSnapshot {
         func describe(_ view: NSView) -> TerminalLayoutSnapshot {
             if let slot = view as? TerminalSlot { return .pane(slot.id) }
             let split = view as! TerminalDivider
@@ -33,7 +35,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         return describe(subviews[0])
     }
 
-    var dividerFractions: [Double] {
+    public var dividerFractions: [Double] {
         if let pendingFractions { return pendingFractions }
         func collect(_ view: NSView) -> [Double] {
             guard let split = view as? TerminalDivider else { return [] }
@@ -46,7 +48,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         return collect(subviews[0])
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         if let root = subviews.first, root.frame != bounds {
             root.frame = bounds
@@ -65,13 +67,15 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         apply(subviews[0])
     }
 
-    func restore(_ snapshot: TerminalLayoutSnapshot, panes: [UUID: WorkspacePane], active: UUID,
-                 fractions: [Double]? = nil) {
+    public func restore(_ snapshot: TerminalLayoutSnapshot,
+                        active: UUID,
+                        fractions: [Double]? = nil,
+                        paneResolver: (UUID) -> (number: Int, view: TerminalView)?) {
         func populate(_ snapshot: TerminalLayoutSnapshot) {
             guard case .split(let direction, let first, let second) = snapshot,
-                  let pane = panes[second.firstPane] else { return }
-            _ = split(first.firstPane, direction: direction, adding: pane.id,
-                      number: pane.number, terminal: pane.terminal.view)
+                  let resolved = paneResolver(second.firstPane) else { return }
+            _ = split(first.firstPane, direction: direction, adding: second.firstPane,
+                      number: resolved.number, terminal: resolved.view)
             populate(first)
             populate(second)
         }
@@ -82,7 +86,7 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
     }
 
     @discardableResult
-    func split(_ sourceID: UUID, direction: TerminalSplitDirection,
+    public func split(_ sourceID: UUID, direction: TerminalSplitDirection,
                adding id: UUID, number: Int, terminal: TerminalView) -> Bool {
         guard let source = slots[sourceID], source.superview != nil, slots[id] == nil else { return false }
         pendingFractions = nil
@@ -105,14 +109,14 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         return true
     }
 
-    func replaceTerminal(_ terminal: TerminalView, in id: UUID) {
+    public func replaceTerminal(_ terminal: TerminalView, in id: UUID) {
         guard let slot = slots[id] else { return }
         if slot.terminal.superview === slot { slot.terminal.removeFromSuperview() }
         slot.terminal = terminal
         mount(slot)
     }
 
-    func removePane(_ id: UUID) {
+    public func removePane(_ id: UUID) {
         guard let slot = slots[id], let branch = slot.superview as? TerminalDivider,
               let sibling = branch.arrangedSubviews.first(where: { $0 !== slot }) else { return }
         pendingFractions = nil
@@ -132,18 +136,18 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
     }
 
     /// The Agents tab may temporarily display the same terminal in a card.
-    func mountTerminals() {
+    public func mountTerminals() {
         for slot in slots.values { mount(slot) }
         slots[activeID]?.highlight(slots.count > 1)
     }
 
-    func focus(_ id: UUID? = nil) {
+    public func focus(_ id: UUID? = nil) {
         guard let slot = slots[id ?? activeID] else { return }
         activate(slot)
         if slot.terminal.superview === slot { window?.makeFirstResponder(slot.terminal) }
     }
 
-    func contextMenu() -> NSMenu {
+    public func contextMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "Split Right", action: #selector(splitRight(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Split Down", action: #selector(splitDown(_:)), keyEquivalent: "").target = self
@@ -154,13 +158,13 @@ final class TerminalSplitView: NSView, NSMenuItemValidation {
         return menu
     }
 
-    @objc func splitRight(_ sender: Any?) { onSplit?(activeID, .right) }
-    @objc func splitDown(_ sender: Any?) { onSplit?(activeID, .down) }
-    @objc func closePane(_ sender: Any?) {
+    @objc public func splitRight(_ sender: Any?) { onSplit?(activeID, .right) }
+    @objc public func splitDown(_ sender: Any?) { onSplit?(activeID, .down) }
+    @objc public func closePane(_ sender: Any?) {
         if slots.count > 1 { onClosePane?(activeID) }
     }
 
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         menuItem.action == #selector(closePane(_:)) ? slots.count > 1 : onSplit != nil
     }
 

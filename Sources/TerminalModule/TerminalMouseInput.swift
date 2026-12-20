@@ -1,16 +1,18 @@
+import AppUI
+import AgentsCore
 import AppKit
 import TerminalCore
 
 /// Encodes pointer press, release, drag and motion events when mouse tracking is active.
-enum TerminalMouseInput {
-    enum Action {
+public enum TerminalMouseInput {
+    public enum Action {
         case press(button: Int)
         case release(button: Int)
         case drag(button: Int)
         case move
     }
 
-    static func report(_ action: Action, column: Int, row: Int,
+    public static func report(_ action: Action, column: Int, row: Int,
                        flags: NSEvent.ModifierFlags, terminal: Terminal) -> Data? {
         let mode = terminal.mouseTrackingMode
         guard mode != .disabled else { return nil }

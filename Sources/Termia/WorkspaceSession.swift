@@ -356,3 +356,12 @@ final class WorkspaceSession {
         return false
     }
 }
+
+extension TerminalSplitView {
+    func restore(_ snapshot: TerminalLayoutSnapshot, panes: [UUID: WorkspacePane], active: UUID,
+                 fractions: [Double]? = nil) {
+        restore(snapshot, active: active, fractions: fractions) { id in
+            panes[id].map { ($0.number, $0.terminal.view) }
+        }
+    }
+}

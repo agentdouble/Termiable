@@ -1,18 +1,20 @@
+import AppUI
+import AgentsCore
 import AppKit
 import CoreText
 import TerminalCore
 
-final class TerminalView: NSView, NSTextInputClient {
-    let terminal: Terminal
+public final class TerminalView: NSView, NSTextInputClient {
+    public let terminal: Terminal
     private let appearanceStyle: TerminalAppearance
     private let interactive: Bool
-    var onInput: ((Data) -> Void)?
-    var onTerminalEvent: ((Data) -> Void)?
-    var onResize: ((Int, Int) -> Void)?
-    var onFocusChanged: ((Bool) -> Void)?
-    var onPaletteChanged: ((TerminalPalette) -> Void)?
-    var onCreateProject: (() -> Void)?
-    var onOpenInFinder: (() -> Void)?
+    public var onInput: ((Data) -> Void)?
+    public var onTerminalEvent: ((Data) -> Void)?
+    public var onResize: ((Int, Int) -> Void)?
+    public var onFocusChanged: ((Bool) -> Void)?
+    public var onPaletteChanged: ((TerminalPalette) -> Void)?
+    public var onCreateProject: (() -> Void)?
+    public var onOpenInFinder: (() -> Void)?
     var onOpenLink: (URL) -> Void = TerminalLinks.open
 
     private static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -39,7 +41,7 @@ final class TerminalView: NSView, NSTextInputClient {
     private var markedSelectedRange = NSRange(location: 0, length: 0)
     private var textInputHandled = false
 
-    init(terminal: Terminal, appearance: TerminalAppearance = TerminalAppearance(), interactive: Bool = true) {
+    public init(terminal: Terminal, appearance: TerminalAppearance = TerminalAppearance(), interactive: Bool = true) {
         self.terminal = terminal
         appearanceStyle = appearance
         self.interactive = interactive
@@ -53,20 +55,20 @@ final class TerminalView: NSView, NSTextInputClient {
         appearance.attach(self)
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
     }
 
-    override var acceptsFirstResponder: Bool { interactive }
-    override var isOpaque: Bool { true }
+    public override var acceptsFirstResponder: Bool { interactive }
+    public override var isOpaque: Bool { true }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
+    public override func hitTest(_ point: NSPoint) -> NSView? {
         interactive ? super.hitTest(point) : nil
     }
 
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let oldWindow = window {
             NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: oldWindow)
             NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: oldWindow)
@@ -75,7 +77,7 @@ final class TerminalView: NSView, NSTextInputClient {
         if newWindow == nil { updateFocusState(forceUnfocused: true) }
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if scrollback > terminal.historyCount {
             scrollback = terminal.historyCount
@@ -91,7 +93,7 @@ final class TerminalView: NSView, NSTextInputClient {
         updateFocusState()
     }
 
-    override func updateTrackingAreas() {
+    public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let area = hoverTrackingArea { removeTrackingArea(area) }
         guard interactive else { return }
@@ -101,25 +103,25 @@ final class TerminalView: NSView, NSTextInputClient {
         hoverTrackingArea = area
     }
 
-    func paletteDidChange(_ palette: TerminalPalette) {
+    public func paletteDidChange(_ palette: TerminalPalette) {
         onPaletteChanged?(palette)
         terminal.themeColors = palette.themeRGB
         needsDisplay = true
     }
 
-    override func accessibilityPerformPress() -> Bool {
+    public override func accessibilityPerformPress() -> Bool {
         guard interactive else { return false }
         return window?.makeFirstResponder(self) ?? false
     }
 
-    override func becomeFirstResponder() -> Bool {
+    public override func becomeFirstResponder() -> Bool {
         invalidateCursor()
         onFocusChanged?(true)
         updateFocusState(becomingFirstResponder: true)
         return true
     }
 
-    override func resignFirstResponder() -> Bool {
+    public override func resignFirstResponder() -> Bool {
         invalidateCursor()
         onFocusChanged?(false)
         updateFocusState(forceUnfocused: true)
@@ -146,7 +148,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
+    public override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         guard newSize.width > 0, newSize.height > 0 else { return }
         let columns = min(Terminal.maximumDimension, max(1, Int((newSize.width - 2 * inset) / cellWidth)))
@@ -160,7 +162,7 @@ final class TerminalView: NSView, NSTextInputClient {
         needsDisplay = true
     }
 
-    func refresh(damage: ClosedRange<Int>?) {
+    public func refresh(damage: ClosedRange<Int>?) {
         if scrollback > terminal.historyCount {
             scrollback = terminal.historyCount
             selection = nil
@@ -175,7 +177,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    public override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let palette = appearanceStyle.palette
         context.setFillColor(palette.background)
@@ -407,13 +409,13 @@ final class TerminalView: NSView, NSTextInputClient {
                width: bounds.width, height: cellHeight)
     }
 
-    func invalidateCursor() {
+    public func invalidateCursor() {
         setNeedsDisplay(rowRect(terminal.cursorRow))
     }
 
     // MARK: - Keyboard & NSTextInputClient
 
-    override func keyDown(with event: NSEvent) {
+    public override func keyDown(with event: NSEvent) {
         if !hasMarkedText(),
            let sequence = TerminalKeyboard.specialSequence(for: event, terminal: terminal),
            !sequence.isEmpty {
@@ -435,7 +437,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func keyUp(with event: NSEvent) {
+    public override func keyUp(with event: NSEvent) {
         if terminal.kittyKeyboardFlags.contains(.reportEventTypes),
            !hasMarkedText(),
            let sequence = TerminalKeyboard.specialSequence(for: event, terminal: terminal, isKeyUp: true),
@@ -446,13 +448,13 @@ final class TerminalView: NSView, NSTextInputClient {
         super.keyUp(with: event)
     }
 
-    override func doCommand(by selector: Selector) {
+    public override func doCommand(by selector: Selector) {
         if selector == #selector(NSResponder.cancelOperation(_:)), hasMarkedText() {
             unmarkText()
         }
     }
 
-    func insertText(_ string: Any, replacementRange: NSRange) {
+    public func insertText(_ string: Any, replacementRange: NSRange) {
         let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
         if !markedText.isEmpty {
             markedText = ""
@@ -463,14 +465,14 @@ final class TerminalView: NSView, NSTextInputClient {
         if !text.isEmpty { send(text) }
     }
 
-    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         markedText = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
         markedSelectedRange = selectedRange
         textInputHandled = true
         invalidateCursor()
     }
 
-    func unmarkText() {
+    public func unmarkText() {
         textInputHandled = true
         guard !markedText.isEmpty else { return }
         markedText = ""
@@ -478,36 +480,36 @@ final class TerminalView: NSView, NSTextInputClient {
         invalidateCursor()
     }
 
-    func selectedRange() -> NSRange {
+    public func selectedRange() -> NSRange {
         NSRange(location: NSNotFound, length: 0)
     }
 
-    func markedRange() -> NSRange {
+    public func markedRange() -> NSRange {
         markedText.isEmpty
             ? NSRange(location: NSNotFound, length: 0)
             : NSRange(location: 0, length: markedText.utf16.count)
     }
 
-    func hasMarkedText() -> Bool {
+    public func hasMarkedText() -> Bool {
         !markedText.isEmpty
     }
 
-    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+    public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
         nil
     }
 
-    func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+    public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
         []
     }
 
-    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         let rect = CGRect(x: x(for: terminal.cursorColumn), y: rowRect(terminal.cursorRow).minY,
                           width: cellWidth, height: cellHeight)
         let windowRect = convert(rect, to: nil)
         return window?.convertToScreen(windowRect) ?? windowRect
     }
 
-    func characterIndex(for point: NSPoint) -> Int {
+    public func characterIndex(for point: NSPoint) -> Int {
         NSNotFound
     }
 
@@ -539,7 +541,7 @@ final class TerminalView: NSView, NSTextInputClient {
             && !event.modifierFlags.contains(.shift) && !event.modifierFlags.contains(.command)
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    public override func scrollWheel(with event: NSEvent) {
         guard interactive else { return }
         // AppKit maps Shift + vertical wheel to the horizontal axis.
         let delta = event.modifierFlags.contains(.shift) && event.scrollingDeltaY == 0
@@ -566,7 +568,7 @@ final class TerminalView: NSView, NSTextInputClient {
         needsDisplay = true
     }
 
-    override func mouseDown(with event: NSEvent) {
+    public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         if capturesMouse(for: event) {
             let (column, row) = cellCoordinates(for: event)
@@ -602,7 +604,7 @@ final class TerminalView: NSView, NSTextInputClient {
         selection = nil
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    public override func mouseDragged(with event: NSEvent) {
         if mouseCapturedDown {
             let (column, row) = cellCoordinates(for: event)
             if lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row {
@@ -621,7 +623,7 @@ final class TerminalView: NSView, NSTextInputClient {
         needsDisplay = true
     }
 
-    override func mouseUp(with event: NSEvent) {
+    public override func mouseUp(with event: NSEvent) {
         if mouseCapturedDown {
             mouseCapturedDown = false
             lastReportedMouseCell = nil
@@ -637,7 +639,7 @@ final class TerminalView: NSView, NSTextInputClient {
         onOpenLink(pressedLink)
     }
 
-    override func rightMouseDown(with event: NSEvent) {
+    public override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         if capturesMouse(for: event) {
             let (column, row) = cellCoordinates(for: event)
@@ -653,7 +655,7 @@ final class TerminalView: NSView, NSTextInputClient {
         super.rightMouseDown(with: event)
     }
 
-    override func rightMouseDragged(with event: NSEvent) {
+    public override func rightMouseDragged(with event: NSEvent) {
         guard rightMouseCapturedDown else { super.rightMouseDragged(with: event); return }
         let (column, row) = cellCoordinates(for: event)
         if lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row {
@@ -665,7 +667,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func rightMouseUp(with event: NSEvent) {
+    public override func rightMouseUp(with event: NSEvent) {
         guard rightMouseCapturedDown else { super.rightMouseUp(with: event); return }
         rightMouseCapturedDown = false
         lastReportedMouseCell = nil
@@ -676,7 +678,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func otherMouseDown(with event: NSEvent) {
+    public override func otherMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         guard capturesMouse(for: event), event.buttonNumber == 2 else {
             otherMouseCapturedDown = false
@@ -692,7 +694,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func otherMouseDragged(with event: NSEvent) {
+    public override func otherMouseDragged(with event: NSEvent) {
         guard otherMouseCapturedDown, event.buttonNumber == 2 else { super.otherMouseDragged(with: event); return }
         let (column, row) = cellCoordinates(for: event)
         if lastReportedMouseCell?.0 != column || lastReportedMouseCell?.1 != row {
@@ -704,7 +706,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func otherMouseUp(with event: NSEvent) {
+    public override func otherMouseUp(with event: NSEvent) {
         guard otherMouseCapturedDown, event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
         otherMouseCapturedDown = false
         lastReportedMouseCell = nil
@@ -715,7 +717,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func mouseMoved(with event: NSEvent) {
+    public override func mouseMoved(with event: NSEvent) {
         guard interactive, scrollback == 0, terminal.mouseTrackingMode == .anyMotion,
               !event.modifierFlags.contains(.shift) else { return }
         let (column, row) = cellCoordinates(for: event)
@@ -727,7 +729,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
+    public override func menu(for event: NSEvent) -> NSMenu? {
         if capturesMouse(for: event) { return nil }
         var ancestor = superview
         var paneMenu: NSMenu?
@@ -834,7 +836,7 @@ final class TerminalView: NSView, NSTextInputClient {
         return row * terminal.columns + column
     }
 
-    @objc func copy(_ sender: Any?) {
+    @objc public func copy(_ sender: Any?) {
         guard let selection else { return }
         let columns = terminal.columns
         let first = selection.lowerBound / columns
@@ -858,7 +860,7 @@ final class TerminalView: NSView, NSTextInputClient {
         NSPasteboard.general.setString(result, forType: .string)
     }
 
-    @objc func paste(_ sender: Any?) {
+    @objc public func paste(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
         let clean = String(text.unicodeScalars.filter { scalar in
             scalar.value == 9 || scalar.value == 10 || scalar.value == 13 ||
@@ -874,7 +876,7 @@ final class TerminalView: NSView, NSTextInputClient {
         }
     }
 
-    override func selectAll(_ sender: Any?) {
+    public override func selectAll(_ sender: Any?) {
         selection = 0...(terminal.columns * terminal.rows - 1)
         needsDisplay = true
     }

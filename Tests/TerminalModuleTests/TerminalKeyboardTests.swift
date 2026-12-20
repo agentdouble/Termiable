@@ -1,7 +1,9 @@
 import AppKit
 import TerminalCore
 import XCTest
-@testable import Termia
+@testable import TerminalModule
+import AppUI
+import AgentsCore
 
 final class TerminalKeyboardTests: XCTestCase {
     func testShiftLeftReachesTheShellAsAModifiedArrowInBothCursorModes() throws {

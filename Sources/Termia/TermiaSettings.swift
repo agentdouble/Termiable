@@ -43,7 +43,7 @@ enum ShortcutAction: String, CaseIterable {
     var isPaneAction: Bool { self == .splitRight || self == .splitDown || self == .closePane }
 }
 
-final class TermiaSettings {
+final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettingsControlling {
     private let defaults: UserDefaults
     private var shortcuts: [String: Shortcut]
     private static let shortcutKey = "keyboardShortcuts"

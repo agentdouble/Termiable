@@ -1,33 +1,35 @@
+import AppUI
+import AgentsCore
 import AppKit
 import Darwin
 import TerminalCore
 import TerminalSession
 
-final class TerminalPane {
+public final class TerminalPane {
     private let terminal = Terminal()
     private let appearance: TerminalAppearance
     private var session: PTYSession?
     private var syncFlushWorkItem: DispatchWorkItem?
-    private(set) var hasUserInput = false
-    lazy var view: TerminalView = {
+    public private(set) var hasUserInput = false
+    public lazy var view: TerminalView = {
         let view = TerminalView(terminal: terminal, appearance: appearance)
         view.onPaletteChanged = { [weak self] palette in
             self?.handlePaletteChange(palette)
         }
         return view
     }()
-    var workingDirectory: String? { session?.workingDirectory }
-    var foregroundFilePaths: [String] { session?.foregroundFilePaths ?? [] }
-    var foregroundProcessIDs: [pid_t] { session?.foregroundProcessIDs ?? [] }
-    var isForegroundShell: Bool { session?.isForegroundShell ?? false }
-    var isRunning: Bool { session != nil }
+    public var workingDirectory: String? { session?.workingDirectory }
+    public var foregroundFilePaths: [String] { session?.foregroundFilePaths ?? [] }
+    public var foregroundProcessIDs: [pid_t] { session?.foregroundProcessIDs ?? [] }
+    public var isForegroundShell: Bool { session?.isForegroundShell ?? false }
+    public var isRunning: Bool { session != nil }
 
-    var onTitle: ((String) -> Void)?
-    var onProgramUpdate: ((TerminalProgramStatus?, String?) -> Void)?
-    var onChatableOpen: ((String) -> Void)?
-    var onExit: ((Int32) -> Void)?
+    public var onTitle: ((String) -> Void)?
+    public var onProgramUpdate: ((TerminalProgramStatus?, String?) -> Void)?
+    public var onChatableOpen: ((String) -> Void)?
+    public var onExit: ((Int32) -> Void)?
 
-    init(appearance: TerminalAppearance) {
+    public init(appearance: TerminalAppearance) {
         self.appearance = appearance
         terminal.themeColors = appearance.palette.themeRGB
         terminal.onClipboardCopy = { text in
@@ -43,7 +45,7 @@ final class TerminalPane {
         syncFlushWorkItem?.cancel()
     }
 
-    func launch(shell: String, directory: String, environment: [String: String] = [:], arguments: [String]? = nil) throws {
+    public func launch(shell: String, directory: String, environment: [String: String] = [:], arguments: [String]? = nil) throws {
         let environment = AgentCommands.shellEnvironment(shell: shell).merging(environment) { _, supplied in supplied }
         let session = try PTYSession(shell: shell, directory: directory, columns: terminal.columns,
                                      rows: terminal.rows, environment: environment, arguments: arguments)
@@ -75,23 +77,23 @@ final class TerminalPane {
         }
     }
 
-    func showMessage(_ message: String) {
+    public func showMessage(_ message: String) {
         receive(Data("\r\n[\(message)]\r\n".utf8))
     }
 
-    func stop() {
+    public func stop() {
         cancelSyncFlush()
         session?.stop()
     }
 
     /// Same PTY as keyboard input; no clipboard, shell quoting or extra process.
-    func sendInput(_ text: String) -> Bool {
+    public func sendInput(_ text: String) -> Bool {
         guard session?.send(Data(text.utf8)) == true else { return false }
         hasUserInput = true
         return true
     }
 
-    func readText(lines limit: Int) -> String {
+    public func readText(lines limit: Int) -> String {
         terminal.text(lastLines: limit)
     }
 
@@ -146,7 +148,7 @@ final class TerminalPane {
         if view.window != nil { view.refresh(damage: damage) }
     }
 
-    static var loginShell: String {
+    public static var loginShell: String {
         let shell = getpwuid(getuid()).flatMap { $0.pointee.pw_shell.map { String(cString: $0) } }
         if let shell, shell.hasPrefix("/"), access(shell, X_OK) == 0 { return shell }
         return "/bin/zsh"

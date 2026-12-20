@@ -1,11 +1,13 @@
+import AppUI
+import AgentsCore
 import CoreGraphics
 import TerminalCore
 
 /// Pixel-aligned vector rendering for block elements, box drawing, and underline styles.
-enum TerminalGraphics {
+public enum TerminalGraphics {
     /// Draws block elements (`U+2580...U+259F`) and box drawing (`U+2500...U+257F`) seamlessly
     /// across cell boundaries. Returns `true` if the glyph was drawn.
-    static func drawSymbol(_ text: String, color: CGColor, in rect: CGRect, context: CGContext) -> Bool {
+    public static func drawSymbol(_ text: String, color: CGColor, in rect: CGRect, context: CGContext) -> Bool {
         var iterator = text.unicodeScalars.makeIterator()
         guard let scalar = iterator.next(), iterator.next() == nil else { return false }
         let value = scalar.value
@@ -18,7 +20,7 @@ enum TerminalGraphics {
         return false
     }
 
-    static func drawUnderline(_ style: UnderlineStyle, color: CGColor, in rect: CGRect, context: CGContext) {
+    public static func drawUnderline(_ style: UnderlineStyle, color: CGColor, in rect: CGRect, context: CGContext) {
         let y = rect.minY + 2
         switch style {
         case .none:

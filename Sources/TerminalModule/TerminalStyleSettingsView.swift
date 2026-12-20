@@ -1,9 +1,16 @@
+import AgentsCore
 import AppKit
+import AppUI
 import TerminalCore
 
+public protocol TerminalStyleSettingsControlling: AnyObject {
+    var terminalAppearance: TerminalAppearance { get }
+    func setTerminalStyle(_ style: TerminalStyle)
+}
+
 /// The "Terminal" settings section: theme, custom colors and a live preview.
-final class TerminalStyleSettingsView: NSView {
-    private let settings: TermiaSettings
+public final class TerminalStyleSettingsView: NSView {
+    private let settings: TerminalStyleSettingsControlling
     private var draft: TerminalStyle
     private let previewAppearance = TerminalAppearance()
     private let preview: TerminalView
@@ -18,7 +25,7 @@ final class TerminalStyleSettingsView: NSView {
         ("Selection", \.selection, NSColorWell()),
     ]
 
-    init(settings: TermiaSettings) {
+    public init(settings: TerminalStyleSettingsControlling) {
         self.settings = settings
         draft = settings.terminalAppearance.style
         preview = TerminalView(terminal: Terminal(), appearance: previewAppearance, interactive: false)
@@ -69,24 +76,24 @@ final class TerminalStyleSettingsView: NSView {
         resetDraft()
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil { deactivateColorWells() }
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil { updatePreview() }
     }
 
-    override func viewDidChangeEffectiveAppearance() {
+    public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updatePreview()
     }
 
-    func resetDraft() {
+    public func resetDraft() {
         draft = settings.terminalAppearance.style
         refreshControls()
     }

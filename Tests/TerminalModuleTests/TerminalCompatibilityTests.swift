@@ -2,7 +2,9 @@ import AppKit
 import TerminalCore
 import TerminalSession
 import XCTest
-@testable import Termia
+@testable import TerminalModule
+import AppUI
+import AgentsCore
 
 final class TerminalCompatibilityTests: XCTestCase {
     func testKittyKeyboardProtocolEncodesShiftEnterShiftTabEscapeCtrlAndAZERTYAlternates() throws {

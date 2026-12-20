@@ -1,12 +1,20 @@
+import AppUI
+import AgentsCore
 import Foundation
 
 /// Small restart records only: no output buffers, shell environment or live processes.
-struct LocalTerminalState: Codable, Equatable {
-    let tabs: [TerminalTabSnapshot]
-    let selectedTabID: UUID
-    let panes: [LocalTerminalPane]
+public struct LocalTerminalState: Codable, Equatable, Sendable {
+    public let tabs: [TerminalTabSnapshot]
+    public let selectedTabID: UUID
+    public let panes: [LocalTerminalPane]
 
-    var isValid: Bool {
+    public init(tabs: [TerminalTabSnapshot], selectedTabID: UUID, panes: [LocalTerminalPane]) {
+        self.tabs = tabs
+        self.selectedTabID = selectedTabID
+        self.panes = panes
+    }
+
+    public var isValid: Bool {
         let ids = tabs.flatMap { $0.layout.paneIDs }
         return !tabs.isEmpty && Set(tabs.map(\.id)).count == tabs.count
             && Set(ids).count == ids.count && Set(ids) == Set(panes.map(\.id))
@@ -15,13 +23,13 @@ struct LocalTerminalState: Codable, Equatable {
     }
 }
 
-struct LocalTerminalPane: Codable, Equatable {
-    let id: UUID
-    let directory: String
-    let codexThreadID: UUID?
-    let agentConversation: SavedAgentConversation?
+public struct LocalTerminalPane: Codable, Equatable, Sendable {
+    public let id: UUID
+    public let directory: String
+    public let codexThreadID: UUID?
+    public let agentConversation: SavedAgentConversation?
 
-    init(id: UUID, directory: String, codexThreadID: UUID? = nil, agentConversation: SavedAgentConversation? = nil) {
+    public init(id: UUID, directory: String, codexThreadID: UUID? = nil, agentConversation: SavedAgentConversation? = nil) {
         self.id = id
         self.directory = directory
         if let agentConversation {
@@ -40,7 +48,7 @@ struct LocalTerminalPane: Codable, Equatable {
         case id, directory, codexThreadID, agentConversation
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let id = try container.decode(UUID.self, forKey: .id)
         let directory = try container.decode(String.self, forKey: .directory)
