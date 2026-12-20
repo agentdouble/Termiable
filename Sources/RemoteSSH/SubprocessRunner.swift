@@ -1,38 +1,39 @@
+import AppUI
 import Darwin
 import Foundation
 
 /// Runs external macOS subprocesses with bounded stdout/stderr, timeout, and SIGTERM -> SIGKILL escalation.
-enum SubprocessRunner {
-    static let defaultTimeout: TimeInterval = 30
-    static let defaultKillGracePeriod: TimeInterval = 1.0
-    static let defaultMaxStdoutBytes: Int = 32 * 1024 * 1024
-    static let defaultMaxStderrBytes: Int = 2 * 1024 * 1024
+public enum SubprocessRunner {
+    public static let defaultTimeout: TimeInterval = 30
+    public static let defaultKillGracePeriod: TimeInterval = 1.0
+    public static let defaultMaxStdoutBytes: Int = 32 * 1024 * 1024
+    public static let defaultMaxStderrBytes: Int = 2 * 1024 * 1024
 
-    enum OutputOverflowBehavior: Equatable {
+    public enum OutputOverflowBehavior: Equatable {
         case fail
         case truncate
     }
 
-    enum Stream: String, Equatable {
+    public enum Stream: String, Equatable {
         case stdout
         case stderr
     }
 
-    struct Result: Equatable {
-        let terminationStatus: Int32
-        let terminationReason: Process.TerminationReason
-        let stdout: Data
-        let stderr: Data
-        let stdoutTruncated: Bool
-        let stderrTruncated: Bool
+    public struct Result: Equatable {
+        public let terminationStatus: Int32
+        public let terminationReason: Process.TerminationReason
+        public let stdout: Data
+        public let stderr: Data
+        public let stdoutTruncated: Bool
+        public let stderrTruncated: Bool
     }
 
-    enum Failure: LocalizedError, Equatable {
+    public enum Failure: LocalizedError, Equatable {
         case timedOut(TimeInterval)
         case outputExceededLimit(stream: Stream, limit: Int)
         case launchFailed(String)
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .timedOut:
                 return "The command timed out."
@@ -44,7 +45,7 @@ enum SubprocessRunner {
         }
     }
 
-    static func resolveExecutable(
+    public static func resolveExecutable(
         named name: String,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         fileManager: FileManager = .default
@@ -67,7 +68,7 @@ enum SubprocessRunner {
         return nil
     }
 
-    static func gitExecutable(
+    public static func gitExecutable(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         fileManager: FileManager = .default
     ) -> URL {
@@ -75,7 +76,7 @@ enum SubprocessRunner {
             ?? URL(fileURLWithPath: "/usr/bin/git")
     }
 
-    static func sanitizedGitEnvironment(
+    public static func sanitizedGitEnvironment(
         base: [String: String] = ProcessInfo.processInfo.environment,
         allowOptionalLocks: Bool? = nil
     ) -> [String: String] {
@@ -98,7 +99,7 @@ enum SubprocessRunner {
         return environment
     }
 
-    static func run(
+    public static func run(
         executableURL: URL,
         arguments: [String] = [],
         environment: [String: String]? = nil,
@@ -127,7 +128,7 @@ enum SubprocessRunner {
         )
     }
 
-    static func runInternal(
+    public static func runInternal(
         executableURL: URL,
         arguments: [String] = [],
         environment: [String: String]? = nil,

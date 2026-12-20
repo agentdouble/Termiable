@@ -1,25 +1,39 @@
+import AppUI
 import Foundation
 
-struct IsolatedWorkspace: Codable, Equatable {
-    let path: String
-    let rootPath: String
-    let branch: String
-    let baseCommit: String
+public struct IsolatedWorkspace: Codable, Equatable, Sendable {
+    public let path: String
+    public let rootPath: String
+    public let branch: String
+    public let baseCommit: String
+
+    public init(path: String, rootPath: String, branch: String, baseCommit: String) {
+        self.path = path
+        self.rootPath = rootPath
+        self.branch = branch
+        self.baseCommit = baseCommit
+    }
 }
 
 /// Creates local worktrees without changing the source checkout or copying local secrets.
-enum GitWorktree {
-    struct Creation: Decodable {
-        let workspace: IsolatedWorkspace
-        let sourceHasChanges: Bool
+public enum GitWorktree {
+    public struct Creation: Decodable, Sendable {
+        public let workspace: IsolatedWorkspace
+        public let sourceHasChanges: Bool
+
+        public init(workspace: IsolatedWorkspace, sourceHasChanges: Bool) {
+            self.workspace = workspace
+            self.sourceHasChanges = sourceHasChanges
+        }
     }
 
-    struct Failure: LocalizedError {
-        let message: String
-        var errorDescription: String? { message }
+    public struct Failure: LocalizedError, Sendable {
+        public let message: String
+        public init(message: String) { self.message = message }
+        public var errorDescription: String? { message }
     }
 
-    static func create(projectPath: String, projectID: UUID, sessionID: UUID, under root: URL) throws -> Creation {
+    public static func create(projectPath: String, projectID: UUID, sessionID: UUID, under root: URL) throws -> Creation {
         let repository: String
         do { repository = try git(["rev-parse", "--show-toplevel"], in: projectPath) }
         catch { throw Failure(message: "This folder is not an accessible Git repository.") }
@@ -48,15 +62,15 @@ enum GitWorktree {
         return Creation(workspace: workspace, sourceHasChanges: sourceHasChanges)
     }
 
-    static let defaultGitTimeout: TimeInterval = 60
+    public static let defaultGitTimeout: TimeInterval = 60
 
     @discardableResult
-    static func git(_ arguments: [String], in directory: String) throws -> String {
+    public static func git(_ arguments: [String], in directory: String) throws -> String {
         try runGit(arguments, in: directory)
     }
 
     @discardableResult
-    static func runGit(
+    public static func runGit(
         _ arguments: [String],
         in directory: String,
         executableURL: URL = SubprocessRunner.gitExecutable(),

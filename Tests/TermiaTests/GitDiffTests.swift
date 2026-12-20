@@ -599,4 +599,54 @@ final class GitDiffTests: XCTestCase {
         XCTAssertFalse(GitDiffWatcher.shouldIgnore(path: "/Users/me/worktrees/my-app/Cargo.lock"))
         XCTAssertTrue(GitDiffWatcher.shouldIgnore(path: "/Users/me/repo/.git/worktrees/feat/index.lock"))
     }
+
+    func testGitDiffServiceMapsTimeoutTruncatesStdoutAndBoundsStderr() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mimpli-gitdiff-subproc-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        func makeScript(_ body: String, name: String) throws -> URL {
+            let url = root.appendingPathComponent(name)
+            try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            return url
+        }
+
+        let service = GitDiffService(connection: nil)
+
+        let slowScript = try makeScript("trap '' TERM; while :; do sleep 0.05; done", name: "slow-diff")
+        XCTAssertThrowsError(
+            try service.runGit([], in: root.path, executableURL: slowScript, timeout: 0.15, killGracePeriod: 0.15)
+        ) { error in
+            guard let failure = error as? GitDiffService.Failure else {
+                return XCTFail("Expected GitDiffService.Failure, got \(error)")
+            }
+            XCTAssertTrue(failure.message.localizedCaseInsensitiveContains("timed out"))
+        }
+
+        let bigOutputScript = try makeScript("dd if=/dev/zero bs=4096 count=32 2>/dev/null", name: "big-diff")
+        let truncated = try service.runGit([], in: root.path, maxBytes: 1024, executableURL: bigOutputScript, timeout: 5, killGracePeriod: 0.15)
+        XCTAssertTrue(truncated.truncated)
+        XCTAssertEqual(truncated.data.count, 1024)
+
+        let bigStderrScript = try makeScript("dd if=/dev/zero bs=4096 count=64 >&2 2>/dev/null; printf 'diff-ok'", name: "big-err")
+        let boundedErr = try service.runGit([], in: root.path, maxBytes: 1024, executableURL: bigStderrScript, timeout: 5, maxErrorBytes: 256)
+        XCTAssertFalse(boundedErr.truncated)
+        XCTAssertEqual(boundedErr.text, "diff-ok")
+
+        let failScript = try makeScript("printf 'bad ref\\n' >&2; exit 128", name: "fail-diff")
+        XCTAssertThrowsError(
+            try service.runGit([], in: root.path, executableURL: failScript, timeout: 5)
+        ) { error in
+            guard let failure = error as? GitDiffService.Failure else {
+                return XCTFail("Expected GitDiffService.Failure, got \(error)")
+            }
+            XCTAssertEqual(failure.message, "bad ref")
+        }
+
+        let locksScript = try makeScript("printf '%s' \"${GIT_OPTIONAL_LOCKS:-unset}\"", name: "locks-git")
+        XCTAssertEqual(try service.runGit([], in: root.path, allowOptionalLocks: false, executableURL: locksScript).text, "0")
+        XCTAssertEqual(try service.runGit([], in: root.path, allowOptionalLocks: true, executableURL: locksScript).text, "unset")
+    }
 }

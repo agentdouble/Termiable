@@ -1,16 +1,17 @@
+import AppUI
 import AppKit
 
-final class ConnectionsSettingsView: NSStackView {
-    var read: () -> [SSHConnection] = { [] }
-    var onSave: ((SSHConnection) throws -> Void)?
-    var onRemove: ((UUID) throws -> Void)?
+public final class ConnectionsSettingsView: NSStackView {
+    public var read: () -> [SSHConnection] = { [] }
+    public var onSave: ((SSHConnection) throws -> Void)?
+    public var onRemove: ((UUID) throws -> Void)?
     private var connections: [SSHConnection] = []
     private let status = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private let queue = DispatchQueue(label: "Mimpli.SSH.Settings", qos: .userInitiated)
     private var busy = false
     private var editor: SSHConnectionEditor?
 
-    init() {
+    public init() {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -18,9 +19,9 @@ final class ConnectionsSettingsView: NSStackView {
         edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 24, right: 0)
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func reload() {
+    public func reload() {
         arrangedSubviews.forEach { removeArrangedSubview($0); $0.removeFromSuperview() }
         connections = read()
         var rows: [NSView] = []

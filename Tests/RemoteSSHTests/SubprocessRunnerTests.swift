@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
-@testable import Termia
+@testable import RemoteSSH
+import AppUI
 
 final class SubprocessRunnerTests: XCTestCase {
     private func temporaryDirectory() throws -> URL {
@@ -246,45 +247,6 @@ final class SubprocessRunnerTests: XCTestCase {
         let envScript = try makeExecutableScript("printf '%s|%s' \"${GIT_DIR:-unset}\" \"${GIT_TERMINAL_PROMPT:-unset}\"", name: "env-git", in: root)
         let output = try GitWorktree.runGit([], in: root.path, executableURL: envScript, timeout: 5)
         XCTAssertEqual(output, "unset|0")
-    }
-
-    func testGitDiffServiceMapsTimeoutTruncatesStdoutAndBoundsStderr() throws {
-        let root = try temporaryDirectory()
-        let service = GitDiffService(connection: nil)
-
-        let slowScript = try makeExecutableScript("trap '' TERM; while :; do sleep 0.05; done", name: "slow-diff", in: root)
-        XCTAssertThrowsError(
-            try service.runGit([], in: root.path, executableURL: slowScript, timeout: 0.15, killGracePeriod: 0.15)
-        ) { error in
-            guard let failure = error as? GitDiffService.Failure else {
-                return XCTFail("Expected GitDiffService.Failure, got \(error)")
-            }
-            XCTAssertTrue(failure.message.localizedCaseInsensitiveContains("timed out"))
-        }
-
-        let bigOutputScript = try makeExecutableScript("dd if=/dev/zero bs=4096 count=32 2>/dev/null", name: "big-diff", in: root)
-        let truncated = try service.runGit([], in: root.path, maxBytes: 1024, executableURL: bigOutputScript, timeout: 5, killGracePeriod: 0.15)
-        XCTAssertTrue(truncated.truncated)
-        XCTAssertEqual(truncated.data.count, 1024)
-
-        let bigStderrScript = try makeExecutableScript("dd if=/dev/zero bs=4096 count=64 >&2 2>/dev/null; printf 'diff-ok'", name: "big-err", in: root)
-        let boundedErr = try service.runGit([], in: root.path, maxBytes: 1024, executableURL: bigStderrScript, timeout: 5, maxErrorBytes: 256)
-        XCTAssertFalse(boundedErr.truncated)
-        XCTAssertEqual(boundedErr.text, "diff-ok")
-
-        let failScript = try makeExecutableScript("printf 'bad ref\\n' >&2; exit 128", name: "fail-diff", in: root)
-        XCTAssertThrowsError(
-            try service.runGit([], in: root.path, executableURL: failScript, timeout: 5)
-        ) { error in
-            guard let failure = error as? GitDiffService.Failure else {
-                return XCTFail("Expected GitDiffService.Failure, got \(error)")
-            }
-            XCTAssertEqual(failure.message, "bad ref")
-        }
-
-        let locksScript = try makeExecutableScript("printf '%s' \"${GIT_OPTIONAL_LOCKS:-unset}\"", name: "locks-git", in: root)
-        XCTAssertEqual(try service.runGit([], in: root.path, allowOptionalLocks: false, executableURL: locksScript).text, "0")
-        XCTAssertEqual(try service.runGit([], in: root.path, allowOptionalLocks: true, executableURL: locksScript).text, "unset")
     }
 
     func testRemoteExecutionMapsTimeoutOverflowNonZeroAndHandlesTempInput() throws {

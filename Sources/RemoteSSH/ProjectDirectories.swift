@@ -1,10 +1,11 @@
+import AppUI
 import Foundation
 
-enum ProjectDirectories {
-    enum Failure: LocalizedError {
+public enum ProjectDirectories {
+    public enum Failure: LocalizedError {
         case invalidPath, invalidName, missingFolder, alreadyExists, terminalDirectoryUnavailable
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .invalidPath: return "Enter an absolute folder path or a path starting with ~/."
             case .invalidName: return "Enter a project name without slashes or control characters."
@@ -15,7 +16,7 @@ enum ProjectDirectories {
         }
     }
 
-    static func root(_ path: String) throws -> URL {
+    public static func root(_ path: String) throws -> URL {
         let url = try absolutePath(path)
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue {
@@ -24,7 +25,7 @@ enum ProjectDirectories {
         return url
     }
 
-    static func existing(_ path: String) throws -> URL {
+    public static func existing(_ path: String) throws -> URL {
         let url = try absolutePath(path)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
@@ -32,7 +33,7 @@ enum ProjectDirectories {
         return url
     }
 
-    static func create(named input: String, under rootPath: String) throws -> URL {
+    public static func create(named input: String, under rootPath: String) throws -> URL {
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
               !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })

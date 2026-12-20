@@ -1,14 +1,15 @@
+import AppUI
 import AppKit
 
 /// Keeps validation and persistence errors in the form, before ending its sheet.
-final class SSHConnectionEditor: NSObject {
+public final class SSHConnectionEditor: NSObject {
     private let alert = NSAlert()
     private let connection: SSHConnection
     private let fields: [NSTextField]
     private let error = NSTextField(wrappingLabelWithString: "")
     private let onSave: (SSHConnection) throws -> Void
 
-    init(connection: SSHConnection, editing: Bool, onSave: @escaping (SSHConnection) throws -> Void) {
+    public init(connection: SSHConnection, editing: Bool, onSave: @escaping (SSHConnection) throws -> Void) {
         self.connection = connection
         self.onSave = onSave
         fields = [connection.name, connection.host, connection.user, String(connection.port),
@@ -47,7 +48,7 @@ final class SSHConnectionEditor: NSObject {
         alert.window.initialFirstResponder = fields[0]
     }
 
-    func begin(for window: NSWindow, onClose: @escaping () -> Void) {
+    public func begin(for window: NSWindow, onClose: @escaping () -> Void) {
         alert.beginSheetModal(for: window) { _ in onClose() }
     }
 

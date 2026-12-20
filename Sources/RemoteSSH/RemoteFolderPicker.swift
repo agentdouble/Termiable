@@ -1,7 +1,8 @@
+import AppUI
 import AppKit
 
 /// A native directory picker whose filesystem operations all run over SSH.
-final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
+public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     private let connection: SSHConnection
     private let path = NSTextField()
     private let table = NSTableView()
@@ -10,10 +11,10 @@ final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource, NSTab
     private let queue = DispatchQueue(label: "Mimpli.SSH.Folders", qos: .userInitiated)
     private var folder: RemoteFolder?
     private var request = UUID()
-    var onChoose: ((String) -> Void)?
-    var onClose: (() -> Void)?
+    public var onChoose: ((String) -> Void)?
+    public var onClose: (() -> Void)?
 
-    init(connection: SSHConnection) {
+    public init(connection: SSHConnection) {
         self.connection = connection
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 400),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -66,13 +67,13 @@ final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource, NSTab
         load(connection.projectsRoot)
     }
 
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
-    func present(on parent: NSWindow) { if let window { parent.beginSheet(window) } }
+    public func present(on parent: NSWindow) { if let window { parent.beginSheet(window) } }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { folder?.directories.count ?? 0 }
+    public func numberOfRows(in tableView: NSTableView) -> Int { folder?.directories.count ?? 0 }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let entry = folder?.directories[row] else { return nil }
         let cell = NSTableCellView()
         let label = NSTextField(labelWithString: entry.name)

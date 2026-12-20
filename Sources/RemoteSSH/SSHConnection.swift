@@ -1,18 +1,37 @@
+import AppUI
 import Foundation
 
 /// Connection metadata only. Keys and agent credentials stay on their own machine.
-struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendable {
-    var id = UUID()
-    var name: String
-    var host: String
-    var user: String = ""
-    var port: Int = 22
-    var identityFile: String = ""
-    var projectsRoot: String = "~/Projects"
+public struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var host: String
+    public var user: String
+    public var port: Int
+    public var identityFile: String
+    public var projectsRoot: String
 
-    var destination: String { user.isEmpty ? host : "\(user)@\(host)" }
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        host: String,
+        user: String = "",
+        port: Int = 22,
+        identityFile: String = "",
+        projectsRoot: String = "~/Projects"
+    ) {
+        self.id = id
+        self.name = name
+        self.host = host
+        self.user = user
+        self.port = port
+        self.identityFile = identityFile
+        self.projectsRoot = projectsRoot
+    }
 
-    func validated() throws -> SSHConnection {
+    public var destination: String { user.isEmpty ? host : "\(user)@\(host)" }
+
+    public func validated() throws -> SSHConnection {
         var result = self
         result.name = try WorkspaceName.validated(name)
         result.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -36,7 +55,7 @@ struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendable {
         return result
     }
 
-    static func folderPath(_ input: String) throws -> String {
+    public static func folderPath(_ input: String) throws -> String {
         let path = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard path == "~" || path.hasPrefix("~/") || path.hasPrefix("/"),
               !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
@@ -45,7 +64,7 @@ struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendable {
         return path
     }
 
-    func arguments(interactive: Bool) -> [String] {
+    public func arguments(interactive: Bool) -> [String] {
         var result = ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5",
                       "-o", "ServerAliveCountMax=3", "-o", "ForwardAgent=no",
                       "-o", "StrictHostKeyChecking=yes", "-p", String(port)]
@@ -56,8 +75,8 @@ struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendable {
     }
 }
 
-struct RemoteFailure: LocalizedError {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
+public struct RemoteFailure: LocalizedError {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
 }

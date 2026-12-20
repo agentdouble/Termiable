@@ -1,16 +1,20 @@
+import AppUI
 import Foundation
 
-struct RemoteFolder: Decodable {
-    struct Entry: Decodable { let name: String; let path: String }
-    let path: String
-    let directories: [Entry]
+public struct RemoteFolder: Decodable {
+    public struct Entry: Decodable {
+        public let name: String
+        public let path: String
+    }
+    public let path: String
+    public let directories: [Entry]
 }
 
 /// Blocking operations run on a worker queue; the interactive terminal uses its own PTY.
-enum RemoteExecution {
-    static let pathSetup = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
+public enum RemoteExecution {
+    public static let pathSetup = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
 
-    static func run(_ connection: SSHConnection, command: String, timeout: TimeInterval = 25, input: Data? = nil) throws -> Data {
+    public static func run(_ connection: SSHConnection, command: String, timeout: TimeInterval = 25, input: Data? = nil) throws -> Data {
         let connection = try connection.validated()
         return try runProcess(
             executableURL: URL(fileURLWithPath: "/usr/bin/ssh"),
@@ -20,7 +24,7 @@ enum RemoteExecution {
         )
     }
 
-    static func runProcess(
+    public static func runProcess(
         executableURL: URL,
         arguments: [String],
         timeout: TimeInterval = 25,
@@ -75,7 +79,7 @@ enum RemoteExecution {
         return result.stdout
     }
 
-    static func folders(_ connection: SSHConnection, at path: String) throws -> RemoteFolder {
+    public static func folders(_ connection: SSHConnection, at path: String) throws -> RemoteFolder {
         let script = """
         import json, os, sys
         path = os.path.realpath(os.path.expanduser(sys.argv[1]))
@@ -90,7 +94,7 @@ enum RemoteExecution {
             ShellQuote.command(["python3", "-c", script, try SSHConnection.folderPath(path)])))
     }
 
-    static func createFolder(_ connection: SSHConnection, name: String) throws -> String {
+    public static func createFolder(_ connection: SSHConnection, name: String) throws -> String {
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
               !name.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
             throw ProjectDirectories.Failure.invalidName
@@ -107,12 +111,12 @@ enum RemoteExecution {
             "python3", "-c", script, connection.projectsRoot, name])), as: UTF8.self).trimmingCharacters(in: .newlines)
     }
 
-    static func probe(_ connection: SSHConnection) throws -> String {
+    public static func probe(_ connection: SSHConnection) throws -> String {
         let data = try run(connection, command: "printf '%s\\n' \"$(hostname)\"; command -v tmux >/dev/null && command -v python3 >/dev/null || { printf '%s\\n' 'Remote sessions require tmux and Python 3 on this machine.' >&2; exit 1; }")
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func prepare(_ connection: SSHConnection, timeout: TimeInterval = 25) throws {
+    public static func prepare(_ connection: SSHConnection, timeout: TimeInterval = 25) throws {
         let files = try RemoteSessionResources.files()
         let payload = try JSONSerialization.data(withJSONObject: files).base64EncodedString()
         let script = """
@@ -132,12 +136,12 @@ enum RemoteExecution {
         _ = try run(connection, command: "command -v tmux >/dev/null || { echo 'Install tmux on this machine to use persistent sessions.' >&2; exit 1; }; " + ShellQuote.command(["python3", "-c", script, payload]), timeout: timeout)
     }
 
-    static func terminalCommand(directory: String, paneID: UUID) -> String {
+    public static func terminalCommand(directory: String, paneID: UUID) -> String {
         pathSetup + "exec /bin/sh \"$HOME/.local/share/termish/ssh-v1/session.sh\" " +
             ShellQuote.command([paneID.uuidString.lowercased(), directory])
     }
 
-    static func terminalDirectory(_ connection: SSHConnection, paneID: UUID) throws -> String {
+    public static func terminalDirectory(_ connection: SSHConnection, paneID: UUID) throws -> String {
         let target = "=termish-" + paneID.uuidString.lowercased() + ":"
         let data = try run(connection, command: ShellQuote.command([
             "tmux", "-L", "termish", "display-message", "-p", "-t", target, "#{pane_current_path}",
@@ -149,13 +153,13 @@ enum RemoteExecution {
         return path
     }
 
-    static func terminate(_ connection: SSHConnection, panes: [UUID]) throws {
+    public static func terminate(_ connection: SSHConnection, panes: [UUID]) throws {
         guard !panes.isEmpty else { return }
         let commands = panes.map { "tmux -L termish kill-session -t " + ShellQuote.quote("termish-" + $0.uuidString.lowercased()) + " 2>/dev/null || true; rm -f \"$HOME/.local/state/termish/" + $0.uuidString.lowercased() + ".osc\"" }
         _ = try run(connection, command: commands.joined(separator: "; "))
     }
 
-    static func createWorktree(_ connection: SSHConnection, projectPath: String, projectID: UUID, sessionID: UUID) throws -> GitWorktree.Creation {
+    public static func createWorktree(_ connection: SSHConnection, projectPath: String, projectID: UUID, sessionID: UUID) throws -> GitWorktree.Creation {
         let script = """
         import json, os, subprocess, sys
         path, project, session = sys.argv[1:]
@@ -178,8 +182,8 @@ enum RemoteExecution {
     }
 }
 
-enum RemoteSessionResources {
-    static func files() throws -> [String: String] {
+public enum RemoteSessionResources {
+    public static func files() throws -> [String: String] {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let root = Bundle.main.resourceURL?.appendingPathComponent("RemoteSession")
         let bundled = root.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.sh").path) } == true

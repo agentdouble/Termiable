@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
-@testable import Termia
+@testable import RemoteSSH
+import AppUI
 
 final class ConnectionsSettingsTests: XCTestCase {
     func testConnectionFormHasVisibleFieldsAndKeepsInvalidInputUntilCorrected() throws {
