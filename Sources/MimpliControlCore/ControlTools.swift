@@ -42,7 +42,7 @@ public enum ControlTools {
              ["kind": string(["machine", "space", "project", "session", "pane", "tab"]), "id": string()], ["kind", "id"]),
         tool("mimpli_disclosure", "Expand/collapse an SSH machine, space or project. Collapsing a machine or space also folds its contents, keeping their terminals running.",
              ["kind": string(["machine", "space", "project"]), "id": string(), "expanded": boolean], ["kind", "id", "expanded"]),
-        tool("mimpli_view", "Show Projects, Chat, Kanban, SoftwareFactory or Settings in the main window.", ["view": string(["projects", "chat", "kanban", "factory", "settings"])], ["view"]),
+        tool("mimpli_view", "Show Projects, Kanban, SoftwareFactory or Settings in the main window.", ["view": string(["projects", "kanban", "factory", "settings"])], ["view"]),
         tool("mimpli_kanban_list", "List Kanban tickets and return the shared kanban_file path. Optional filters by project_id, project_path or status.",
              ["project_id": string(), "project_path": string(), "status": string(kanbanStatuses)], read: true),
         tool("mimpli_kanban_create", "Create a Kanban ticket saved to the shared JSON board. Pass project_id or project_path to link a project.",

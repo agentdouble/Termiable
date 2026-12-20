@@ -663,6 +663,30 @@ final class ChatableCLIClient: ChatableAgentRunning {
         self.reconnectDelays = reconnectDelays.isEmpty ? [1] : reconnectDelays
     }
 
+    static func enrichedEnvironment(
+        from base: [String: String],
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [String: String] {
+        var env = base
+        env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        let requiredPaths = [
+            home.appendingPathComponent(".local/bin").path,
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+        ]
+        var existing = (env["PATH"] ?? "")
+            .split(separator: ":")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        for path in requiredPaths where !existing.contains(path) {
+            existing.append(path)
+        }
+        env["PATH"] = existing.joined(separator: ":")
+        return env
+    }
+
     static func promptWithImageContext(_ prompt: String, imagePaths: [String], agent: SessionAgent) -> String {
         let valid = imagePaths.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !valid.isEmpty else { return prompt }
@@ -1205,7 +1229,7 @@ final class ChatableCLIClient: ChatableAgentRunning {
         process.executableURL = executable
         process.arguments = built.arguments
         process.currentDirectoryURL = URL(fileURLWithPath: expandedDir)
-        process.environment = AgyChatClient.enrichedEnvironment(from: envProvider())
+        process.environment = Self.enrichedEnvironment(from: envProvider())
         let stdinDataToWrite = built.stdinPrompt.map { Data($0.utf8) }
 
         let stdinPipe: Pipe?

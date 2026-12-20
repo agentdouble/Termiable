@@ -189,7 +189,9 @@ final class SessionDockTests: XCTestCase {
         // Returning to the session dock must reparent the same view back into its DockGroupView.
         dock.update(session: session, layout: layout, items: items, browserAvailable: false) { _ in contentView }
         XCTAssertTrue(contentView.superview === originalHost)
-        XCTAssertTrue(contentView.translatesAutoresizingMaskIntoConstraints)
+        XCTAssertFalse(contentView.translatesAutoresizingMaskIntoConstraints)
+        dock.layoutSubtreeIfNeeded()
+        XCTAssertEqual(contentView.frame, NSRect(x: 0, y: 36, width: 600, height: 364))
     }
 }
 

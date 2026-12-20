@@ -305,7 +305,7 @@ enum ChatableAgentConfigResolver {
 
     private static func fetchLocalAgyModels() -> [ChatableModelOption] {
         guard let exe = UsageCommand.executable(named: "agy") else { return [] }
-        let env = AgyChatClient.enrichedEnvironment(from: ProcessInfo.processInfo.environment)
+        let env = ChatableCLIClient.enrichedEnvironment(from: ProcessInfo.processInfo.environment)
         guard let result = try? SubprocessRunner.run(
             executableURL: exe,
             arguments: ["models"],

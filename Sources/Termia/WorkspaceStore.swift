@@ -78,19 +78,11 @@ final class WorkspaceSpace: Codable {
     let id: UUID
     var name: String
     var connectionID: UUID?
-    /// Explicit toggle controlled from the space's `...` menu ("Ouvrir au chat").
-    /// When `nil`, defaults to `true` for spaces named "En cours" and `false` otherwise.
-    var chatEnabled: Bool?
 
-    var isChatEnabled: Bool {
-        chatEnabled ?? ChatProjectResolver.isInProgressSpaceName(name)
-    }
-
-    init(name: String, connectionID: UUID? = nil, chatEnabled: Bool? = nil) throws {
+    init(name: String, connectionID: UUID? = nil) throws {
         id = UUID()
         self.name = try WorkspaceName.validated(name)
         self.connectionID = connectionID
-        self.chatEnabled = chatEnabled
     }
 }
 

@@ -28,9 +28,6 @@ final class WorkspaceController: NSSplitViewController {
     private(set) var isShuttingDown = false
     private(set) var activeTab: WorkspaceTab?
     private(set) var activeConnectionID: UUID?
-    /// Explicit machine override chosen inside Chat (via `@machine` or the Chat machine selector).
-    /// When `nil`, Chat follows the currently connected/selected machine (`activeConnectionID`).
-    var chatMachineOverride: UUID??
     private enum MachineSelection { case space(UUID), project(UUID), session(UUID) }
     private var lastSelectionByMachine: [UUID?: MachineSelection] = [:]
     enum Composer { case newProject, existingFolder, newSpace }
@@ -130,7 +127,6 @@ final class WorkspaceController: NSSplitViewController {
         configureWorktreeArchives()
         configureChromeTabs()
         configureKanban()
-        configureChat()
         configureSoftwareFactory()
         startRemoteReconnectMonitoring()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
@@ -190,7 +186,6 @@ final class WorkspaceController: NSSplitViewController {
             self?.setKanbanProjectColor(color, for: project)
         }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
-        sidebar.onToggleSpaceChat = { [weak self] space in self?.toggleSpaceChat(space) }
         sidebar.onArchiveProject = { [weak self] project in self?.setProjectArchived(project, archived: true) }
         sidebar.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
         detail.archivedProjects.onRestore = { [weak self] project in self?.setProjectArchived(project, archived: false) }
@@ -230,7 +225,6 @@ final class WorkspaceController: NSSplitViewController {
         rail.onNewSpaceForMachine = { [weak self] connection in self?.newSpace(on: connection) }
         rail.onAddProjectForMachine = { [weak self] connection in self?.addProject(in: nil, on: connection) }
         rail.onAttachProjectForMachine = { [weak self] connection in self?.attachProject(in: nil, on: connection) }
-        rail.onChat = { [weak self] in self?.showChat() }
         rail.onKanban = { [weak self] in self?.showKanban() }
         rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
@@ -276,7 +270,6 @@ final class WorkspaceController: NSSplitViewController {
             showError("Couldn’t open projects", error)
         }
         loadKanban()
-        loadChat()
         render()
     }
 
@@ -285,7 +278,6 @@ final class WorkspaceController: NSSplitViewController {
         isShuttingDown = true
         stopRemoteReconnectMonitoring()
         stopKanban()
-        stopChat()
         stopAllChatableTurns()
         stopSoftwareFactory()
         explorerCheckpoint?.cancel(); explorerCheckpoint = nil
@@ -470,7 +462,6 @@ final class WorkspaceController: NSSplitViewController {
             return
         }
         activeConnectionID = targetConnectionID
-        chatMachineOverride = nil
         leaveTab(restoreSelection: false)
         composer = nil
         let target = defaultSelection(for: targetConnectionID)
@@ -503,7 +494,6 @@ final class WorkspaceController: NSSplitViewController {
         if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshSidebarAgents()
         refreshKanbanUI()
-        refreshChatContext()
     }
 
     func sidebarAgentItems() -> [SidebarAgentItem] {

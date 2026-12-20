@@ -124,7 +124,6 @@ extension WorkspaceController {
         detail.softwareFactory.remoteBridge = remoteKanbanBridge
         detail.settingsPanel.sfSettingsStore.remoteBridge = remoteKanbanBridge
         detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
-        detail.chat.updateMachines(document.connections, selected: effectiveChatTarget)
         detail.softwareFactory.updateMachines(document.connections, selected: kanbanTarget)
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
     }
@@ -148,7 +147,6 @@ extension WorkspaceController {
         remoteKanbanProjects = []
 
         detail.kanban.updateMachines(document.connections, selected: kanbanTarget)
-        detail.chat.updateMachines(document.connections, selected: effectiveChatTarget)
         detail.softwareFactory.updateMachines(document.connections, selected: kanbanTarget)
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
 
@@ -158,11 +156,9 @@ extension WorkspaceController {
             detail.kanban.setRemoteSyncState(.idle)
             reloadKanbanFromDisk(allowRetry: false)
             refreshKanbanUI()
-            refreshChatContext()
         case .remote:
             detail.kanban.setRemoteSyncState(.loading)
             refreshKanbanUI()
-            refreshChatContext()
             reloadRemoteKanban(force: true)
             reconcileRemoteKanbanPolling()
         }
@@ -275,7 +271,6 @@ extension WorkspaceController {
             pauseState: activeDoc.effectivePause,
             projectColors: activeDoc.projectColors
         )
-        refreshChatContext()
     }
 
     func reloadKanbanFromDisk(allowRetry: Bool = true) {
