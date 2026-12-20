@@ -10,7 +10,6 @@ extension WorkspaceController {
             pane.remoteConnected = true
             pane.remoteReconnectAttempt = 0
         }
-        let wasAgent = pane.showsInAgentOverview
         let statusChanged = pane.program != program
         let previousThreadID = pane.codexThreadID
         let previousPrefix = pane.codexThreadPrefix
@@ -18,6 +17,9 @@ extension WorkspaceController {
         let previousAgent = pane.program.flatMap { SessionAgent(application: $0.application) }
         let currentAgent = program.flatMap { SessionAgent(application: $0.application) }
         pane.program = program
+        if statusChanged {
+            pane.programStateChangedAt = program != nil ? Date() : nil
+        }
         if currentAgent != .codex {
             pane.codexThreadID = nil
             pane.codexThreadPrefix = nil
@@ -64,15 +66,13 @@ extension WorkspaceController {
             }
         }
         scheduleIdentityProbeIfNeeded(for: pane, in: run, agent: currentAgent, state: program?.state)
-        if statusChanged || titleChanged || metadataChanged { sidebar.refresh(run.record) }
+        if statusChanged || titleChanged || metadataChanged {
+            sidebar.refresh(run.record)
+            refreshSidebarAgents()
+        }
         // Capture this event once. The changed pane's foreground identity was sampled above;
         // resampling every pane here would repeat process inspection and disk writes.
         persistTerminalState(run, metadataChanged: titleChanged || metadataChanged, inspectForeground: false)
-        if wasAgent != pane.showsInAgentOverview {
-            refreshAgentOverview()
-        } else if titleChanged || metadataChanged, activeTab == .agents {
-            detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id)
-        }
     }
 
     @discardableResult
@@ -209,7 +209,7 @@ extension WorkspaceController {
                       setConversationTitle(title, for: pane, in: run) else { return }
                 persistTerminalState(run, metadataChanged: true, inspectForeground: false)
                 sidebar.refresh(run.record)
-                if activeTab == .agents { detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id) }
+                refreshSidebarAgents()
             }
         }
     }
@@ -245,7 +245,7 @@ extension WorkspaceController {
                 guard setConversationTitle(result.text, for: pane, in: run) else { return }
                 persistTerminalState(run, metadataChanged: true, inspectForeground: false)
                 sidebar.refresh(run.record)
-                if activeTab == .agents { detail.agentOverview.updateTitle(run.agentTitle(for: pane), for: pane.id) }
+                refreshSidebarAgents()
             }
         }
     }

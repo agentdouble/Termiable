@@ -32,6 +32,7 @@ extension WorkspaceController {
         engine.onAttentionChanged = { [weak self, weak engine] id in
             guard let self, !isShuttingDown, let tab = engine?.tabs[id], let record = chromeRecord(tab.sessionID) else { return }
             sidebar.refresh(record)
+            refreshSidebarAgents()
             if isSelected(record) { render() }
         }
         engine.onDownload = { url in
@@ -115,6 +116,7 @@ extension WorkspaceController {
         chromeViews.removeValue(forKey: id)?.removeFromSuperview()
         saveChromeTabs()
         sidebar.refresh(record)
+        refreshSidebarAgents()
         if isSelected(record) { render(focus: wasSelected) }
         return true
     }

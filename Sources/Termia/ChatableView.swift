@@ -19,6 +19,7 @@ final class ChatableView: NSView {
     private(set) var transcript = ChatableTranscriptDocument()
     private(set) var isRunning = false
     private(set) var agentState: TerminalProgramStatus.State = .idle
+    private(set) var agentStateChangedAt = Date()
     private(set) var pendingAttachments: [ChatableImageAttachment] = []
     private(set) var queuedPrompts: [ChatableQueuedPrompt] = []
     private(set) var isPinnedToBottom = true
@@ -1293,6 +1294,7 @@ final class ChatableView: NSView {
     private func setAgentState(_ next: TerminalProgramStatus.State) {
         let changed = (agentState != next)
         agentState = next
+        if changed { agentStateChangedAt = Date() }
         refreshStatusIndicator()
         if changed {
             onStatusChanged?(programStatus)

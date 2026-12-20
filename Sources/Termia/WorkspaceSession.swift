@@ -15,6 +15,7 @@ final class WorkspacePane {
     var restartRequested = false
     var state = State.running
     var program: TerminalProgramStatus?
+    var programStateChangedAt: Date?
     var conversationTitle: String?
     var codexThreadID: UUID?
     var codexThreadPrefix: String?
@@ -133,6 +134,7 @@ final class WorkspaceSession {
     func refreshAgentMetadata() -> Bool {
         for pane in panes.values where !pane.showsInAgentOverview {
             pane.conversationTitle = nil
+            pane.programStateChangedAt = nil
             pane.codexThreadID = nil
             pane.codexThreadPrefix = nil
             pane.claudeSessionID = nil
@@ -314,5 +316,43 @@ final class WorkspaceSession {
         let components = [pane.program.flatMap { SessionAgent(application: $0.application) == .agy ? SessionAgent.agy.title : nil },
                           project?.name, title]
         return components.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func sidebarAgentTitle(for pane: WorkspacePane) -> String {
+        let conversation = pane.conversationTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let conversation, !conversation.isEmpty {
+            if let projectName = project?.name, !projectName.isEmpty {
+                return "\(projectName) · \(conversation)"
+            }
+            return conversation
+        }
+        if let projectName = project?.name, !projectName.isEmpty {
+            return Self.isGenericSessionTitle(record.title) ? projectName : "\(projectName) · \(record.title)"
+        }
+        return record.displayTitle
+    }
+
+    func sidebarAgentTitle(for tab: ChatableTabState) -> String {
+        let trimmed = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty {
+            if let projectName = project?.name, !projectName.isEmpty {
+                return "\(projectName) · \(trimmed)"
+            }
+            return trimmed
+        }
+        if let projectName = project?.name, !projectName.isEmpty {
+            return projectName
+        }
+        return tab.tabTitle
+    }
+
+    private static func isGenericSessionTitle(_ title: String) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "Terminal" || trimmed == "Isolated Terminal" { return true }
+        for prefix in ["Terminal ", "Isolated Terminal "] where trimmed.hasPrefix(prefix) {
+            let suffix = trimmed.dropFirst(prefix.count)
+            if !suffix.isEmpty, suffix.allSatisfy(\.isNumber) { return true }
+        }
+        return false
     }
 }

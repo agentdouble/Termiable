@@ -8,12 +8,11 @@ struct SessionPresentation {
 }
 
 enum WorkspaceTab: String {
-    case settings, agents, chat, kanban, factory
+    case settings, chat, kanban, factory
     case archivedProjects = "archived_projects"
 }
 
 final class WorkspaceDetail: NSViewController {
-    let agentOverview = AgentOverviewController()
     let chat = ChatController()
     let kanban = KanbanController()
     let softwareFactory = SoftwareFactoryController()
@@ -169,7 +168,6 @@ final class WorkspaceDetail: NSViewController {
         kanban.setHeaderInset(clamped)
         softwareFactory.setHeaderInset(clamped)
         settingsPanel.setHeaderInset(clamped)
-        agentOverview.setHeaderInset(clamped)
         archivedProjects.setHeaderInset(clamped)
     }
 
@@ -259,8 +257,6 @@ final class WorkspaceDetail: NSViewController {
         case .settings:
             settingsPanel.prepareToShow()
             controller = settingsPanel
-        case .agents:
-            controller = agentOverview
         case .chat:
             controller = chat
         case .kanban:
@@ -279,9 +275,6 @@ final class WorkspaceDetail: NSViewController {
         case .settings:
             settingsPanel.cancelRecording()
             settingsPanel.view.removeFromSuperview()
-        case .agents:
-            agentOverview.view.removeFromSuperview()
-            agentOverview.update([])
         case .chat:
             chat.view.removeFromSuperview()
         case .kanban:

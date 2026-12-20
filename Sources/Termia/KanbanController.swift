@@ -11,6 +11,7 @@ final class KanbanController: NSViewController {
     var onUpdateTicket: ((UUID, KanbanTicketDraft) -> Void)?
     var onMoveTicket: ((UUID, KanbanStatus, Int?) -> Void)?
     var onDeleteTicket: ((UUID) -> Void)?
+    var onDeleteTickets: (([UUID]) -> Void)?
     var onOpenURL: ((URL) -> Void)?
     var onToggleProjectPause: ((String, String?, Bool) -> Void)?
     var onToggleAllPause: ((Bool, Bool) -> Void)?
@@ -172,9 +173,11 @@ final class KanbanController: NSViewController {
                 status: status,
                 showAdd: status == .todo,
                 showHeaderCollapse: status == .rejected,
+                showClearAll: status == .ideas,
                 initiallyCollapsed: collapsedColumns.contains(status)
             )
             column.onAdd = { [weak self] in self?.presentEditor(existing: nil, status: status) }
+            column.onClearAll = { [weak self] in self?.confirmClearColumn(status) }
             column.onDropTicket = { [weak self] ticketID, targetStatus, index in
                 self?.pendingFocusTicketID = ticketID
                 self?.onMoveTicket?(ticketID, targetStatus, index)
@@ -893,6 +896,43 @@ final class KanbanController: NSViewController {
         onDeleteTicket?(ticketID)
     }
 
+    func clearAllButton(for status: KanbanStatus) -> WorkspaceButton? {
+        columnViews[status]?.clearAllButton
+    }
+
+    func clearColumn(_ status: KanbanStatus) {
+        let ids = filteredTickets.filter { $0.status == status }.map(\.id)
+        guard !ids.isEmpty else { return }
+        onDeleteTickets?(ids)
+    }
+
+    private func confirmClearColumn(_ status: KanbanStatus) {
+        let ids = filteredTickets.filter { $0.status == status }.map(\.id)
+        guard !ids.isEmpty else { return }
+        let noun = ids.count == 1 ? "ticket" : "tickets"
+        let alert = NSAlert()
+        if let project = selectedProject {
+            alert.messageText = "Supprimer \(ids.count) \(noun) de « \(project.name) » dans « \(status.title) » ?"
+        } else {
+            alert.messageText = "Supprimer \(ids.count) \(noun) dans « \(status.title) » ?"
+        }
+        alert.informativeText = "Cette action supprimera définitivement tous les tickets affichés dans cette colonne."
+        let confirm = alert.addButton(withTitle: "Supprimer tout")
+        confirm.hasDestructiveAction = true
+        confirm.keyEquivalent = ""
+        alert.addButton(withTitle: "Annuler")
+        if let window = view.window {
+            guard window.attachedSheet == nil else { return }
+            alert.beginSheetModal(for: window) { [weak self] response in
+                if response == .alertFirstButtonReturn {
+                    self?.clearColumn(status)
+                }
+            }
+        } else if alert.runModal() == .alertFirstButtonReturn {
+            clearColumn(status)
+        }
+    }
+
     private func announce(_ message: String) {
         guard let app = NSApp else { return }
         NSAccessibility.post(
@@ -1259,10 +1299,12 @@ private final class KanbanColumnView: NSView {
     let showHeaderCollapse: Bool
     private(set) var isCollapsed: Bool
     var onAdd: (() -> Void)?
+    var onClearAll: (() -> Void)?
     var onDropTicket: ((UUID, KanbanStatus, Int?) -> Void)?
     var onToggleCollapse: ((Bool) -> Void)?
 
     private(set) var addButton: WorkspaceButton?
+    private(set) var clearAllButton: WorkspaceButton?
     private(set) var collapseButton: WorkspaceButton?
     private var headerCollapseButton: WorkspaceButton?
     private(set) var cardViews: [KanbanCardView] = []
@@ -1281,7 +1323,7 @@ private final class KanbanColumnView: NSView {
 
     var bodyDocumentView: NSView { documentView }
 
-    init(status: KanbanStatus, showAdd: Bool, showHeaderCollapse: Bool = false, initiallyCollapsed: Bool = false) {
+    init(status: KanbanStatus, showAdd: Bool, showHeaderCollapse: Bool = false, showClearAll: Bool = false, initiallyCollapsed: Bool = false) {
         self.status = status
         self.showHeaderCollapse = showHeaderCollapse
         self.isCollapsed = initiallyCollapsed
@@ -1345,6 +1387,23 @@ private final class KanbanColumnView: NSView {
             header.addSubview(button)
             headerCollapseButton = button
             collapseButton = button
+            headerConstraints += [
+                button.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
+                button.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+                button.widthAnchor.constraint(equalToConstant: 26),
+                button.heightAnchor.constraint(equalToConstant: 26),
+                countLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -6),
+            ]
+        } else if showClearAll {
+            let button = WorkspaceButton(symbol: "trash", help: "Supprimer tous les tickets dans \(status.title)", symbolSize: 11.5)
+            button.setAccessibilityIdentifier("kanban.column.\(status.rawValue).clear")
+            button.target = self
+            button.action = #selector(clearAllClicked)
+            button.isEnabled = false
+            button.alphaValue = 0.35
+            button.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(button)
+            clearAllButton = button
             headerConstraints += [
                 button.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
                 button.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -1496,6 +1555,8 @@ private final class KanbanColumnView: NSView {
         onSelectProjectColor: @escaping (String, KanbanProjectColor?) -> Void
     ) {
         lastTicketCount = tickets.count
+        clearAllButton?.isEnabled = !tickets.isEmpty
+        clearAllButton?.alphaValue = tickets.isEmpty ? 0.35 : 1
         let countText = "\(tickets.count) \(tickets.count == 1 ? "task" : "tasks")"
         countLabel.stringValue = "\(tickets.count)"
         countLabel.setAccessibilityLabel(countText)
@@ -1554,9 +1615,10 @@ private final class KanbanColumnView: NSView {
         if event.clickCount == 2 {
             let point = convert(event.locationInWindow, from: nil)
             let onAddButton = addButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
+            let onClearButton = clearAllButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
             let onCollapseButton = collapseButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
             let onCard = cardViews.contains { $0.bounds.contains($0.convert(point, from: self)) }
-            if !onAddButton && !onCollapseButton && !onCard {
+            if !onAddButton && !onClearButton && !onCollapseButton && !onCard {
                 onAdd?()
                 return
             }
@@ -1575,6 +1637,11 @@ private final class KanbanColumnView: NSView {
         toggle.target = self
         let add = menu.addItem(withTitle: "New Task…", action: #selector(addClicked), keyEquivalent: "")
         add.target = self
+        if clearAllButton != nil && lastTicketCount > 0 {
+            menu.addItem(.separator())
+            let clear = menu.addItem(withTitle: "Supprimer tous les tickets…", action: #selector(clearAllClicked), keyEquivalent: "")
+            clear.target = self
+        }
         return menu
     }
 
@@ -1598,6 +1665,8 @@ private final class KanbanColumnView: NSView {
     }
 
     @objc private func addClicked() { onAdd?() }
+
+    @objc private func clearAllClicked() { onClearAll?() }
 
     @objc private func toggleCollapseClicked() {
         onToggleCollapse?(!isCollapsed)

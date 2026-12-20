@@ -55,6 +55,7 @@ final class WorkspaceController: NSSplitViewController {
     var chromeViews: [UUID: ChromiumPageView] = [:]
     var chromeCheckpoint: DispatchWorkItem?
     var chatableViews: [UUID: ChatableView] = [:]
+    var chatableIdleSince: [UUID: Date] = [:]
     var fileExplorers: [UUID: FileExplorerView] = [:]
     var explorerCheckpoint: DispatchWorkItem?
     var gitDiffs: [UUID: GitDiffView] = [:]
@@ -212,9 +213,16 @@ final class WorkspaceController: NSSplitViewController {
             if let record = sidebar.selection as? SessionRecord, let run = runs[record.id], let pane = run.focusedPane {
                 reconnectPausedRemotePaneIfNeeded(pane, in: run)
             }
+            refreshSidebarAgents()
+        }
+        sidebar.setPreferredAgentsHeight(settings.sidebarAgentsHeight)
+        sidebar.onAgentsHeightChanged = { [weak self] height in
+            self?.settings.sidebarAgentsHeight = height
+        }
+        sidebar.onSelectAgent = { [weak self] sessionID, paneID in
+            self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
         sidebar.onSettings = { [weak self] in self?.showSettings() }
-        sidebar.onAgents = { [weak self] in self?.showAgents() }
         sidebar.onKanban = { [weak self] in self?.showKanban() }
         sidebar.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onProjects = { [weak self] in self?.showProjects() }
@@ -222,16 +230,12 @@ final class WorkspaceController: NSSplitViewController {
         rail.onNewSpaceForMachine = { [weak self] connection in self?.newSpace(on: connection) }
         rail.onAddProjectForMachine = { [weak self] connection in self?.addProject(in: nil, on: connection) }
         rail.onAttachProjectForMachine = { [weak self] connection in self?.attachProject(in: nil, on: connection) }
-        rail.onAgents = { [weak self] in self?.showAgents() }
         rail.onChat = { [weak self] in self?.showChat() }
         rail.onKanban = { [weak self] in self?.showKanban() }
         rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
         rail.onSettings = { [weak self] in self?.showSettings() }
         rail.onToggleAppearance = { [weak self] in self?.toggleInterfaceAppearance() }
-        detail.agentOverview.onOpenPane = { [weak self] sessionID, paneID in
-            self?.openAgentPane(sessionID: sessionID, paneID: paneID)
-        }
         detail.terminalTabs.onNewTerminal = { [weak self] in self?.newTerminalTab() }
         detail.terminalTabs.onNewChatable = { [weak self] in self?.newChatableTab() }
         detail.terminalTabs.onNewChrome = { [weak self] in self?.newChromeTab() }
@@ -308,10 +312,6 @@ final class WorkspaceController: NSSplitViewController {
                 if pane.state.isActive { pane.terminal.stop() }
             }
         }
-    }
-
-    func showAgents() {
-        showTab(.agents)
     }
 
     private func configureHeader() {
@@ -501,45 +501,100 @@ final class WorkspaceController: NSSplitViewController {
             lastSelectionByMachine[activeConnectionID] = current
         }
         if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
+        refreshSidebarAgents()
         refreshKanbanUI()
         refreshChatContext()
     }
 
-    func refreshAgentOverview() {
-        guard activeTab == .agents else { return }
-        var entries = agentNavigation().targets.map { target in
-            AgentOverviewEntry(id: target.pane.id, sessionID: target.session.record.id,
-                               title: target.session.agentTitle(for: target.pane), terminal: target.pane.terminal.view,
-                               onOpenInFinder: target.session.connection == nil ? { [weak self, weak session = target.session, weak pane = target.pane] in
-                                   guard let self, let session, let pane else { return }
-                                   openInFinder(pane: pane, in: session)
-                               } : nil)
-        }
-        let sortedRuns = runs.values
-            .filter { $0.project?.archivedAt == nil }
-            .sorted { ($0.project?.name ?? $0.record.title) < ($1.project?.name ?? $1.record.title) }
-        for run in sortedRuns {
+    func sidebarAgentItems() -> [SidebarAgentItem] {
+        var items: [SidebarAgentItem] = []
+        let activeSessionID: UUID? = (activeTab == nil && composer == nil)
+            ? (sidebar.selection as? SessionRecord)?.id
+            : nil
+        for run in runs.values where run.project?.archivedAt == nil {
+            let isActiveSession = activeSessionID == run.record.id
+            let activeTargetID: UUID?
+            if isActiveSession {
+                if let chatableID = selectedChatableTabID(run) {
+                    activeTargetID = chatableID
+                } else if selectedGitDiffID(run) == nil, selectedExplorerID(run) == nil, run.record.selectedChromeTabID == nil {
+                    activeTargetID = run.focusedPane?.id
+                } else {
+                    activeTargetID = nil
+                }
+            } else {
+                activeTargetID = nil
+            }
+
+            let paneCount = run.panes.count
+            for pane in run.panes.values where pane.state == .running {
+                guard let program = pane.program,
+                      let agent = SessionAgent(application: program.application) else { continue }
+                let needsApproval = run.record.chromeTabs?.contains(where: {
+                    $0.ownerID == pane.id && ChromiumEngine.shared.needsAttention($0.id)
+                }) == true
+                let state = SidebarAgentState(programState: program.state, needsApproval: needsApproval)
+                let changedAt: Date
+                if let existing = pane.programStateChangedAt {
+                    changedAt = existing
+                } else {
+                    let now = Date()
+                    pane.programStateChangedAt = now
+                    changedAt = now
+                }
+                let subtitle = paneCount > 1 ? "Pane \(pane.number)" : nil
+                items.append(SidebarAgentItem(
+                    id: pane.id,
+                    sessionID: run.record.id,
+                    agent: agent,
+                    title: run.sidebarAgentTitle(for: pane),
+                    subtitle: subtitle,
+                    machineName: run.connection?.name,
+                    connectionID: run.connection?.id,
+                    state: state,
+                    stateChangedAt: changedAt,
+                    isSelected: isActiveSession && activeTargetID == pane.id
+                ))
+            }
+
             for tab in run.record.chatableTabs ?? [] {
-                let chatView = chatableView(for: tab, in: run)
-                let title = [tab.agent.title, run.project?.name, tab.tabTitle].compactMap { $0 }.joined(separator: " · ")
-                entries.append(AgentOverviewEntry(
+                let chatView = chatableViews[tab.id]
+                let programState = chatView?.agentState ?? .idle
+                let state = SidebarAgentState(programState: programState)
+                let changedAt: Date
+                if let chatView {
+                    changedAt = chatView.agentStateChangedAt
+                } else if let existing = chatableIdleSince[tab.id] {
+                    changedAt = existing
+                } else {
+                    let now = Date()
+                    chatableIdleSince[tab.id] = now
+                    changedAt = now
+                }
+                items.append(SidebarAgentItem(
                     id: tab.id,
                     sessionID: run.record.id,
-                    title: title,
-                    contentView: chatView,
-                    onOpenInFinder: run.connection == nil ? { [weak self] in
-                        self?.openInFinder(path: tab.directory)
-                    } : nil
+                    agent: tab.agent,
+                    title: run.sidebarAgentTitle(for: tab),
+                    subtitle: "Chatable",
+                    machineName: run.connection?.name,
+                    connectionID: run.connection?.id,
+                    state: state,
+                    stateChangedAt: changedAt,
+                    isSelected: isActiveSession && activeTargetID == tab.id
                 ))
             }
         }
-        detail.agentOverview.update(entries)
+        return items
+    }
+
+    func refreshSidebarAgents() {
+        sidebar.updateAgents(sidebarAgentItems())
     }
 
     private func agentNavigation(visibleOnly: Bool = false) -> AgentNavigation {
         AgentNavigation(sessions: runs.values.filter { $0.project?.archivedAt == nil }, index: sessionIndex,
-                        visibleSessionIDs: visibleOnly && activeTab != .agents ? sidebar.visibleSessionIDs : nil,
-                        visiblePaneIDs: visibleOnly && activeTab == .agents ? detail.agentOverview.visiblePaneIDs : nil)
+                        visibleSessionIDs: visibleOnly ? sidebar.visibleSessionIDs : nil)
     }
 
     func showAgent(number: Int) {
@@ -558,9 +613,16 @@ final class WorkspaceController: NSSplitViewController {
         leaveTab(restoreSelection: false)
         composer = nil
         selectSessionRecord(run.record, expanding: run.project)
-        if let tab = run.tab(containing: paneID) { run.selectTab(tab.id) }
+        if let tab = run.tab(containing: paneID) {
+            run.selectTab(tab.id)
+            run.record.dockLayout?.select(tab.id)
+        }
         render()
         run.layout.focus(paneID)
+        if let pane = run.panes[paneID] {
+            reconnectPausedRemotePaneIfNeeded(pane, in: run)
+        }
+        refreshSidebarAgents()
     }
 
     func showSettings() {
@@ -589,8 +651,8 @@ final class WorkspaceController: NSSplitViewController {
         rail.setActiveTab(tab)
         sidebar.selectTab(tab)
         detail.showTab(tab)
-        if tab == .agents { refreshAgentOverview() }
         if tab == .archivedProjects { detail.archivedProjects.update(document) }
+        refreshSidebarAgents()
         reconcileRemoteKanbanPolling()
         reconcileSoftwareFactoryPolling()
     }
@@ -609,6 +671,7 @@ final class WorkspaceController: NSSplitViewController {
         rail.setActiveTab(nil)
         sidebar.leaveTab(restoreSelection: restoreSelection)
         detail.hideTab(activeTab)
+        refreshSidebarAgents()
         reconcileRemoteKanbanPolling()
         reconcileSoftwareFactoryPolling()
     }
@@ -619,6 +682,7 @@ final class WorkspaceController: NSSplitViewController {
             persistTerminalState(run, metadataChanged: metadataChanged)
         }
         sidebar.refresh(record)
+        refreshSidebarAgents()
         if isSelected(record) { render(focus: focus) }
     }
 
@@ -753,7 +817,6 @@ final class WorkspaceController: NSSplitViewController {
         leaveTab(restoreSelection: false)
         composer = nil
         updateSidebar(selecting: item, expanding: project)
-        refreshAgentOverview()
         render(focus: false)
     }
 

@@ -37,6 +37,10 @@ private final class SidebarOutlineView: NSOutlineView {
 final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let outline: NSOutlineView = SidebarOutlineView()
     let createButton: NSButton = SidebarCreateButton()
+    let agentsDivider = SidebarHorizontalDivider()
+    let agentsPanel = SidebarAgentsPanel()
+    private var preferredAgentsHeight: CGFloat = SidebarAgentsPanel.defaultExpandedHeight
+    private var agentsHeightConstraint: NSLayoutConstraint?
     private var selectionBeforeTab: AnyObject?
     private(set) var document = WorkspaceDocument()
     private(set) var activeConnectionID: UUID?
@@ -63,7 +67,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onToggleSpaceChat: ((WorkspaceSpace) -> Void)?
     var onDrop: ((WorkspaceDrop) -> Bool)?
     var onSettings: (() -> Void)?
-    var onAgents: (() -> Void)?
     var onKanban: (() -> Void)?
     var onSoftwareFactory: (() -> Void)?
     var onNewSession: ((WorkspaceProject) -> Void)?
@@ -78,6 +81,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var canOpenSessionInFinder: ((SessionRecord) -> Bool)?
     var onOpenSessionInFinder: ((SessionRecord) -> Void)?
     var onOpenProjectInFinder: ((WorkspaceProject) -> Void)?
+    var onSelectAgent: ((UUID, UUID) -> Void)?
+    var onAgentsHeightChanged: ((CGFloat) -> Void)?
 
     func machineNode(for connectionID: UUID) -> WorkspaceMachine? {
         machineNodes[connectionID]
@@ -131,10 +136,27 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         let topDivider = NSView()
         WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
 
-        for child in [topDivider, createButton, scroll] as [NSView] {
+        agentsPanel.onSelectAgent = { [weak self] sessionID, paneID in
+            self?.onSelectAgent?(sessionID, paneID)
+        }
+        agentsPanel.accentColorForConnection = { [weak self] connectionID in
+            guard let self, let connectionID else { return WorkspaceTheme.spark }
+            return WorkspaceMachineAccent.color(for: connectionID, in: document.connections)
+        }
+        agentsDivider.onDragDelta = { [weak self] delta in
+            self?.adjustAgentsPanelHeight(by: delta)
+        }
+        agentsDivider.onResetHeight = { [weak self] in
+            self?.resetAgentsPanelHeight()
+        }
+
+        for child in [topDivider, createButton, scroll, agentsDivider, agentsPanel] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
+        let agentsHeight = agentsPanel.heightAnchor.constraint(equalToConstant: SidebarAgentsPanel.collapsedHeight)
+        agentsHeight.priority = NSLayoutConstraint.Priority(999)
+        agentsHeightConstraint = agentsHeight
         // Align the sidebar's top hairline at y = 36 with the workspace tab strip's bottom border.
         NSLayoutConstraint.activate([
             topDivider.topAnchor.constraint(equalTo: view.topAnchor, constant: 35),
@@ -148,8 +170,68 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             scroll.topAnchor.constraint(equalTo: createButton.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
+            scroll.bottomAnchor.constraint(equalTo: agentsDivider.topAnchor),
+            agentsDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            agentsDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            agentsDivider.heightAnchor.constraint(equalToConstant: 7),
+            agentsPanel.topAnchor.constraint(equalTo: agentsDivider.bottomAnchor),
+            agentsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            agentsPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            agentsPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            agentsHeight,
         ])
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        applyAgentsPanelHeight()
+    }
+
+    func setPreferredAgentsHeight(_ height: CGFloat) {
+        preferredAgentsHeight = max(SidebarAgentsPanel.minimumExpandedHeight, height)
+        if isViewLoaded {
+            applyAgentsPanelHeight()
+        }
+    }
+
+    func updateAgents(_ items: [SidebarAgentItem]) {
+        _ = view
+        agentsPanel.update(items)
+        agentsDivider.isResizable = !items.isEmpty
+        applyAgentsPanelHeight()
+    }
+
+    private func maxExpandedAgentsHeight() -> CGFloat {
+        guard view.bounds.height > 140 else { return max(preferredAgentsHeight, SidebarAgentsPanel.defaultExpandedHeight) }
+        return max(SidebarAgentsPanel.minimumExpandedHeight, floor((view.bounds.height - 96) * 0.62))
+    }
+
+    private func applyAgentsPanelHeight() {
+        let target: CGFloat
+        if agentsPanel.items.isEmpty {
+            target = SidebarAgentsPanel.collapsedHeight
+        } else {
+            target = min(max(preferredAgentsHeight, SidebarAgentsPanel.minimumExpandedHeight), maxExpandedAgentsHeight())
+        }
+        if abs((agentsHeightConstraint?.constant ?? 0) - target) > 0.5 {
+            agentsHeightConstraint?.constant = target
+        }
+    }
+
+    private func adjustAgentsPanelHeight(by delta: CGFloat) {
+        guard !agentsPanel.items.isEmpty else { return }
+        let clamped = min(max(preferredAgentsHeight + delta, SidebarAgentsPanel.minimumExpandedHeight), maxExpandedAgentsHeight())
+        guard abs(clamped - preferredAgentsHeight) >= 0.5 else { return }
+        preferredAgentsHeight = clamped.rounded()
+        applyAgentsPanelHeight()
+        onAgentsHeightChanged?(preferredAgentsHeight)
+    }
+
+    private func resetAgentsPanelHeight() {
+        guard !agentsPanel.items.isEmpty else { return }
+        preferredAgentsHeight = SidebarAgentsPanel.defaultExpandedHeight
+        applyAgentsPanelHeight()
+        onAgentsHeightChanged?(preferredAgentsHeight)
     }
 
     private var activeAccentColor: NSColor {
@@ -382,7 +464,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
     @objc private func newTerminal() { onNewTerminal?() }
     @objc private func showSettings() { onSettings?() }
-    @objc private func showAgents() { onAgents?() }
     @objc private func showKanban() { onKanban?() }
     @objc private func showSoftwareFactory() { onSoftwareFactory?() }
     @objc private func showArchivedProjects() { onShowArchivedProjects?() }

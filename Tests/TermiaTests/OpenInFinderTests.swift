@@ -141,11 +141,10 @@ final class OpenInFinderTests: XCTestCase {
         pane.terminal.view.onOpenInFinder?()
         XCTAssertEqual(openedURLs.last?.path, subfolder.path)
 
-        // Simulate agent running in this pane and verify Agent overview card wires Open in Finder
+        // Simulate agent running in this pane and verify its terminal context menu wires Open in Finder
         let vt = Terminal()
         vt.feed("\u{1b}]7501;app=claude:state=working\u{7}".utf8)
         pane.program = try XCTUnwrap(vt.programStatus)
-        controller.showAgents()
         let event = rightClickEvent(in: window)
         let terminalMenu = try XCTUnwrap(pane.terminal.view.menu(for: event))
         XCTAssertNotNil(terminalMenu.item(withTitle: "Open in Finder"))

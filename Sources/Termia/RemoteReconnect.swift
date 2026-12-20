@@ -378,7 +378,7 @@ extension WorkspaceController {
                     }
                 }
                 if recycledAny {
-                    self.refreshAgentOverview()
+                    self.refreshSidebarAgents()
                 }
             }
         }
@@ -414,7 +414,6 @@ extension WorkspaceController {
             pane.terminal.showMessage(error.localizedDescription + " Press Return or choose Reconnect from the session menu to retry.")
             installManualReconnectTrigger(for: pane, in: run)
         }
-        refreshAgentOverview()
         refresh(run.record)
     }
 
@@ -438,7 +437,6 @@ extension WorkspaceController {
         } else {
             scheduleRemoteReconnect(for: pane, in: run, reason: nil)
         }
-        refreshAgentOverview()
         refresh(run.record)
     }
 

@@ -342,6 +342,13 @@ struct RemoteKanbanBridge: Sendable {
         ])
     }
 
+    func deleteTickets(_ connection: SSHConnection, ids: [UUID]) throws -> RemoteKanbanMutateResult {
+        try mutateBoard(connection, payload: [
+            "op": "delete_many",
+            "ids": ids.map(\.uuidString),
+        ])
+    }
+
     func setProjectPaused(
         _ connection: SSHConnection,
         paused: Bool,
@@ -1016,6 +1023,11 @@ def apply_mutation(doc, req):
     if op == "delete":
         tid = str(req["id"]).lower()
         doc["tickets"] = [t for t in tickets if str(t.get("id", "")).lower() != tid]
+        return
+
+    if op == "delete_many":
+        tids = {str(raw).lower() for raw in (req.get("ids") or [])}
+        doc["tickets"] = [t for t in tickets if str(t.get("id", "")).lower() not in tids]
         return
 
     if op == "set_project_pause":

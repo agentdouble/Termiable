@@ -98,7 +98,6 @@ extension WorkspaceController {
             ?? document.activeProjects.first.map { $0 as AnyObject }
             ?? document.spaces.first
         updateSidebar(selecting: removesSelection ? fallback : selected)
-        refreshAgentOverview()
         render(focus: removesSelection)
     }
 
@@ -119,7 +118,6 @@ extension WorkspaceController {
             do {
                 try save(WorkspaceName.validated(field.stringValue))
                 updateSidebar(selecting: sidebar.selection as AnyObject?)
-                refreshAgentOverview()
                 render()
             } catch { showError("Couldn’t rename", error) }
         }
@@ -424,7 +422,6 @@ extension WorkspaceController {
                 ?? document.activeProjects.first
             if selectionIsArchived { composer = nil }
             updateSidebar(selecting: selectionIsArchived ? fallback : selected)
-            refreshAgentOverview()
             render()
         } else {
             controlRefresh(selecting: project, expanding: project)
@@ -450,7 +447,6 @@ extension WorkspaceController {
             updateSidebar(selecting: selection, expanding: project)
             sidebar.reveal(drop.destination)
             if let activeTab { sidebar.selectTab(activeTab) }
-            refreshAgentOverview()
             render(focus: false)
             return true
         } catch {
@@ -520,7 +516,6 @@ extension WorkspaceController {
         for record in project.sessions { discardSession(record) }
         refreshWorktreeArchives(for: project.sessions)
         updateSidebar(selecting: selection)
-        refreshAgentOverview()
         render(focus: removesSelection)
     }
 

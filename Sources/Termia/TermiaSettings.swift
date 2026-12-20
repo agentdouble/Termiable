@@ -98,6 +98,14 @@ final class TermiaSettings {
         set { defaults.set(newValue, forKey: "sidebarCollapsed") }
     }
 
+    var sidebarAgentsHeight: CGFloat {
+        get {
+            let stored = defaults.double(forKey: "sidebarAgentsHeight")
+            return stored > 0 ? CGFloat(stored) : 200
+        }
+        set { defaults.set(Double(newValue), forKey: "sidebarAgentsHeight") }
+    }
+
     var kanbanConnectionID: UUID? {
         get { defaults.string(forKey: Self.kanbanConnectionKey).flatMap(UUID.init(uuidString:)) }
         set {

@@ -396,23 +396,7 @@ final class WorkspaceWindowTests: XCTestCase {
         assertPanesContained("3 dock groups @640", in: run.layout, panes: Array(run.panes.values))
         resetWidth(1040)
 
-        // 8. Agents overview with 4 cards and long titles
-        workspace.showAgents()
-        let entries = Array(run.panes.values.prefix(4)).enumerated().map { idx, pane in
-            AgentOverviewEntry(id: pane.id, sessionID: record.id,
-                               title: "Very Long Agent Session Title That Should Truncate Cleanly \(idx)",
-                               terminal: pane.terminal.view)
-        }
-        workspace.detail.agentOverview.update(entries)
-        assertWindowBounded("Agents 4 cards @1040", expectedWidth: 1040)
-        resetWidth(640)
-        assertWindowBounded("Agents 4 cards @640", expectedWidth: 640)
-        workspace.leaveTab()
-        resetWidth(1040)
-        workspace.render(focus: false)
-        assertPanesContained("Back from Agents @1040", in: run.layout, panes: Array(run.panes.values))
-
-        // 9. File Explorer & Git Diff (inside docked layout at 1040 and 640)
+        // 8. File Explorer & Git Diff (inside docked layout at 1040 and 640)
         workspace.showFileExplorer()
         assertWindowBounded("FileExplorer @1040", expectedWidth: 1040)
         resetWidth(640)

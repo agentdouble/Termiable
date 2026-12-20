@@ -124,7 +124,6 @@ extension WorkspaceController {
             return
         }
 
-        let hadAgents = runs[record.id]?.hasAgents == true
         discardSession(record)
         refreshWorktreeArchives(for: [record])
         let selection: AnyObject?
@@ -137,7 +136,6 @@ extension WorkspaceController {
             selection = previousSelection
         }
         updateSidebar(selecting: selection)
-        if hadAgents { refreshAgentOverview() }
         render(focus: wasSelected)
     }
 
@@ -146,7 +144,6 @@ extension WorkspaceController {
         gitDiffs.removeValue(forKey: record.id)?.stopMonitoring()
         closeChatableTabs(in: record)
         closeChromeTabs(in: record)
-        detail.agentOverview.removePane(record.id)
         guard let run = runs.removeValue(forKey: record.id) else { return }
         for pane in run.panes.values {
             AgentBrowserCoordinator.shared.revoke(pane.id)
@@ -154,8 +151,8 @@ extension WorkspaceController {
             pane.cancelRemoteReconnect()
             pane.terminal.onExit = nil
             pane.terminal.stop()
-            if pane.id != record.id { detail.agentOverview.removePane(pane.id) }
         }
+        refreshSidebarAgents()
     }
 
     func defaultTitle(in project: WorkspaceProject?, isolated: Bool = false) -> String {
@@ -193,6 +190,7 @@ extension WorkspaceController {
             if pane.state == .saved { launch(pane, in: run) }
             else { reconnectPausedRemotePaneIfNeeded(pane, in: run) }
             persistTerminalState(run)
+            refreshSidebarAgents()
         }
         layout.onPaneFocused = { [weak self, weak run] id in
             guard let self, let run, let pane = run.panes[id] else { return }
@@ -231,6 +229,7 @@ extension WorkspaceController {
         render(focus: true)
         if let pane = run.focusedPane { reconnectPausedRemotePaneIfNeeded(pane, in: run) }
         persistTerminalState(run)
+        refreshSidebarAgents()
     }
 
     func closeTerminalTab(_ id: UUID, remoteStopped: Bool = false) {
@@ -260,9 +259,7 @@ extension WorkspaceController {
             pane.cancelRemoteReconnect()
             pane.terminal.onExit = nil
             pane.terminal.stop()
-            detail.agentOverview.removePane(pane.id)
         }
-        refreshAgentOverview()
         refresh(run.record, focus: true)
     }
 
@@ -408,7 +405,6 @@ extension WorkspaceController {
             return
         }
 
-        let wasAgent = pane.showsInAgentOverview
         if composer == nil, isSelected(run.record) {
             let stopped = pane.state == .stopping
             if stopped || !pane.restartedAfterExit || pane.terminal.hasUserInput {
@@ -425,15 +421,12 @@ extension WorkspaceController {
             fileExplorers.removeValue(forKey: run.record.id)?.checkpoint()
             gitDiffs.removeValue(forKey: run.record.id)?.stopMonitoring()
             runs.removeValue(forKey: run.record.id)
-            if pane.id != run.record.id { detail.agentOverview.forgetHiddenPane(pane.id) }
         }
-        if wasAgent { refreshAgentOverview() }
         refresh(run.record)
     }
 
     func restartPane(_ pane: WorkspacePane, in run: WorkspaceSession, restartedAfterExit: Bool = false) {
         let replacement = run.replace(pane, restartedAfterExit: restartedAfterExit)
-        if pane.showsInAgentOverview { refreshAgentOverview() }
         refresh(run.record, focus: run.layout.activeID == pane.id)
         launch(replacement, in: run)
     }
@@ -454,8 +447,6 @@ extension WorkspaceController {
         pane.terminal.onExit = nil
         pane.terminal.stop()
         run.removePane(pane)
-        detail.agentOverview.removePane(pane.id)
-        if pane.showsInAgentOverview || (run.panes.count == 1 && run.hasAgents) { refreshAgentOverview() }
         refresh(run.record, focus: isSelected(run.record) && wasActive)
     }
 
@@ -520,7 +511,6 @@ extension WorkspaceController {
     }
 
     func stopPanes(_ panes: [WorkspacePane], in run: WorkspaceSession) {
-        let hadAgents = panes.contains(where: \.showsInAgentOverview)
         if run.connection != nil {
             for pane in panes {
                 pane.cancelRemoteReconnect()
@@ -537,7 +527,6 @@ extension WorkspaceController {
                     installManualReconnectTrigger(for: pane, in: run)
                 }
             }
-            if hadAgents { refreshAgentOverview() }
             refresh(run.record)
             return
         }
@@ -547,7 +536,6 @@ extension WorkspaceController {
             pane.state = .stopping
             pane.terminal.stop()
         }
-        if hadAgents { refreshAgentOverview() }
         refresh(run.record)
     }
 }

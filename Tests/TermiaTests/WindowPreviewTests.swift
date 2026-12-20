@@ -16,7 +16,7 @@ final class WindowPreviewTests: XCTestCase {
             WorkspaceTheme.refresh()
         }
         for mode in [InterfaceAppearance.night, .day] {
-            for scene in ["session", "collapsed", "project", "agents", "kanban", "settings", "empty"] {
+            for scene in ["session", "collapsed", "project", "kanban", "settings", "empty"] {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
         }
@@ -129,12 +129,6 @@ final class WindowPreviewTests: XCTestCase {
         case "project":
             sidebar.update(document, selecting: brefgo)
             detail.show(placeholder: "No sessions yet", button: "New Session")
-        case "agents":
-            sidebar.update(document)
-            rail.setActiveTab(.agents)
-            sidebar.selectTab(.agents)
-            detail.showTab(.agents)
-            detail.agentOverview.update([])
         case "kanban":
             sidebar.update(document)
             rail.setActiveTab(.kanban)

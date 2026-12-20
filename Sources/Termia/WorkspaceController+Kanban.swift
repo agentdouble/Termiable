@@ -15,6 +15,9 @@ extension WorkspaceController {
         detail.kanban.onDeleteTicket = { [weak self] id in
             self?.deleteKanbanTicket(id: id)
         }
+        detail.kanban.onDeleteTickets = { [weak self] ids in
+            self?.deleteKanbanTickets(ids: ids)
+        }
         detail.kanban.onOpenURL = { [weak self] url in
             guard let self, KanbanTicket.validWebURL(url.absoluteString) != nil else { return }
             _ = openExternalURL(url)
@@ -622,6 +625,27 @@ extension WorkspaceController {
             detail.kanban.handleTicketDeleted()
         } catch {
             showError("Couldn’t delete Kanban ticket", error)
+        }
+    }
+
+    func deleteKanbanTickets(ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        if kanbanTarget.isRemote {
+            runRemoteKanbanMutation(errorTitle: "Couldn’t delete Kanban tickets") { connection, bridge in
+                try bridge.deleteTickets(connection, ids: ids)
+            } onSuccess: { [weak self] in
+                self?.detail.kanban.handleTicketDeleted()
+            }
+            return
+        }
+        let idSet = Set(ids)
+        do {
+            try applyKanbanMutation { doc in
+                doc.tickets.removeAll { idSet.contains($0.id) }
+            }
+            detail.kanban.handleTicketDeleted()
+        } catch {
+            showError("Couldn’t delete Kanban tickets", error)
         }
     }
 
