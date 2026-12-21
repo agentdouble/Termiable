@@ -49,11 +49,14 @@ jobs:
       - name: Build self-contained Termiable Windows x64
         shell: pwsh
         run: |
-          $argsList = @('-SelfContained', '-Channel', '${{ inputs.channel }}')
-          if ('${{ inputs.run_smoke }}' -eq 'true') {
-            $argsList += '-Smoke'
+          $buildParams = @{
+            SelfContained = $true
+            Channel = '${{ inputs.channel }}'
           }
-          & .\scripts\build-windows.ps1 @argsList
+          if ('${{ inputs.run_smoke }}' -eq 'true') {
+            $buildParams['Smoke'] = $true
+          }
+          & .\scripts\build-windows.ps1 @buildParams
 
       - name: Package non-admin Setup .exe (Inno Setup) and Portable .zip
         shell: pwsh
