@@ -38,10 +38,13 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Setup Swift 6 for Windows
-        uses: swift-actions/setup-swift@v3
+      - name: Setup Swift 6.1 for Windows
+        uses: compnerd/gha-setup-swift@main
         with:
-          swift-version: "6.0"
+          swift-version: "swift-6.1-release"
+          swift-build: "6.1-RELEASE"
+          build_arch: "amd64"
+          update-sdk-modules: true
 
       - name: Build self-contained Termiable Windows x64
         shell: pwsh
