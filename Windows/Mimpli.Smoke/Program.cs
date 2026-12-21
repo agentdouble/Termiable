@@ -351,7 +351,7 @@ static async Task TestGitDiffEndToEnd()
     }
     finally
     {
-        repoDir.Delete(recursive: true);
+        DeleteTempDirectory(repoDir);
     }
     Console.WriteLine("GitDiff service (unborn HEAD, Unified & Split intraline diff, Stage/Unstage/Discard) passed");
 }
@@ -628,4 +628,19 @@ static async Task TestAgentsSkillsAndControl()
 static void Check(bool value, string message)
 {
     if (!value) throw new InvalidOperationException("SMOKE FAILURE: " + message);
+}
+
+static void DeleteTempDirectory(DirectoryInfo dir)
+{
+    if (!dir.Exists) return;
+    try
+    {
+        foreach (var info in dir.EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
+        {
+            if ((info.Attributes & FileAttributes.ReadOnly) != 0)
+                info.Attributes = FileAttributes.Normal;
+        }
+        dir.Delete(recursive: true);
+    }
+    catch { /* best-effort cleanup */ }
 }
