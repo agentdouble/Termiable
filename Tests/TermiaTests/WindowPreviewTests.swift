@@ -67,7 +67,7 @@ final class WindowPreviewTests: XCTestCase {
             case .agy: used = 44
             }
             button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
-                AgentUsageWindow(title: "7 days", usedPercent: used,
+                AgentUsageWindow(title: "7 jours", usedPercent: used,
                                  resetsAt: Date().addingTimeInterval(3600)),
             ], capturedAt: Date())))
         }
@@ -75,12 +75,19 @@ final class WindowPreviewTests: XCTestCase {
         _ = sidebar.view
         sidebar.presentation = { record in
             if record === refonte {
-                return .init(label: "Claude is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
+                return .init(label: "Claude Code est au travail", sign: .working)
             }
             if record === review {
-                return .init(label: "Codex is waiting", symbol: "questionmark", color: WorkspaceTheme.attention)
+                return .init(label: "Codex attend une réponse", sign: .waiting)
             }
             return nil
+        }
+        if scene != "empty" {
+            func agent(_ record: SessionRecord, _ agent: SessionAgent, _ state: SidebarAgentState) -> SidebarAgentItem {
+                .init(id: record.id, sessionID: record.id, agent: agent, title: record.title, subtitle: nil,
+                      machineName: nil, connectionID: nil, state: state, stateChangedAt: Date(), isSelected: false)
+            }
+            sidebar.updateAgents([agent(refonte, .claude, .working), agent(review, .codex, .blocked), agent(zsh, .agy, .idle)])
         }
         let railItem = NSSplitViewItem(viewController: rail)
         railItem.minimumThickness = WorkspaceRail.width

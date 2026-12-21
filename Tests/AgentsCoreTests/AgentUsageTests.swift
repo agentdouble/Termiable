@@ -16,7 +16,7 @@ final class AgentUsageTests: XCTestCase {
           }}
         }}
         """.utf8), now: now)
-        XCTAssertEqual(snapshot.windows.map(\.title), ["7 days"])
+        XCTAssertEqual(snapshot.windows.map(\.title), ["7 jours"])
         XCTAssertEqual(snapshot.remainingPercent(at: now), 89)
     }
 
@@ -62,10 +62,10 @@ final class AgentUsageTests: XCTestCase {
         }
         """.utf8), now: now)
         XCTAssertEqual(snapshot.windows.map(\.title), [
-            "Gemini · 5 hours",
-            "Gemini · 7 days",
-            "Claude/GPT · 5 hours",
-            "Claude/GPT · 7 days",
+            "Gemini · 5 heures",
+            "Gemini · 7 jours",
+            "Claude/GPT · 5 heures",
+            "Claude/GPT · 7 jours",
         ])
         XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [65, 56, 100, 100])
         XCTAssertNotNil(snapshot.windows[0].resetsAt)
@@ -98,7 +98,7 @@ final class AgentUsageTests: XCTestCase {
           }
         }
         """.utf8), now: now)
-        XCTAssertEqual(snapshot.windows.map(\.title), ["Gemini 4 Argon · 5 hours", "Gemini 4 Argon · 7 days"])
+        XCTAssertEqual(snapshot.windows.map(\.title), ["Gemini 4 Argon · 5 heures", "Gemini 4 Argon · 7 jours"])
         XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [58, 99])
         XCTAssertEqual(snapshot.remainingPercent(at: now), 58)
 
@@ -137,8 +137,8 @@ final class AgentUsageTests: XCTestCase {
 
     func testExpiredOrStaleMeasurementsAreUnavailableRatherThanAssumedReset() {
         let snapshot = AgentUsageSnapshot(windows: [
-            AgentUsageWindow(title: "5 hours", usedPercent: 100, resetsAt: now.addingTimeInterval(10)),
-            AgentUsageWindow(title: "7 days", usedPercent: 38, resetsAt: now.addingTimeInterval(7200)),
+            AgentUsageWindow(title: "5 heures", usedPercent: 100, resetsAt: now.addingTimeInterval(10)),
+            AgentUsageWindow(title: "7 jours", usedPercent: 38, resetsAt: now.addingTimeInterval(7200)),
         ], capturedAt: now)
         XCTAssertEqual(snapshot.remainingPercent(at: now), 0)
         XCTAssertEqual(snapshot.remainingPercent(at: now.addingTimeInterval(11)), 62)
@@ -151,14 +151,14 @@ final class AgentUsageTests: XCTestCase {
         XCTAssertEqual(AgentUsageWindow(title: "", usedPercent: 23.6, resetsAt: nil).remainingPercent, 76)
     }
 
-    func testAgentUsageButtonExposesAccessibilityRemainingValue() {
+    func testAgentUsageButtonExposesUsedShareToAccessibility() {
         _ = NSApplication.shared
         for agent in SessionAgent.usageProviders {
             let button = AgentUsageButton(agent: agent)
             button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
-                AgentUsageWindow(title: "7 days", usedPercent: 38, resetsAt: nil),
+                AgentUsageWindow(title: "7 jours", usedPercent: 38, resetsAt: nil),
             ], capturedAt: Date())))
-            XCTAssertEqual(button.accessibilityValue() as? String, "62% remaining")
+            XCTAssertEqual(button.accessibilityValue() as? String, "38 % utilisés")
         }
     }
 }

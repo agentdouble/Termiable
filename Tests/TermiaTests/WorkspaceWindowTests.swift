@@ -45,7 +45,7 @@ final class WorkspaceWindowTests: XCTestCase {
         let sidebar = try XCTUnwrap(controller.workspace.sidebarSplitItem?.viewController.view)
         XCTAssertNil(sidebar.appearance, "sidebar follows the app's Day / Night appearance")
 
-        // The sidebar toggle follows the traffic lights on their axis; the full-width New button lives in the sidebar.
+        // The sidebar toggle follows the traffic lights on their axis; the full-width creation control lives in the sidebar.
         let header = controller.workspace.header
         let toggle = header.sidebarToggle.convert(header.sidebarToggle.bounds, to: nil)
         let close = try XCTUnwrap(window.standardWindowButton(.closeButton))
@@ -58,10 +58,11 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertLessThan(toggle.maxX, sidebar.convert(sidebar.bounds, to: nil).maxX)
         XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Hide Sidebar")
 
-        let createButton = controller.workspace.sidebar.createButton
-        let createFrame = createButton.convert(createButton.bounds, to: nil)
+        let createControl = controller.workspace.sidebar.createControl
+        let createFrame = createControl.convert(createControl.bounds, to: nil)
         let sidebarFrame = sidebar.convert(sidebar.bounds, to: nil)
-        XCTAssertEqual(createButton.accessibilityLabel(), "New")
+        XCTAssertEqual(createControl.sessionButton.accessibilityLabel(), "Nouvelle session")
+        XCTAssertEqual(createControl.sessionButton.shortcutLabel, "⌘N")
         XCTAssertEqual(createFrame.width, sidebarFrame.width - SidebarLayout.gutter * 2, accuracy: 1)
 
         // Collapsing the sidebar keeps the left dock rail visible, keeps the panel full height, and shifts the top bar past the toggle.
@@ -491,9 +492,9 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(buttons.map(\.agent), [.codex, .claude, .agy])
         for button in buttons {
             button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
-                AgentUsageWindow(title: "7 days", usedPercent: 38, resetsAt: nil),
+                AgentUsageWindow(title: "7 jours", usedPercent: 38, resetsAt: nil),
             ], capturedAt: Date())))
-            XCTAssertEqual(button.accessibilityValue() as? String, "62% remaining")
+            XCTAssertEqual(button.accessibilityValue() as? String, "38 % utilisés")
             let rectInRail = button.convert(button.bounds, to: rail.view)
             XCTAssertTrue(rail.view.bounds.contains(rectInRail))
         }

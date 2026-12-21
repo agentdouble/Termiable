@@ -52,12 +52,6 @@ extension WorkspaceController {
             self?.activateDockGroup(group)
             self?.showGitDiff()
         }
-        detail.dock.onBrowser = { [weak self] group in
-            guard let self else { return }
-            activateDockGroup(group)
-            guard let run = selectedRun, run.connection == nil, let pane = run.focusedPane else { return }
-            showChrome(owner: pane.id, in: run)
-        }
         detail.dock.onDrop = { [weak self] tab, group, edge, index in
             guard let self, let run = selectedRun, view.window?.attachedSheet == nil else { return }
             var layout = dockLayout(for: run)

@@ -191,7 +191,7 @@ final class FileExplorerTests: XCTestCase {
         let old = try JSONDecoder().decode(SessionRecord.self, from: Data("{\"id\":\"\(UUID())\",\"title\":\"old\"}".utf8))
         XCTAssertNil(old.fileExplorer)
         let menu = SessionTabBar().creationMenu()
-        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "File Explorer")).isEnabled)
+        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Explorateur de fichiers")).isEnabled)
     }
     func testNativeLayoutAtNarrowAndWideWidths() throws {
         _ = NSApplication.shared

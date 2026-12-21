@@ -68,6 +68,8 @@ final class WorkspaceRail: NSViewController {
     private let claudeUsage = AgentUsageButton(agent: .claude)
     private let agyUsage = AgentUsageButton(agent: .agy)
     var usageButtons: [AgentUsageButton] { [codexUsage, claudeUsage, agyUsage] }
+    private let usageStack = NSStackView()
+    var showsUsage = true { didSet { usageStack.isHidden = !showsUsage } }
     private let railScroll = NSScrollView()
     private let railContent = RailFlippedContentView()
     private let activeIndicator = RailIndicatorView()
@@ -136,7 +138,8 @@ final class WorkspaceRail: NSViewController {
         topStack.alignment = .centerX
         topStack.spacing = 8
 
-        let usageStack = NSStackView(views: [codexUsage, claudeUsage, agyUsage])
+        for button in usageButtons { usageStack.addArrangedSubview(button) }
+        usageStack.isHidden = !showsUsage
         usageStack.orientation = .vertical
         usageStack.alignment = .centerX
         usageStack.spacing = 4

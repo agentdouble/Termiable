@@ -18,10 +18,19 @@ final class WorktreeArchiveControllerTests: XCTestCase {
         _ = controller.view; controller.loadProjects()
         defer { controller.stopAll() }
         let loaded = controller.document.projects[0].sessions[0]
-        let row = try XCTUnwrap(controller.sidebar.outline.view(atColumn: 0,
-            row: controller.sidebar.outline.row(forItem: loaded), makeIfNecessary: true))
-        let trash = try XCTUnwrap(row.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "Delete Session" })
-        trash.performClick(nil)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        defer { window.close() }
+        let delete = try XCTUnwrap(controller.sidebar.optionsMenu(for: loaded).items.last)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(delete.action), to: delete.target, from: delete))
+        XCTAssertEqual(controller.document.projects[0].sessions.count, 1, "nothing is deleted before the confirmation")
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        for _ in 0..<100 where !controller.document.projects[0].sessions.isEmpty {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
         XCTAssertTrue(controller.document.projects[0].sessions.isEmpty)
         XCTAssertEqual(try store.load().archivedWorktrees.count, 1)
         let infos: [WorktreeArchiveInfo] = await withCheckedContinuation { continuation in

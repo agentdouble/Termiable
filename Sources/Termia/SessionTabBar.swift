@@ -18,18 +18,15 @@ final class SessionTabBar: NSView {
     var onNewChrome: (() -> Void)?
     var onFileExplorer: (() -> Void)?
     var onGitDiff: (() -> Void)?
-    var onBrowser: (() -> Void)?
     var dragSessionID: UUID?
     var allowsSingleTabClose = false
-    var browserAvailable = true { didSet { refreshBrowserButton() } }
-    private let browserButton = WorkspaceButton(symbol: "globe", help: "Show Agent Browser")
-    private var browserObserver: NSObjectProtocol?
+    var browserAvailable = true
     private let scroll = TabBarScrollView()
     private let tabs = NSStackView()
     private let leadingDivider = NSView()
     private var scrollLeading: NSLayoutConstraint?
     private(set) var leadingInset: CGFloat = 0
-    let addButton = WorkspaceButton(symbol: "plus", help: "New Tab")
+    let addButton = WorkspaceButton(symbol: "plus", help: "Nouvel onglet")
     private var items: [Item] = []
     private var selectedID: UUID?
     private var revealSelection = false
@@ -52,10 +49,6 @@ final class SessionTabBar: NSView {
         addButton.action = #selector(showCreationMenu)
         addButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(addButton)
-        browserButton.target = self
-        browserButton.action = #selector(showBrowser)
-        browserButton.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(browserButton)
         let bottomDivider = NSView()
         WorkspaceTheme.fill(bottomDivider, color: WorkspaceTheme.border)
         bottomDivider.translatesAutoresizingMaskIntoConstraints = false
@@ -64,15 +57,13 @@ final class SessionTabBar: NSView {
         leadingDivider.translatesAutoresizingMaskIntoConstraints = false
         leadingDivider.isHidden = true
         addSubview(leadingDivider)
-        refreshBrowserButton()
-        browserObserver = NotificationCenter.default.addObserver(forName: AgentBrowserCoordinator.changed, object: nil, queue: .main) { [weak self] _ in self?.refreshBrowserButton() }
         let leading = scroll.leadingAnchor.constraint(equalTo: leadingAnchor)
         scrollLeading = leading
         NSLayoutConstraint.activate([
             leading,
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
-            scroll.trailingAnchor.constraint(equalTo: browserButton.leadingAnchor, constant: -4),
+            scroll.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -4),
             leadingDivider.trailingAnchor.constraint(equalTo: scroll.leadingAnchor),
             leadingDivider.topAnchor.constraint(equalTo: topAnchor),
             leadingDivider.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
@@ -84,10 +75,6 @@ final class SessionTabBar: NSView {
             addButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             addButton.widthAnchor.constraint(equalToConstant: 28),
             addButton.heightAnchor.constraint(equalToConstant: 28),
-            browserButton.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -4),
-            browserButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            browserButton.widthAnchor.constraint(equalToConstant: 28),
-            browserButton.heightAnchor.constraint(equalToConstant: 28),
             bottomDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
             bottomDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
             bottomDivider.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -96,7 +83,6 @@ final class SessionTabBar: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
-    deinit { if let browserObserver { NotificationCenter.default.removeObserver(browserObserver) } }
 
     override var mouseDownCanMoveWindow: Bool { isAtWindowTop }
 
@@ -121,9 +107,6 @@ final class SessionTabBar: NSView {
         scrollLeading?.constant = clamped
         leadingDivider.isHidden = clamped <= 0
     }
-
-    private func refreshBrowserButton() { browserButton.isHidden = !browserAvailable || !UserDefaults.standard.bool(forKey: "agentBrowserEnabled") }
-    @objc private func showBrowser() { onBrowser?() }
 
     func update(_ items: [Item], selectedID: UUID) {
         guard self.items != items || self.selectedID != selectedID else { return }
@@ -173,12 +156,12 @@ final class SessionTabBar: NSView {
         let chatable = menu.addItem(withTitle: "Chatable", action: #selector(newChatable), keyEquivalent: "")
         chatable.target = self
         chatable.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: nil)
-        let browser = menu.addItem(withTitle: "Chrome", action: #selector(newChrome), keyEquivalent: "")
+        let browser = menu.addItem(withTitle: "Navigateur", action: #selector(newChrome), keyEquivalent: "")
         browser.target = self
         browser.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
         browser.isEnabled = browserAvailable
-        browser.toolTip = browserAvailable ? "Open Chrome in this agent session" : "Chrome tabs are available for local agent sessions."
-        let explorer = menu.addItem(withTitle: "File Explorer", action: #selector(showFileExplorer), keyEquivalent: "")
+        browser.toolTip = browserAvailable ? nil : "Le navigateur est disponible dans les sessions locales."
+        let explorer = menu.addItem(withTitle: "Explorateur de fichiers", action: #selector(showFileExplorer), keyEquivalent: "")
         explorer.target = self
         explorer.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
         let gitDiff = menu.addItem(withTitle: "Git Diff", action: #selector(showGitDiff), keyEquivalent: "")
@@ -208,7 +191,7 @@ private final class SessionTabControl: NSView {
         get { select.dragPayload }
         set { select.dragPayload = newValue }
     }
-    private let close = WorkspaceButton(symbol: "xmark", help: "Close Tab", symbolSize: 10)
+    private let close = WorkspaceButton(symbol: "xmark", help: "Fermer l’onglet", symbolSize: 10)
 
     init(item: SessionTabBar.Item, selected: Bool, canClose: Bool) {
         self.canClose = canClose
@@ -244,14 +227,14 @@ private final class SessionTabControl: NSView {
         select.imageScaling = .scaleProportionallyDown
         select.cell?.lineBreakMode = .byTruncatingTail
         select.setAccessibilityLabel(item.title)
-        select.setAccessibilityValue(selected ? "Selected" : "")
+        select.setAccessibilityValue(selected ? "Sélectionné" : "")
         select.toolTip = item.title
         select.target = self
         select.action = #selector(selectTab)
         close.target = self
         close.action = #selector(closeTab)
-        close.setAccessibilityLabel("Close \(item.title)")
-        close.toolTip = "Close \(item.title)"
+        close.setAccessibilityLabel("Fermer \(item.title)")
+        close.toolTip = "Fermer \(item.title)"
         close.isHidden = !canClose
         for view in [select, close] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -276,8 +259,8 @@ private final class SessionTabControl: NSView {
         select.title = title
         select.toolTip = title
         select.setAccessibilityLabel(title)
-        close.toolTip = "Close \(title)"
-        close.setAccessibilityLabel("Close \(title)")
+        close.toolTip = "Fermer \(title)"
+        close.setAccessibilityLabel("Fermer \(title)")
     }
     override func menu(for event: NSEvent) -> NSMenu? {
         contextMenu() ?? super.menu(for: event)
@@ -287,13 +270,13 @@ private final class SessionTabControl: NSView {
         guard onOpenInFinder != nil || canClose else { return nil }
         let menu = NSMenu()
         if onOpenInFinder != nil {
-            let open = menu.addItem(withTitle: "Open in Finder", action: #selector(openInFinder), keyEquivalent: "")
+            let open = menu.addItem(withTitle: "Ouvrir dans le Finder", action: #selector(openInFinder), keyEquivalent: "")
             open.target = self
             open.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
         }
         if canClose {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
-            let closeItem = menu.addItem(withTitle: "Close Tab", action: #selector(closeTab), keyEquivalent: "")
+            let closeItem = menu.addItem(withTitle: "Fermer l’onglet", action: #selector(closeTab), keyEquivalent: "")
             closeItem.target = self
         }
         return menu

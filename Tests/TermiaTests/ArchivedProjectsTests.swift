@@ -45,7 +45,7 @@ final class ArchivedProjectsTests: XCTestCase {
         let archived = try XCTUnwrap(reopened.document.projects.first)
         XCTAssertEqual(reopened.sidebar.outline.row(forItem: archived), -1)
         XCTAssertTrue(reopened.runs.isEmpty)
-        reopened.sidebar.onShowArchivedProjects?()
+        reopened.rail.onShowArchivedProjects?()
         XCTAssertEqual(reopened.controlView, "archived_projects")
 
         func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }

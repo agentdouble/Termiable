@@ -153,7 +153,8 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAddProject = { [weak self] space, connection in self?.addProject(in: space, on: connection) }
         sidebar.onAttachProject = { [weak self] space, connection in self?.attachProject(in: space, on: connection) }
         sidebar.onNewSpace = { [weak self] connection in self?.newSpace(on: connection) }
-        sidebar.onNewTerminal = { [weak self] in self?.newTerminal() }
+        sidebar.onCreateSession = { [weak self] in self?.newSession() }
+        sidebar.shortcut = { [weak self] action in self?.settings.shortcut(for: action) }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onRemoveSpace = { [weak self] space in self?.confirmSpaceRemoval(space) }
         sidebar.onRenameProject = { [weak self] project in self?.renameProject(project) }
@@ -165,14 +166,13 @@ final class WorkspaceController: NSSplitViewController {
         }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
         sidebar.onArchiveProject = { [weak self] project in self?.setProjectArchived(project, archived: true) }
-        sidebar.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
         detail.archivedProjects.onRestore = { [weak self] project in self?.setProjectArchived(project, archived: false) }
         sidebar.onDrop = { [weak self] drop in self?.performDrop(drop) == true }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onNewIsolatedSession = { [weak self] project in self?.newIsolatedSession(in: project) }
         sidebar.onRefreshRemoteSessions = { [weak self] project in self?.refreshRemoteSessions(project) }
         sidebar.isPreparingWorktree = { [weak self] project in self?.preparingWorktrees.contains(project.id) == true }
-        sidebar.onDeleteSession = { [weak self] record in self?.deleteSession(record) }
+        sidebar.onDeleteSession = { [weak self] record in self?.confirmSessionDeletion(record) }
         sidebar.onSelection = { [weak self] _ in
             guard let self else { return }
             if let current = machineSelection(for: sidebar.selection) {
@@ -192,12 +192,19 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAgentsHeightChanged = { [weak self] height in
             self?.settings.sidebarAgentsHeight = height
         }
+        sidebar.setAgentsCollapsed(settings.sidebarAgentsCollapsed)
+        sidebar.onAgentsCollapsedChanged = { [weak self] collapsed in
+            self?.settings.sidebarAgentsCollapsed = collapsed
+        }
+        sidebar.apply(settings.sidebarPreferences)
+        rail.showsUsage = settings.sidebarPreferences.showsUsage
+        settings.onSidebarPreferencesChanged = { [weak self] preferences in
+            self?.sidebar.apply(preferences)
+            self?.rail.showsUsage = preferences.showsUsage
+        }
         sidebar.onSelectAgent = { [weak self] sessionID, paneID in
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
-        sidebar.onSettings = { [weak self] in self?.showSettings() }
-        sidebar.onKanban = { [weak self] in self?.showKanban() }
-        sidebar.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onProjects = { [weak self] in self?.showProjects() }
         rail.onSelectMachine = { [weak self] connectionID in self?.selectMachine(connectionID) }
         rail.onNewSpaceForMachine = { [weak self] connection in self?.newSpace(on: connection) }
@@ -216,10 +223,6 @@ final class WorkspaceController: NSSplitViewController {
         detail.terminalTabs.onOpenInFinder = { [weak self] id in
             guard let self, let run = selectedRun else { return }
             openInFinder(tabID: id, in: run)
-        }
-        detail.terminalTabs.onBrowser = { [weak self] in
-            guard let self, let run = selectedRun, run.connection == nil, let pane = run.focusedPane else { return }
-            showChrome(owner: pane.id, in: run)
         }
         sidebar.sessionActionLabel = { [weak self] record in self?.sessionActionLabel(record) }
         sidebar.onSessionAction = { [weak self] record in self?.performSessionAction(record) }
@@ -505,7 +508,7 @@ final class WorkspaceController: NSSplitViewController {
                     pane.programStateChangedAt = now
                     changedAt = now
                 }
-                let subtitle = paneCount > 1 ? "Pane \(pane.number)" : nil
+                let subtitle = paneCount > 1 ? "Panneau \(pane.number)" : nil
                 items.append(SidebarAgentItem(
                     id: pane.id,
                     sessionID: run.record.id,
@@ -668,21 +671,16 @@ final class WorkspaceController: NSSplitViewController {
 
     private func presentation(for record: SessionRecord) -> SessionPresentation? {
         if record.chromeTabs?.contains(where: { ChromiumEngine.shared.needsAttention($0.id) }) == true {
-            return .init(label: "Action de l’agent à valider", symbol: "exclamationmark.circle.fill", color: WorkspaceTheme.attention)
+            return .init(label: "Action de l’agent à valider", sign: .waiting)
         }
         guard let run = runs[record.id], let program = displayedProgram(in: run) else { return nil }
         let name = agentName(program.application)
         switch program.state {
-        case .working:
-            return .init(label: "\(name) is working", symbol: "", color: WorkspaceTheme.accent, animates: true)
-        case .blocked:
-            return .init(label: "\(name) is waiting for input", symbol: "questionmark", color: WorkspaceTheme.attention)
-        case .error:
-            return .init(label: "\(name) encountered an error", symbol: "exclamationmark.triangle.fill", color: WorkspaceTheme.attention)
-        case .done:
-            return .init(label: "\(name) finished the response", symbol: "questionmark", color: WorkspaceTheme.attention)
-        default:
-            return nil
+        case .working: return .init(label: "\(name) est au travail", sign: .working)
+        case .blocked: return .init(label: "\(name) attend une réponse", sign: .waiting)
+        case .error: return .init(label: "\(name) a rencontré une erreur", sign: .waiting)
+        case .done: return .init(label: "\(name) a terminé sa réponse", sign: .waiting)
+        default: return nil
         }
     }
 

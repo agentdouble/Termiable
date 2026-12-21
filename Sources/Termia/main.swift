@@ -105,6 +105,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow?.workspace.newSession()
     }
 
+    @objc private func newTerminal(_ sender: Any?) {
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.newTerminal()
+    }
+
     @objc private func newWindow(_ sender: Any?) {
         let controller = TerminalWindow(appearance: settings.terminalAppearance)
         let id = ObjectIdentifier(controller)
@@ -158,6 +163,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let shell = add("File")
         addShortcut(.newSession, to: shell, selector: #selector(newSession(_:)), target: self)
         addShortcut(.addProject, to: shell, selector: #selector(addProject(_:)), target: self)
+        shell.addItem(withTitle: "Nouveau terminal hors projet", action: #selector(newTerminal(_:)), keyEquivalent: "").target = self
         shell.addItem(withTitle: "New Space", action: #selector(newSpace(_:)), keyEquivalent: "").target = self
         addShortcut(.newShell, to: shell, selector: #selector(newWindow(_:)), target: self)
         shell.addItem(.separator())

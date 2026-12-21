@@ -48,10 +48,10 @@ public struct AgentUsageSnapshot: Equatable {
             let minutes = window["windowDurationMins"] as? Int
             let title: String
             switch minutes {
-            case 10080: title = "7 days"
-            case let value? where value >= 60 && value % 60 == 0: title = "\(value / 60) hours"
+            case 10080: title = "7 jours"
+            case let value? where value >= 60 && value % 60 == 0: title = "\(value / 60) heures"
             case let value?: title = "\(value) minutes"
-            default: title = key == "primary" ? "Session" : "Weekly"
+            default: title = key == "primary" ? "Session" : "Semaine"
             }
             return AgentUsageWindow(title: title, usedPercent: used,
                                     resetsAt: numericDouble(window["resetsAt"]).map(Date.init(timeIntervalSince1970:)))
@@ -62,7 +62,7 @@ public struct AgentUsageSnapshot: Equatable {
 
     public static func claude(_ data: Data, now: Date = Date()) throws -> Self {
         let object = try dictionary(data)
-        let windows = [("five_hour", "5 hours"), ("seven_day", "7 days")].compactMap { key, title -> AgentUsageWindow? in
+        let windows = [("five_hour", "5 heures"), ("seven_day", "7 jours")].compactMap { key, title -> AgentUsageWindow? in
             guard let window = object[key] as? [String: Any],
                   let used = numericDouble(window["utilization"]), used.isFinite else { return nil }
             let reset = (window["resets_at"] as? String).flatMap(parseISO8601Date)
@@ -174,12 +174,12 @@ public struct AgentUsageSnapshot: Equatable {
         if ["5h", "five_hour", "five-hour", "5_hour", "5-hour", "session"].contains(normalizedWindow)
             || normalizedID.hasSuffix("-5h") || normalizedID.hasSuffix("_5h") || normalizedID.hasSuffix("-session")
             || lowerName.contains("five hour") || lowerName.contains("5-hour") || lowerName.contains("5 hour") {
-            return (0, "5 hours")
+            return (0, "5 heures")
         }
         if ["weekly", "7d", "7_day", "7-day", "seven_day", "seven-day"].contains(normalizedWindow)
             || normalizedID.hasSuffix("-weekly") || normalizedID.hasSuffix("_weekly") || normalizedID.hasSuffix("-7d")
             || lowerName.contains("weekly") || lowerName.contains("7 day") || lowerName.contains("7-day") {
-            return (1, "7 days")
+            return (1, "7 jours")
         }
         var fallback = trimmedName
         for suffix in [" Limit Remaining", " limit remaining", " Remaining", " remaining"] {

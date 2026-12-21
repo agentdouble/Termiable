@@ -4,56 +4,41 @@ import XCTest
 @testable import Termia
 
 final class SidebarAgentsPanelTests: XCTestCase {
-    func testGroupingOrdersWaitingBeforeWorkingBeforeIdleAndHidesEmptyGroups() {
+    func testListPutsWaitingAgentsFirstThenWorkingThenIdle() {
         let now = Date()
-        let idle = makeItem(agent: .agy, title: "test", state: .idle, changedAt: now.addingTimeInterval(-300))
+        let idle = makeItem(agent: .agy, title: "test", state: .idle, changedAt: now)
         let working = makeItem(agent: .codex, title: "fourmee", state: .working, changedAt: now.addingTimeInterval(-120))
         let blocked = makeItem(agent: .claude, title: "termia", state: .blocked, changedAt: now.addingTimeInterval(-60))
         let done = makeItem(agent: .agy, title: "agentia", state: .done, changedAt: now.addingTimeInterval(-30))
 
-        let groups = SidebarAgentsPanel.grouped([idle, working, done, blocked])
-        XCTAssertEqual(groups.map(\.group), [.waiting, .working, .idle])
-        XCTAssertEqual(groups[0].items.map(\.title), ["termia", "agentia"], "blocked ranks ahead of done inside Waiting")
-        XCTAssertEqual(groups[1].items.map(\.title), ["fourmee"])
-        XCTAssertEqual(groups[2].items.map(\.title), ["test"])
-
-        let idleOnly = SidebarAgentsPanel.grouped([idle])
-        XCTAssertEqual(idleOnly.map(\.group), [.idle])
+        XCTAssertEqual(SidebarAgentsPanel.ordered([idle, working, done, blocked]).map(\.title),
+                       ["termia", "agentia", "fourmee", "test"], "a blocked agent ranks ahead of a finished one")
+        XCTAssertEqual([blocked, done, working, idle].map(\.state.sign), [.waiting, .waiting, .working, .none])
     }
 
-    func testSortToggleAndGroupCollapseUpdateVisibleRows() {
+    func testFoldedPanelKeepsAWaitingDotInItsHeader() {
         _ = NSApplication.shared
-        let now = Date()
-        let oldest = makeItem(agent: .agy, title: "oldest-waiting", state: .blocked, changedAt: now.addingTimeInterval(-600))
-        let newest = makeItem(agent: .codex, title: "newest-idle", state: .idle, changedAt: now.addingTimeInterval(-10))
-        let middle = makeItem(agent: .claude, title: "middle-working", state: .working, changedAt: now.addingTimeInterval(-180))
-
         let panel = SidebarAgentsPanel()
-        panel.update([oldest, newest, middle])
+        let working = makeItem(agent: .codex, title: "a", state: .working, changedAt: Date())
+        let blocked = makeItem(agent: .claude, title: "b", state: .blocked, changedAt: Date())
+        var changes: [Bool] = []
+        panel.onCollapsedChanged = { changes.append($0) }
 
-        XCTAssertEqual(panel.countLabel.stringValue, "3")
-        XCTAssertEqual(panel.visibleRowItems.map(\.title), ["oldest-waiting", "middle-working", "newest-idle"])
+        panel.toggleCollapsed()
+        XCTAssertFalse(panel.isCollapsed, "nothing to fold without agents")
+        panel.update([working, blocked])
+        XCTAssertEqual(panel.header.signView.sign, .none, "the rows already show who waits")
 
-        panel.toggleGroup(.waiting)
-        XCTAssertEqual(panel.visibleRowItems.map(\.title), ["middle-working", "newest-idle"])
+        panel.header.performClick(nil)
+        XCTAssertTrue(panel.isCollapsed)
+        XCTAssertTrue(panel.visibleRowItems.isEmpty)
+        XCTAssertEqual(panel.header.signView.sign, .waiting)
 
-        panel.toggleSortMode()
-        XCTAssertTrue(panel.sortByRecent)
-        XCTAssertEqual(panel.visibleRowItems.map(\.title), ["newest-idle", "middle-working", "oldest-waiting"])
-
-        panel.toggleSortMode()
-        XCTAssertFalse(panel.sortByRecent)
-        XCTAssertEqual(panel.visibleRowItems.map(\.title), ["middle-working", "newest-idle"], "collapsed group state persists")
-    }
-
-    func testFormatElapsedUsesCompactUnits() {
-        let base = Date(timeIntervalSince1970: 1_700_000_000)
-        XCTAssertEqual(SidebarAgentsPanel.formatElapsed(since: base, now: base), "<1m")
-        XCTAssertEqual(SidebarAgentsPanel.formatElapsed(since: base, now: base.addingTimeInterval(59)), "<1m")
-        XCTAssertEqual(SidebarAgentsPanel.formatElapsed(since: base, now: base.addingTimeInterval(60)), "1m")
-        XCTAssertEqual(SidebarAgentsPanel.formatElapsed(since: base, now: base.addingTimeInterval(300)), "5m")
-        XCTAssertEqual(SidebarAgentsPanel.formatElapsed(since: base, now: base.addingTimeInterval(7200)), "2h")
-        XCTAssertEqual(SidebarAgentsPanel.formatElapsed(since: base, now: base.addingTimeInterval(86400 * 3)), "3d")
+        panel.update([working])
+        XCTAssertEqual(panel.header.signView.sign, .none)
+        panel.header.performClick(nil)
+        XCTAssertEqual(panel.visibleRowItems.map(\.title), ["a"])
+        XCTAssertEqual(changes, [true, false])
     }
 
     func testWorkspaceControllerSyncsLiveAgentsIntoSidebarWithoutAmbiguousLayout() throws {

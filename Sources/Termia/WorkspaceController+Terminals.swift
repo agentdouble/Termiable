@@ -11,16 +11,16 @@ extension WorkspaceController {
             newSession(in: project(containing: record))
         } else if let machine = sidebar.selection as? WorkspaceMachine {
             let machineProjects = projects.filter { $0.connectionID == machine.id }
-            if machineProjects.count == 1, let project = machineProjects.first { newSession(in: project) }
-            else if machineProjects.isEmpty { addProject(in: nil, on: machine.connection) }
+            if let project = machineProjects.first { newSession(in: project) }
+            else { addProject(in: nil, on: machine.connection) }
         } else if let space = sidebar.selection as? WorkspaceSpace {
             let spaceProjects = projects.filter { $0.spaceID == space.id }
-            if spaceProjects.count == 1, let project = spaceProjects.first { newSession(in: project) }
-            else if spaceProjects.isEmpty { addProject(in: space) }
+            if let project = spaceProjects.first { newSession(in: project) }
+            else { addProject(in: space) }
         } else if let connID = activeConnectionID, let connection = document.connection(withID: connID) {
             let machineProjects = projects.filter { $0.connectionID == connID }
-            if machineProjects.count == 1, let project = machineProjects.first { newSession(in: project) }
-            else if machineProjects.isEmpty { addProject(in: nil, on: connection) }
+            if let project = machineProjects.first { newSession(in: project) }
+            else { addProject(in: nil, on: connection) }
         } else {
             let localProjects = projects.filter { effectiveConnectionID($0.connectionID) == nil }
             if localProjects.count == 1, let project = localProjects.first {
@@ -96,6 +96,22 @@ extension WorkspaceController {
         composer = nil
         updateSidebar(selecting: record, expanding: project)
         render(focus: true)
+    }
+
+    func confirmSessionDeletion(_ record: SessionRecord) {
+        guard canSave, let window = view.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Supprimer la session « \(record.displayTitle) » ?"
+        alert.informativeText = record.workspace == nil
+            ? "Ses terminaux et ses agents seront arrêtés. Les fichiers du projet restent sur le disque."
+            : "Ses terminaux et ses agents seront arrêtés, et sa copie isolée sera archivée."
+        let delete = alert.addButton(withTitle: "Supprimer la session")
+        delete.hasDestructiveAction = true
+        delete.keyEquivalent = ""
+        alert.addButton(withTitle: "Annuler")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.deleteSession(record) }
+        }
     }
 
     func deleteSession(_ record: SessionRecord, remoteStopped: Bool = false) {

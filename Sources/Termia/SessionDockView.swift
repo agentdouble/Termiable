@@ -16,7 +16,6 @@ final class SessionDockView: NSView {
     var onNewChrome: ((UUID) -> Void)?
     var onFileExplorer: ((UUID) -> Void)?
     var onGitDiff: ((UUID) -> Void)?
-    var onBrowser: ((UUID) -> Void)?
     var onDrop: ((UUID, UUID, DockEdge, Int?) -> Void)?
     var onResize: ((UUID, Double) -> Void)?
     private var sessionID: UUID?
@@ -77,7 +76,6 @@ final class SessionDockView: NSView {
             pane.bar.onNewChrome = { [weak self] in self?.onNewChrome?(group.id) }
             pane.bar.onFileExplorer = { [weak self] in self?.onFileExplorer?(group.id) }
             pane.bar.onGitDiff = { [weak self] in self?.onGitDiff?(group.id) }
-            pane.bar.onBrowser = { [weak self] in self?.onBrowser?(group.id) }
             pane.bar.update(group.tabs.compactMap { id in items.first { $0.id == id } }, selectedID: group.selected)
             pane.highlight(layout.root.groups.count > 1 && group.id == layout.activeGroup)
             pane.show(content(group.selected))

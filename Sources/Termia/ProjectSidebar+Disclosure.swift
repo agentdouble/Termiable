@@ -1,15 +1,6 @@
 import AppKit
 
 extension ProjectSidebar {
-    @objc func toggleMachineDisclosure(_ sender: NSMenuItem) {
-        guard let machine = sender.representedObject as? WorkspaceMachine else { return }
-        if outline.isItemExpanded(machine) {
-            outline.collapseItem(machine)
-        } else {
-            outline.expandItem(machine)
-        }
-    }
-
     @objc func toggleSpaceDisclosure(_ sender: NSMenuItem) {
         guard let space = sender.representedObject as? WorkspaceSpace else { return }
         if outline.isItemExpanded(space) {
@@ -29,6 +20,7 @@ extension ProjectSidebar {
     }
 
     func outlineViewItemDidCollapse(_ notification: Notification) {
+        if let item = notification.userInfo?["NSObject"] as AnyObject? { refreshSummary(of: item) }
         guard !isUpdating else { return }
         if let space = notification.userInfo?["NSObject"] as? WorkspaceSpace {
             collapsedItemIDs.insert(space.id)
@@ -38,6 +30,7 @@ extension ProjectSidebar {
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) {
+        if let item = notification.userInfo?["NSObject"] as AnyObject? { refreshSummary(of: item) }
         guard !isUpdating else { return }
         if let space = notification.userInfo?["NSObject"] as? WorkspaceSpace {
             collapsedItemIDs.remove(space.id)

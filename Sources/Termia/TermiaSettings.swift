@@ -56,6 +56,7 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
     static let defaultRoot = "~/Projects"
 
     var onShortcutsChanged: (() -> Void)?
+    var onSidebarPreferencesChanged: ((SidebarPreferences) -> Void)?
     var onProjectsRootChanged: (() -> Void)?
     var onInterfaceAppearanceChanged: ((InterfaceAppearance) -> Void)?
 
@@ -96,6 +97,20 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
     var sidebarCollapsed: Bool {
         get { defaults.bool(forKey: "sidebarCollapsed") }
         set { defaults.set(newValue, forKey: "sidebarCollapsed") }
+    }
+
+    var sidebarPreferences: SidebarPreferences {
+        get { SidebarPreferences(defaults: defaults) }
+        set {
+            guard newValue != sidebarPreferences else { return }
+            newValue.save(to: defaults)
+            onSidebarPreferencesChanged?(newValue)
+        }
+    }
+
+    var sidebarAgentsCollapsed: Bool {
+        get { defaults.bool(forKey: "sidebarAgentsCollapsed") }
+        set { defaults.set(newValue, forKey: "sidebarAgentsCollapsed") }
     }
 
     var sidebarAgentsHeight: CGFloat {

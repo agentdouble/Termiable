@@ -139,8 +139,8 @@ final class SessionTabTests: XCTestCase {
         XCTAssertGreaterThan(bar.addButton.frame.minX, 350)
         let menu = bar.creationMenu()
         XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Terminal")).isEnabled)
-        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Chrome")).isEnabled)
+        XCTAssertTrue(try XCTUnwrap(menu.item(withTitle: "Navigateur")).isEnabled)
         bar.browserAvailable = false
-        XCTAssertFalse(try XCTUnwrap(bar.creationMenu().item(withTitle: "Chrome")).isEnabled)
+        XCTAssertFalse(try XCTUnwrap(bar.creationMenu().item(withTitle: "Navigateur")).isEnabled)
     }
 }

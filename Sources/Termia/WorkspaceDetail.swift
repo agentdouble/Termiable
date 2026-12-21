@@ -2,9 +2,7 @@ import AppKit
 
 struct SessionPresentation {
     let label: String
-    let symbol: String
-    let color: NSColor
-    var animates = false
+    let sign: ActivitySign
 }
 
 enum WorkspaceTab: String {
