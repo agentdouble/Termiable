@@ -3,6 +3,7 @@ param(
     [switch]$Run,
     [switch]$Smoke,
     [switch]$DesktopSmoke,
+    [switch]$SelfContained,
     [string]$Distribution,
     [ValidateSet('dev', 'prod')][string]$Channel = 'dev'
 )
@@ -36,11 +37,13 @@ try {
         Join-Path $root "dist/windows/stable/$runtime"
     }
 
-    & dotnet publish Windows/Mimpli.Windows/Mimpli.Windows.csproj -c Release -r $runtime --self-contained false -o $output "-p:MimpliChannel=$Channel" "-p:MimpliRevision=$revision"
-    if ($LASTEXITCODE -ne 0) { throw 'Termiable Windows desktop build failed.' }
+    $selfContainedArg = if ($SelfContained) { 'true' } else { 'false' }
 
-    & dotnet publish Windows/Mimpli.Control/Mimpli.Control.csproj -c Release -r $runtime --self-contained false -o $output "-p:MimpliChannel=$Channel" "-p:MimpliRevision=$revision"
+    & dotnet publish Windows/Mimpli.Control/Mimpli.Control.csproj -c Release -r $runtime --self-contained $selfContainedArg -o $output "-p:MimpliChannel=$Channel" "-p:MimpliRevision=$revision"
     if ($LASTEXITCODE -ne 0) { throw 'Termiable control CLI build failed.' }
+
+    & dotnet publish Windows/Mimpli.Windows/Mimpli.Windows.csproj -c Release -r $runtime --self-contained $selfContainedArg -o $output "-p:MimpliChannel=$Channel" "-p:MimpliRevision=$revision"
+    if ($LASTEXITCODE -ne 0) { throw 'Termiable Windows desktop build failed.' }
 
     $engine = Get-ChildItem -LiteralPath $bin -File -Filter '*MimpliTerminalNative.dll' | Select-Object -First 1
     if (-not $engine) { throw 'The Swift terminal DLL (MimpliTerminalNative.dll) is missing.' }
@@ -54,13 +57,23 @@ try {
         }
     }
     foreach ($entry in $runtimeDirs | Select-Object -Unique) {
-        Get-ChildItem -LiteralPath $entry -File -Filter 'swift*.dll' | ForEach-Object {
+        Get-ChildItem -LiteralPath $entry -File -Include 'swift*.dll','Foundation*.dll','icu*.dll' -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination $output -Force
         }
-        foreach ($name in @('BlocksRuntime.dll', 'dispatch.dll')) {
+        foreach ($name in @('BlocksRuntime.dll', 'dispatch.dll', '_InternalSwiftStaticMirror.dll')) {
             $file = Join-Path $entry $name
             if (Test-Path -LiteralPath $file) {
                 Copy-Item -LiteralPath $file -Destination $output -Force
+            }
+        }
+    }
+
+    if ($SelfContained) {
+        $sys32 = [Environment]::SystemDirectory
+        foreach ($vcDll in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')) {
+            $src = Join-Path $sys32 $vcDll
+            if (Test-Path -LiteralPath $src) {
+                Copy-Item -LiteralPath $src -Destination $output -Force
             }
         }
     }
@@ -71,8 +84,7 @@ try {
         & dotnet publish Windows/Mimpli.Smoke/Mimpli.Smoke.csproj -c Release -r $runtime --self-contained false -o $smokeOutput "-p:MimpliChannel=$Channel"
         if ($LASTEXITCODE -ne 0) { throw 'Termiable Windows smoke suite build failed.' }
 
-        Get-ChildItem -LiteralPath $output -Filter '*.dll' |
-            Where-Object Name -ne 'Mimpli.dll' |
+        Get-ChildItem -LiteralPath $output -File -Include 'MimpliTerminalNative.dll','swift*.dll','Foundation*.dll','icu*.dll','BlocksRuntime.dll','dispatch.dll','_InternalSwiftStaticMirror.dll' |
             Copy-Item -Destination $smokeOutput -Force
 
         $testArguments = @()
