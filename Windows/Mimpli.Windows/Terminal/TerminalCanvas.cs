@@ -7,7 +7,7 @@ namespace Mimpli.Windows.Terminal;
 
 internal sealed partial class TerminalCanvas : FrameworkElement
 {
-    private static readonly FontFamily TerminalFontFamily = new("Cascadia Mono, Consolas");
+    private static readonly FontFamily TerminalFontFamily = new("Cascadia Mono, Consolas, Courier New");
     private readonly Typeface regular = new(TerminalFontFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private readonly Typeface bold = new(TerminalFontFamily, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     private readonly Typeface italic = new(TerminalFontFamily, FontStyles.Italic, FontWeights.Normal, FontStretches.Normal);
@@ -28,6 +28,8 @@ internal sealed partial class TerminalCanvas : FrameworkElement
     private const double Padding = 8;
 
     internal TerminalEngine Engine { get; }
+    internal int Columns => Math.Max(1, state.Columns);
+    internal int Rows => Math.Max(1, state.Rows);
     internal event Action<int, int, int, int>? GridResized;
     internal event Action<byte[]>? RawInput;
     internal event Action? Activated;
@@ -89,9 +91,10 @@ internal sealed partial class TerminalCanvas : FrameworkElement
         Refresh(true);
     }
 
-    internal void Refresh(bool redraw = false)
+    internal void Refresh(bool redraw = false) => ApplyState(Engine.State(), redraw);
+
+    internal void ApplyState(TerminalState next, bool redraw = false)
     {
-        var next = Engine.State();
         if (drawings.Length != next.Rows || next.Columns != state.Columns)
         {
             drawings = new DrawingGroup?[next.Rows];

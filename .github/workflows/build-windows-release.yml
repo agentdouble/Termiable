@@ -76,8 +76,16 @@ jobs:
           $suffix = if ($channel -eq 'prod') { 'win-x64' } else { 'dev-win-x64' }
           $setupBase = "Termiable-Setup-$suffix"
           $zipPath = Join-Path $outDir "Termiable-Portable-$suffix.zip"
+          $portableStage = Join-Path $outDir "portable-stage-$suffix"
 
-          Compress-Archive -Path (Join-Path $sourceDir '*') -DestinationPath $zipPath -Force
+          if (Test-Path -LiteralPath $portableStage) {
+            Remove-Item -LiteralPath $portableStage -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path (Join-Path $portableStage 'app') | Out-Null
+          Copy-Item -Path (Join-Path $sourceDir '*') -Destination (Join-Path $portableStage 'app') -Recurse -Force
+          "@echo off`r`nstart `"`" `"%~dp0app\Mimpli.exe`" %*`r`n" | Set-Content -LiteralPath (Join-Path $portableStage 'Termiable.cmd') -Encoding ASCII
+          Compress-Archive -Path (Join-Path $portableStage '*') -DestinationPath $zipPath -Force
+          Remove-Item -LiteralPath $portableStage -Recurse -Force
 
           $iscc = @(
             'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',

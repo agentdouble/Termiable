@@ -92,6 +92,13 @@ try {
         if ($DesktopSmoke) { $testArguments += @('--ui', $app) }
         & (Join-Path $smokeOutput 'Mimpli.Smoke.exe') @testArguments
         if ($LASTEXITCODE -ne 0) { throw 'Termiable Windows smoke suite failed.' }
+
+        $verifyLog = Join-Path $smokeOutput 'verify-terminal-render.log'
+        $verifyErr = Join-Path $smokeOutput 'verify-terminal-render.err'
+        $verifyProc = Start-Process -FilePath $app -ArgumentList '--verify-terminal-render' -Wait -PassThru -RedirectStandardOutput $verifyLog -RedirectStandardError $verifyErr
+        if (Test-Path -LiteralPath $verifyLog) { Get-Content -LiteralPath $verifyLog | Write-Host }
+        if (Test-Path -LiteralPath $verifyErr) { Get-Content -LiteralPath $verifyErr | Write-Host }
+        if ($verifyProc.ExitCode -ne 0) { throw "Termiable Windows terminal render self-test failed with exit code $($verifyProc.ExitCode)." }
     }
 
     if ($Run) { Start-Process -FilePath $app }

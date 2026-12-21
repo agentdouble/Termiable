@@ -81,6 +81,12 @@ static void TestEngineAndProtocols()
     // SGR styles: bold, dim, italic, strikethrough, curly underline (4:3), 24-bit RGB, wide CJK, OSC 8 link
     Feed("\u001b[1;2;3;9;4:3;38;2;20;30;40m");
     Feed("é界");
+    var afterWrite = engine.State();
+    Check(afterWrite.FirstDamage == 0 && afterWrite.LastDamage == 0,
+        $"Expected row 0 damage after Feed, got {afterWrite.FirstDamage}..{afterWrite.LastDamage}.");
+    var afterConsume = engine.State();
+    Check(afterConsume.FirstDamage == -1 && afterConsume.LastDamage == -1,
+        "Second State() call should report consumed (-1..-1) damage.");
     var row = engine.Row(0, 0, 20);
     Check(row[0].Text == "é" &&
           row[0].Flags.HasFlag(CellFlags.Bold) &&

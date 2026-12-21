@@ -97,19 +97,30 @@ internal sealed partial class MainWindow
 
         var psScriptPath = Path.Combine(shellRoot, "mimpli.ps1");
         if (File.Exists(psScriptPath))
-        {
-            var startup = Convert.ToBase64String(Encoding.Unicode.GetBytes(File.ReadAllText(psScriptPath)));
-            return command with
-            {
-                Arguments = ["-NoLogo", "-NoExit", "-EncodedCommand", startup],
-                Environment = environment
-            };
-        }
+            return ConfigurePowerShellCommand(command, environment, psScriptPath);
 
         return command with { Environment = environment };
     }
 
-    private static string ResolveShellRootDirectory()
+    internal static ConsoleCommand ConfigurePowerShellCommand(
+        ConsoleCommand command,
+        Dictionary<string, string?> environment,
+        string psScriptPath)
+    {
+        environment["MIMPLI_SHELL_SCRIPT"] = psScriptPath;
+        const string bootstrap =
+            "if ($env:MIMPLI_SHELL_SCRIPT -and (Test-Path -LiteralPath $env:MIMPLI_SHELL_SCRIPT)) { " +
+            "try { . $env:MIMPLI_SHELL_SCRIPT } " +
+            "catch { try { . ([scriptblock]::Create([IO.File]::ReadAllText($env:MIMPLI_SHELL_SCRIPT))) } catch {} } }";
+        var encodedBootstrap = Convert.ToBase64String(Encoding.Unicode.GetBytes(bootstrap));
+        return command with
+        {
+            Arguments = ["-NoLogo", "-NoExit", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encodedBootstrap],
+            Environment = environment
+        };
+    }
+
+    internal static string ResolveShellRootDirectory()
     {
         var bundled = Path.Combine(AppContext.BaseDirectory, "Shell");
         if (Directory.Exists(bundled))

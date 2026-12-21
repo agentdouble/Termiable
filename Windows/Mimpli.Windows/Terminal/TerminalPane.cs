@@ -81,7 +81,7 @@ internal sealed class TerminalPane : IDisposable
             if (syncDeferred)
             {
                 syncDeferred = false;
-                canvas?.Refresh();
+                canvas?.Refresh(redraw: true);
             }
         };
 
@@ -204,15 +204,16 @@ internal sealed class TerminalPane : IDisposable
                     content.Content = canvas;
             }
 
-            var size = canvas.Engine.State();
+            var initialCols = canvas.Columns;
+            var initialRows = canvas.Rows;
             var saved = model.EffectiveConversation;
             var command = restored.Shell(workspace.Connections, model.Id, saved?.Agent, saved?.Id);
             var configured = ConfigureLaunch?.Invoke(restored, command) ?? command;
 
             process = ConsoleProcess.Start(
                 configured,
-                size.Columns,
-                size.Rows,
+                initialCols,
+                initialRows,
                 bytes =>
                 {
                     View.Dispatcher.Invoke(() => Receive(request, bytes), DispatcherPriority.Background);
@@ -224,7 +225,14 @@ internal sealed class TerminalPane : IDisposable
 
             startedAt = DateTime.UtcNow;
             if (View.IsVisible)
+            {
                 canvas.Focus();
+                _ = View.Dispatcher.InvokeAsync(() =>
+                {
+                    if (!disposed && request == generation && View.IsVisible)
+                        canvas?.Focus();
+                }, DispatcherPriority.Input);
+            }
             Changed?.Invoke();
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or Win32Exception or
@@ -274,7 +282,9 @@ internal sealed class TerminalPane : IDisposable
                 ChatableRequested?.Invoke(payload);
         }
 
-        // DEC 2026 Synchronized Output batching with 150ms flush safeguard
+        // DEC 2026 Synchronized Output batching with 150ms flush safeguard.
+        // Note: engine.State() consumes and resets the dirty row range in Swift, so we pass
+        // the returned TerminalState directly to ApplyState() instead of querying State() twice.
         var termState = engine.State();
         if (termState.Modes.HasFlag(TerminalModes.SynchronizedOutput))
         {
@@ -284,10 +294,11 @@ internal sealed class TerminalPane : IDisposable
         }
         else
         {
+            var forceRedraw = syncDeferred;
             if (syncFlushTimer.IsEnabled)
                 syncFlushTimer.Stop();
             syncDeferred = false;
-            surface.Refresh();
+            surface.ApplyState(termState, redraw: forceRedraw);
         }
 
         var title = engine.Metadata(0);
@@ -493,7 +504,7 @@ internal sealed class TerminalPane : IDisposable
         if (syncDeferred)
         {
             syncDeferred = false;
-            canvas?.Refresh();
+            canvas?.Refresh(redraw: true);
         }
 
         process = null;

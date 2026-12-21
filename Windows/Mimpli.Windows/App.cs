@@ -12,6 +12,9 @@ internal static class App
     [STAThread]
     private static int Main(string[] arguments)
     {
+        if (arguments.Length >= 1 && arguments[0] == "--verify-terminal-render")
+            return Terminal.TerminalSelfTest.Run();
+
         var directory = arguments.Length >= 2 && arguments[0] == "--data"
             ? Path.GetFullPath(arguments[1])
             : WorkspaceStore.DefaultDirectory;
