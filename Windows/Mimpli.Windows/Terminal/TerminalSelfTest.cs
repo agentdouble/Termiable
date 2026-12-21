@@ -3,6 +3,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Termiable.Core.Execution;
 using Termiable.Core.Terminal;
 
@@ -35,48 +36,67 @@ internal static class TerminalSelfTest
 
         const int width = 760;
         const int height = 460;
-        canvas.Measure(new Size(width, height));
-        canvas.Arrange(new Rect(0, 0, width, height));
-        canvas.UpdateLayout();
+        var host = new Window
+        {
+            Width = width,
+            Height = height,
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            Left = -2000,
+            Top = -2000,
+            Content = canvas
+        };
 
-        // Render initial blank terminal so all cached DrawingGroups are populated.
-        var initialNonBg = CountNonBackgroundPixels(canvas, width, height, palette.Colors.Background);
+        try
+        {
+            host.Show();
+            PumpWpfRender();
 
-        // Feed text and update via ApplyState(engine.State()) — the exact Receive() code path.
-        _ = engine.Feed(Encoding.UTF8.GetBytes("PS C:\\Users\\dev> echo TERMIABLE_RENDER_OK\r\nTERMIABLE_RENDER_OK\r\n"));
-        var stateAfterFeed = engine.State();
-        if (stateAfterFeed.FirstDamage < 0 || stateAfterFeed.LastDamage < stateAfterFeed.FirstDamage)
-            throw new InvalidOperationException($"Expected non-empty damage after Feed, got {stateAfterFeed.FirstDamage}..{stateAfterFeed.LastDamage}.");
+            var initialNonBg = CountNonBackgroundPixels(canvas, width, height, palette.Colors.Background);
 
-        canvas.ApplyState(stateAfterFeed, redraw: false);
-        var renderedNonBg = CountNonBackgroundPixels(canvas, width, height, palette.Colors.Background);
-        if (renderedNonBg <= initialNonBg + 150)
-            throw new InvalidOperationException($"TerminalCanvas did not paint visible text pixels (initial={initialNonBg}, afterFeed={renderedNonBg}).");
+            // Feed text and update via ApplyState(engine.State()) — the exact Receive() code path.
+            _ = engine.Feed(Encoding.UTF8.GetBytes("PS C:\\Users\\dev> echo TERMIABLE_RENDER_OK\r\nTERMIABLE_RENDER_OK\r\n"));
+            var stateAfterFeed = engine.State();
+            if (stateAfterFeed.FirstDamage < 0 || stateAfterFeed.LastDamage < stateAfterFeed.FirstDamage)
+                throw new InvalidOperationException($"Expected non-empty damage after Feed, got {stateAfterFeed.FirstDamage}..{stateAfterFeed.LastDamage}.");
 
-        // Verify DEC 2026 SynchronizedOutput deferred frame redraws when cleared.
-        _ = engine.Feed(Encoding.UTF8.GetBytes("\u001b[?2026hSYNC_FRAME_LINE_1\r\nSYNC_FRAME_LINE_2\r\n"));
-        var syncOn = engine.State();
-        if (!syncOn.Modes.HasFlag(TerminalModes.SynchronizedOutput))
-            throw new InvalidOperationException("DEC 2026 SynchronizedOutput mode did not activate.");
+            canvas.ApplyState(stateAfterFeed, redraw: false);
+            PumpWpfRender();
 
-        _ = engine.Feed(Encoding.UTF8.GetBytes("\u001b[?2026l"));
-        var syncOff = engine.State();
-        canvas.ApplyState(syncOff, redraw: true);
-        var afterSyncNonBg = CountNonBackgroundPixels(canvas, width, height, palette.Colors.Background);
-        if (afterSyncNonBg <= renderedNonBg + 100)
-            throw new InvalidOperationException($"DEC 2026 deferred frame did not paint visible text pixels (before={renderedNonBg}, afterSync={afterSyncNonBg}).");
+            var renderedNonBg = CountNonBackgroundPixels(canvas, width, height, palette.Colors.Background);
+            Console.WriteLine($"Incremental render check: damage={stateAfterFeed.FirstDamage}..{stateAfterFeed.LastDamage}, initialPixels={initialNonBg}, afterFeedPixels={renderedNonBg}");
+            if (renderedNonBg <= initialNonBg + 150)
+                throw new InvalidOperationException($"TerminalCanvas did not paint visible text pixels (initial={initialNonBg}, afterFeed={renderedNonBg}).");
+
+            // Verify DEC 2026 SynchronizedOutput deferred frame redraws when cleared.
+            _ = engine.Feed(Encoding.UTF8.GetBytes("\u001b[?2026hSYNC_FRAME_LINE_1\r\nSYNC_FRAME_LINE_2\r\n"));
+            var syncOn = engine.State();
+            if (!syncOn.Modes.HasFlag(TerminalModes.SynchronizedOutput))
+                throw new InvalidOperationException("DEC 2026 SynchronizedOutput mode did not activate.");
+
+            _ = engine.Feed(Encoding.UTF8.GetBytes("\u001b[?2026l"));
+            var syncOff = engine.State();
+            canvas.ApplyState(syncOff, redraw: true);
+            PumpWpfRender();
+
+            var afterSyncNonBg = CountNonBackgroundPixels(canvas, width, height, palette.Colors.Background);
+            Console.WriteLine($"DEC 2026 sync redraw check: beforeSyncPixels={renderedNonBg}, afterSyncPixels={afterSyncNonBg}");
+            if (afterSyncNonBg <= renderedNonBg + 100)
+                throw new InvalidOperationException($"DEC 2026 deferred frame did not paint visible text pixels (before={renderedNonBg}, afterSync={afterSyncNonBg}).");
+        }
+        finally
+        {
+            host.Close();
+            PumpWpfRender();
+        }
     }
 
     private static void VerifyConPtyPowerShellBootstrap()
     {
         var palette = TerminalPalette.Create("Termiable", night: true, custom: null);
         using var engine = new TerminalEngine(80, 24, 1000);
-        var canvas = new TerminalCanvas(engine);
-        canvas.SetAppearance(palette, 13.5);
-        canvas.Measure(new Size(760, 460));
-        canvas.Arrange(new Rect(0, 0, 760, 460));
-        canvas.UpdateLayout();
-        var baselinePixels = CountNonBackgroundPixels(canvas, 760, 460, palette.Colors.Background);
 
         var location = ExecutionLocation.Home;
         var baseCmd = location.Shell([], Guid.NewGuid());
@@ -105,8 +125,8 @@ internal static class TerminalSelfTest
         ConsoleProcess? process = null;
         process = ConsoleProcess.Start(
             configured,
-            canvas.Columns,
-            canvas.Rows,
+            80,
+            24,
             bytes =>
             {
                 var copy = bytes.ToArray();
@@ -127,7 +147,6 @@ internal static class TerminalSelfTest
             _ => { });
         using var _ownedProcess = process;
 
-        // Wait briefly for PowerShell startup, then send an echo command.
         sawPromptBytes.Wait(TimeSpan.FromSeconds(10));
         process.Send(Encoding.UTF8.GetBytes($"Write-Output ('{marker}')\r"));
 
@@ -139,36 +158,76 @@ internal static class TerminalSelfTest
             throw new TimeoutException($"ConPTY PowerShell did not echo marker '{marker}'. Captured output:\n{captured}");
         }
 
-        // Feed the exact captured bytes into a fresh engine+canvas incrementally on the STA thread to verify rendering.
-        using var renderEngine = new TerminalEngine(canvas.Columns, canvas.Rows, 1000);
+        // Replay the exact captured ConPTY chunks through a live WPF Window + TerminalCanvas.
+        const int width = 760;
+        const int height = 460;
+        using var renderEngine = new TerminalEngine(80, 24, 1000);
         var renderCanvas = new TerminalCanvas(renderEngine);
         renderCanvas.SetAppearance(palette, 13.5);
-        renderCanvas.Measure(new Size(760, 460));
-        renderCanvas.Arrange(new Rect(0, 0, 760, 460));
-        renderCanvas.UpdateLayout();
-        _ = CountNonBackgroundPixels(renderCanvas, 760, 460, palette.Colors.Background);
-
-        List<byte[]> snapshot;
-        lock (gate)
-            snapshot = [.. chunks];
-
-        foreach (var chunk in snapshot)
+        var host = new Window
         {
-            _ = renderEngine.Feed(chunk);
-            renderCanvas.ApplyState(renderEngine.State(), redraw: false);
-        }
+            Width = width,
+            Height = height,
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            Left = -2000,
+            Top = -2000,
+            Content = renderCanvas
+        };
 
-        var conPtyPixels = CountNonBackgroundPixels(renderCanvas, 760, 460, palette.Colors.Background);
-        if (conPtyPixels <= baselinePixels + 100)
-            throw new InvalidOperationException($"Live ConPTY output rendered no visible text pixels (baseline={baselinePixels}, rendered={conPtyPixels}).");
+        try
+        {
+            host.Show();
+            PumpWpfRender();
+            var baselinePixels = CountNonBackgroundPixels(renderCanvas, width, height, palette.Colors.Background);
+
+            List<byte[]> snapshot;
+            lock (gate)
+                snapshot = [.. chunks];
+
+            foreach (var chunk in snapshot)
+            {
+                _ = renderEngine.Feed(chunk);
+                renderCanvas.ApplyState(renderEngine.State(), redraw: false);
+            }
+            PumpWpfRender();
+
+            var conPtyPixels = CountNonBackgroundPixels(renderCanvas, width, height, palette.Colors.Background);
+            Console.WriteLine($"Live ConPTY WPF render check: cmdLineChars={cmdLineLength}, chunks={snapshot.Count}, baselinePixels={baselinePixels}, conPtyPixels={conPtyPixels}");
+            if (conPtyPixels <= baselinePixels + 100)
+                throw new InvalidOperationException($"Live ConPTY output rendered no visible text pixels (baseline={baselinePixels}, rendered={conPtyPixels}).");
+        }
+        finally
+        {
+            host.Close();
+            PumpWpfRender();
+        }
     }
 
-    private static int CountNonBackgroundPixels(UIElement element, int width, int height, uint bgRgb)
+    private static void PumpWpfRender()
     {
-        var bmp = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        var frame = new DispatcherFrame();
+        _ = Dispatcher.CurrentDispatcher.BeginInvoke(
+            DispatcherPriority.ContextIdle,
+            new DispatcherOperationCallback(_ =>
+            {
+                frame.Continue = false;
+                return null;
+            }),
+            null);
+        Dispatcher.PushFrame(frame);
+    }
+
+    private static int CountNonBackgroundPixels(FrameworkElement element, int width, int height, uint bgRgb)
+    {
+        var w = Math.Max(1, (int)Math.Ceiling(element.ActualWidth > 0 ? element.ActualWidth : width));
+        var h = Math.Max(1, (int)Math.Ceiling(element.ActualHeight > 0 ? element.ActualHeight : height));
+        var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
         bmp.Render(element);
-        var stride = width * 4;
-        var pixels = new byte[stride * height];
+        var stride = w * 4;
+        var pixels = new byte[stride * h];
         bmp.CopyPixels(pixels, stride, 0);
 
         var bgR = (byte)(bgRgb >> 16);
