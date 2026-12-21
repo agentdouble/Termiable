@@ -1,10 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Mimpli.Windows.Terminal;
-using Mimpli.Windows.Workspace;
+using Termiable.Core.Agents;
+using Termiable.Core.Execution;
+using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
 
@@ -12,22 +14,66 @@ internal sealed partial class MainWindow
 {
     private void NewTerminal()
     {
-        var project = state.Projects.FirstOrDefault(candidate => candidate.Id == active?.ProjectId);
-        AddSession(project?.Location ?? active?.Location ?? ExecutionLocation.Home, project, active?.SpaceId);
+        var project = state.Projects.FirstOrDefault(candidate => !candidate.IsArchived && candidate.Id == active?.ProjectId);
+        if (project is not null)
+        {
+            AddSession(project.Location, project, active?.SpaceId);
+            return;
+        }
+
+        if (active is not null && BelongsToMachine(active.Location, state.ActiveConnectionId, state.ActiveDistribution))
+        {
+            AddSession(active.Location, null, active.SpaceId);
+            return;
+        }
+
+        ExecutionLocation fallbackLocation;
+        if (state.ActiveConnectionId is Guid connId && state.Connections.FirstOrDefault(c => c.Id == connId) is { } conn)
+            fallbackLocation = new ExecutionLocation(HostKind.Ssh, "~", ConnectionId: conn.Id);
+        else if (!string.IsNullOrWhiteSpace(state.ActiveDistribution))
+            fallbackLocation = new ExecutionLocation(HostKind.Wsl, "~", state.ActiveDistribution);
+        else
+            fallbackLocation = ExecutionLocation.Home;
+
+        AddSession(fallbackLocation);
     }
 
-    private SessionState AddSession(ExecutionLocation location, ProjectState? project = null, Guid? space = null,
-        IsolatedWorktree? worktree = null, Guid? id = null, string? requestedName = null)
+    private SessionState AddSession(
+        ExecutionLocation location,
+        ProjectState? project = null,
+        Guid? space = null,
+        IsolatedWorktree? worktree = null,
+        Guid? id = null,
+        string? requestedName = null)
     {
-        var name = project is null ? "Terminal" :
-            $"{project.Name} {state.Sessions.Count(session => session.ProjectId == project.Id) + 1}";
-        var model = new SessionState { Id = id ?? Guid.NewGuid(), Name = requestedName ?? name, Location = location,
-            ProjectId = project?.Id, SpaceId = project?.SpaceId ?? space, Worktree = worktree,
-            RemoteProjectPath = location.Kind == HostKind.Ssh ? project?.Location.Directory ?? location.Directory : null };
+        var name = project is null
+            ? "Terminal"
+            : $"{project.Name} {state.Sessions.Count(session => session.ProjectId == project.Id) + 1}";
+
+        var model = new SessionState
+        {
+            Id = id ?? Guid.NewGuid(),
+            Name = requestedName ?? name,
+            Location = location,
+            ProjectId = project?.Id,
+            SpaceId = project?.SpaceId ?? space,
+            Worktree = worktree,
+            RemoteProjectPath = location.Kind == HostKind.Ssh
+                ? project?.Location.Directory ?? location.Directory
+                : null
+        };
         state.Sessions.Add(model);
-        if (project is not null) project.Collapsed = false;
-        var parent = state.Spaces.FirstOrDefault(candidate => candidate.Id == model.SpaceId);
-        if (parent is not null) parent.Collapsed = false;
+
+        if (project is not null)
+            project.Collapsed = false;
+        if (state.Spaces.FirstOrDefault(candidate => candidate.Id == model.SpaceId) is { } parent)
+            parent.Collapsed = false;
+
+        state.ActiveConnectionId = location.ConnectionId;
+        state.ActiveDistribution = location.Kind == HostKind.Wsl ? location.Distribution : null;
+        activeView = WorkspaceViewKind.Projects;
+
+        RenderRail();
         RenderSidebar();
         SelectSession(model);
         return model;
@@ -35,13 +81,15 @@ internal sealed partial class MainWindow
 
     private void RenderSession()
     {
-        if (active is not { } session) return;
+        if (activeView != WorkspaceViewKind.Projects || active is not { } session)
+            return;
         var focused = Keyboard.FocusedElement as UIElement;
         ParkBrowsers(body);
         body.Content = BuildDock(session, DockLayout.Ensure(session));
         _ = Dispatcher.InvokeAsync(() =>
         {
-            if (focused?.IsVisible == true && IsActive && focused.IsDescendantOf(body)) focused.Focus();
+            if (focused?.IsVisible == true && IsActive && focused.IsDescendantOf(body))
+                focused.Focus();
         }, DispatcherPriority.Loaded);
     }
 
@@ -51,13 +99,31 @@ internal sealed partial class MainWindow
         {
             var terminal = Pane(session, tab, model);
             Detach(terminal.View);
-            var border = new Border { Margin = new Thickness(2), CornerRadius = new CornerRadius(4),
-                Background = Ui.Brush(state.Preferences.Dark ? 0x151d2au : 0xf8f2e7u), Child = terminal.View };
+            var border = new Border
+            {
+                Margin = new Thickness(2),
+                CornerRadius = new CornerRadius(5),
+                BorderThickness = new Thickness(1),
+                Child = terminal.View
+            };
+            border.SetResourceReference(Border.BackgroundProperty, Ui.KeyCanvas);
+            border.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
             return border;
         }
-        if (node.Split is not { } split) return new Border();
-        return BuildSplit(split.Vertical, split.Fraction, BuildPane(session, tab, split.First),
-            BuildPane(session, tab, split.Second), fraction => { split.Fraction = fraction; QueueSave(); });
+
+        if (node.Split is not { } split)
+            return new Border();
+
+        return BuildSplit(
+            split.Vertical,
+            split.Fraction,
+            BuildPane(session, tab, split.First),
+            BuildPane(session, tab, split.Second),
+            fraction =>
+            {
+                split.Fraction = fraction;
+                QueueSave();
+            });
     }
 
     private static Grid BuildSplit(bool vertical, double fraction, UIElement first, UIElement second, Action<double> changed)
@@ -66,33 +132,43 @@ internal sealed partial class MainWindow
         var weight = Math.Clamp(fraction, 0.05, 0.95);
         GridLength A() => new(weight, GridUnitType.Star);
         GridLength B() => new(1 - weight, GridUnitType.Star);
-        var splitter = new GridSplitter { Background = System.Windows.Media.Brushes.Transparent, ShowsPreview = true,
-            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
-            ResizeBehavior = GridResizeBehavior.PreviousAndNext };
+
+        var splitter = new GridSplitter
+        {
+            Background = Brushes.Transparent,
+            ShowsPreview = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            ResizeBehavior = GridResizeBehavior.PreviousAndNext
+        };
+
         if (vertical)
         {
-            grid.RowDefinitions.Add(new() { Height = A(), MinHeight = 45 });
-            grid.RowDefinitions.Add(new() { Height = new GridLength(6) });
-            grid.RowDefinitions.Add(new() { Height = B(), MinHeight = 45 });
+            grid.RowDefinitions.Add(new RowDefinition { Height = A(), MinHeight = 45 });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = B(), MinHeight = 45 });
             splitter.ResizeDirection = GridResizeDirection.Rows;
             Grid.SetRow(splitter, 1);
             Grid.SetRow(second, 2);
         }
         else
         {
-            grid.ColumnDefinitions.Add(new() { Width = A(), MinWidth = 60 });
-            grid.ColumnDefinitions.Add(new() { Width = new GridLength(6) });
-            grid.ColumnDefinitions.Add(new() { Width = B(), MinWidth = 60 });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = A(), MinWidth = 60 });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = B(), MinWidth = 60 });
             splitter.ResizeDirection = GridResizeDirection.Columns;
             Grid.SetColumn(splitter, 1);
             Grid.SetColumn(second, 2);
         }
+
         splitter.DragCompleted += (_, _) =>
         {
             var a = vertical ? grid.RowDefinitions[0].ActualHeight : grid.ColumnDefinitions[0].ActualWidth;
             var b = vertical ? grid.RowDefinitions[2].ActualHeight : grid.ColumnDefinitions[2].ActualWidth;
-            if (a + b > 0) changed(a / (a + b));
+            if (a + b > 0)
+                changed(a / (a + b));
         };
+
         grid.Children.Add(first);
         grid.Children.Add(splitter);
         grid.Children.Add(second);
@@ -101,68 +177,158 @@ internal sealed partial class MainWindow
 
     private TerminalPane Pane(SessionState session, TerminalTabState tab, PaneState model)
     {
-        if (panes.TryGetValue(model.Id, out var existing)) return existing;
+        if (panes.TryGetValue(model.Id, out var existing))
+            return existing;
+
         var pane = new TerminalPane(model, session, state);
         panes[model.Id] = pane;
         pane.ConfigureLaunch = (location, command) => ConfigureTerminal(location, model, command);
         pane.Focused = () =>
         {
-            DockLayout.Select(session, tab.Id);
+            session.SelectedTab = tab.Id;
             tab.SelectedPane = model.Id;
+            DockLayout.Select(session, tab.Id);
+            RenderAgentsPanel();
             QueueSave();
         };
         pane.Changed = () =>
         {
-            var title = session.Tabs.SelectMany(value => value.Root.Panes()).Select(value => panes.GetValueOrDefault(value.Id)?.Title)
-                .FirstOrDefault(value => !string.IsNullOrEmpty(value));
+            var title = session.Tabs
+                .SelectMany(static value => value.Root.Panes())
+                .Select(value => panes.GetValueOrDefault(value.Id)?.Title)
+                .FirstOrDefault(static value => !string.IsNullOrEmpty(value));
             session.Conversation = title;
+            session.AgentApplications = session.Tabs
+                .SelectMany(static value => value.Root.Panes())
+                .Select(value => panes.GetValueOrDefault(value.Id)?.AgentKind?.ToProgramApplication())
+                .Where(static app => !string.IsNullOrEmpty(app))
+                .Select(static app => app!)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
             UpdateSessionRow(session);
-            if (explorers.TryGetValue(session.Id, out var explorer)) explorer.ReloadRoots();
+            RenderAgentsPanel();
+            if (explorers.TryGetValue(session.Id, out var explorer))
+                explorer.ReloadRoots();
             QueueSave();
         };
         pane.Link = url => OpenTerminalLink(session, url);
+        pane.ChatableRequested = osc =>
+        {
+            var dir = !string.IsNullOrWhiteSpace(osc.ResolvedDirectory)
+                ? osc.ResolvedDirectory
+                : (pane.TryGetLiveDirectory() ?? session.Location.Directory);
+            OpenChatable(
+                session: session,
+                group: null,
+                agent: osc.Agent,
+                directory: dir,
+                initialPrompt: osc.ResolvedPrompt,
+                splitBesideFocused: osc.Split == true,
+                besideTabId: tab.Id);
+        };
+
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("Copy", pane.Copy, "Ctrl+Shift+C"));
         menu.Items.Add(Ui.Item("Paste", pane.Paste, "Ctrl+Shift+V"));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Ui.Item("Split right", () => Split(false, session, tab, model)));
-        menu.Items.Add(Ui.Item("Split down", () => Split(true, session, tab, model)));
-        menu.Items.Add(Ui.Item("Close pane", () => _ = ClosePane(session, tab, model)));
-        menu.Items.Add(Ui.Item("Restart pane", () => { pane.Stop(); pane.Activate(); }));
+        menu.Items.Add(Ui.Item("Split Right", () => Split(false, session, tab, model)));
+        menu.Items.Add(Ui.Item("Split Down", () => Split(true, session, tab, model)));
+        menu.Items.Add(Ui.Item("Close Pane", () => _ = ClosePane(session, tab, model)));
+        menu.Items.Add(Ui.Item("Restart Pane", () =>
+        {
+            pane.Stop();
+            pane.Activate();
+        }));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Ui.Item("Open in Explorer", () =>
+        {
+            var liveDir = pane.TryGetLiveDirectory() ?? session.Location.Directory;
+            RevealLocationInExplorer(session.Location with { Directory = liveDir }, session);
+        }));
+        menu.Items.Add(Ui.Item("Create Project from Folder", () =>
+            _ = CreateProjectFromPaneFolderAsync(session, model, pane)));
+
         pane.View.ContextMenu = menu;
         return pane;
+    }
+
+    private async Task CreateProjectFromPaneFolderAsync(SessionState session, PaneState model, TerminalPane pane)
+    {
+        var liveDir = pane.TryGetLiveDirectory() ?? session.Location.Directory;
+        if (session.Location.Kind == HostKind.Ssh && pane.Running)
+        {
+            var remoteDir = await SshSessions.TryGetPaneDirectory(session.Location, state.Connections, model.Id);
+            if (!string.IsNullOrWhiteSpace(remoteDir))
+            {
+                model.Directory = remoteDir;
+                liveDir = remoteDir;
+            }
+        }
+
+        try
+        {
+            var validated = await ProjectDirectories.Validate(
+                session.Location with { Directory = liveDir },
+                state.Connections);
+            AttachOrSelectProjectLocation(validated, session.SpaceId, bindLooseSession: session);
+        }
+        catch (Exception error)
+        {
+            Report(error.GetBaseException().Message);
+        }
     }
 
     private static void Detach(FrameworkElement element)
     {
         switch (element.Parent)
         {
-            case Border border: border.Child = null; break;
-            case Panel panel: panel.Children.Remove(element); break;
-            case ContentControl host: host.Content = null; break;
+            case Border border:
+                border.Child = null;
+                break;
+            case Panel panel:
+                panel.Children.Remove(element);
+                break;
+            case ContentControl host:
+                host.Content = null;
+                break;
         }
     }
 
     private static void ActivateWhenReady(TerminalPane pane) =>
-        pane.View.Dispatcher.InvokeAsync(() => { if (pane.View.IsVisible) pane.Activate(); }, DispatcherPriority.Loaded);
+        pane.View.Dispatcher.InvokeAsync(() =>
+        {
+            if (pane.View.IsVisible)
+                pane.Activate();
+        }, DispatcherPriority.Loaded);
 
     private TerminalPane? ActivePane() =>
         active is { } session ? Pane(session, session.ActiveTab, session.ActiveTab.ActivePane) : null;
 
     private async Task RecoverLiveWslThreads()
     {
-        var targets = state.Sessions.Where(session => session.Location.Kind == HostKind.Wsl)
+        var groups = state.Sessions
+            .Where(static session => session.Location.Kind == HostKind.Wsl)
             .SelectMany(session => session.Tabs.SelectMany(tab => tab.Root.Panes()).Select(model =>
                 (session.Location, Model: model, Pane: panes.GetValueOrDefault(model.Id))))
-            .Where(target => target.Model.CodexThread is null && target.Pane?.Running == true)
-            .Select(target => (target.Location, target.Model, Tty: target.Pane!.Device))
-            .Where(target => target.Tty.Length > 0).GroupBy(target => target.Location.Distribution);
-        await Task.WhenAll(targets.Select(async target =>
+            .Where(static target => target.Model.EffectiveConversation is null && target.Pane?.Running == true)
+            .Select(static target => (target.Location, target.Model, Tty: target.Pane!.Device, Agent: target.Pane.AgentKind))
+            .Where(static target => target.Tty.Length > 0)
+            .GroupBy(static target => target.Location.Distribution, StringComparer.OrdinalIgnoreCase);
+
+        await Task.WhenAll(groups.Select(async group =>
         {
-            var entries = target.ToArray();
-            var threads = await WslCheckpoint.InspectThreads(entries[0].Location, entries.Select(entry => entry.Tty).Distinct().ToArray());
+            var entries = group.ToArray();
+            var ttyAgents = new Dictionary<string, SessionAgentKind?>(StringComparer.Ordinal);
             foreach (var entry in entries)
-                if (entry.Model.CodexThread is null && threads.TryGetValue(entry.Tty, out var id)) entry.Model.CodexThread = id;
+                ttyAgents.TryAdd(entry.Tty, entry.Agent);
+
+            var discovered = await AgentProcessIdentity.InspectWslConversationsAsync(entries[0].Location, ttyAgents);
+            foreach (var entry in entries)
+            {
+                if (entry.Model.EffectiveConversation is null && discovered.TryGetValue(entry.Tty, out var saved))
+                    entry.Model.EffectiveConversation = saved;
+            }
         }));
     }
 
@@ -175,10 +341,22 @@ internal sealed partial class MainWindow
             NewTerminal();
             return;
         }
-        var tab = new TerminalTabState { Name = "Terminal " + (session.Tabs.Count + 1) };
-        var target = group ?? DockLayout.Find(DockLayout.Ensure(session), session.FocusedDockTab ?? session.ActiveTab.Id);
+
+        var sourceDir = panes.GetValueOrDefault(session.ActiveTab.ActivePane.Id)?.TryGetLiveDirectory()
+                        ?? session.ActiveTab.ActivePane.Directory
+                        ?? session.Location.Directory;
+        var initialPane = new PaneState { Directory = sourceDir };
+        var tab = new TerminalTabState
+        {
+            Name = "Terminal " + (session.Tabs.Count + 1),
+            Root = new PaneNode { Pane = initialPane },
+            SelectedPane = initialPane.Id
+        };
+
+        var target = group ?? DockLayout.FindLeaf(DockLayout.Ensure(session), session.FocusedDockTab ?? session.ActiveTab.Id);
         session.Tabs.Add(tab);
-        DockLayout.Insert(session, target, tab.Id);
+        session.SelectedTab = tab.Id;
+        DockLayout.Add(session, tab.Id, target, select: true);
         RedrawSession(session);
         ActivateWhenReady(Pane(session, tab, tab.ActivePane));
         QueueSave();
@@ -187,29 +365,46 @@ internal sealed partial class MainWindow
     private void Split(bool vertical, SessionState? session = null, TerminalTabState? tab = null, PaneState? source = null)
     {
         session ??= active;
-        if (session is null) return;
+        if (session is null)
+            return;
         tab ??= session.ActiveTab;
         source ??= tab.ActivePane;
-        var newPane = new PaneState();
-        if (!tab.Root.Divide(source.Id, vertical, newPane)) return;
+
+        var liveSourcePane = panes.GetValueOrDefault(source.Id);
+        var inheritedDir = liveSourcePane?.TryGetLiveDirectory() ?? source.Directory ?? session.Location.Directory;
+        var newPane = new PaneState { Directory = inheritedDir };
+
+        if (!tab.Root.Divide(source.Id, vertical, newPane))
+            return;
+
         tab.SelectedPane = newPane.Id;
+        var createdTerminalPane = Pane(session, tab, newPane);
+        if (session.Location.Kind == HostKind.Ssh && liveSourcePane?.Running == true)
+            createdTerminalPane.InheritDirectoryFromPaneId = source.Id;
+
         RedrawSession(session);
-        ActivateWhenReady(Pane(session, tab, newPane));
+        ActivateWhenReady(createdTerminalPane);
         QueueSave();
     }
 
     private async Task ClosePane(SessionState? session = null, TerminalTabState? tab = null, PaneState? model = null)
     {
         session ??= active;
-        if (session is null) return;
+        if (session is null)
+            return;
         tab ??= session.ActiveTab;
         model ??= tab.ActivePane;
-        if (tab.Root.Split is null) return;
-        if (!await CloseRemote(session, [model.Id])) return;
-        if (!tab.Root.Remove(model.Id)) return;
-        StopPanes([model.Id]);
+        if (tab.Root.Split is null)
+            return;
+        if (!await CloseRemote(session, [model.Id]))
+            return;
+        if (!tab.Root.Remove(model.Id))
+            return;
+
+        StopPanes(session, [model.Id], closeOwnedBrowsers: true);
         tab.SelectedPane = tab.ActivePane.Id;
         RedrawSession(session);
+        RenderAgentsPanel();
         ActivateWhenReady(Pane(session, tab, tab.ActivePane));
         QueueSave();
     }
@@ -217,34 +412,49 @@ internal sealed partial class MainWindow
     private async Task CloseTab(TerminalTabState? tab = null, SessionState? session = null)
     {
         session ??= active;
-        if (session is null) return;
+        if (session is null)
+            return;
+
         if (tab is null && session.FocusedDockTab is Guid focused && session.Tabs.All(item => item.Id != focused))
         {
             CloseDockTab(session, focused);
             return;
         }
-        if (session.Tabs.Count <= 1) return;
+
+        if (session.Tabs.Count <= 1)
+            return;
         tab ??= session.ActiveTab;
-        var ids = tab.Root.Panes().Select(pane => pane.Id).ToArray();
-        if (!await CloseRemote(session, ids)) return;
-        if (session.Tabs.Count <= 1 || !session.Tabs.Remove(tab)) return;
-        StopPanes(ids);
+        var ids = tab.Root.Panes().Select(static pane => pane.Id).ToArray();
+        if (!await CloseRemote(session, ids))
+            return;
+        if (session.Tabs.Count <= 1 || !session.Tabs.Remove(tab))
+            return;
+
+        StopPanes(session, ids, closeOwnedBrowsers: true);
         DockLayout.Close(session, tab.Id);
-        if (session.SelectedTab == tab.Id) session.SelectedTab = session.Tabs[0].Id;
+        if (session.SelectedTab == tab.Id)
+            session.SelectedTab = session.Tabs[0].Id;
+
         RedrawSession(session);
+        RenderAgentsPanel();
         if (session.FocusedDockTab == session.ActiveTab.Id)
             ActivateWhenReady(Pane(session, session.ActiveTab, session.ActiveTab.ActivePane));
         QueueSave();
     }
 
-    private void StopPanes(IEnumerable<Guid> ids)
+    private void StopPanes(SessionState? session, IEnumerable<Guid> ids, bool closeOwnedBrowsers)
     {
-        foreach (var id in ids)
+        var idSet = ids.ToHashSet();
+        foreach (var id in idSet)
         {
             browserTokens.Remove(id);
+            BrowserAgentLaunch.CleanupPane(store.DirectoryPath, id);
             if (panes.Remove(id, out var terminal))
                 terminal.Dispose();
         }
+
+        if (closeOwnedBrowsers && session is not null)
+            CloseOwnedBrowserTabs(session, idSet);
     }
 
     private async Task<bool> CloseRemote(SessionState session, IReadOnlyList<Guid> ids)
@@ -254,7 +464,11 @@ internal sealed partial class MainWindow
             await SshSessions.Close(session.Location, state.Connections, ids);
             return true;
         }
-        catch (Exception error) { Report(error.GetBaseException().Message); return false; }
+        catch (Exception error)
+        {
+            Report(error.GetBaseException().Message);
+            return false;
+        }
     }
 
     private void RestartPane()
@@ -277,18 +491,32 @@ internal sealed partial class MainWindow
             visible.Activate();
             return;
         }
-        var window = new Window { Owner = this, Title = session.Name, Width = 840, Height = 520,
-            Background = Background, Foreground = Foreground,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+
+        var window = new Window
+        {
+            Owner = this,
+            Title = $"{session.Name} — {Termiable.Core.Identity.AppChannel.Title}",
+            Icon = Ui.CreateAppWindowIcon(),
+            Width = 900,
+            Height = 580,
+            FontFamily = Ui.SansFont,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        window.SetResourceReference(BackgroundProperty, Ui.KeyCanvas);
+        window.SetResourceReference(ForegroundProperty, Ui.KeyText);
+
         floating[session.Id] = window;
         RedrawSession(session);
-        if (active == session) Welcome();
+        if (active == session)
+            SelectDefaultSessionForActiveMachine();
+
         window.Closing += (_, _) => ParkBrowsers(window);
         window.Closed += (_, _) =>
         {
             floating.Remove(session.Id);
             window.Content = null;
-            if (closing || !state.Sessions.Contains(session)) return;
+            if (closing || !state.Sessions.Contains(session))
+                return;
             SelectSession(session);
         };
         window.Show();
@@ -302,32 +530,9 @@ internal sealed partial class MainWindow
             ParkBrowsers(window);
             window.Content = BuildDock(session, DockLayout.Ensure(session));
         }
-        else if (active == session)
-            RenderSession();
-    }
-
-    private IEnumerable<(SessionState Session, Guid Pane, TerminalPane Terminal)> AgentPanes()
-    {
-        foreach (var session in OrderedSessions())
-            foreach (var pane in session.Tabs.SelectMany(tab => tab.Root.Panes()))
-                if (panes.TryGetValue(pane.Id, out var terminal) && terminal.Agent.Length != 0)
-                    yield return (session, pane.Id, terminal);
-    }
-
-    private void Agents()
-    {
-        var panel = new StackPanel { Margin = new Thickness(13) };
-        var dialog = Ui.Dialog(this, "Agents", new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        foreach (var agent in AgentPanes())
+        else if (active == session && activeView == WorkspaceViewKind.Projects)
         {
-            var title = agent.Terminal.Title.Length == 0 ? agent.Session.Name : agent.Terminal.Title;
-            panel.Children.Add(Ui.Button($"{agent.Terminal.Agent} · {title}", () =>
-            {
-                dialog.Close();
-                SelectSession(agent.Session, paneId: agent.Pane);
-            }, agent.Terminal.AgentState));
+            RenderSession();
         }
-        if (panel.Children.Count == 0) panel.Children.Add(new TextBlock { Text = "No active agents." });
-        dialog.ShowDialog();
     }
 }

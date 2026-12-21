@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
-using Mimpli.Windows.Control;
+using Termiable.Core.Control;
 
 namespace Mimpli.Windows.Browser;
 
@@ -13,13 +13,26 @@ internal sealed class BrowserProfile(string directory)
     private Task? restoration;
     private readonly SemaphoreSlim gate = new(1);
     private string Store => Path.Combine(directory, "Browser", "session.dpapi");
-    private record SessionCookie(string Name, string Value, string Domain, string Path, bool Secure, bool HttpOnly,
+    private sealed record SessionCookie(
+        string Name,
+        string Value,
+        string Domain,
+        string Path,
+        bool Secure,
+        bool HttpOnly,
         CoreWebView2CookieSameSiteKind SameSite);
 
     internal async Task<CoreWebView2Environment> Environment()
     {
-        try { return await (profile ??= CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(directory, "Browser"))); }
-        catch { profile = null; throw; }
+        try
+        {
+            return await (profile ??= CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(directory, "Browser")));
+        }
+        catch
+        {
+            profile = null;
+            throw;
+        }
     }
 
     internal Task RestoreSession(CoreWebView2CookieManager manager) => restoration ??= Restore(manager);
@@ -47,7 +60,9 @@ internal sealed class BrowserProfile(string directory)
             File.Delete(Store);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
-                                           ArgumentException or COMException or System.ComponentModel.Win32Exception) { }
+                                           ArgumentException or COMException or System.ComponentModel.Win32Exception)
+        {
+        }
     }
 
     internal async Task FlushSession(CoreWebView2CookieManager manager)
@@ -55,26 +70,40 @@ internal sealed class BrowserProfile(string directory)
         await gate.WaitAsync();
         try
         {
-            var cookies = (await manager.GetCookiesAsync("")).Where(cookie => cookie.IsSession).Select(cookie => new SessionCookie(
-                cookie.Name, cookie.Value, cookie.Domain, cookie.Path, cookie.IsSecure, cookie.IsHttpOnly, cookie.SameSite)).ToArray();
+            var cookies = (await manager.GetCookiesAsync(""))
+                .Where(cookie => cookie.IsSession)
+                .Select(cookie => new SessionCookie(
+                    cookie.Name, cookie.Value, cookie.Domain, cookie.Path, cookie.IsSecure, cookie.IsHttpOnly, cookie.SameSite))
+                .ToArray();
             await Task.Run(() =>
             {
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(cookies, ControlWire.Json);
                 try
                 {
-                    if (bytes.Length > 8 * 1024 * 1024) throw new IOException("The browser session snapshot is too large.");
+                    if (bytes.Length > 8 * 1024 * 1024)
+                        throw new IOException("The browser session snapshot is too large.");
                     var temporary = Store + "." + Guid.NewGuid().ToString("N");
                     try
                     {
                         File.WriteAllBytes(temporary, WindowsDataProtection.Transform(bytes, encrypt: true));
                         File.Move(temporary, Store, true);
                     }
-                    finally { File.Delete(temporary); }
+                    finally
+                    {
+                        if (File.Exists(temporary))
+                            File.Delete(temporary);
+                    }
                 }
-                finally { CryptographicOperations.ZeroMemory(bytes); }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(bytes);
+                }
             });
         }
-        finally { gate.Release(); }
+        finally
+        {
+            gate.Release();
+        }
     }
 }
 
@@ -90,7 +119,8 @@ internal static unsafe class WindowsDataProtection
         try
         {
             var input = new Blob { Length = value.Length, Data = pinned.AddrOfPinnedObject() };
-            var succeeded = encrypt ? Protect(ref input, null, 0, 0, 0, 1, out output)
+            var succeeded = encrypt
+                ? Protect(ref input, null, 0, 0, 0, 1, out output)
                 : Unprotect(ref input, 0, 0, 0, 0, 1, out output);
             if (!succeeded) throw new System.ComponentModel.Win32Exception();
             var bytes = new byte[output.Length];
@@ -101,7 +131,8 @@ internal static unsafe class WindowsDataProtection
         {
             if (output.Data != 0)
             {
-                if (!encrypt) CryptographicOperations.ZeroMemory(new Span<byte>((void*)output.Data, output.Length));
+                if (!encrypt)
+                    CryptographicOperations.ZeroMemory(new Span<byte>((void*)output.Data, output.Length));
                 LocalFree(output.Data);
             }
             pinned.Free();

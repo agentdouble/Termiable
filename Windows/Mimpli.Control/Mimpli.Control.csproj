@@ -8,7 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="MimpliChannel" Value="$(MimpliChannel)" />
-    <Compile Include="../Shared/ControlWire.cs" />
-    <EmbeddedResource Include="../Shared/ControlTools.json" LogicalName="Mimpli.ControlTools.json" />
+    <ProjectReference Include="../../Platform/Termiable.Core/Termiable.Core.csproj" />
   </ItemGroup>
 </Project>

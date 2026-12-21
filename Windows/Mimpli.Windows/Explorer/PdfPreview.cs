@@ -20,6 +20,7 @@ internal sealed class PdfPreview : IDisposable
     {
         this.pdf = pdf;
         this.profile = profile;
+        View.SetResourceReference(Border.BackgroundProperty, Ui.KeyCanvas);
         View.Child = browser;
         View.Loaded += (_, _) => _ = Initialize();
     }
@@ -39,22 +40,31 @@ internal sealed class PdfPreview : IDisposable
             core.Settings.IsWebMessageEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultScriptDialogsEnabled = false;
-            core.NavigationStarting += (_, e) => { if (e.Uri != address && e.Uri != "about:blank") e.Cancel = true; };
+            core.NavigationStarting += (_, e) =>
+            {
+                if (e.Uri != address && e.Uri != "about:blank")
+                    e.Cancel = true;
+            };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
             core.WebResourceRequested += (_, e) =>
             {
-                if (e.Request.Uri == address)
-                    e.Response = environment.CreateWebResourceResponse(new MemoryStream(pdf, writable: false), 200, "OK",
-                        "Content-Type: application/pdf\r\nCache-Control: no-store");
-                else
-                    e.Response = environment.CreateWebResourceResponse(Stream.Null, 403, "Forbidden", "");
+                e.Response = e.Request.Uri == address
+                    ? environment.CreateWebResourceResponse(new MemoryStream(pdf, writable: false), 200, "OK",
+                        "Content-Type: application/pdf\r\nCache-Control: no-store")
+                    : environment.CreateWebResourceResponse(Stream.Null, 403, "Forbidden", "");
             };
             core.Navigate(address);
         }
         catch (Exception error)
         {
-            if (!disposed) View.Child = new TextBlock { Text = error.GetBaseException().Message, TextWrapping = TextWrapping.Wrap };
+            if (!disposed)
+            {
+                var label = Ui.Label(error.GetBaseException().Message, muted: true);
+                label.Margin = new Thickness(14);
+                label.TextWrapping = TextWrapping.Wrap;
+                View.Child = label;
+            }
         }
     }
 

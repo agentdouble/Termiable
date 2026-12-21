@@ -6,9 +6,17 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
+using Mimpli.Windows.Kanban;
+using Mimpli.Windows.SoftwareFactory;
 using Mimpli.Windows.Terminal;
-using Mimpli.Windows.Workspace;
-using Mimpli.Windows.Control;
+using Termiable.Core.Agents;
+using Termiable.Core.Chatable;
+using Termiable.Core.Execution;
+using Termiable.Core.Explorer;
+using Termiable.Core.Identity;
+using Termiable.Core.Kanban;
+using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
 
@@ -16,17 +24,79 @@ internal sealed partial class MainWindow : Window
 {
     private readonly WorkspaceStore store;
     private readonly WorkspaceState state;
+    private readonly KanbanStore kanbanStore;
+    private readonly ChatableStore chatableStore;
+    private readonly RemoteReconnectMonitor reconnectMonitor = new();
     private readonly DispatcherTimer saving;
-    private readonly TreeView sidebar = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent,
-        Padding = new Thickness(7, 5, 7, 8) };
-    private readonly ContentControl body = new();
-    private readonly TextBlock feedback = new() { Margin = new Thickness(8, 2, 8, 2), TextWrapping = TextWrapping.Wrap };
+    private readonly DispatcherTimer agentsClock;
+
+    // 3-Column Mistral Layout Elements
     private readonly Grid frame = new();
-    private readonly WindowArtwork artwork = new();
+    private readonly StackPanel railTopStack = new() { Margin = new Thickness(0, 8, 0, 4) };
+    private readonly StackPanel railBottomStack = new() { Margin = new Thickness(0, 4, 0, 8) };
+    private readonly Border sidebarColumnBorder = new() { BorderThickness = new Thickness(0, 0, 1, 0) };
+    private readonly Grid sidebarLayoutGrid = new();
+    private readonly TextBlock activeMachineTitleLabel = new()
+    {
+        FontFamily = Ui.MonoFont,
+        FontSize = 11.5,
+        FontWeight = FontWeights.Bold,
+        VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis
+    };
+    private readonly TreeView sidebar = new()
+    {
+        BorderThickness = new Thickness(0),
+        Background = Brushes.Transparent,
+        Padding = new Thickness(6, 4, 6, 8)
+    };
+    private readonly GridSplitter agentsSplitter = new()
+    {
+        Height = 5,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        Background = Brushes.Transparent,
+        ShowsPreview = true,
+        ResizeDirection = GridResizeDirection.Rows,
+        ResizeBehavior = GridResizeBehavior.PreviousAndNext
+    };
+    private readonly Border agentsPanelBorder = new() { BorderThickness = new Thickness(0, 1, 0, 0) };
+    private readonly TextBlock agentsCountBadge = new()
+    {
+        FontFamily = Ui.MonoFont,
+        FontSize = 11,
+        FontWeight = FontWeights.SemiBold,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    private Button? agentsSortButton;
+    private readonly ScrollViewer agentsListScroll = new()
+    {
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+    };
+    private readonly StackPanel agentsListStack = new() { Margin = new Thickness(6, 2, 6, 6) };
+
+    private readonly ContentControl body = new();
+    private readonly Border feedbackBorder = new()
+    {
+        BorderThickness = new Thickness(0, 1, 0, 0),
+        Padding = new Thickness(12, 5, 12, 5),
+        Visibility = Visibility.Collapsed
+    };
+    private readonly TextBlock feedback = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+
     private readonly Dictionary<Guid, TerminalPane> panes = [];
     private readonly Dictionary<Guid, Window> floating = [];
     private readonly Dictionary<Guid, TreeViewItem> sidebarRows = [];
+    private readonly List<string> discoveredWslDistributions = [];
+
+    private WorkspaceViewKind activeView = WorkspaceViewKind.Projects;
+    private KanbanBoardDocument cachedLocalKanbanBoard = new();
+    private KanbanPanel? kanbanPanel;
+    private SoftwareFactoryPanel? softwareFactoryPanel;
+    private ArchivedProjectsPanel? archivedProjectsPanel;
     private SessionState? active;
+    private bool systemEventsSubscribed;
     private bool closing;
     private bool shutdownComplete;
     private bool updatingSidebar;
@@ -35,54 +105,216 @@ internal sealed partial class MainWindow : Window
     {
         this.store = store;
         state = store.Load();
+        kanbanStore = new KanbanStore(customDataDirectory: store.DirectoryPath, isPrimaryStore: store.IsPrimary);
+        chatableStore = new ChatableStore(store.DirectoryPath);
+
+        try
+        {
+            cachedLocalKanbanBoard = kanbanStore.Load().Document;
+            kanbanStore.BoardChanged += OnKanbanBoardChanged;
+            kanbanStore.StartWatching();
+        }
+        catch
+        {
+            cachedLocalKanbanBoard = new KanbanBoardDocument();
+        }
+
         Title = AppChannel.Title;
-        Width = 1220;
-        Height = 790;
-        MinWidth = 720;
-        MinHeight = 420;
+        Icon = Ui.CreateAppWindowIcon();
+        Width = 1320;
+        Height = 830;
+        MinWidth = 780;
+        MinHeight = 460;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
         saving = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
-        saving.Tick += (_, _) => { saving.Stop(); Save(); };
+        saving.Tick += (_, _) =>
+        {
+            saving.Stop();
+            Save();
+        };
+
+        agentsClock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(15) };
+        agentsClock.Tick += (_, _) =>
+        {
+            if (IsVisible && WindowState != WindowState.Minimized && !state.Preferences.HideSidebar)
+                RenderAgentsPanel();
+        };
+
+        reconnectMonitor.WakeOrNetworkChanged += wokeFromSleep =>
+        {
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (closing) return;
+                foreach (var pane in panes.Values)
+                    pane.RecycleAfterWake(wokeFromSleep);
+            }, DispatcherPriority.Background);
+        };
+
+        NormalizeActiveMachineScope();
         SetupWindow();
         UpdateAppearance();
-        RenderSidebar();
-        Loaded += (_, _) =>
-        {
-            StartControl();
-            var selected = state.Sessions.FirstOrDefault(session => session.Id == state.SelectedSession);
-            if (selected is not null) SelectSession(selected);
-            else Welcome();
-            if (store.IsPrimary)
-            {
-                usageClock.Start();
-                _ = RefreshUsage();
-            }
-        };
+
+        Loaded += OnWindowLoaded;
         PreviewKeyDown += HandleShortcut;
         Closing += OnClosing;
     }
 
+    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (OperatingSystem.IsWindows() && !systemEventsSubscribed)
+        {
+            SystemEvents.UserPreferenceChanged += OnSystemUserPreferenceChanged;
+            systemEventsSubscribed = true;
+        }
+
+        var activeSessionIds = state.Sessions.Select(static s => s.Id).ToHashSet();
+        ExplorerRecovery.PruneOrphanedSessions(store.DirectoryPath, activeSessionIds);
+        var activePaneIds = state.Sessions
+            .SelectMany(static s => s.Tabs)
+            .SelectMany(static t => t.Root.Panes())
+            .Select(static p => p.Id)
+            .ToHashSet();
+        BrowserAgentLaunch.CleanupStale(store.DirectoryPath, activePaneIds);
+
+        StartControl();
+        agentsClock.Start();
+
+        var selected = state.Sessions.FirstOrDefault(session => session.Id == state.SelectedSession);
+        if (selected is not null && !IsSessionProjectArchived(selected))
+        {
+            state.ActiveConnectionId = selected.Location.ConnectionId;
+            state.ActiveDistribution = selected.Location.Kind == HostKind.Wsl ? selected.Location.Distribution : null;
+            RenderRail();
+            RenderSidebar();
+            SelectSession(selected);
+        }
+        else
+        {
+            SelectDefaultSessionForActiveMachine();
+        }
+
+        RenderAgentsPanel();
+
+        if (store.IsPrimary)
+        {
+            usageClock.Start();
+            _ = RefreshUsage();
+        }
+
+        _ = DiscoverWslDistributionsAsync();
+    }
+
+    private void OnSystemUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (closing) return;
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)
+        {
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (!closing && state.Preferences.AppearanceMode == InterfaceAppearanceMode.System)
+                    UpdateAppearance();
+            }, DispatcherPriority.Background);
+        }
+    }
+
+    private void OnKanbanBoardChanged(object? sender, KanbanLoadSnapshot snapshot)
+    {
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (closing) return;
+            cachedLocalKanbanBoard = snapshot.Document;
+            RenderSidebar();
+        }, DispatcherPriority.Background);
+    }
+
+    private async Task DiscoverWslDistributionsAsync()
+    {
+        try
+        {
+            var found = await CommandRunner.WslDistributions();
+            if (closing || found.Length == 0)
+                return;
+
+            var changed = false;
+            foreach (var distro in found)
+            {
+                if (!string.IsNullOrWhiteSpace(distro) &&
+                    !discoveredWslDistributions.Contains(distro, StringComparer.OrdinalIgnoreCase))
+                {
+                    discoveredWslDistributions.Add(distro);
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                RenderRail();
+                kanbanPanel?.RefreshMachinesAndReload();
+                softwareFactoryPanel?.RefreshMachinesAndReload();
+            }
+        }
+        catch
+        {
+            // WSL is optional on Windows machines without Windows Subsystem for Linux enabled.
+        }
+    }
+
+    internal IReadOnlyList<string> GetKnownWslDistributions()
+    {
+        var set = new HashSet<string>(discoveredWslDistributions, StringComparer.OrdinalIgnoreCase);
+        foreach (var space in state.Spaces)
+        {
+            if (!string.IsNullOrWhiteSpace(space.Distribution))
+                set.Add(space.Distribution);
+        }
+        foreach (var project in state.Projects)
+        {
+            if (project.Location.Kind == HostKind.Wsl && !string.IsNullOrWhiteSpace(project.Location.Distribution))
+                set.Add(project.Location.Distribution);
+        }
+        foreach (var session in state.Sessions)
+        {
+            if (session.Location.Kind == HostKind.Wsl && !string.IsNullOrWhiteSpace(session.Location.Distribution))
+                set.Add(session.Location.Distribution);
+        }
+        if (!string.IsNullOrWhiteSpace(state.ActiveDistribution))
+            set.Add(state.ActiveDistribution);
+        return set.OrderBy(static d => d, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     private void SetupWindow()
     {
+        SetResourceReference(BackgroundProperty, Ui.KeyCanvas);
+        SetResourceReference(ForegroundProperty, Ui.KeyText);
+        FontFamily = Ui.SansFont;
+
         var outer = new DockPanel();
-        var layers = new Grid();
-        layers.Children.Add(artwork);
-        layers.Children.Add(outer);
-        Content = layers;
-        var icon = new Uri(Path.Combine(AppContext.BaseDirectory, "Artwork", "Mimpli.ico"));
-        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(icon);
-        var menu = new Menu { Padding = new Thickness(4, 3, 4, 3) };
+
+        // Top Menu Bar
+        var menu = new Menu { Padding = new Thickness(6, 3, 6, 3) };
         DockPanel.SetDock(menu, Dock.Top);
         outer.Children.Add(menu);
+
         var file = new MenuItem { Header = "_File" };
         file.Items.Add(Ui.Item("New terminal", NewTerminal, "Ctrl+Shift+N"));
+        file.Items.Add(Ui.Item("New Chatable", () =>
+        {
+            if (active is { } s)
+            {
+                SwitchView(WorkspaceViewKind.Projects);
+                OpenChatable(s, null);
+            }
+        }));
         file.Items.Add(Ui.Item("New terminal window", OpenStandalone, "Ctrl+Alt+N"));
-        file.Items.Add(Ui.Item("New project…", () => _ = AddProject(null, true)));
-        file.Items.Add(Ui.Item("Existing folder…", () => _ = AddProject(null, false)));
-        file.Items.Add(Ui.Item("New space…", NewSpace));
+        file.Items.Add(new Separator());
+        file.Items.Add(Ui.Item("New project…", () => _ = AddProject(null, create: true)));
+        file.Items.Add(Ui.Item("Existing folder…", () => _ = AddProject(null, create: false)));
+        file.Items.Add(Ui.Item("New space…", () => NewSpaceForMachine(state.ActiveConnectionId, state.ActiveDistribution)));
         file.Items.Add(new Separator());
         file.Items.Add(Ui.Item("Exit", Close));
         menu.Items.Add(file);
+
         var terminal = new MenuItem { Header = "_Terminal" };
         terminal.Items.Add(Ui.Item("New tab", AddTerminalTab, "Ctrl+Shift+T"));
         terminal.Items.Add(Ui.Item("Split right", () => Split(false), "Ctrl+Shift+D"));
@@ -94,117 +326,362 @@ internal sealed partial class MainWindow : Window
         terminal.Items.Add(Ui.Item("Copy", () => ActivePane()?.Copy(), "Ctrl+Shift+C"));
         terminal.Items.Add(Ui.Item("Paste", () => ActivePane()?.Paste(), "Ctrl+Shift+V"));
         menu.Items.Add(terminal);
+
         var view = new MenuItem { Header = "_View" };
-        view.Items.Add(Ui.Item("Sidebar", ToggleSidebar, "Ctrl+Shift+B"));
-        view.Items.Add(Ui.Item("Agents", Agents));
-        view.Items.Add(Ui.Item("Settings", Settings));
+        view.Items.Add(Ui.Item("Toggle Sidebar", ToggleSidebar, "Ctrl+Shift+B"));
+        view.Items.Add(new Separator());
+        view.Items.Add(Ui.Item("Projects", () => SwitchView(WorkspaceViewKind.Projects)));
+        view.Items.Add(Ui.Item("Kanban", () => SwitchView(WorkspaceViewKind.Kanban)));
+        view.Items.Add(Ui.Item("SoftwareFactory", () => SwitchView(WorkspaceViewKind.Factory)));
+        view.Items.Add(Ui.Item("Archived Projects", () => SwitchView(WorkspaceViewKind.ArchivedProjects)));
+        view.Items.Add(Ui.Item("Settings", () => SwitchView(WorkspaceViewKind.Settings)));
         menu.Items.Add(view);
-        DockPanel.SetDock(feedback, Dock.Bottom);
-        feedback.Visibility = Visibility.Collapsed;
-        outer.Children.Add(feedback);
-        outer.Children.Add(frame);
-        frame.ColumnDefinitions.Add(new() { Width = new GridLength(252), MinWidth = 0 });
-        frame.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        var left = new DockPanel();
-        Grid.SetColumn(left, 0);
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 4, 6, 4) };
-        controls.Children.Add(Ui.Button("☰", ToggleSidebar, "Sidebar"));
-        var add = Ui.Button("+ New", () => { });
-        add.Click += (_, _) => Ui.Menu(add, Ui.Item("Space…", NewSpace),
-            Ui.Item("New project…", () => _ = AddProject(null, true)),
-            Ui.Item("Existing folder…", () => _ = AddProject(null, false)),
-            Ui.Item("Terminal", () => _ = ChooseTerminal()));
-        controls.Children.Add(add);
-        DockPanel.SetDock(controls, Dock.Top);
-        left.Children.Add(controls);
-        var footer = new StackPanel { Margin = new Thickness(6, 4, 6, 7) };
-        footer.Children.Add(BuildUsage());
-        var footerNavigation = new StackPanel { Orientation = Orientation.Horizontal };
-        footerNavigation.Children.Add(Ui.Button("Agents", Agents));
-        footerNavigation.Children.Add(Ui.Button("Settings", Settings));
-        footer.Children.Add(footerNavigation);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        left.Children.Add(footer);
-        left.Children.Add(sidebar);
-        frame.Children.Add(left);
-        var main = new DockPanel { Margin = new Thickness(5, 4, 7, 7) };
-        Grid.SetColumn(main, 1);
-        main.Children.Add(body);
-        Grid.SetColumn(parking, 1);
+
+        // Bottom Feedback Bar
+        feedbackBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
+        feedbackBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+        feedback.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
+        var fbDock = new DockPanel();
+        var closeFb = Ui.FlatButton("✕", () => Report(null), "Dismiss");
+        closeFb.Padding = new Thickness(6, 1, 6, 1);
+        closeFb.MinHeight = 20;
+        DockPanel.SetDock(closeFb, Dock.Right);
+        fbDock.Children.Add(closeFb);
+        fbDock.Children.Add(feedback);
+        feedbackBorder.Child = fbDock;
+        DockPanel.SetDock(feedbackBorder, Dock.Bottom);
+        outer.Children.Add(feedbackBorder);
+
+        // 3-Column Frame: [Col 0: 48px Rail] [Col 1: 252px Machine Sidebar + Agents] [Col 2: * Canvas]
+        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(252), MinWidth = 0 });
+        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        // Column 0: Fixed 48px Workspace Rail (always visible even when sidebar is collapsed)
+        var railBorder = new Border
+        {
+            Width = 48,
+            BorderThickness = new Thickness(0, 0, 1, 0)
+        };
+        railBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
+        railBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+
+        var railDock = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(railBottomStack, Dock.Bottom);
+        railDock.Children.Add(railBottomStack);
+        var railTopScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = railTopStack
+        };
+        railDock.Children.Add(railTopScroll);
+        railBorder.Child = railDock;
+        Grid.SetColumn(railBorder, 0);
+        frame.Children.Add(railBorder);
+
+        // Column 1: Collapsible 252px Machine-Scoped Sidebar + Draggable Splitter + Running Agents Panel
+        sidebarColumnBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
+        sidebarColumnBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+
+        var sidebarOuterDock = new DockPanel();
+        sidebarOuterDock.Children.Add(BuildSidebarColumnHeader());
+
+        sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 80 });
+        sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0) });
+        sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34) });
+
+        Grid.SetRow(sidebar, 0);
+        sidebarLayoutGrid.Children.Add(sidebar);
+
+        agentsSplitter.DragCompleted += (_, _) =>
+        {
+            var newHeight = sidebarLayoutGrid.RowDefinitions[2].ActualHeight;
+            if (newHeight >= 72)
+            {
+                state.Preferences.SidebarAgentsHeight = Math.Clamp(newHeight, 90, 520);
+                QueueSave();
+            }
+        };
+        Grid.SetRow(agentsSplitter, 1);
+        sidebarLayoutGrid.Children.Add(agentsSplitter);
+
+        BuildAgentsPanel();
+        Grid.SetRow(agentsPanelBorder, 2);
+        sidebarLayoutGrid.Children.Add(agentsPanelBorder);
+
+        sidebarOuterDock.Children.Add(sidebarLayoutGrid);
+        sidebarColumnBorder.Child = sidebarOuterDock;
+        Grid.SetColumn(sidebarColumnBorder, 1);
+        frame.Children.Add(sidebarColumnBorder);
+
+        // Column 2: Main Canvas + Hidden WebView2 Parking Surface
+        Grid.SetColumn(parking, 2);
         Panel.SetZIndex(parking, -1);
         KeyboardNavigation.SetTabNavigation(parking, KeyboardNavigationMode.None);
         frame.Children.Add(parking);
-        frame.Children.Add(main);
+
+        var mainSurface = new Border { Padding = new Thickness(0), Child = body };
+        mainSurface.SetResourceReference(Border.BackgroundProperty, Ui.KeyCanvas);
+        Grid.SetColumn(mainSurface, 2);
+        frame.Children.Add(mainSurface);
+
+        outer.Children.Add(frame);
+        Content = outer;
+
+        BuildUsageRings();
+
         sidebar.SelectedItemChanged += (_, e) =>
         {
             if (!updatingSidebar && (e.NewValue as TreeViewItem)?.Tag is SessionState session)
+            {
+                SwitchView(WorkspaceViewKind.Projects);
                 SelectSession(session, updateSidebar: false);
+            }
         };
     }
 
+    internal void SwitchView(WorkspaceViewKind nextView, SoftwareFactorySubTab? sfTab = null, int? settingsTabIndex = null)
+    {
+        if (activeView == WorkspaceViewKind.Projects && nextView != WorkspaceViewKind.Projects)
+            ParkBrowsers(body);
+
+        activeView = nextView;
+        RenderRail();
+
+        switch (nextView)
+        {
+            case WorkspaceViewKind.Projects:
+                if (active is not null && state.Sessions.Contains(active) && !IsSessionProjectArchived(active))
+                    RenderSession();
+                else
+                    SelectDefaultSessionForActiveMachine();
+                break;
+
+            case WorkspaceViewKind.Kanban:
+                body.Content = EnsureKanbanPanel().View;
+                break;
+
+            case WorkspaceViewKind.Factory:
+                var sf = EnsureSoftwareFactoryPanel();
+                if (sfTab.HasValue)
+                    sf.SelectSubTab(sfTab.Value);
+                body.Content = sf.View;
+                break;
+
+            case WorkspaceViewKind.ArchivedProjects:
+                var archived = EnsureArchivedProjectsPanel();
+                archived.Refresh();
+                body.Content = archived.View;
+                break;
+
+            case WorkspaceViewKind.Settings:
+                body.Content = BuildInlineSettingsView(settingsTabIndex);
+                break;
+        }
+    }
+
+    private KanbanPanel EnsureKanbanPanel()
+    {
+        if (kanbanPanel is not null)
+            return kanbanPanel;
+
+        kanbanPanel = new KanbanPanel(
+            owner: this,
+            workspace: state,
+            localStore: kanbanStore,
+            getWslDistributions: GetKnownWslDistributions,
+            queueSave: QueueSave,
+            openSfSettings: () => SwitchView(WorkspaceViewKind.Factory, SoftwareFactorySubTab.Settings),
+            openUrl: OpenUrl);
+        kanbanPanel.LocalBoardUpdated += () =>
+        {
+            try
+            {
+                cachedLocalKanbanBoard = kanbanStore.Load().Document;
+                RenderSidebar();
+            }
+            catch { }
+        };
+        return kanbanPanel;
+    }
+
+    private SoftwareFactoryPanel EnsureSoftwareFactoryPanel() =>
+        softwareFactoryPanel ??= new SoftwareFactoryPanel(
+            owner: this,
+            workspace: state,
+            getWslDistributions: GetKnownWslDistributions,
+            queueSave: QueueSave,
+            openUrl: OpenUrl);
+
+    private ArchivedProjectsPanel EnsureArchivedProjectsPanel() =>
+        archivedProjectsPanel ??= new ArchivedProjectsPanel(
+            workspace: state,
+            onRestore: RestoreArchivedProject,
+            onRemove: project => RemoveProject(project, confirm: true));
+
     private void UpdateAppearance()
     {
-        var dark = state.Preferences.Dark;
-        Background = Ui.Brush(dark ? 0x26364bu : 0xe0e8efu);
-        Foreground = Ui.Brush(0xf0e6d3);
-        artwork.SetNight(dark);
+        var palette = WorkspaceTheme.ForMode(state.Preferences.AppearanceMode);
+        state.Preferences.Dark = palette.IsNight;
+        Ui.ApplyTheme(palette);
+
         var treeStyle = new Style(typeof(TreeViewItem));
-        treeStyle.Setters.Add(new Setter(TreeViewItem.ForegroundProperty, Foreground));
-        treeStyle.Setters.Add(new Setter(TreeViewItem.PaddingProperty, new Thickness(3, 3, 3, 3)));
+        treeStyle.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(Ui.KeyText)));
+        treeStyle.Setters.Add(new Setter(Control.FontFamilyProperty, Ui.SansFont));
+        treeStyle.Setters.Add(new Setter(Control.FontSizeProperty, 12.5));
+        treeStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(3, 2, 3, 2)));
         sidebar.ItemContainerStyle = treeStyle;
-        frame.ColumnDefinitions[0].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 252);
-        foreach (var pane in panes.Values) pane.Appearance();
+
+        frame.ColumnDefinitions[1].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 252);
+        sidebarColumnBorder.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
+
+        RenderRail();
+        RenderSidebar();
+        RenderAgentsPanel();
+        RefreshUsageRingVisuals();
+
+        foreach (var pane in panes.Values)
+            pane.Appearance();
+        foreach (var explorer in explorers.Values)
+            explorer.ApplyTheme();
+        foreach (var diff in gitDiffs.Values)
+            diff.ApplyTheme();
+        foreach (var chat in chatables.Values)
+            chat.ApplyTheme();
+        kanbanPanel?.ApplyTheme();
+        softwareFactoryPanel?.ApplyTheme();
+        archivedProjectsPanel?.ApplyTheme();
+        settingsSfView?.ApplyTheme();
+
+        if (activeView == WorkspaceViewKind.Projects)
+        {
+            if (active is not null)
+                RenderSession();
+            else
+                Welcome();
+        }
+    }
+
+    private void ToggleDayNightQuick()
+    {
+        var currentlyNight = Ui.Theme.IsNight;
+        state.Preferences.AppearanceMode = currentlyNight
+            ? InterfaceAppearanceMode.Day
+            : InterfaceAppearanceMode.Night;
+        UpdateAppearance();
+        QueueSave();
     }
 
     private void ToggleSidebar()
     {
         state.Preferences.HideSidebar = !state.Preferences.HideSidebar;
-        UpdateAppearance();
+        frame.ColumnDefinitions[1].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 252);
+        sidebarColumnBorder.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
+        if (!state.Preferences.HideSidebar)
+            RenderAgentsPanel();
         QueueSave();
     }
 
     private void Welcome()
     {
         ParkBrowsers(body);
-        var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        panel.Children.Add(new TextBlock { Text = "Mimpli", FontSize = 38, FontWeight = FontWeights.SemiBold,
-            TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 0, 0, 14) });
-        panel.Children.Add(Ui.Button("Open a project", () => _ = AddProject(null, false)));
-        panel.Children.Add(Ui.Button("New terminal", () => _ = ChooseTerminal()));
+        var panel = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 420
+        };
+
+        var iconImg = new Image
+        {
+            Source = Ui.CreateAppWindowIcon(),
+            Width = 56,
+            Height = 56,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 14)
+        };
+        RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
+        panel.Children.Add(iconImg);
+
+        var heading = Ui.Label(AppChannel.Title, size: 28, bold: true);
+        heading.HorizontalAlignment = HorizontalAlignment.Center;
+        panel.Children.Add(heading);
+
+        var machineTag = Ui.Label(ActiveMachineDisplayTitle(), size: 12, muted: true, mono: true);
+        machineTag.HorizontalAlignment = HorizontalAlignment.Center;
+        machineTag.Margin = new Thickness(0, 4, 0, 18);
+        panel.Children.Add(machineTag);
+
+        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        actions.Children.Add(Ui.PrimaryButton("Open Folder…", () => _ = AddProject(null, create: false)));
+        actions.Children.Add(Ui.Button("New Project…", () => _ = AddProject(null, create: true)));
+        actions.Children.Add(Ui.Button("New Terminal", () => _ = ChooseTerminal()));
+        panel.Children.Add(actions);
+
         body.Content = panel;
     }
 
-    private void SelectSession(SessionState session, bool updateSidebar = true, Guid? paneId = null)
+    private void SelectSession(SessionState session, bool updateSidebar = true, Guid? paneId = null, Guid? dockTabId = null)
     {
         if (floating.TryGetValue(session.Id, out var window))
         {
             window.Activate();
             return;
         }
+
+        if (activeView != WorkspaceViewKind.Projects)
+        {
+            activeView = WorkspaceViewKind.Projects;
+            RenderRail();
+        }
+
         active = session;
         state.SelectedSession = session.Id;
-        if (paneId is Guid requested)
+
+        if (!BelongsToMachine(session.Location, state.ActiveConnectionId, state.ActiveDistribution))
         {
-            var tab = session.Tabs.FirstOrDefault(tab => tab.Root.Panes().Any(pane => pane.Id == requested));
+            state.ActiveConnectionId = session.Location.ConnectionId;
+            state.ActiveDistribution = session.Location.Kind == HostKind.Wsl ? session.Location.Distribution : null;
+            RenderRail();
+            RenderSidebar();
+        }
+
+        if (paneId is Guid requestedPane)
+        {
+            var tab = session.Tabs.FirstOrDefault(t => t.Root.Panes().Any(p => p.Id == requestedPane));
             if (tab is not null)
             {
                 session.SelectedTab = tab.Id;
-                tab.SelectedPane = requested;
+                tab.SelectedPane = requestedPane;
                 DockLayout.Ensure(session);
                 DockLayout.Select(session, tab.Id);
             }
         }
+        else if (dockTabId is Guid requestedTab)
+        {
+            DockLayout.Ensure(session);
+            DockLayout.Select(session, requestedTab);
+        }
+
         RenderSession();
-        if (updateSidebar && sidebarRows.TryGetValue(session.Id, out var row)) row.IsSelected = true;
+        if (updateSidebar && sidebarRows.TryGetValue(session.Id, out var row))
+            row.IsSelected = true;
+
         if (session.FocusedDockTab == session.ActiveTab.Id)
             ActivateWhenReady(Pane(session, session.ActiveTab, session.ActiveTab.ActivePane));
-        if (store.IsPrimary && !state.Preferences.HideSidebar) _ = RefreshUsage();
+        else if (session.FocusedDockTab is Guid chatId && chatables.TryGetValue(chatId, out var chatPanel))
+            _ = Dispatcher.InvokeAsync(chatPanel.FocusComposer, DispatcherPriority.Loaded);
+
+        if (store.IsPrimary && !state.Preferences.HideSidebar)
+            _ = RefreshUsage();
         QueueSave();
     }
 
     private void QueueSave()
     {
-        if (closing || saving.IsEnabled) return;
+        if (closing || saving.IsEnabled)
+            return;
         saving.Start();
     }
 
@@ -223,38 +700,76 @@ internal sealed partial class MainWindow : Window
 
     private async void OnClosing(object? sender, CancelEventArgs args)
     {
-        if (shutdownComplete) return;
+        if (shutdownComplete)
+            return;
         args.Cancel = true;
-        if (closing) return;
+        if (closing)
+            return;
         if (controlBusy || changing.Count > 0)
         {
-            Report("Mimpli is finishing a workspace operation.");
+            Report($"{AppChannel.Title} is finishing a workspace operation.");
             return;
         }
+
         closing = true;
         saving.Stop();
         usageClock.Stop();
+        agentsClock.Stop();
+
+        if (OperatingSystem.IsWindows() && systemEventsSubscribed)
+        {
+            SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
+            systemEventsSubscribed = false;
+        }
+
         await RecoverLiveWslThreads();
-        try { store.Save(state); }
+
+        try
+        {
+            store.Save(state);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            if (MessageBox.Show(this, error.Message + "\n\nClose without saving?", Title,
-                    MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            if (MessageBox.Show(
+                    this,
+                    error.Message + "\n\nClose without saving?",
+                    Title,
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning) != MessageBoxResult.Yes)
             {
                 closing = false;
-                if (store.IsPrimary) usageClock.Start();
+                agentsClock.Start();
+                if (store.IsPrimary)
+                    usageClock.Start();
                 return;
             }
         }
+
         try
         {
-            if (browserProfile is not null && browsers.Values.Select(browser => browser.Core).FirstOrDefault(core => core is not null) is { } core)
+            if (browserProfile is not null &&
+                browsers.Values.Select(static browser => browser.Core).FirstOrDefault(static core => core is not null) is { } core)
+            {
                 await browserProfile.FlushSession(core.CookieManager).WaitAsync(TimeSpan.FromSeconds(2));
+            }
         }
-        catch (Exception) { }
-        foreach (var pane in panes.Values) pane.Dispose();
-        foreach (var session in state.Sessions) DisposeSessionTabs(session);
+        catch
+        {
+            // Best-effort cookie flush on shutdown.
+        }
+
+        reconnectMonitor.Dispose();
+        foreach (var pane in panes.Values)
+            pane.Dispose();
+        foreach (var session in state.Sessions)
+            DisposeSessionTabs(session, detachRemoteChatableOnly: true);
+
+        kanbanPanel?.Dispose();
+        softwareFactoryPanel?.Dispose();
+        kanbanStore.BoardChanged -= OnKanbanBoardChanged;
+        kanbanStore.Dispose();
         control?.Dispose();
+
         shutdownComplete = true;
         _ = Dispatcher.InvokeAsync(Close, DispatcherPriority.Send);
     }
@@ -262,13 +777,58 @@ internal sealed partial class MainWindow : Window
     private void Report(string? text)
     {
         feedback.Text = text ?? "";
-        feedback.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        feedbackBorder.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OpenUrl(string url)
     {
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch (Win32Exception error) { Report(error.Message); }
+        if (string.IsNullOrWhiteSpace(url))
+            return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Win32Exception error)
+        {
+            Report(error.Message);
+        }
+    }
+
+    private void RevealLocationInExplorer(ExecutionLocation location, SessionState? fallbackSession = null)
+    {
+        if (location.Kind == HostKind.Ssh)
+        {
+            var targetSession = fallbackSession
+                ?? state.Sessions.FirstOrDefault(s => s.Location.Kind == HostKind.Ssh && s.Location.ConnectionId == location.ConnectionId);
+            if (targetSession is not null)
+            {
+                SelectSession(targetSession);
+                OpenExplorer(targetSession, null);
+            }
+            return;
+        }
+
+        var winPath = location.Kind == HostKind.Wsl
+            ? $@"\\wsl.localhost\{location.Distribution}{AppChannel.ExpandHome(location.Directory).Replace('/', '\\')}"
+            : AppChannel.ExpandHome(location.Directory);
+
+        if (string.IsNullOrWhiteSpace(winPath) || winPath.Any(char.IsControl))
+            return;
+
+        try
+        {
+            var explorerExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            var start = new ProcessStartInfo(explorerExe) { UseShellExecute = false };
+            if (File.Exists(winPath))
+                start.ArgumentList.Add("/select," + winPath);
+            else
+                start.ArgumentList.Add(winPath);
+            Process.Start(start);
+        }
+        catch (Exception error)
+        {
+            Report(error.GetBaseException().Message);
+        }
     }
 
     private void OpenTerminalLink(SessionState session, string address)
@@ -278,6 +838,7 @@ internal sealed partial class MainWindow : Window
             OpenUrl(address);
             return;
         }
+
         if (session.Location.Kind == HostKind.Ssh)
         {
             OpenExplorer(session, null);
@@ -285,46 +846,79 @@ internal sealed partial class MainWindow : Window
                 explorer.OpenLink(session.Location with { Directory = Uri.UnescapeDataString(url.AbsolutePath) });
             return;
         }
+
         var path = session.Location.Kind == HostKind.Wsl
-            ? $"\\\\wsl.localhost\\{session.Location.Distribution}" + Uri.UnescapeDataString(url.AbsolutePath).Replace('/', '\\')
+            ? $@"\\wsl.localhost\{session.Location.Distribution}" + Uri.UnescapeDataString(url.AbsolutePath).Replace('/', '\\')
             : url.LocalPath;
-        if (!Path.IsPathFullyQualified(path) || path.Any(char.IsControl)) return;
+        if (!Path.IsPathFullyQualified(path) || path.Any(char.IsControl))
+            return;
+
         try
         {
             var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
             {
                 UseShellExecute = false
             };
-            start.ArgumentList.Add("/select," + path);
+            start.ArgumentList.Add(File.Exists(path) ? "/select," + path : path);
             Process.Start(start);
         }
-        catch (Win32Exception error) { Report(error.GetBaseException().Message); }
+        catch (Exception error)
+        {
+            Report(error.GetBaseException().Message);
+        }
     }
 
     private void HandleShortcut(object sender, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var modifiers = Keyboard.Modifiers;
-        if (!modifiers.HasFlag(ModifierKeys.Control)) return;
+        if (!modifiers.HasFlag(ModifierKeys.Control))
+            return;
+
         var shortcut = Shortcuts.FirstOrDefault(candidate =>
         {
             var gesture = ShortcutFor(candidate.Name);
             return gesture.Key == key && gesture.Modifiers == modifiers;
         });
-        if (shortcut is null) return;
+        if (shortcut is null)
+            return;
+
         switch (shortcut.Name)
         {
-            case "New terminal": NewTerminal(); break;
-            case "New window": OpenStandalone(); break;
-            case "New tab": AddTerminalTab(); break;
-            case "Split right": Split(false); break;
-            case "Split down": Split(true); break;
-            case "Close pane": _ = ClosePane(); break;
-            case "Close tab": _ = CloseTab(); break;
-            case "Sidebar": ToggleSidebar(); break;
+            case "New terminal":
+                NewTerminal();
+                break;
+            case "New window":
+                OpenStandalone();
+                break;
+            case "New tab":
+                AddTerminalTab();
+                break;
+            case "Split right":
+                Split(false);
+                break;
+            case "Split down":
+                Split(true);
+                break;
+            case "Close pane":
+                _ = ClosePane();
+                break;
+            case "Close tab":
+                _ = CloseTab();
+                break;
+            case "Sidebar":
+                ToggleSidebar();
+                break;
             default:
-                var agent = AgentPanes().Skip(shortcut.Name[^1] - '1').FirstOrDefault();
-                if (agent.Session is not null) SelectSession(agent.Session, paneId: agent.Pane);
+                if (shortcut.Name.StartsWith("Agent ", StringComparison.Ordinal) &&
+                    int.TryParse(shortcut.Name.AsSpan(6), out var agentNumber))
+                {
+                    var ordered = SidebarAgentsAggregator.OrderedForShortcuts(
+                        BuildLiveAgentEntries(),
+                        state.Preferences.SidebarAgentsSortRecent);
+                    if (SidebarAgentsAggregator.GetShortcutTarget(ordered, agentNumber) is { } target)
+                        JumpToAgent(target);
+                }
                 break;
         }
         e.Handled = true;

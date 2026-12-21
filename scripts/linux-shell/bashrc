@@ -1,0 +1,12 @@
+if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
+elif [ -r "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
+elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"
+elif [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
+. "$MIMPLI_SHELL_ROOT/prompt.sh"
+. "$MIMPLI_SHELL_ROOT/agents.sh"
+if declare -p PROMPT_COMMAND 2>/dev/null | grep -q '^declare -a'; then
+    PROMPT_COMMAND+=(_mimpli_report_directory)
+else
+    PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }_mimpli_report_directory"
+fi
+_mimpli_resume_once

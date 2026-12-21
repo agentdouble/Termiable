@@ -2,17 +2,18 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
-using Mimpli.Windows.Workspace;
+using Termiable.Core.Execution;
+using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
 
 internal sealed class LocationDialog
 {
     private readonly Window dialog;
-    private readonly ComboBox choices = new() { Margin = new Thickness(0, 3, 0, 9), MinHeight = 28 };
-    private readonly TextBox path = new() { MinHeight = 28, MinWidth = 200 };
-    private readonly TextBox name = new() { MinHeight = 28, Margin = new Thickness(0, 3, 0, 10) };
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 4) };
+    private readonly ComboBox choices = new() { Margin = new Thickness(0, 4, 0, 10), MinHeight = 30 };
+    private readonly TextBox path = new() { MinHeight = 30, MinWidth = 220 };
+    private readonly TextBox name = new() { MinHeight = 30, Margin = new Thickness(0, 4, 0, 10) };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6) };
     private readonly WorkspaceState workspace;
     private readonly bool create;
     private readonly bool terminal;
@@ -25,53 +26,113 @@ internal sealed class LocationDialog
         public override string ToString() => Title;
     }
 
-    internal LocationDialog(Window owner, WorkspaceState workspace, bool create = false, bool terminal = false)
+    internal LocationDialog(
+        Window owner,
+        WorkspaceState workspace,
+        bool create = false,
+        bool terminal = false,
+        Guid? preferredConnectionId = null,
+        string? preferredDistribution = null)
     {
         this.workspace = workspace;
         this.create = create;
         this.terminal = terminal;
+        status.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
+
         var panel = new StackPanel { Margin = new Thickness(16) };
-        dialog = Ui.Dialog(owner, terminal ? "New terminal" : create ? "New project" : "Open project", panel);
-        panel.Children.Add(new TextBlock { Text = "Machine" });
+        dialog = Ui.Dialog(owner, terminal ? "New Terminal" : create ? "New Project" : "Open Existing Folder", panel, width: 480);
+
+        panel.Children.Add(Ui.Label("Machine", muted: true));
         panel.Children.Add(choices);
+
         if (create)
         {
-            panel.Children.Add(new TextBlock { Text = "Name" });
+            panel.Children.Add(Ui.Label("Project name", muted: true));
             panel.Children.Add(name);
         }
-        panel.Children.Add(new TextBlock { Text = create ? "Projects folder" : "Folder" });
-        var row = new DockPanel { Margin = new Thickness(0, 3, 0, 4) };
+
+        panel.Children.Add(Ui.Label(create ? "Projects folder" : "Folder", muted: true));
+        var row = new DockPanel { Margin = new Thickness(0, 4, 0, 6) };
         var browse = Ui.Button("Browse…", () => _ = Browse());
+        browse.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(browse, Dock.Right);
         row.Children.Add(browse);
         row.Children.Add(path);
         panel.Children.Add(row);
         panel.Children.Add(status);
-        accept = Ui.AcceptCancel(panel, dialog, () => { _ = Accept(); return false; }, create ? "Create" : "Open");
-        choices.SelectionChanged += (_, _) => { if (choices.SelectedItem is Choice selected) path.Text = selected.Location.Directory; };
-        choices.Items.Add(new Choice("Windows", create
-            ? ExecutionLocation.Home with { Directory = workspace.Preferences.ProjectsRoot }
-            : ExecutionLocation.Home));
+
+        accept = Ui.AcceptCancel(panel, dialog, () =>
+        {
+            _ = Accept();
+            return false;
+        }, create ? "Create" : "Open");
+
+        choices.SelectionChanged += (_, _) =>
+        {
+            if (choices.SelectedItem is Choice selected)
+                path.Text = selected.Location.Directory;
+        };
+
+        choices.Items.Add(new Choice(
+            "Windows",
+            create
+                ? ExecutionLocation.Home with { Directory = workspace.Preferences.ProjectsRoot }
+                : ExecutionLocation.Home));
+
         foreach (var connection in workspace.Connections)
-            choices.Items.Add(new Choice(connection.Name, new(HostKind.Ssh, terminal ? "~" : connection.ProjectsRoot,
-                ConnectionId: connection.Id)));
-        choices.SelectedIndex = 0;
+        {
+            var item = new Choice(
+                connection.Name,
+                new ExecutionLocation(HostKind.Ssh, terminal ? "~" : connection.ProjectsRoot, ConnectionId: connection.Id));
+            choices.Items.Add(item);
+            if (preferredConnectionId == connection.Id)
+                choices.SelectedItem = item;
+        }
+
+        if (choices.SelectedIndex < 0)
+            choices.SelectedIndex = 0;
+
         dialog.Loaded += async (_, _) =>
         {
             try
             {
-                foreach (var distro in await CommandRunner.WslDistributions())
-                    choices.Items.Add(new Choice($"{distro} (WSL)", new(HostKind.Wsl, create ? "~/Projects" : "~", distro)));
+                var knownWsl = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in await CommandRunner.WslDistributions())
+                    knownWsl.Add(d);
+                if (!string.IsNullOrWhiteSpace(preferredDistribution))
+                    knownWsl.Add(preferredDistribution);
+
+                foreach (var distro in knownWsl.OrderBy(static d => d, StringComparer.OrdinalIgnoreCase))
+                {
+                    var item = new Choice(
+                        $"{distro} (WSL)",
+                        new ExecutionLocation(HostKind.Wsl, create ? "~/Projects" : "~", distro));
+                    choices.Items.Add(item);
+                    if (preferredConnectionId is null &&
+                        !string.IsNullOrWhiteSpace(preferredDistribution) &&
+                        string.Equals(distro, preferredDistribution, StringComparison.OrdinalIgnoreCase))
+                    {
+                        choices.SelectedItem = item;
+                    }
+                }
             }
-            catch (Exception) { }
+            catch
+            {
+                // Ignore WSL enumeration failure when WSL is not installed.
+            }
+
+            if (create)
+                name.Focus();
+            else
+                path.Focus();
         };
     }
 
     internal ExecutionLocation? Show() => dialog.ShowDialog() == true ? result : null;
 
-    private ExecutionLocation Location()
+    private ExecutionLocation SelectedLocation()
     {
-        var choice = (Choice)choices.SelectedItem;
+        var choice = (Choice)(choices.SelectedItem ?? choices.Items[0]!);
         return choice.Location with { Directory = path.Text.Trim() };
     }
 
@@ -83,46 +144,64 @@ internal sealed class LocationDialog
         status.Text = "";
         try
         {
-            var chosen = Location();
+            var chosen = SelectedLocation();
             result = create
                 ? await ProjectDirectories.Create(chosen, name.Text.Trim(), workspace.Connections)
                 : await ProjectDirectories.Validate(chosen, workspace.Connections);
-            if (dialog.IsVisible) dialog.DialogResult = true;
+            if (dialog.IsVisible)
+                dialog.DialogResult = true;
         }
-        catch (Exception error) { status.Text = error.GetBaseException().Message; }
-        finally { accepting = false; accept.IsEnabled = true; }
+        catch (Exception error)
+        {
+            status.Text = error.GetBaseException().Message;
+        }
+        finally
+        {
+            accepting = false;
+            accept.IsEnabled = true;
+        }
     }
 
     private async Task Browse()
     {
-        var selected = Location();
-        if (selected.Kind == HostKind.Windows)
+        var selected = SelectedLocation();
+        if (selected.Kind == HostKind.Local)
         {
-            var picker = new OpenFolderDialog { InitialDirectory = Directory.Exists(selected.Directory)
-                ? selected.Directory : ExecutionLocation.Home.Directory };
-            if (picker.ShowDialog(dialog) == true) path.Text = picker.FolderName;
+            var picker = new OpenFolderDialog
+            {
+                InitialDirectory = Directory.Exists(selected.Directory) ? selected.Directory : ExecutionLocation.Home.Directory
+            };
+            if (picker.ShowDialog(dialog) == true)
+                path.Text = picker.FolderName;
             return;
         }
 
-        var panel = new StackPanel { Margin = new Thickness(12) };
-        var folder = new TextBox { Text = selected.Directory, Margin = new Thickness(0, 0, 0, 5) };
-        var list = new ListBox { Height = 260 };
-        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
+        var panel = new StackPanel { Margin = new Thickness(14) };
+        var folder = new TextBox { Text = selected.Directory, Margin = new Thickness(0, 0, 0, 6) };
+        var list = new ListBox { Height = 260, Margin = new Thickness(0, 6, 0, 6) };
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) };
+        message.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
+
         panel.Children.Add(folder);
-        var pickerWindow = Ui.Dialog(dialog, "Choose folder", panel, 540);
+        var pickerWindow = Ui.Dialog(dialog, "Choose Folder", panel, 540);
+
         async Task Reload(string destination)
         {
             try
             {
-                var folders = await ProjectDirectories.Browse(selected with { Directory = destination }, workspace.Connections);
-                folder.Text = folders.Path;
-                list.ItemsSource = folders.Directories;
+                var browsed = await ProjectDirectories.Browse(selected with { Directory = destination }, workspace.Connections);
+                folder.Text = browsed.Path;
+                list.ItemsSource = browsed.Folders;
                 message.Text = "";
             }
-            catch (Exception error) { message.Text = error.GetBaseException().Message; }
+            catch (Exception error)
+            {
+                message.Text = error.GetBaseException().Message;
+            }
         }
+
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        buttons.Children.Add(Ui.Button("Open path", () => _ = Reload(folder.Text.Trim())));
+        buttons.Children.Add(Ui.Button("Open Path", () => _ = Reload(folder.Text.Trim())));
         buttons.Children.Add(Ui.Button("Parent", () =>
         {
             var current = folder.Text.TrimEnd('/');
@@ -132,9 +211,19 @@ internal sealed class LocationDialog
         panel.Children.Add(buttons);
         panel.Children.Add(list);
         panel.Children.Add(message);
-        list.MouseDoubleClick += (_, _) => { if (list.SelectedItem is string child) _ = Reload(child); };
+
+        list.MouseDoubleClick += (_, _) =>
+        {
+            if (list.SelectedItem is string child)
+            {
+                var baseDir = folder.Text == "/" ? "" : folder.Text.TrimEnd('/');
+                _ = Reload(baseDir + "/" + child);
+            }
+        };
+
         Ui.AcceptCancel(panel, pickerWindow, () => folder.Text.Length > 0, "Choose");
         _ = Reload(selected.Directory);
-        if (pickerWindow.ShowDialog() == true) path.Text = folder.Text;
+        if (pickerWindow.ShowDialog() == true)
+            path.Text = folder.Text;
     }
 }

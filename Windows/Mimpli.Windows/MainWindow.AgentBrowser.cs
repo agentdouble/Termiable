@@ -1,9 +1,14 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
+using System.Windows;
+using System.Windows.Input;
 using Mimpli.Windows.Browser;
-using Mimpli.Windows.Control;
-using Mimpli.Windows.Terminal;
-using Mimpli.Windows.Workspace;
+using Termiable.Core.Agents;
+using Termiable.Core.Control;
+using Termiable.Core.Execution;
+using Termiable.Core.Terminal;
+using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
 
@@ -13,88 +18,206 @@ internal sealed partial class MainWindow
 
     private ConsoleCommand ConfigureTerminal(ExecutionLocation location, PaneState pane, ConsoleCommand command)
     {
-        if (location.Kind == HostKind.Ssh) return command;
-        var environment = new Dictionary<string, string> { ["MIMPLI_PANE_ID"] = pane.Id.ToString(),
-            ["TERM_PROGRAM"] = "Mimpli", ["COLORTERM"] = "truecolor",
-            ["MIMPLI_BROWSER_TOKEN"] = "", ["MIMPLI_RESUME_THREAD"] = pane.CodexThread?.ToString() ?? "" };
-        var shellRoot = Path.Combine(AppContext.BaseDirectory, "Shell");
+        if (location.Kind == HostKind.Ssh)
+            return command;
+
+        var saved = pane.EffectiveConversation;
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["MIMPLI_PANE_ID"] = pane.Id.ToString("D"),
+            ["TERM_PROGRAM"] = "Termiable",
+            ["COLORTERM"] = "truecolor",
+            ["MIMPLI_BROWSER_TOKEN"] = "",
+            ["MIMPLI_AGY_BROWSER_DIR"] = "",
+            ["MIMPLI_PI_BROWSER_EXT"] = "",
+            ["MIMPLI_RESUME_AGENT"] = saved?.Agent ?? "",
+            ["MIMPLI_RESUME_ID"] = saved?.Id ?? "",
+            ["MIMPLI_RESUME_THREAD"] = pane.CodexThread?.ToString() ?? ""
+        };
+
+        var shellRoot = ResolveShellRootDirectory();
         environment["MIMPLI_SHELL_ROOT"] = shellRoot;
         browserTokens.Remove(pane.Id);
+
+        var isWsl = location.Kind == HostKind.Wsl;
+
         if (control is not null)
         {
-            environment["MIMPLI_CONTROL_EXE"] = control.Executable;
+            var controlExe = control.Address.Executable ?? ControlServer.ResolveControlExecutable();
+            environment["MIMPLI_CONTROL_EXE"] = controlExe;
             environment["MIMPLI_CONTROL_CONFIG"] = control.Registration;
+
             if (state.Preferences.AgentBrowser)
             {
-                var token = ControlServer.Token();
+                var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
                 browserTokens[pane.Id] = token;
                 environment["MIMPLI_BROWSER_TOKEN"] = token;
+
+                try
+                {
+                    var paneFiles = BrowserAgentLaunch.PreparePane(
+                        profileDir: store.DirectoryPath,
+                        paneId: pane.Id,
+                        controlExecutable: controlExe,
+                        accessConfigPath: control.Registration,
+                        browserToken: token,
+                        forWsl: isWsl);
+                    environment["MIMPLI_AGY_BROWSER_DIR"] = paneFiles.ShellAgyWorkspaceDir;
+                    environment["MIMPLI_PI_BROWSER_EXT"] = paneFiles.ShellPiExtensionPath;
+                }
+                catch
+                {
+                    // Continue launching terminal even if MCP helper directory write fails.
+                }
             }
-            else environment["MIMPLI_BROWSER_TOKEN"] = "";
+            else
+            {
+                BrowserAgentLaunch.CleanupPane(store.DirectoryPath, pane.Id);
+            }
         }
-        if (location.Kind == HostKind.Wsl)
+
+        if (isWsl)
         {
-            if (skillInstaller is not null) _ = skillInstaller.Enroll(location);
-            environment["WSLENV"] = WslEnvironment(environment.Keys);
+            if (skillInstaller is not null)
+                _ = skillInstaller.EnrollAsync(location);
+
+            environment["WSLENV"] = BuildWslEnvironmentVar(environment.Keys);
             return command with
             {
-                Arguments = ["--distribution", location.Distribution!, "--cd", location.Directory, "--exec", "/bin/sh", "-c",
-                    "exec /bin/sh \"$MIMPLI_SHELL_ROOT/wsl-run.sh\""],
+                Arguments =
+                [
+                    "--distribution", location.Distribution!,
+                    "--cd", location.Directory,
+                    "--exec", "/bin/sh", "-c",
+                    "exec /bin/sh \"$MIMPLI_SHELL_ROOT/wsl-run.sh\""
+                ],
                 Environment = environment
             };
         }
-        var startup = Convert.ToBase64String(Encoding.Unicode.GetBytes(File.ReadAllText(Path.Combine(shellRoot, "mimpli.ps1"))));
-        return command with
+
+        var psScriptPath = Path.Combine(shellRoot, "mimpli.ps1");
+        if (File.Exists(psScriptPath))
         {
-            Arguments = ["-NoLogo", "-NoExit", "-EncodedCommand", startup],
-            Environment = environment
-        };
+            var startup = Convert.ToBase64String(Encoding.Unicode.GetBytes(File.ReadAllText(psScriptPath)));
+            return command with
+            {
+                Arguments = ["-NoLogo", "-NoExit", "-EncodedCommand", startup],
+                Environment = environment
+            };
+        }
+
+        return command with { Environment = environment };
     }
 
-    private static string WslEnvironment(IEnumerable<string> keys)
+    private static string ResolveShellRootDirectory()
     {
-        var existing = (Environment.GetEnvironmentVariable("WSLENV") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries)
-            .Where(pair => !keys.Contains(pair.Split('/')[0], StringComparer.OrdinalIgnoreCase));
-        var routed = keys.Select(key => key is "MIMPLI_CONTROL_EXE" or "MIMPLI_CONTROL_CONFIG" or "MIMPLI_SHELL_ROOT" ? key + "/p" : key);
+        var bundled = Path.Combine(AppContext.BaseDirectory, "Shell");
+        if (Directory.Exists(bundled))
+            return bundled;
+
+        var dir = AppContext.BaseDirectory;
+        for (var i = 0; i < 8 && dir is not null; i++, dir = Path.GetDirectoryName(dir))
+        {
+            var repoShell = Path.Combine(dir, "scripts", "windows-shell");
+            if (Directory.Exists(repoShell))
+                return repoShell;
+        }
+        return bundled;
+    }
+
+    private static string BuildWslEnvironmentVar(IEnumerable<string> keys)
+    {
+        var keyList = keys.ToArray();
+        var existing = (Environment.GetEnvironmentVariable("WSLENV") ?? "")
+            .Split(':', StringSplitOptions.RemoveEmptyEntries)
+            .Where(pair => !keyList.Contains(pair.Split('/')[0], StringComparer.OrdinalIgnoreCase));
+
+        // MIMPLI_CONTROL_EXE, MIMPLI_CONTROL_CONFIG and MIMPLI_SHELL_ROOT are Windows paths that WSL translates via /p.
+        // MIMPLI_AGY_BROWSER_DIR and MIMPLI_PI_BROWSER_EXT are already formatted as /mnt/<drive>/... by BrowserAgentLaunch.PreparePane(forWsl: true).
+        var routed = keyList.Select(static key =>
+            key is "MIMPLI_CONTROL_EXE" or "MIMPLI_CONTROL_CONFIG" or "MIMPLI_SHELL_ROOT"
+                ? key + "/p"
+                : key);
+
         return string.Join(':', existing.Concat(routed));
+    }
+
+    private static bool ConstantTimeTokenMatches(string? left, string? right)
+    {
+        if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right))
+            return false;
+        var a = Encoding.UTF8.GetBytes(left);
+        var b = Encoding.UTF8.GetBytes(right);
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
     }
 
     private async Task<object> BrowserControl(Guid owner, ControlRequest request, CancellationToken cancellation)
     {
         ToolSchemas.Validate(ToolSchemas.Browser, request.Tool, request.Arguments);
-        void Owner()
+
+        void VerifyOwner()
         {
             cancellation.ThrowIfCancellationRequested();
-            if (!state.Preferences.AgentBrowser || !browserTokens.TryGetValue(owner, out var current) ||
-                !ControlServer.Matches(request.Token, current) || panes.GetValueOrDefault(owner)?.Running != true)
+            if (!state.Preferences.AgentBrowser ||
+                !browserTokens.TryGetValue(owner, out var currentToken) ||
+                !ConstantTimeTokenMatches(request.Token, currentToken) ||
+                panes.GetValueOrDefault(owner)?.Running != true)
+            {
                 throw new InvalidOperationException("The agent browser connection has been revoked.");
+            }
         }
-        Owner();
+
+        VerifyOwner();
         var (session, ownerTab, _) = FindPane(owner);
         if (session.Location.Kind == HostKind.Ssh)
             throw new InvalidOperationException("Agent Browser belongs to local Windows and WSL sessions.");
+
         switch (request.Tool)
         {
             case "browser_accounts":
-            case "browser_login":
-                throw new InvalidOperationException("Connect a compatible Password for Agents companion to use saved accounts.");
+            {
+                var broker = await PasswordBrokerClient.SendAsync("accounts", cancellation: cancellation);
+                var accounts = broker.TryGetProperty("accounts", out var accEl) ? accEl : ControlWire.Empty;
+                return BrowserAutomation.Text(new { accounts });
+            }
+
             case "browser_tabs":
-                return BrowserAutomation.Text(session.BrowserTabs.Where(tab => tab.OwnerPaneId == owner)
-                    .Select(tab => new { id = tab.Id, url = tab.Url, title = tab.Title }));
+            {
+                return BrowserAutomation.Text(session.BrowserTabs
+                    .Where(tab => tab.OwnerPaneId == owner)
+                    .Select(tab => new
+                    {
+                        id = tab.Id,
+                        url = tab.Url,
+                        title = tab.Title,
+                        needs_approval = tab.NeedsApproval
+                    }));
+            }
+
             case "browser_open":
+            {
                 var url = String(request.Arguments, "url")!;
-                if (!BrowserPane.Allowed(url)) throw new InvalidOperationException("Use an HTTP or HTTPS address, or about:blank.");
+                if (!BrowserPane.Allowed(url))
+                    throw new InvalidOperationException("Use an HTTP or HTTPS address, or about:blank.");
+
                 var model = new BrowserTabState { Url = url, OwnerPaneId = owner };
-                var group = DockLayout.Find(DockLayout.Ensure(session), ownerTab.Id)!;
+                var root = DockLayout.Ensure(session);
+                var group = DockLayout.FindLeaf(root, ownerTab.Id) ?? DockLayout.FirstLeaf(root);
                 session.BrowserTabs.Add(model);
-                group.Tabs.Add(model.Id);
+
+                // Add as a background tab (select: false) so terminal keyboard focus is never stolen!
+                var focusedBefore = Keyboard.FocusedElement;
+                DockLayout.Add(session, model.Id, group, select: false);
+
                 var created = Browser(session, model);
                 Park(created);
                 try
                 {
                     await created.Open().WaitAsync(cancellation);
-                    Owner();
+                    VerifyOwner();
                     RedrawSession(session);
+                    if (focusedBefore is UIElement el && el.IsVisible)
+                        el.Focus();
                     QueueSave();
                     return BrowserAutomation.Text(new { id = model.Id, url = model.Url, title = model.Title });
                 }
@@ -103,24 +226,37 @@ internal sealed partial class MainWindow
                     CloseDockTab(session, model.Id);
                     throw;
                 }
+            }
         }
 
         var tabId = Id(request.Arguments, "tab") ?? Guid.Empty;
-        var target = session.BrowserTabs.FirstOrDefault(tab => tab.Id == tabId && tab.OwnerPaneId == owner) ??
-            throw new InvalidOperationException("This agent does not own the requested tab.");
+        var target = session.BrowserTabs.FirstOrDefault(tab => tab.Id == tabId && tab.OwnerPaneId == owner)
+                     ?? throw new InvalidOperationException("This agent does not own the requested tab.");
+
         if (request.Tool == "browser_close")
         {
             CloseDockTab(session, target.Id);
             return BrowserAutomation.Text(new { closed = target.Id });
         }
-        void Authorize()
+
+        void AuthorizeTab()
         {
-            Owner();
+            VerifyOwner();
             if (!session.BrowserTabs.Contains(target) || target.OwnerPaneId != owner)
                 throw new InvalidOperationException("The tab no longer belongs to this agent.");
         }
+
         var page = Browser(session, target);
-        if (page.View.Parent is null) Park(page);
-        return await BrowserAutomation.Act(page, request.Tool, request.Arguments, Authorize, cancellation);
+        if (page.View.Parent is null)
+            Park(page);
+
+        if (request.Tool == "browser_login")
+        {
+            var account = String(request.Arguments, "account")
+                          ?? throw new InvalidDataException("Missing argument: account.");
+            return await BrowserAutomation.PerformBrokerLogin(page, account, AuthorizeTab, cancellation);
+        }
+
+        return await BrowserAutomation.Act(page, request.Tool, request.Arguments, AuthorizeTab, cancellation);
     }
 }

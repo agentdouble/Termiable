@@ -2,8 +2,8 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
-using Mimpli.Windows.Control;
-using Mimpli.Windows.Workspace;
+using Termiable.Core.Identity;
+using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
 
@@ -21,7 +21,9 @@ internal static class App
         try
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-            return app.Run(new MainWindow(new WorkspaceStore(directory)));
+            Ui.InstallApplicationStyles(app);
+            var store = new WorkspaceStore(directory);
+            return app.Run(new MainWindow(store));
         }
         catch (Exception error)
         {

@@ -3,5 +3,11 @@
 dist/
 .DS_Store
 __pycache__/
+/Platform/**/bin/
+/Platform/**/obj/
 /Windows/**/bin/
 /Windows/**/obj/
+/Linux/**/bin/
+/Linux/**/obj/
+/Linux/Native/*.o
+/Linux/Native/*.so

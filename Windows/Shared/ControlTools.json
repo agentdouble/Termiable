@@ -5,7 +5,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List spaces, projects, SSH connection IDs, sessions, tabs and live panes, including selection and channel.",
+    "description": "List spaces, projects, SSH connection IDs, sessions, tabs and live panes, including selection, Kanban board summary and channel.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -20,10 +20,17 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Create and save a space.",
+    "description": "Create and save a space on the local machine, WSL distribution or an SSH machine.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "distribution": {
+          "description": "WSL distribution name on Windows. Mutually exclusive with connection_id.",
+          "type": "string"
+        },
         "name": {
           "type": "string"
         }
@@ -48,15 +55,15 @@
         "connection_id": {
           "type": "string"
         },
+        "distribution": {
+          "description": "WSL distribution name. Mutually exclusive with connection_id.",
+          "type": "string"
+        },
         "name": {
           "type": "string"
         },
         "space_id": {
           "type": "string"
-        },
-        "distribution": {
-          "type": "string",
-          "description": "WSL distribution name. Mutually exclusive with connection_id."
         }
       },
       "required": [
@@ -72,11 +79,15 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Attach an existing absolute folder (or ~/ path). Reattaching the same machine/path returns the existing project.",
+    "description": "Attach an existing absolute folder (or ~/ path). Reattaching the same machine/path returns and unarchives the existing project.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "connection_id": {
+          "type": "string"
+        },
+        "distribution": {
+          "description": "WSL distribution name. Mutually exclusive with connection_id.",
           "type": "string"
         },
         "path": {
@@ -84,10 +95,6 @@
         },
         "space_id": {
           "type": "string"
-        },
-        "distribution": {
-          "type": "string",
-          "description": "WSL distribution name. Mutually exclusive with connection_id."
         }
       },
       "required": [
@@ -103,7 +110,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Rename an item in Mimpli; project folders stay at their current paths.",
+    "description": "Rename an item in Termiable; project folders stay at their current paths.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -147,6 +154,7 @@
         "destination_kind": {
           "enum": [
             "root",
+            "machine",
             "space",
             "project"
           ],
@@ -188,6 +196,10 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "distribution": {
+          "description": "WSL distribution name. Mutually exclusive with connection_id.",
+          "type": "string"
+        },
         "isolated": {
           "type": "boolean"
         },
@@ -199,10 +211,6 @@
         },
         "space_id": {
           "type": "string"
-        },
-        "distribution": {
-          "type": "string",
-          "description": "WSL distribution name. Mutually exclusive with connection_id."
         }
       },
       "required": [],
@@ -216,7 +224,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Select a space, project, session, terminal pane, Chrome tab or File Explorer tab in the main window.",
+    "description": "Select a machine, space, project, session, terminal pane or dock tab in the main window.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -225,6 +233,7 @@
         },
         "kind": {
           "enum": [
+            "machine",
             "space",
             "project",
             "session",
@@ -248,7 +257,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Expand/collapse a space or project. Collapsing a space also folds its projects, keeping their terminals running.",
+    "description": "Expand/collapse a machine, space or project. Collapsing a space or machine folds its projects while keeping terminals running.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -260,6 +269,7 @@
         },
         "kind": {
           "enum": [
+            "machine",
             "space",
             "project"
           ],
@@ -281,14 +291,15 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Show Projects, Agents or Settings in the main window.",
+    "description": "Show Projects, Kanban, SoftwareFactory or Settings in the main window.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "view": {
           "enum": [
             "projects",
-            "agents",
+            "kanban",
+            "factory",
             "settings"
           ],
           "type": "string"
@@ -300,6 +311,217 @@
       "type": "object"
     },
     "name": "mimpli_view"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List Kanban tickets, optionally filtered by project or status.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "project_path": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "rejected",
+            "ideas",
+            "todo",
+            "in_progress",
+            "review",
+            "merge",
+            "done"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_kanban_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a ticket on the Kanban board under file lock.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "needs_attention": {
+          "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "pr_url": {
+          "type": "string"
+        },
+        "pr_urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "progress": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "project_path": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "review_feedback": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "rejected",
+            "ideas",
+            "todo",
+            "in_progress",
+            "review",
+            "merge",
+            "done"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_kanban_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Update an existing Kanban ticket, append a user reply, pause/resume or request resumption.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "needs_attention": {
+          "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "pr_url": {
+          "type": "string"
+        },
+        "pr_urls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "progress": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "project_path": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "resume_requested": {
+          "type": "boolean"
+        },
+        "review_feedback": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "rejected",
+            "ideas",
+            "todo",
+            "in_progress",
+            "review",
+            "merge",
+            "done"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_kanban_update"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Delete a Kanban ticket by ID.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_kanban_delete"
   },
   {
     "annotations": {
@@ -361,7 +583,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Split a pane and start another terminal in the same session.",
+    "description": "Split a pane and start another terminal in the same session, inheriting the source pane working directory.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -411,7 +633,46 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Move a Terminal, Chrome or File Explorer tab beside another tab, or merge into its group. Both tabs must belong to the same open session. Keeps their processes and ownership.",
+    "description": "Open a multi-agent Chatable tab in a session (optionally split beside the active terminal) and send an optional initial prompt.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "enum": [
+            "agy",
+            "claude",
+            "codex"
+          ],
+          "type": "string"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "pane_id": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "split": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_chatable_open"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Move a Terminal, Chatable, Chrome, File Explorer or Git Diff tab beside another tab, or merge into its group. Both tabs must belong to the same open session.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -447,7 +708,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Remove a space (ungroup its contents), project, session, pane or tab. Stops removed terminals; remote processes are terminated too. Keeps project files and archives isolated worktrees on their machine. Cannot remove the last pane/tab; remove its session instead.",
+    "description": "Remove a space (ungroup its contents), project, session, pane or tab. Stops removed terminals; remote processes are terminated too. Keeps project files and archives isolated worktrees on their machine.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Termiable</AssemblyName>
+    <RootNamespace>Termiable.Linux</RootNamespace>
+    <MimpliChannel Condition="'$(MimpliChannel)' == ''">dev</MimpliChannel>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="MimpliChannel" Value="$(MimpliChannel)" />
+    <AssemblyMetadata Include="MimpliRevision" Value="$(MimpliRevision)" />
+    <ProjectReference Include="../../Platform/Termiable.Core/Termiable.Core.csproj" />
+    <Content Include="../../scripts/remote-session/**/*"
+             Exclude="../../scripts/remote-session/**/__pycache__/**/*;../../scripts/remote-session/test_*.py;../../scripts/remote-session/.gitignore"
+             Link="RemoteSession/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../scripts/claude-code/**/*"
+             Link="RemoteSession/ClaudeCode/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../scripts/linux-shell/**/*"
+             Link="Shell/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../skills/**/*"
+             Link="Skills/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

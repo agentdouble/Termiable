@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Termiable.Core</AssemblyName>
+    <RootNamespace>Termiable.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mimpli" />
+    <InternalsVisibleTo Include="Termiable" />
+    <InternalsVisibleTo Include="Termiable.Linux" />
+    <InternalsVisibleTo Include="Mimpli.Control" />
+    <InternalsVisibleTo Include="Mimpli.Smoke" />
+    <EmbeddedResource Include="../../Windows/Shared/ControlTools.json" LogicalName="Mimpli.ControlTools.json" />
+    <EmbeddedResource Include="../../Sources/AgentBrowserCore/Resources/page.js;../../Sources/AgentBrowserCore/Resources/cursor.js;../../Sources/AgentBrowserCore/Resources/popups.js"
+                      LogicalName="Mimpli.Browser.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

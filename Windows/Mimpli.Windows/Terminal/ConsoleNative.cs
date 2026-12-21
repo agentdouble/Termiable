@@ -7,11 +7,21 @@ namespace Mimpli.Windows.Terminal;
 internal static class ConsoleNative
 {
     private const string Kernel = "kernel32.dll";
+    private const string NtDll = "ntdll.dll";
+    private const string User = "user32.dll";
+
     internal const uint SuspendedWithAttributes = 0x00080004;
     internal const uint UnicodeEnvironment = 0x00000400;
     internal const int JobExtendedLimits = 9;
     internal const uint KillOnJobClose = 0x2000;
     internal static readonly nint PseudoconsoleAttribute = 0x00020016;
+
+    internal const uint TH32CS_SNAPPROCESS = 0x00000002;
+    internal static readonly nint INVALID_HANDLE_VALUE = -1;
+    internal const uint PROCESS_QUERY_INFORMATION = 0x0400;
+    internal const uint PROCESS_VM_READ = 0x0010;
+    internal const uint MAPVK_VK_TO_VSC = 0;
+    internal const uint MAPVK_VK_TO_CHAR = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct Coord(short Columns, short Rows);
@@ -65,6 +75,42 @@ internal static class ConsoleNative
         internal nuint ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct ProcessEntry32W
+    {
+        internal uint Size;
+        internal uint Usage;
+        internal uint ProcessId;
+        internal nint DefaultHeapId;
+        internal uint ModuleId;
+        internal uint Threads;
+        internal uint ParentProcessId;
+        internal int PriClassBase;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        internal string ExeFile;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ProcessBasicInformation
+    {
+        internal nint ExitStatus;
+        internal nint PebBaseAddress;
+        internal nint AffinityMask;
+        internal nint BasePriority;
+        internal nuint UniqueProcessId;
+        internal nuint InheritedFromUniqueProcessId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct UnicodeString64
+    {
+        internal ushort Length;
+        internal ushort MaximumLength;
+        internal uint Padding;
+        internal nint Buffer;
+    }
+
     [DllImport(Kernel, SetLastError = true)]
     internal static extern bool CreatePipe(out SafeFileHandle input, out SafeFileHandle output, nint security, int size);
 
@@ -106,4 +152,43 @@ internal static class ConsoleNative
 
     [DllImport(Kernel, SetLastError = true)]
     internal static extern bool TerminateProcess(SafeWaitHandle process, uint exitCode);
+
+    [DllImport(Kernel, SetLastError = true)]
+    internal static extern bool GetExitCodeProcess(SafeWaitHandle process, out uint exitCode);
+
+    [DllImport(Kernel, SetLastError = true)]
+    internal static extern nint CreateToolhelp32Snapshot(uint flags, uint processId);
+
+    [DllImport(Kernel, EntryPoint = "Process32FirstW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Process32First(nint snapshot, ref ProcessEntry32W entry);
+
+    [DllImport(Kernel, EntryPoint = "Process32NextW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Process32Next(nint snapshot, ref ProcessEntry32W entry);
+
+    [DllImport(Kernel, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseHandle(nint handle);
+
+    [DllImport(Kernel, SetLastError = true)]
+    internal static extern nint OpenProcess(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, int processId);
+
+    [DllImport(Kernel, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool ReadProcessMemory(nint process, nint baseAddress, [Out] byte[] buffer, nint size, out nint bytesRead);
+
+    [DllImport(NtDll)]
+    internal static extern int NtQueryInformationProcess(nint processHandle, int processInformationClass,
+        out ProcessBasicInformation processInformation, int processInformationLength, out int returnLength);
+
+    [DllImport(User)]
+    internal static extern nint GetKeyboardLayout(uint threadId);
+
+    [DllImport(User)]
+    internal static extern uint MapVirtualKeyExW(uint code, uint mapType, nint hkl);
+
+    [DllImport(User, CharSet = CharSet.Unicode)]
+    internal static extern int ToUnicodeEx(uint virtualKey, uint scanCode, byte[] keyState,
+        [Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder receivingBuffer, int bufferSize, uint flags, nint hkl);
 }

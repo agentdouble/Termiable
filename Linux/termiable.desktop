@@ -1,0 +1,18 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Termiable
+GenericName=AI-Native Terminal & Agent Workspace
+Comment=Multi-machine POSIX & SSH tmux terminals, Chatable, Chrome MCP, File Explorer, Git Diff, Kanban & SoftwareFactory
+Exec=Termiable
+Icon=termiable
+Terminal=false
+Categories=System;TerminalEmulator;Development;IDE;
+Keywords=terminal;shell;ssh;tmux;codex;claude;agy;kanban;git;agent;
+StartupNotify=true
+StartupWMClass=Termiable
+Actions=NewStandaloneTerminal;
+
+[Desktop Action NewStandaloneTerminal]
+Name=Open Termiable
+Exec=Termiable

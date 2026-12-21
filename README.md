@@ -55,13 +55,32 @@ Le test utilise la distribution indiquée si elle figure en version 2 dans
 `-DesktopSmoke` ajoute un parcours dans une instance graphique jetable.
 Le build Dev place l'exécutable dans
 `dist/windows/win-x64` ou `dist/windows/win-arm64` selon le compilateur,
-et charge l'espace de travail depuis `%LOCALAPPDATA%\Mimpli\Dev`.
+et charge l'espace de travail depuis `%LOCALAPPDATA%\Termiable\Dev` (avec reprise transparente d'un profil `%LOCALAPPDATA%\Mimpli\Dev` existant).
 
-Le choix de machine à la création d'un projet propose Windows, les
-distributions WSL détectées et les connexions SSH enregistrées. Les
-terminaux, worktrees et opérations sur les dossiers suivent ce choix.
+Le choix de machine propose Windows, les distributions WSL détectées et les
+connexions SSH enregistrées. Les terminaux, worktrees, l'explorateur de fichiers,
+Git Diff, Chatable, le Kanban à 7 colonnes et SoftwareFactory suivent ce choix.
 Le CLI `Mimpli.Control.exe` fonctionne également depuis un terminal WSL.
 Voir [les essais Windows](Windows/TESTING.md).
+
+### Linux Dev
+
+Depuis une distribution Linux Wayland ou X11 (Ubuntu 24.04+, Debian 13+, Fedora 40+),
+avec le SDK .NET 10, Swift 6, GCC et les bibliothèques de développement `gtk4` et
+`webkitgtk-6.0`, lancer depuis la racine du dépôt :
+
+```sh
+./scripts/build-linux.sh --desktop-smoke
+./scripts/run-linux-dev.sh
+```
+
+Le build Dev place l'application GTK4 `Termiable`, le CLI `Mimpli.Control` (`mimpli`),
+la bibliothèque Swift `libMimpliTerminalNative.so` et le pont natif
+`libtermiable_linux_native.so` dans `dist/linux/linux-x64` ou `dist/linux/linux-arm64`,
+et charge l'espace de travail depuis `~/.local/share/termiable/dev`. Le navigateur
+intégré utilise WebKitGTK 6.0 avec chiffrement local AES-256-GCM des cookies de session,
+et le contrôle local utilise un socket Unix privé (`AF_UNIX`).
+Voir [les essais Linux](Linux/TESTING.md).
 
 Le défilement remonte dans l’historique.
 Les applications plein écran, dont Codex, reçoivent la molette lorsqu’elles

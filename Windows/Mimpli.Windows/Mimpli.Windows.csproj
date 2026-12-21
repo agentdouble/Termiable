@@ -1,5 +1,19 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
   <PropertyGroup>
+    <_HasCustomWinObj Condition="'$(BaseIntermediateOutputPath)' != '' and '$(BaseIntermediateOutputPath)' != 'obj\' and '$(BaseIntermediateOutputPath)' != 'obj/'">true</_HasCustomWinObj>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_HasCustomWinObj)' == 'true'">
+    <MSBuildProjectExtensionsPath Condition="'$(MSBuildProjectExtensionsPath)' == ''">$([MSBuild]::EnsureTrailingSlash('$(BaseIntermediateOutputPath)'))Mimpli.Windows/</MSBuildProjectExtensionsPath>
+    <RestoreOutputPath Condition="'$(RestoreOutputPath)' == ''">$([MSBuild]::EnsureTrailingSlash('$(BaseIntermediateOutputPath)'))Mimpli.Windows/</RestoreOutputPath>
+    <ProjectAssetsFile Condition="'$(ProjectAssetsFile)' == ''">$([MSBuild]::EnsureTrailingSlash('$(BaseIntermediateOutputPath)'))Mimpli.Windows/project.assets.json</ProjectAssetsFile>
+    <IntermediateOutputPath Condition="'$(IntermediateOutputPath)' == ''">$([MSBuild]::EnsureTrailingSlash('$(BaseIntermediateOutputPath)'))Mimpli.Windows/$(Configuration)/</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BaseOutputPath)' != '' and '$(BaseOutputPath)' != 'bin\' and '$(BaseOutputPath)' != 'bin/'">
+    <OutputPath Condition="'$(OutputPath)' == ''">$([MSBuild]::EnsureTrailingSlash('$(BaseOutputPath)'))Mimpli.Windows/$(Configuration)/</OutputPath>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
@@ -14,17 +28,23 @@
   <ItemGroup>
     <AssemblyMetadata Include="MimpliChannel" Value="$(MimpliChannel)" />
     <AssemblyMetadata Include="MimpliRevision" Value="$(MimpliRevision)" />
+    <ProjectReference Include="../../Platform/Termiable.Core/Termiable.Core.csproj"
+                      Condition="'$(_HasCustomWinObj)' != 'true'" />
+    <ProjectReference Include="../../Platform/Termiable.Core/Termiable.Core.csproj"
+                      Condition="'$(_HasCustomWinObj)' == 'true'"
+                      AdditionalProperties="DefaultItemExcludes=obj/**%3Bbin/**%3B$(BaseIntermediateOutputPath)**%3B$(BaseOutputPath)**" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
-    <Content Include="Artwork/*.png;Artwork/Mimpli.ico" CopyToOutputDirectory="PreserveNewest" />
-    <Compile Include="../Shared/ControlWire.cs" />
-    <EmbeddedResource Include="../Shared/ControlTools.json" LogicalName="Mimpli.ControlTools.json" />
-    <Content Include="../../scripts/remote-session/**/*" Exclude="../../scripts/remote-session/**/__pycache__/**/*;../../scripts/remote-session/test_agent.py;../../scripts/remote-session/.gitignore"
+    <Content Include="Artwork/Mimpli.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../skills/**/*"
+             Link="Skills/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../scripts/remote-session/**/*" Exclude="../../scripts/remote-session/**/__pycache__/**/*;../../scripts/remote-session/test_agent.py;../../scripts/remote-session/test_rpc.py;../../scripts/remote-session/.gitignore"
              Link="RemoteSession/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../scripts/claude-code/**/*"
              Link="RemoteSession/ClaudeCode/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../scripts/windows-shell/**/*"
              Link="Shell/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <EmbeddedResource Include="../../Sources/AgentBrowserCore/Resources/page.js;../../Sources/AgentBrowserCore/Resources/cursor.js"
+    <EmbeddedResource Include="../../Sources/AgentBrowserCore/Resources/page.js;../../Sources/AgentBrowserCore/Resources/cursor.js;../../Sources/AgentBrowserCore/Resources/popups.js"
                       LogicalName="Mimpli.Browser.%(Filename)%(Extension)" />
   </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 </Project>
