@@ -43,6 +43,7 @@ internal sealed class TerminalPane : IDisposable
 
     internal DockPanel View { get; } = new() { LastChildFill = true };
     internal Guid? InheritDirectoryFromPaneId { get; set; }
+    internal string? InheritWslTtyDevice { get; set; }
     internal Action? Changed { get; set; }
     internal Action? Focused { get; set; }
     internal Action<string>? Link { get; set; }
@@ -159,6 +160,13 @@ internal sealed class TerminalPane : IDisposable
             {
                 InheritDirectoryFromPaneId = null;
                 var inherited = await SshSessions.TryGetPaneDirectory(session.Location, workspace.Connections, sourcePaneId);
+                if (!string.IsNullOrWhiteSpace(inherited))
+                    model.Directory = inherited;
+            }
+            else if (InheritWslTtyDevice is { Length: > 0 } sourceWslTty && session.Location.Kind == HostKind.Wsl)
+            {
+                InheritWslTtyDevice = null;
+                var inherited = await SshSessions.TryGetWslTtyDirectory(session.Location, sourceWslTty);
                 if (!string.IsNullOrWhiteSpace(inherited))
                     model.Directory = inherited;
             }

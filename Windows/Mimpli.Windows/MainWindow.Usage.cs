@@ -154,7 +154,7 @@ internal sealed partial class MainWindow
 
         try
         {
-            var snapshots = await usageService.QueryAllAsync(location);
+            var snapshots = await QueryAllWithWslFallbackAsync(location);
             var dict = snapshots.ToDictionary(static s => s.Agent);
             usageCache[key] = dict;
             if (!closing && UsageKey(UsageEnvironment()) == key)
@@ -170,7 +170,7 @@ internal sealed partial class MainWindow
     {
         var location = UsageEnvironment();
         var key = UsageKey(location);
-        var snap = await usageService.QueryAsync(agent, location);
+        var snap = await QuerySingleWithWslFallbackAsync(agent, location);
         if (!usageCache.TryGetValue(key, out var dict))
         {
             dict = new Dictionary<SessionAgentKind, AgentUsageSnapshot>();
@@ -180,6 +180,41 @@ internal sealed partial class MainWindow
         if (!closing && UsageKey(UsageEnvironment()) == key && usageRings.TryGetValue(agent, out var ring))
             UpdateRingVisual(ring, snap);
         return snap;
+    }
+
+    private async Task<IReadOnlyList<AgentUsageSnapshot>> QueryAllWithWslFallbackAsync(ExecutionLocation location)
+    {
+        var primary = await usageService.QueryAllAsync(location);
+        if (location.Kind != HostKind.Local)
+            return primary;
+
+        var defaultWsl = GetKnownWslDistributions().FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(defaultWsl))
+            return primary;
+
+        var wslLocation = new ExecutionLocation(HostKind.Wsl, "~", defaultWsl);
+        var tasks = primary.Select(async snap =>
+        {
+            if (snap.IsSuccess || Executable.TryFind(snap.Agent.ToSlug()) is not null)
+                return snap;
+            var wslSnap = await usageService.QueryAsync(snap.Agent, wslLocation);
+            return wslSnap.IsSuccess ? wslSnap : snap;
+        });
+        return await Task.WhenAll(tasks);
+    }
+
+    private async Task<AgentUsageSnapshot> QuerySingleWithWslFallbackAsync(SessionAgentKind agent, ExecutionLocation location)
+    {
+        var snap = await usageService.QueryAsync(agent, location);
+        if (snap.IsSuccess || location.Kind != HostKind.Local || Executable.TryFind(agent.ToSlug()) is not null)
+            return snap;
+
+        var defaultWsl = GetKnownWslDistributions().FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(defaultWsl))
+            return snap;
+
+        var wslSnap = await usageService.QueryAsync(agent, new ExecutionLocation(HostKind.Wsl, "~", defaultWsl));
+        return wslSnap.IsSuccess ? wslSnap : snap;
     }
 
     private void ApplyUsageSnapshots(IReadOnlyDictionary<SessionAgentKind, AgentUsageSnapshot> map)

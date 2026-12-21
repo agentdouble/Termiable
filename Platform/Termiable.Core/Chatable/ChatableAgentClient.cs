@@ -331,7 +331,14 @@ public sealed partial class ChatableAgentClient
                 else
                 {
                     var targetDir = posixPaths ? directory : AppChannel.ExpandHome(directory);
-                    args.AddRange(["exec", "--json", "--skip-git-repo-check", "-C", targetDir]);
+                    args.AddRange(["exec", "--json", "--skip-git-repo-check"]);
+                    // On WSL & SSH, the wrapper shell already runs `cd "$HOME/..."` before `exec codex`;
+                    // omit literal `-C ~/...` which Codex does not tilde-expand on POSIX.
+                    if (!string.IsNullOrWhiteSpace(targetDir) &&
+                        !(posixPaths && (targetDir == "~" || targetDir.StartsWith("~/", StringComparison.Ordinal))))
+                    {
+                        args.AddRange(["-C", targetDir]);
+                    }
                 }
                 if (validModel is not null)
                     args.AddRange(["-m", validModel]);

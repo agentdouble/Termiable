@@ -576,6 +576,19 @@ static async Task TestAgentsSkillsAndControl()
         BrowserAgentLaunch.CleanupPane(dir.FullName, paneId);
         Check(!Directory.Exists(prep.AgyWorkspaceDir) && !File.Exists(prep.PiExtensionPath), "BrowserAgentLaunch CleanupPane failed.");
 
+        Check(ControlWire.NormalizeConfigPath("/mnt/c/Users/jeremy/AppData/Local/Termiable/Dev/Control/access.json", forWindowsHost: true)
+              == @"C:\Users\jeremy\AppData\Local\Termiable\Dev\Control\access.json",
+            "WSL /mnt/c/... to Windows C:\\... config path normalization failed.");
+        Check(ChatableAgentClient.ConvertWindowsPathToWslMount(@"C:\Users\jeremy\Pictures\shot.png")
+              == "/mnt/c/Users/jeremy/Pictures/shot.png",
+            "Windows to WSL image attachment path conversion failed.");
+        var (wslCodexArgs, _) = ChatableAgentClient.BuildCliInvocation(
+            ChatableAgentKind.Codex, "hello", "~/Projects/app", null, [], null, null, posixPaths: true);
+        Check(!wslCodexArgs.Contains("-C"), "Codex WSL invocation must not pass unexpanded '-C ~/...' literal.");
+        var wslTarget = KanbanMachineTarget.ForWsl("Ubuntu");
+        Check(wslTarget.IsWsl && wslTarget.IsRemote && wslTarget.ToExecutionLocation("/home/u").Distribution == "Ubuntu",
+            "KanbanMachineTarget.ForWsl failed.");
+
         var calls = 0;
         using var server = new ControlServer(dir.FullName, (request, _) =>
         {

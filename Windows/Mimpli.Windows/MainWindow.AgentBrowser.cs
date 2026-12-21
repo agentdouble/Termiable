@@ -132,10 +132,10 @@ internal sealed partial class MainWindow
             .Split(':', StringSplitOptions.RemoveEmptyEntries)
             .Where(pair => !keyList.Contains(pair.Split('/')[0], StringComparer.OrdinalIgnoreCase));
 
-        // MIMPLI_CONTROL_EXE, MIMPLI_CONTROL_CONFIG and MIMPLI_SHELL_ROOT are Windows paths that WSL translates via /p.
-        // MIMPLI_AGY_BROWSER_DIR and MIMPLI_PI_BROWSER_EXT are already formatted as /mnt/<drive>/... by BrowserAgentLaunch.PreparePane(forWsl: true).
+        // MIMPLI_CONTROL_EXE and MIMPLI_SHELL_ROOT are Windows paths that WSL shells must resolve as /mnt/<drive>/... via /p.
+        // MIMPLI_CONTROL_CONFIG is consumed by Win32 Mimpli.Control.exe (which also accepts /mnt/<drive>/... via NormalizeConfigPath).
         var routed = keyList.Select(static key =>
-            key is "MIMPLI_CONTROL_EXE" or "MIMPLI_CONTROL_CONFIG" or "MIMPLI_SHELL_ROOT"
+            key is "MIMPLI_CONTROL_EXE" or "MIMPLI_SHELL_ROOT"
                 ? key + "/p"
                 : key);
 

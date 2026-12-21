@@ -265,6 +265,15 @@ internal sealed partial class MainWindow
                 liveDir = remoteDir;
             }
         }
+        else if (session.Location.Kind == HostKind.Wsl && pane.Running && !string.IsNullOrWhiteSpace(pane.Device))
+        {
+            var wslDir = await SshSessions.TryGetWslTtyDirectory(session.Location, pane.Device);
+            if (!string.IsNullOrWhiteSpace(wslDir))
+            {
+                model.Directory = wslDir;
+                liveDir = wslDir;
+            }
+        }
 
         try
         {
@@ -381,6 +390,8 @@ internal sealed partial class MainWindow
         var createdTerminalPane = Pane(session, tab, newPane);
         if (session.Location.Kind == HostKind.Ssh && liveSourcePane?.Running == true)
             createdTerminalPane.InheritDirectoryFromPaneId = source.Id;
+        else if (session.Location.Kind == HostKind.Wsl && liveSourcePane?.Running == true && !string.IsNullOrWhiteSpace(liveSourcePane.Device))
+            createdTerminalPane.InheritWslTtyDevice = liveSourcePane.Device;
 
         RedrawSession(session);
         ActivateWhenReady(createdTerminalPane);

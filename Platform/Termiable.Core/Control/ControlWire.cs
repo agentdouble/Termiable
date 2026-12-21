@@ -39,6 +39,32 @@ public static class ControlWire
     };
     public static readonly JsonElement Empty = JsonSerializer.SerializeToElement(new Dictionary<string, string>());
 
+    /// <summary>
+    /// Normalizes a control <c>access.json</c> path across Windows/WSL interop boundaries.
+    /// When Win32 <c>Mimpli.Control.exe</c> is invoked from inside WSL 2 with <c>--config /mnt/c/Users/...</c>,
+    /// converts the WSL mount path back into a native Win32 drive path (<c>C:\Users\...</c>).
+    /// </summary>
+    public static string NormalizeConfigPath(string path, bool? forWindowsHost = null)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return path;
+
+        var trimmed = path.Trim();
+        var isWindows = forWindowsHost ?? OperatingSystem.IsWindows();
+        if (isWindows &&
+            trimmed.StartsWith("/mnt/", StringComparison.OrdinalIgnoreCase) &&
+            trimmed.Length >= 7 &&
+            char.IsAsciiLetter(trimmed[5]) &&
+            trimmed[6] == '/')
+        {
+            var drive = char.ToUpperInvariant(trimmed[5]);
+            var rest = trimmed[7..].Replace('/', '\\');
+            return $"{drive}:\\{rest}";
+        }
+
+        return trimmed;
+    }
+
     public static async Task WriteFramed<T>(Stream stream, T value, CancellationToken cancellation)
     {
         var data = JsonSerializer.SerializeToUtf8Bytes(value, Json);

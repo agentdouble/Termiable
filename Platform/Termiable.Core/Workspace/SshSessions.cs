@@ -180,4 +180,66 @@ public static class SshSessions
             return null;
         }
     }
+
+    public static async Task<string?> TryGetWslTtyDirectory(ExecutionLocation location, string? ttyDevice)
+    {
+        if (location.Kind != HostKind.Wsl ||
+            string.IsNullOrWhiteSpace(location.Distribution) ||
+            string.IsNullOrWhiteSpace(ttyDevice) ||
+            !ttyDevice.StartsWith("/dev/pts/", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        const string script = """
+            import os, sys
+            tty = sys.argv[1]
+            try:
+                rdev = os.stat(tty).st_rdev
+            except OSError:
+                sys.exit(0)
+            best_pid = None
+            fallback_pid = None
+            for entry in os.listdir('/proc'):
+                if not entry.isdigit():
+                    continue
+                pid = int(entry)
+                try:
+                    raw = open(f'/proc/{pid}/stat', 'r', encoding='utf-8', errors='replace').read()
+                    rparen = raw.rfind(')')
+                    if rparen < 0:
+                        continue
+                    fields = raw[rparen + 2:].split()
+                    tty_nr = int(fields[4])
+                    tpgid = int(fields[5])
+                    pgrp = int(fields[2])
+                    if tty_nr != rdev:
+                        continue
+                    fallback_pid = pid
+                    if tpgid > 0 and pgrp == tpgid:
+                        best_pid = pid
+                except (OSError, ValueError, IndexError):
+                    continue
+            target = best_pid or fallback_pid
+            if target:
+                try:
+                    cwd = os.readlink(f'/proc/{target}/cwd')
+                    if cwd.startswith('/') and os.path.isdir(cwd):
+                        print(cwd)
+                except OSError:
+                    pass
+            """;
+
+        try
+        {
+            var home = location with { Directory = "~" };
+            var output = CommandRunner.Decode(
+                await CommandRunner.Run(home.Command([], "python3", "-c", script, ttyDevice), seconds: 3).ConfigureAwait(false)).Trim();
+            return output.StartsWith('/') ? output : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }

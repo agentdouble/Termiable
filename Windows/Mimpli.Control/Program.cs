@@ -34,7 +34,7 @@ try
     }
 
     var values = parameters.ToArray();
-    var commands = new Commands(config);
+    var commands = new Commands(ControlWire.NormalizeConfigPath(config));
     if (values is ["mcp"] or ["browser-mcp"])
         await commands.Mcp(values[0] == "browser-mcp");
     else
