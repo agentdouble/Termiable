@@ -100,6 +100,6 @@ extension WorkspaceController {
         gitDiffCheckpoint?.cancel()
         gitDiffCheckpoint = nil
         do { try store.save(document) }
-        catch { showError("Couldn’t save Git Diff state", error) }
+        catch { showError("L’état de Git Diff n’a pas pu être enregistré", error) }
     }
 }

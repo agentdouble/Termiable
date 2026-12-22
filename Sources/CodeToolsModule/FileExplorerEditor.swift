@@ -20,7 +20,7 @@ public final class FileExplorerEditor: NSView, NSTextViewDelegate {
     public override init(frame: NSRect) {
         super.init(frame: frame)
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
-        let split = WorkspaceButton(symbol: "rectangle.split.2x1", help: "Split Editor (⌘\\)")
+        let split = WorkspaceButton(symbol: "rectangle.split.2x1", help: "Diviser l’éditeur (⌘\\)")
         split.target = self; split.action = #selector(splitEditor)
         let header = NSStackView(views: [breadcrumb, split])
         header.spacing = 8; header.edgeInsets = NSEdgeInsets(top: 3, left: 12, bottom: 3, right: 6)
@@ -55,7 +55,7 @@ public final class FileExplorerEditor: NSView, NSTextViewDelegate {
         textView.onSave = { [weak self] in self?.onSave?() }
         textView.onClose = { [weak self] in self?.onClose?() }
         textView.onSplit = { [weak self] in self?.onSplit?() }
-        textView.setAccessibilityLabel("File contents")
+        textView.setAccessibilityLabel("Contenu du fichier")
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true; scroll.drawsBackground = false
         scroll.documentView = textView
@@ -93,7 +93,7 @@ public final class FileExplorerEditor: NSView, NSTextViewDelegate {
         breadcrumb.toolTip = document?.path
         status.stringValue = ""
         guard let document else {
-            let label = WorkspaceTheme.label("Select a file", size: 14, color: WorkspaceTheme.muted)
+            let label = WorkspaceTheme.label("Sélectionnez un fichier", size: 14, color: WorkspaceTheme.muted)
             label.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(label)
             NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: body.centerXAnchor), label.centerYAnchor.constraint(equalTo: body.centerYAnchor)])
             return
@@ -115,7 +115,7 @@ public final class FileExplorerEditor: NSView, NSTextViewDelegate {
             mount(view)
             status.stringValue = "\(Int(image.size.width)) × \(Int(image.size.height)) · \(ByteCountFormatter.string(fromByteCount: Int64(document.original.count), countStyle: .file))"
         } else {
-            let label = WorkspaceTheme.label("Binary file · \(ByteCountFormatter.string(fromByteCount: Int64(document.original.count), countStyle: .file))", color: WorkspaceTheme.muted)
+            let label = WorkspaceTheme.label("Fichier binaire · \(ByteCountFormatter.string(fromByteCount: Int64(document.original.count), countStyle: .file))", color: WorkspaceTheme.muted)
             label.alignment = .center; mount(label)
         }
     }
@@ -164,7 +164,7 @@ public final class FileExplorerEditor: NSView, NSTextViewDelegate {
         let line = gutter.lineNumber(at: location)
         let column = location - (value.lineRange(for: NSRange(location: location, length: 0)).location) + 1
         let ending = gutter.usesCRLF ? "CRLF" : "LF"
-        status.stringValue = "Ln \(line), Col \(column)    \(document.encoding == .utf8 ? "UTF-8" : "UTF-16")    \(ending)"
+        status.stringValue = "Ligne \(line), colonne \(column)    \(document.encoding == .utf8 ? "UTF-8" : "UTF-16")    \(ending)"
     }
 
     private func colorize() {

@@ -337,12 +337,12 @@ final class RailMachineButton: NSButton {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
-        let space = menu.addItem(withTitle: "New Space", action: #selector(createSpace), keyEquivalent: "")
+        let space = menu.addItem(withTitle: "Nouvel espace", action: #selector(createSpace), keyEquivalent: "")
         space.target = self
         menu.addItem(.separator())
-        let project = menu.addItem(withTitle: "New Project", action: #selector(createProject), keyEquivalent: "")
+        let project = menu.addItem(withTitle: "Nouveau projet", action: #selector(createProject), keyEquivalent: "")
         project.target = self
-        let folder = menu.addItem(withTitle: "Existing Folder…", action: #selector(attachFolder), keyEquivalent: "")
+        let folder = menu.addItem(withTitle: "Dossier existant…", action: #selector(attachFolder), keyEquivalent: "")
         folder.target = self
         menu.appearance = NSApp.effectiveAppearance
         return menu

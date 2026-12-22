@@ -56,7 +56,7 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertGreaterThan(toggle.minX, zoomFrame.maxX + 4)
         XCTAssertLessThan(toggle.minX, zoomFrame.maxX + 20)
         XCTAssertLessThan(toggle.maxX, sidebar.convert(sidebar.bounds, to: nil).maxX)
-        XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Hide Sidebar")
+        XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Masquer la barre latérale")
 
         let createControl = controller.workspace.sidebar.createControl
         let createFrame = createControl.convert(createControl.bounds, to: nil)
@@ -70,7 +70,7 @@ final class WorkspaceWindowTests: XCTestCase {
         window.layoutIfNeeded()
         XCTAssertEqual(controller.workspace.sidebarSplitItem?.isCollapsed, true)
         XCTAssertTrue(controller.workspace.settings.sidebarCollapsed)
-        XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Show Sidebar")
+        XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Afficher la barre latérale")
         XCTAssertFalse(header.isHiddenOrHasHiddenAncestor)
         XCTAssertEqual(header.sidebarToggle.convert(header.sidebarToggle.bounds, to: nil), toggle)
         let collapsedRail = controller.workspace.rail.view.convert(controller.workspace.rail.view.bounds, to: nil)
@@ -87,7 +87,7 @@ final class WorkspaceWindowTests: XCTestCase {
         window.layoutIfNeeded()
         XCTAssertEqual(controller.workspace.sidebarSplitItem?.isCollapsed, false)
         XCTAssertFalse(controller.workspace.settings.sidebarCollapsed)
-        XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Hide Sidebar")
+        XCTAssertEqual(header.sidebarToggle.accessibilityLabel(), "Masquer la barre latérale")
         XCTAssertEqual(controller.workspace.detail.headerInset, 0, accuracy: 1)
         let restoredPanel = panel.convert(panel.bounds, to: nil)
         XCTAssertEqual(restoredPanel.maxY, contentBounds.height, accuracy: 1)

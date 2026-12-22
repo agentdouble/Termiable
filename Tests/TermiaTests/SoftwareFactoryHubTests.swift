@@ -615,12 +615,12 @@ final class SoftwareFactoryHubTests: XCTestCase {
         )
 
         controller.applySnapshotForTesting(activeOverview)
-        XCTAssertEqual(controller.serviceToggleButton.title, "Stop")
+        XCTAssertEqual(controller.serviceToggleButton.title, "Arrêter")
         XCTAssertFalse(controller.serviceToggleButton.emphasized)
         let activityStopBtn = try XCTUnwrap(
             findViews(in: controller.activityView) { $0.accessibilityIdentifier() == "sf.service.stopLaunch" }.first as? NSButton
         )
-        XCTAssertEqual(activityStopBtn.title, "Stop")
+        XCTAssertEqual(activityStopBtn.title, "Arrêter")
 
         controller.serviceToggleButton.performClick(nil)
         let stopWait = Date().addingTimeInterval(2.0)
@@ -630,12 +630,12 @@ final class SoftwareFactoryHubTests: XCTestCase {
         XCTAssertTrue(recorded.all().contains { $0.method == "service.stop" })
 
         controller.applySnapshotForTesting(stoppedOverview)
-        XCTAssertEqual(controller.serviceToggleButton.title, "Launch")
+        XCTAssertEqual(controller.serviceToggleButton.title, "Lancer")
         XCTAssertTrue(controller.serviceToggleButton.emphasized)
         let activityLaunchBtn = try XCTUnwrap(
             findViews(in: controller.activityView) { $0.accessibilityIdentifier() == "sf.service.stopLaunch" }.first as? NSButton
         )
-        XCTAssertEqual(activityLaunchBtn.title, "Launch")
+        XCTAssertEqual(activityLaunchBtn.title, "Lancer")
 
         activityLaunchBtn.performClick(nil)
         let startWait = Date().addingTimeInterval(2.0)

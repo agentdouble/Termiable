@@ -24,8 +24,8 @@ final class WorkspaceDetail: NSViewController {
     private let terminalContainer = NSView()
     private let terminalBody = NSView()
     private let placeholderAction = WorkspaceButton(emphasized: true)
-    private let cancel = WorkspaceButton("Cancel")
-    private let browse = WorkspaceButton("Browse…")
+    private let cancel = WorkspaceButton("Annuler")
+    private let browse = WorkspaceButton("Parcourir…")
     private let nameField = NSTextField()
     private let machine: NSPopUpButton = WorkspacePopUpButton()
     private var machines: [SSHConnection] = []
@@ -110,7 +110,7 @@ final class WorkspaceDetail: NSViewController {
         placeholder.spacing = 14
         placeholder.addArrangedSubview(placeholderTitle)
         placeholder.addArrangedSubview(heading)
-        machine.setAccessibilityLabel("Project machine")
+        machine.setAccessibilityLabel("Machine du projet")
         machine.target = self
         machine.action = #selector(changeMachine)
         machine.isHidden = true
@@ -288,7 +288,7 @@ final class WorkspaceDetail: NSViewController {
     func compose(title: String, prompt: String, placeholder: String, fieldLabel: String, button: String,
                  preferredFieldWidth: CGFloat? = nil,
                  submit: @escaping (String) -> Void, cancel: @escaping () -> Void,
-                 browseTitle: String = "Browse…", browse: (() -> Void)? = nil,
+                 browseTitle: String = "Parcourir…", browse: (() -> Void)? = nil,
                  connections: [SSHConnection]? = nil, selectedConnection: SSHConnection? = nil,
                  onMachine: ((SSHConnection?) -> Void)? = nil) {
         show(title: title, placeholder: prompt, button: button)
@@ -310,7 +310,7 @@ final class WorkspaceDetail: NSViewController {
         self.onMachine = onMachine
         machines = connections ?? []
         machine.removeAllItems()
-        machine.addItem(withTitle: "This Mac")
+        machine.addItem(withTitle: "Ce Mac")
         for connection in machines { machine.addItem(withTitle: connection.name) }
         if let selectedConnection, let index = machines.firstIndex(where: { $0.id == selectedConnection.id }) {
             machine.selectItem(at: index + 1)

@@ -5,7 +5,7 @@ extension WorkspaceController {
         run.record.fileExplorerSelected == true && run.record.fileExplorer?.isOpen == true ? run.record.fileExplorer?.id : nil
     }
     func explorerTabItems(_ run: WorkspaceSession) -> [SessionTabBar.Item] {
-        run.record.fileExplorer.flatMap { $0.isOpen ? [SessionTabBar.Item(id: $0.id, title: "Explorer", symbol: "folder")] : nil } ?? []
+        run.record.fileExplorer.flatMap { $0.isOpen ? [SessionTabBar.Item(id: $0.id, title: "Explorateur", symbol: "folder")] : nil } ?? []
     }
     func fileExplorerView(in run: WorkspaceSession) -> FileExplorerView {
         if let explorer = fileExplorers[run.record.id] { return explorer }
@@ -68,6 +68,6 @@ extension WorkspaceController {
     private func saveExplorerState() {
         guard canSave else { return }
         explorerCheckpoint?.cancel(); explorerCheckpoint = nil
-        do { try store.save(document) } catch { showError("Couldn’t save Explorer state", error) }
+        do { try store.save(document) } catch { showError("L’état de l’explorateur n’a pas pu être enregistré", error) }
     }
 }

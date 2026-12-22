@@ -8,8 +8,8 @@ extension WorkspaceController {
         composer = .newSpace
         composerConnection = connection
         detail.compose(title: connection.map { "\($0.name) · \($0.destination)" } ?? "",
-                       prompt: "New space", placeholder: "Space name",
-                       fieldLabel: "Space name", button: "Create Space",
+                       prompt: "Nouvel espace", placeholder: "Nom de l’espace",
+                       fieldLabel: "Nom de l’espace", button: "Créer l’espace",
                        submit: { [weak self] in self?.createSpace(named: $0) },
                        cancel: { [weak self] in self?.cancelComposer() },
                        connections: document.connections.isEmpty ? nil : document.connections,
@@ -21,7 +21,7 @@ extension WorkspaceController {
     }
 
     func renameProject(_ project: WorkspaceProject) {
-        promptForName(title: "Rename Project", name: project.name) { [weak self] name in
+        promptForName(title: "Renommer le projet", name: project.name) { [weak self] name in
             guard let self else { return }
             let previous = project.displayName
             project.displayName = name
@@ -31,7 +31,7 @@ extension WorkspaceController {
     }
 
     func renameSpace(_ space: WorkspaceSpace) {
-        promptForName(title: "Rename Space", name: space.name) { [weak self] name in
+        promptForName(title: "Renommer l’espace", name: space.name) { [weak self] name in
             guard let self else { return }
             let previous = space.name
             space.name = name
@@ -43,16 +43,16 @@ extension WorkspaceController {
     func confirmSpaceRemoval(_ space: WorkspaceSpace) {
         guard canSave, let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Remove “\(space.name)” from \(AppIdentity.displayName)?"
+        alert.messageText = "Retirer « \(space.name) » de \(AppIdentity.displayName) ?"
         if let machine = document.connection(withID: space.connectionID) {
-            alert.informativeText = "Its projects and sessions will stay under \(machine.name)."
+            alert.informativeText = "Ses projets et ses sessions resteront sous \(machine.name)."
         } else {
-            alert.informativeText = "Its projects and sessions will stay in the sidebar."
+            alert.informativeText = "Ses projets et ses sessions resteront dans la barre latérale."
         }
-        let remove = alert.addButton(withTitle: "Remove Space")
+        let remove = alert.addButton(withTitle: "Retirer l’espace")
         remove.hasDestructiveAction = true
         remove.keyEquivalent = ""
-        alert.addButton(withTitle: "Cancel")
+        alert.addCancelButton()
         alert.beginSheetModal(for: window) { [weak self] response in
             if response == .alertFirstButtonReturn { self?.removeSpace(space) }
         }
@@ -72,7 +72,7 @@ extension WorkspaceController {
             document.spaces = previousSpaces
             for (project, spaceID) in previousProjectSpaces { project.spaceID = spaceID }
             for (session, spaceID) in previousSessionSpaces { session.spaceID = spaceID }
-            showError("Couldn’t remove space", error)
+            showError("L’espace n’a pas pu être retiré", error)
             return
         }
         let selected = sidebar.selection as AnyObject?
@@ -90,12 +90,12 @@ extension WorkspaceController {
         guard canSave, let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = title
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Renommer")
+        alert.addCancelButton()
         let field = NSTextField(string: name)
         field.font = WorkspaceTheme.ui(13)
         field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
-        field.setAccessibilityLabel("Name")
+        field.setAccessibilityLabel("Nom")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -104,7 +104,7 @@ extension WorkspaceController {
                 try save(WorkspaceName.validated(field.stringValue))
                 updateSidebar(selecting: sidebar.selection as AnyObject?)
                 render()
-            } catch { showError("Couldn’t rename", error) }
+            } catch { showError("Le nom n’a pas pu être modifié", error) }
         }
         field.selectText(nil)
     }
@@ -121,7 +121,7 @@ extension WorkspaceController {
             updateSidebar(selecting: space)
             render()
         } catch {
-            showError("Couldn’t create space", error)
+            showError("L’espace n’a pas pu être créé", error)
         }
     }
 
@@ -138,11 +138,11 @@ extension WorkspaceController {
         } else {
             initialHeading = settings.projectsRoot
         }
-        detail.compose(title: initialHeading, prompt: "New project", placeholder: "Project name",
-                       fieldLabel: "Project name", button: "Create Project",
+        detail.compose(title: initialHeading, prompt: "Nouveau projet", placeholder: "Nom du projet",
+                       fieldLabel: "Nom du projet", button: "Créer le projet",
                        submit: { [weak self] in self?.createProject(named: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
-                       browseTitle: "Existing Folder", browse: { [weak self] in
+                       browseTitle: "Dossier existant", browse: { [weak self] in
                            self?.attachProject(in: space, on: self?.composerConnection)
                        },
                        connections: lockedToSpaceMachine ? nil : document.connections,
@@ -163,7 +163,7 @@ extension WorkspaceController {
                           document.connections.contains(connection) else { return }
                     let validSpace = spaceID.flatMap { self.document.space(withID: $0) }
                     do { try registerProject(URL(fileURLWithPath: result.get()), in: validSpace, connection: connection) }
-                    catch { showError("Couldn’t create project", error) }
+                    catch { showError("Le projet n’a pas pu être créé", error) }
                 }
             }
             return
@@ -176,7 +176,7 @@ extension WorkspaceController {
                 throw error
             }
         } catch {
-            showError("Couldn’t create project", error)
+            showError("Le projet n’a pas pu être créé", error)
         }
     }
 
@@ -193,9 +193,9 @@ extension WorkspaceController {
         } else {
             initialHeading = ""
         }
-        detail.compose(title: initialHeading, prompt: "Attach a folder",
-                       placeholder: composerConnection?.projectsRoot ?? "/Users/you/Projects/my-project",
-                       fieldLabel: "Project folder path", button: "Add Project", preferredFieldWidth: 520,
+        detail.compose(title: initialHeading, prompt: "Ajouter un dossier",
+                       placeholder: composerConnection?.projectsRoot ?? "/Users/vous/Projets/mon-projet",
+                       fieldLabel: "Chemin du dossier", button: "Ajouter le projet", preferredFieldWidth: 520,
                        submit: { [weak self] in self?.addFolder(at: $0, in: space) },
                        cancel: { [weak self] in self?.cancelComposer() },
                        browse: { [weak self] in self?.browseForProject(in: space) },
@@ -214,15 +214,15 @@ extension WorkspaceController {
             remoteFolderPicker = picker
             picker.onChoose = { [weak self] path in
                 do { try self?.registerProject(URL(fileURLWithPath: path), in: space, connection: connection) }
-                catch { self?.showError("Couldn’t add project", error) }
+                catch { self?.showError("Le projet n’a pas pu être ajouté", error) }
             }
             picker.onClose = { [weak self] in self?.remoteFolderPicker = nil }
             picker.present(on: window)
             return
         }
         let panel = NSOpenPanel()
-        panel.title = "Add Project"
-        panel.prompt = "Add"
+        panel.title = "Ajouter le projet"
+        panel.prompt = "Ajouter"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -242,13 +242,13 @@ extension WorkspaceController {
                           document.connections.contains(connection) else { return }
                     let validSpace = spaceID.flatMap { self.document.space(withID: $0) }
                     do { try registerProject(URL(fileURLWithPath: result.get()), in: validSpace, connection: connection) }
-                    catch { showError("Couldn’t add project", error) }
+                    catch { showError("Le projet n’a pas pu être ajouté", error) }
                 }
             }
             return
         }
         do { try registerProject(ProjectDirectories.existing(input.trimmingCharacters(in: .whitespacesAndNewlines)), in: space) }
-        catch { showError("Couldn’t add project", error) }
+        catch { showError("Le projet n’a pas pu être ajouté", error) }
     }
 
     func createProject(from pane: WorkspacePane, in run: WorkspaceSession) {
@@ -268,7 +268,7 @@ extension WorkspaceController {
                 do {
                     try registerProject(URL(fileURLWithPath: result.get(), isDirectory: true),
                                         in: document.space(withID: spaceID), connection: connection, moveExisting: false)
-                } catch { showError("Couldn’t create project", error) }
+                } catch { showError("Le projet n’a pas pu être créé", error) }
             }
         }
     }
@@ -278,7 +278,7 @@ extension WorkspaceController {
         do {
             guard let path = terminal.workingDirectory else { throw ProjectDirectories.Failure.terminalDirectoryUnavailable }
             try registerProject(ProjectDirectories.existing(path), in: space, moveExisting: false)
-        } catch { showError("Couldn’t create project", error) }
+        } catch { showError("Le projet n’a pas pu être créé", error) }
     }
 
     func isLocalSession(_ record: SessionRecord) -> Bool {
@@ -311,7 +311,7 @@ extension WorkspaceController {
             let folder = try ProjectDirectories.existing(path)
             _ = openFolderInFinder(folder)
         } catch {
-            showError("Couldn’t open folder in Finder", error)
+            showError("Le dossier n’a pas pu être ouvert dans le Finder", error)
         }
     }
 
@@ -349,7 +349,7 @@ extension WorkspaceController {
     func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
                          moveExisting: Bool = true) throws -> WorkspaceProject {
         guard !archiveIsMoving(url.path, connectionID: connection?.id) else {
-            throw RemoteFailure("Wait for this worktree's archive operation to finish.")
+            throw RemoteFailure("Attendez la fin de l’archivage de ce worktree.")
         }
         let path = connection == nil ? url.resolvingSymlinksInPath().standardizedFileURL.path : url.path
         let project: WorkspaceProject
@@ -384,7 +384,7 @@ extension WorkspaceController {
               document.projects.contains(where: { $0 === project }),
               (project.archivedAt != nil) != archived else { return }
         if archived, preparingWorktrees.contains(project.id) {
-            showError("Couldn’t archive project", RemoteFailure("Wait for the isolated terminal to finish opening."))
+            showError("Le projet n’a pas pu être archivé", RemoteFailure("Attendez que le terminal isolé soit ouvert."))
             return
         }
         let previousArchive = project.archivedAt
@@ -395,7 +395,7 @@ extension WorkspaceController {
         catch {
             project.archivedAt = previousArchive
             document.selectedSessionID = previousSession
-            showError(archived ? "Couldn’t archive project" : "Couldn’t restore project", error)
+            showError(archived ? "Le projet n’a pas pu être archivé" : "Le projet n’a pas pu être restauré", error)
             return
         }
         if archived {
@@ -435,7 +435,7 @@ extension WorkspaceController {
             render(focus: false)
             return true
         } catch {
-            showError("Couldn’t move item", error)
+            showError("L’élément n’a pas pu être déplacé", error)
             return false
         }
     }
@@ -454,14 +454,14 @@ extension WorkspaceController {
     func confirmProjectRemoval(_ project: WorkspaceProject) {
         guard canSave, let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Remove “\(project.name)” from \(AppIdentity.displayName)?"
+        alert.messageText = "Retirer « \(project.name) » de \(AppIdentity.displayName) ?"
         alert.informativeText = project.sessions.isEmpty
-            ? "Its folder and files will stay on disk."
-            : "\(AppIdentity.displayName) will close its sessions and archive their isolated worktrees. The project folder and its files will stay on disk."
-        let remove = alert.addButton(withTitle: "Remove Project")
+            ? "Son dossier et ses fichiers resteront sur le disque."
+            : "\(AppIdentity.displayName) fermera ses sessions et archivera leurs worktrees isolés. Le dossier du projet et ses fichiers resteront sur le disque."
+        let remove = alert.addButton(withTitle: "Retirer le projet")
         remove.hasDestructiveAction = true
         remove.keyEquivalent = ""
-        alert.addButton(withTitle: "Cancel")
+        alert.addCancelButton()
         alert.beginSheetModal(for: window) { [weak self] response in
             if response == .alertFirstButtonReturn { self?.removeProject(project) }
         }
@@ -478,7 +478,7 @@ extension WorkspaceController {
         do {
             try store.save(updated)
         } catch {
-            showError("Couldn’t remove project", error)
+            showError("Le projet n’a pas pu être retiré", error)
             return
         }
 

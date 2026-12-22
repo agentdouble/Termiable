@@ -220,16 +220,16 @@ public enum GitDiffParser {
         }
 
         if truncatedFile {
-            notice = "Diff truncated after \(maxLinesPerFile) lines for responsiveness."
+            notice = "Le diff est limité à \(maxLinesPerFile) lignes pour rester fluide."
         } else if isBinary {
-            notice = "Binary file changed."
+            notice = "Le fichier binaire a changé."
         } else if hunks.isEmpty {
             switch inferredStatus {
-            case .renamed: notice = "File renamed without content changes."
-            case .copied: notice = "File copied without content changes."
-            case .added: notice = "Empty file added."
-            case .deleted: notice = "Empty file deleted."
-            default: notice = "File mode or metadata changed."
+            case .renamed: notice = "Le fichier est renommé sans modification du contenu."
+            case .copied: notice = "Le fichier est copié sans modification du contenu."
+            case .added: notice = "Un fichier vide est ajouté."
+            case .deleted: notice = "Un fichier vide est supprimé."
+            default: notice = "Le mode ou les métadonnées du fichier ont changé."
             }
         }
 
@@ -267,7 +267,7 @@ public enum GitDiffParser {
                 deletions: 0,
                 hunks: [],
                 rawDiff: "",
-                notice: "Untracked file is \(formatted) (too large to preview inline)."
+                notice: "Ce fichier non suivi pèse \(formatted), ce qui est trop pour l’afficher ici."
             )
         }
         guard let data else {
@@ -282,7 +282,7 @@ public enum GitDiffParser {
                 deletions: 0,
                 hunks: [],
                 rawDiff: "",
-                notice: "Untracked file could not be read."
+                notice: "Ce fichier non suivi n’a pas pu être lu."
             )
         }
         if data.isEmpty {
@@ -297,7 +297,7 @@ public enum GitDiffParser {
                 deletions: 0,
                 hunks: [],
                 rawDiff: "diff --git a/\(path) b/\(path)\nnew file mode 100644\n",
-                notice: "New empty untracked file."
+                notice: "Ce nouveau fichier non suivi est vide."
             )
         }
         let sample = data.prefix(8192)
@@ -314,7 +314,7 @@ public enum GitDiffParser {
                 deletions: 0,
                 hunks: [],
                 rawDiff: "",
-                notice: "Untracked binary file (\(formatted))."
+                notice: "Fichier binaire non suivi (\(formatted))."
             )
         }
         let text = String(decoding: data, as: UTF8.self)
@@ -333,7 +333,7 @@ public enum GitDiffParser {
         let hunk = GitDiffHunk(header: header, oldStart: 0, oldCount: 0, newStart: 1, newCount: total, lines: diffLines)
         let rawDiffLines = ["diff --git a/\(path) b/\(path)", "new file mode 100644", "--- /dev/null", "+++ b/\(path)", header]
             + visible.map { "+\($0)" }
-        let notice = total > maxLinesPerFile ? "Diff truncated after \(maxLinesPerFile) lines for responsiveness." : nil
+        let notice = total > maxLinesPerFile ? "Le diff est limité à \(maxLinesPerFile) lignes pour rester fluide." : nil
         return GitDiffFile(
             path: path,
             oldPath: nil,

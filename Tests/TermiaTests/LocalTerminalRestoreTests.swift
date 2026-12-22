@@ -251,7 +251,7 @@ final class LocalTerminalRestoreTests: XCTestCase {
                                                       timestamp: 0, windowNumber: 0, context: nil,
                                                       eventNumber: 0, clickCount: 1, pressure: 1))
         let menu = try XCTUnwrap(pane.terminal.view.menu(for: click))
-        let create = try XCTUnwrap(menu.item(withTitle: "Create Project from Folder"))
+        let create = try XCTUnwrap(menu.item(withTitle: "Créer un projet depuis ce dossier"))
         let createAction = try XCTUnwrap(create.action)
         XCTAssertTrue(NSApp.sendAction(createAction, to: create.target, from: create))
         XCTAssertTrue(NSApp.sendAction(createAction, to: create.target, from: create))

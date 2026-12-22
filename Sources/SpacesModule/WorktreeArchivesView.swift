@@ -80,7 +80,7 @@ public final class WorktreeArchivesView: NSStackView {
             + (dirty > 0 ? "\nModifications non validées : \(dirty) \(dirty == 1 ? "dossier" : "dossiers")." : "") + "\n\n" + names + remainder
         let button = alert.addButton(withTitle: "Supprimer définitivement")
         button.hasDestructiveAction = true; button.keyEquivalent = ""
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
             empty.isEnabled = false

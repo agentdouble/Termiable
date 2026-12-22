@@ -24,7 +24,7 @@ final class TerminalLinkTests: XCTestCase {
         XCTAssertEqual(opened, [raw, labeled])
 
         let menu = try XCTUnwrap(view.menu(for: mouse(.rightMouseDown, view, row: 1, column: 2)))
-        let item = try XCTUnwrap(menu.item(withTitle: "Open Link"))
+        let item = try XCTUnwrap(menu.item(withTitle: "Ouvrir le lien"))
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
         XCTAssertEqual(opened, [raw, labeled, labeled])
         try click(view, row: 0, column: 0)

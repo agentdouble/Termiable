@@ -149,11 +149,11 @@ public final class TerminalSplitView: NSView, NSMenuItemValidation {
 
     public func contextMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Split Right", action: #selector(splitRight(_:)), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Split Down", action: #selector(splitDown(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Diviser à droite", action: #selector(splitRight(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Diviser en bas", action: #selector(splitDown(_:)), keyEquivalent: "").target = self
         if slots.count > 1 {
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Close Pane", action: #selector(closePane(_:)), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Fermer le panneau", action: #selector(closePane(_:)), keyEquivalent: "").target = self
         }
         return menu
     }
@@ -193,7 +193,7 @@ public final class TerminalSplitView: NSView, NSMenuItemValidation {
     }
 
     private func label(_ slot: TerminalSlot) {
-        slot.terminal.setAccessibilityLabel(slots.count > 1 ? "Terminal Pane \(slot.number)" : "Terminal")
+        slot.terminal.setAccessibilityLabel(slots.count > 1 ? "Panneau de terminal \(slot.number)" : "Terminal")
     }
 
     private func replace(_ old: NSView, with replacement: NSView) {

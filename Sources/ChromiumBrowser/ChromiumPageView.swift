@@ -18,8 +18,8 @@ public final class ChromiumPageView: NSView {
     private let content = NSView()
     private let overlay = ChromiumNoticeView()
     private let progress = NSProgressIndicator()
-    private let message = NSTextField(wrappingLabelWithString: "Preparing Chrome…")
-    private let retry = NSButton(title: "Retry", target: nil, action: nil)
+    private let message = NSTextField(wrappingLabelWithString: "Préparation de Chrome…")
+    private let retry = NSButton(title: "Réessayer", target: nil, action: nil)
     private let continueNavigation = NSButton(title: "Ouvrir ce site", target: nil, action: nil)
     private let reviewAction = NSButton(title: "Voir la demande", target: nil, action: nil)
     private var opening: Task<Void, Never>?
@@ -35,10 +35,10 @@ public final class ChromiumPageView: NSView {
         setAccessibilityElement(false)
         setAccessibilityLabel("Chrome")
         for (button, symbol, label, action) in [
-            (back, "chevron.left", "Back", #selector(goBack)),
-            (forward, "chevron.right", "Forward", #selector(goForward)),
-            (reload, "arrow.clockwise", "Reload", #selector(reloadPage)),
-            (downloads, "arrow.down.circle", "Downloads", #selector(openDownloads)),
+            (back, "chevron.left", "Précédent", #selector(goBack)),
+            (forward, "chevron.right", "Suivant", #selector(goForward)),
+            (reload, "arrow.clockwise", "Recharger", #selector(reloadPage)),
+            (downloads, "arrow.down.circle", "Téléchargements", #selector(openDownloads)),
             (passwords, "key.fill", "Password for Agents", #selector(openPasswords))
         ] {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
@@ -46,8 +46,8 @@ public final class ChromiumPageView: NSView {
             button.toolTip = label; button.setAccessibilityLabel(label)
             button.widthAnchor.constraint(equalToConstant: 28).isActive = true
         }
-        address.placeholderString = "Search or enter address"
-        address.setAccessibilityLabel("Chrome address")
+        address.placeholderString = "Rechercher ou saisir une adresse"
+        address.setAccessibilityLabel("Adresse")
         address.font = NSFont.systemFont(ofSize: 12)
         address.target = self; address.action = #selector(navigate)
         address.cell?.isScrollable = true
@@ -141,7 +141,7 @@ public final class ChromiumPageView: NSView {
     }
     private func beginOpening() {
         guard opening == nil else { return }
-        message.stringValue = "Preparing Chrome…"
+        message.stringValue = "Préparation de Chrome…"
         overlay.isHidden = false; retry.isHidden = true; progress.isHidden = false
         progress.startAnimation(nil)
         opening = Task { @MainActor [weak self] in
@@ -160,7 +160,7 @@ public final class ChromiumPageView: NSView {
         let state = engine.loading[pageID] ?? (false, false, false)
         back.isEnabled = ready && state.1; forward.isEnabled = ready && state.2
         reload.isEnabled = ready
-        let reloadLabel = state.0 ? "Stop" : "Reload"
+        let reloadLabel = state.0 ? "Arrêter" : "Recharger"
         reload.image = NSImage(systemSymbolName: state.0 ? "xmark" : "arrow.clockwise", accessibilityDescription: reloadLabel)
         reload.toolTip = reloadLabel; reload.setAccessibilityLabel(reloadLabel)
         continueNavigation.isHidden = true
@@ -187,11 +187,11 @@ public final class ChromiumPageView: NSView {
         guard let data = engine.dialogs[pageID], dialog == nil, let window, window.isKeyWindow,
               window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor else { return false }
         let alert = NSAlert()
-        alert.messageText = data["message"] as? String ?? "Website message"
+        alert.messageText = data["message"] as? String ?? "Message du site"
         alert.informativeText = data["origin"] as? String ?? ""
         alert.addButton(withTitle: "OK")
         let type = data["type"] as? Int ?? 0
-        if type != 0 { alert.addButton(withTitle: "Cancel") }
+        if type != 0 { alert.addButton(withTitle: "Annuler").keyEquivalent = "\u{1b}" }
         let input = NSTextField(string: data["initial"] as? String ?? "")
         if type == 2 { input.frame = NSRect(x: 0, y: 0, width: 300, height: 24); alert.accessoryView = input }
         dialog = alert

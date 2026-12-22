@@ -51,7 +51,7 @@ public final class TerminalView: NSView, NSTextInputClient {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(interactive ? .textArea : .image)
-        setAccessibilityLabel(interactive ? "Terminal" : "Terminal theme preview")
+        setAccessibilityLabel(interactive ? "Terminal" : "Aperçu du thème du terminal")
         appearance.attach(self)
     }
 
@@ -748,17 +748,17 @@ public final class TerminalView: NSView, NSTextInputClient {
         if onOpenInFinder != nil || onCreateProject != nil {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
             if onOpenInFinder != nil {
-                let open = menu.addItem(withTitle: "Open in Finder", action: #selector(openInFinder), keyEquivalent: "")
+                let open = menu.addItem(withTitle: "Ouvrir dans le Finder", action: #selector(openInFinder), keyEquivalent: "")
                 open.target = self
                 open.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
             }
             if onCreateProject != nil {
-                menu.addItem(withTitle: "Create Project from Folder", action: #selector(createProject), keyEquivalent: "").target = self
+                menu.addItem(withTitle: "Créer un projet depuis ce dossier", action: #selector(createProject), keyEquivalent: "").target = self
             }
         }
         guard let url else { return menu }
         if menu.numberOfItems > 0 { menu.insertItem(.separator(), at: 0) }
-        let item = NSMenuItem(title: url.isFileURL ? "Reveal in Finder" : "Open Link", action: #selector(openLink(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: url.isFileURL ? "Afficher dans le Finder" : "Ouvrir le lien", action: #selector(openLink(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = url
         menu.insertItem(item, at: 0)

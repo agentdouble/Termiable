@@ -171,7 +171,7 @@ final class HalftoneThemeTests: XCTestCase {
         func tile(_ title: String) throws -> NSButton {
             try XCTUnwrap(descendants(controller.view).compactMap { $0 as? NSButton }.first { $0.title == title })
         }
-        try tile("Forest").performClick(nil)
+        try tile("Forêt").performClick(nil)
         XCTAssertEqual(settings.terminalAppearance.style.theme, .forest)
         try tile("Personnalisé").performClick(nil)
         XCTAssertEqual(settings.terminalAppearance.style.customColors, TerminalTheme.forest.colors,

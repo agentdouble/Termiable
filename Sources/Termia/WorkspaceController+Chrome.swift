@@ -57,7 +57,7 @@ extension WorkspaceController {
         chromeCheckpoint?.cancel(); chromeCheckpoint = nil
         guard canSave else { return }
         do { try store.save(document) }
-        catch { showError("Couldn’t save Chrome tabs", error) }
+        catch { showError("Les onglets Chrome n’ont pas pu être enregistrés", error) }
     }
     func chromeView(for tab: ChromiumTab) -> ChromiumPageView {
         if let view = chromeViews[tab.id] { return view }
@@ -77,7 +77,7 @@ extension WorkspaceController {
             run.record.gitDiffSelected = nil
             saveChromeTabs()
             render(focus: true)
-        } catch { showError("Couldn’t open Chrome", error) }
+        } catch { showError("Chrome n’a pas pu être ouvert", error) }
     }
     func showChrome(owner: UUID, in run: WorkspaceSession) {
         let tabs = (run.record.chromeTabs ?? []).filter { $0.ownerID == owner }

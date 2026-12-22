@@ -41,7 +41,7 @@ extension WorkspaceController {
         let root = store.url.deletingLastPathComponent().appendingPathComponent("Worktrees", isDirectory: true)
         let connection = document.connections.first { $0.id == project.connectionID }
         guard project.connectionID == nil || connection != nil else {
-            showError("Couldn’t create isolated terminal", RemoteFailure("This project’s SSH connection is missing."))
+            showError("Le terminal isolé n’a pas pu être créé", RemoteFailure("La connexion SSH de ce projet est introuvable."))
             return
         }
         preparingWorktrees.insert(projectID)
@@ -61,14 +61,14 @@ extension WorkspaceController {
                 switch result {
                 case .success(let creation):
                     guard document.projects.contains(where: { $0.id == projectID }) else {
-                        showError("Isolated copy retained", GitWorktree.Failure(message: creation.workspace.path))
+                        showError("La copie isolée a été conservée", GitWorktree.Failure(message: creation.workspace.path))
                         return
                     }
                     newSession(in: project, id: id, workspace: creation.workspace)
                     if creation.sourceHasChanges {
-                        runs[id]?.focusedPane?.terminal.showMessage("This copy starts at \(creation.workspace.baseCommit.prefix(7)). Uncommitted files and changes were not copied.")
+                        runs[id]?.focusedPane?.terminal.showMessage("Cette copie part de \(creation.workspace.baseCommit.prefix(7)). Les fichiers et les modifications sans commit n’ont pas été copiés.")
                     }
-                case .failure(let error): showError("Couldn’t create isolated terminal", error)
+                case .failure(let error): showError("Le terminal isolé n’a pas pu être créé", error)
                 }
             }
         }
@@ -89,8 +89,8 @@ extension WorkspaceController {
             if let project { project.sessions.removeLast() }
             else { document.sessions.removeLast() }
             if let workspace {
-                showError("Couldn’t save session", GitWorktree.Failure(message: "\(error.localizedDescription)\nThe isolated copy is retained at \(workspace.path)."))
-            } else { showError("Couldn’t save session", error) }
+                showError("La session n’a pas pu être enregistrée", GitWorktree.Failure(message: "\(error.localizedDescription)\nLa copie isolée est conservée dans \(workspace.path)."))
+            } else { showError("La session n’a pas pu être enregistrée", error) }
             return
         }
         composer = nil
@@ -108,7 +108,7 @@ extension WorkspaceController {
         let delete = alert.addButton(withTitle: "Supprimer la session")
         delete.hasDestructiveAction = true
         delete.keyEquivalent = ""
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
         alert.beginSheetModal(for: window) { [weak self] response in
             if response == .alertFirstButtonReturn { self?.deleteSession(record) }
         }
@@ -136,7 +136,7 @@ extension WorkspaceController {
             if let project { project.sessions.insert(record, at: index) }
             else { document.sessions.insert(record, at: index) }
             document.archivedWorktrees = previousArchives
-            showError("Couldn’t delete session", error)
+            showError("La session n’a pas pu être supprimée", error)
             return
         }
 
@@ -173,7 +173,7 @@ extension WorkspaceController {
 
     func defaultTitle(in project: WorkspaceProject?, isolated: Bool = false) -> String {
         let titles = Set((project?.sessions ?? document.sessions).map(\.title))
-        let base = isolated ? "Isolated Terminal" : "Terminal"
+        let base = isolated ? "Terminal isolé" : "Terminal"
         if !titles.contains(base) { return base }
         var index = 2
         while titles.contains("\(base) \(index)") { index += 1 }
@@ -185,7 +185,7 @@ extension WorkspaceController {
         let connectionID = record.connectionID ?? (record.directory == nil ? project?.connectionID : nil)
         let connection = document.connections.first { $0.id == connectionID }
         guard connectionID == nil || connection != nil else {
-            showError("Couldn’t open remote terminal", RemoteFailure("This session’s SSH connection is missing."))
+            showError("Le terminal distant n’a pas pu être ouvert", RemoteFailure("La connexion SSH de cette session est introuvable."))
             return
         }
         let run = WorkspaceSession(record: record, project: project, appearance: settings.terminalAppearance, connection: connection)
@@ -345,7 +345,7 @@ extension WorkspaceController {
                 resolveAndStart()
                 return
             }
-            pane.terminal.showMessage("Connecting to \(connection.name)…")
+            pane.terminal.showMessage("Connexion à \(connection.name)…")
             remotePrepareCoalescer.prepare(connection) { [weak self, weak run, weak pane] prepareResult in
                 guard let self, let run, let pane, !isShuttingDown,
                       runs[run.record.id] === run, run.panes[pane.id] === pane, pane.state == .running else { return }
@@ -400,7 +400,7 @@ extension WorkspaceController {
             try pane.terminal.launch(shell: shell, directory: directory, environment: environment, arguments: arguments)
         } catch {
             pane.state = .failed
-            pane.terminal.showMessage("Couldn’t open a shell: \(error.localizedDescription)")
+            pane.terminal.showMessage("Le shell n’a pas pu être ouvert : \(error.localizedDescription)")
             refresh(run.record)
         }
     }
@@ -428,7 +428,7 @@ extension WorkspaceController {
                 return
             }
             pane.state = .failed
-            pane.terminal.showMessage("Shell exited again before receiving input (\(ProcessExit.description(status))). Choose Open Shell from the session menu to retry.")
+            pane.terminal.showMessage("Le shell s’est encore arrêté avant toute saisie (\(ProcessExit.description(status))). Choisissez Ouvrir le shell dans le menu de la session pour réessayer.")
         } else if run.record.chatableTabs?.isEmpty == false {
             pane.cancelIdentityProbe()
             pane.state = .saved
@@ -468,23 +468,23 @@ extension WorkspaceController {
 
     func sessionActionLabel(_ record: SessionRecord) -> String? {
         if record.connectionID != nil {
-            guard let run = runs[record.id] else { return "Reconnect" }
-            if isSelected(record), composer == nil, run.focusedPane?.state == .failed { return "Reconnect" }
-            return run.hasActiveShell ? "Disconnect" : "Reconnect"
+            guard let run = runs[record.id] else { return "Reconnecter" }
+            if isSelected(record), composer == nil, run.focusedPane?.state == .failed { return "Reconnecter" }
+            return run.hasActiveShell ? "Déconnecter" : "Reconnecter"
         }
-        guard let run = runs[record.id] else { return "Open Shell" }
+        guard let run = runs[record.id] else { return "Ouvrir le shell" }
         if isSelected(record), composer == nil, let pane = run.focusedPane {
             switch pane.state {
-            case .running: return run.panes.count > 1 ? "Restart Pane" : "Restart Shell"
+            case .running: return run.panes.count > 1 ? "Relancer le panneau" : "Relancer le shell"
             case .stopping: return nil
-            case .failed: return "Open Shell"
-            case .saved: return "Open Shell"
+            case .failed: return "Ouvrir le shell"
+            case .saved: return "Ouvrir le shell"
             }
         }
         if run.panes.values.contains(where: { $0.state == .running }) {
-            return run.panes.count > 1 ? "Stop Session" : "Stop Shell"
+            return run.panes.count > 1 ? "Arrêter la session" : "Arrêter le shell"
         }
-        return run.hasActiveShell ? nil : "Open Shell"
+        return run.hasActiveShell ? nil : "Ouvrir le shell"
     }
 
     func performSessionAction(_ record: SessionRecord) {
@@ -539,7 +539,7 @@ extension WorkspaceController {
                     pane.terminal.stop()
                     pane.state = .failed
                     pane.program = nil
-                    pane.terminal.showMessage("Disconnected. Press Return or choose Reconnect from the session menu to return to this remote terminal.")
+                    pane.terminal.showMessage("Déconnecté. Appuyez sur Entrée ou choisissez Reconnecter dans le menu de la session pour retrouver ce terminal distant.")
                     installManualReconnectTrigger(for: pane, in: run)
                 }
             }

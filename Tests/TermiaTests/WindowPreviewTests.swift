@@ -137,7 +137,7 @@ final class WindowPreviewTests: XCTestCase {
             detail.show(terminals: TerminalSplitView(id: UUID(), terminal: view))
         case "project":
             sidebar.update(document, selecting: brefgo)
-            detail.show(placeholder: "No sessions yet", button: "New Session")
+            detail.show(placeholder: "Aucune session", button: "Nouvelle session")
         case let scene where scene.hasPrefix("kanban"):
             sidebar.update(document)
             rail.setActiveTab(.kanban)
@@ -194,7 +194,7 @@ final class WindowPreviewTests: XCTestCase {
             detail.settingsPanel.select(page ?? .general)
         default:
             sidebar.update(document)
-            detail.show(button: "New Project", secondaryButton: "Existing Folder…")
+            detail.show(button: "Nouveau projet", secondaryButton: "Dossier existant…")
         }
         window.layoutIfNeeded()
         window.displayIfNeeded()

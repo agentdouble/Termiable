@@ -57,10 +57,10 @@ public struct FileExplorerFileSystem {
         }
         let response = try remote("list-directories", ".", input: JSONEncoder().encode(paths))
         let listings = try JSONDecoder().decode([Listing].self, from: response)
-        guard listings.count == paths.count else { throw RemoteFailure("The directory listing is incomplete.") }
+        guard listings.count == paths.count else { throw RemoteFailure("Le contenu du dossier est incomplet.") }
         return listings.map { listing in
             if let entries = listing.entries { return .success(ExplorerEntry.sorted(entries)) }
-            return .failure(RemoteFailure(listing.error ?? "The directory listing is incomplete."))
+            return .failure(RemoteFailure(listing.error ?? "Le contenu du dossier est incomplet."))
         }
     }
 
@@ -68,18 +68,18 @@ public struct FileExplorerFileSystem {
         if connection != nil { return ExplorerFile(data: try remote("read", path)) }
         let attributes = try FileManager.default.attributesOfItem(atPath: URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
         guard attributes[.type] as? FileAttributeType == .typeRegular else {
-            throw RemoteFailure("This item is not a regular file.")
+            throw RemoteFailure("Cet élément n’est pas un fichier ordinaire.")
         }
         let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
         defer { try? handle.close() }
         let data = try handle.read(upToCount: Self.maximumFileSize + 1) ?? Data()
-        guard data.count <= Self.maximumFileSize else { throw RemoteFailure("This file is larger than 10 MB. Open it in its default application.") }
+        guard data.count <= Self.maximumFileSize else { throw RemoteFailure("Ce fichier dépasse 10 Mo. Ouvrez-le dans son application par défaut.") }
         return ExplorerFile(data: data)
     }
 
     public func write(_ path: String, data: Data, expected: String) throws {
         if connection != nil { _ = try remote("write", path, extra: expected, input: data); return }
-        guard try read(path).fingerprint == expected else { throw RemoteFailure("The file changed on disk. Your edits are kept; reopen the disk version before saving.") }
+        guard try read(path).fingerprint == expected else { throw RemoteFailure("Le fichier a changé sur le disque. Vos modifications sont conservées ; rouvrez la version du disque avant d’enregistrer.") }
         // Resolve links so saving through one never replaces the link itself.
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -89,7 +89,7 @@ public struct FileExplorerFileSystem {
 
     public static func validateName(_ name: String) throws {
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
-            throw RemoteFailure("Enter a file or folder name without a slash.")
+            throw RemoteFailure("Saisissez un nom de fichier ou de dossier sans barre oblique.")
         }
     }
 
@@ -106,7 +106,7 @@ public struct FileExplorerFileSystem {
     }
 
     public func move(_ path: String, to destination: String) throws {
-        guard destination != path, !destination.hasPrefix(path + "/") else { throw RemoteFailure("Choose a different destination.") }
+        guard destination != path, !destination.hasPrefix(path + "/") else { throw RemoteFailure("Choisissez une autre destination.") }
         if connection != nil { _ = try remote("move", path, extra: destination); return }
         try FileManager.default.moveItem(atPath: path, toPath: destination)
     }
@@ -122,7 +122,7 @@ public struct FileExplorerFileSystem {
     }
 
     private func remote(_ action: String, _ path: String, extra: String = "", input: Data? = nil) throws -> Data {
-        guard let connection else { throw RemoteFailure("No SSH connection.") }
+        guard let connection else { throw RemoteFailure("Aucune connexion SSH.") }
         return try RemoteExecution.run(connection, command: ShellQuote.command(["python3", "-c", Self.script, action, path, extra]), input: input)
     }
 

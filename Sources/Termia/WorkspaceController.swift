@@ -252,7 +252,7 @@ final class WorkspaceController: NSSplitViewController {
             updateSidebar(selecting: initial)
         } catch {
             canSave = false
-            showError("Couldn’t open projects", error)
+            showError("Les projets n’ont pas pu être ouverts", error)
         }
         loadKanban()
         render()
@@ -660,7 +660,7 @@ final class WorkspaceController: NSSplitViewController {
         let changed = run.connection == nil ? run.saveLocalState(inspectForeground: inspectForeground) : run.saveRemoteLayout()
         guard changed || metadataChanged else { return }
         do { try store.save(document); publishRemoteSession(run) }
-        catch { showError("Couldn’t save terminals", error) }
+        catch { showError("Les terminaux n’ont pas pu être enregistrés", error) }
     }
 
     func isSelected(_ record: SessionRecord) -> Bool {
@@ -739,30 +739,30 @@ final class WorkspaceController: NSSplitViewController {
             showDock(in: run, focus: focus)
             if selectedExplorerID(run) == nil, selectedGitDiffID(run) == nil, selectedChatableTabID(run) == nil, run.record.selectedChromeTabID == nil, let pane = run.focusedPane, pane.state == .saved { launch(pane, in: run) }
         } else if let project = sidebar.selection as? WorkspaceProject {
-            detail.show(placeholder: project.sessions.isEmpty ? "No sessions yet" : "Select a session",
-                        button: "New Session", perform: { [weak self] in self?.newSession(in: project) })
+            detail.show(placeholder: project.sessions.isEmpty ? "Aucune session" : "Sélectionnez une session",
+                        button: "Nouvelle session", perform: { [weak self] in self?.newSession(in: project) })
         } else if let machine = sidebar.selection as? WorkspaceMachine {
             detail.show(title: machine.connection.projectsRoot,
-                        placeholder: machine.name, button: "New Space",
+                        placeholder: machine.name, button: "Nouvel espace",
                         perform: { [weak self] in self?.newSpace(on: machine.connection) },
-                        secondaryButton: "New Project",
+                        secondaryButton: "Nouveau projet",
                         secondaryPerform: { [weak self] in self?.addProject(in: nil, on: machine.connection) })
         } else if let space = sidebar.selection as? WorkspaceSpace {
             let machineTitle = document.connection(withID: space.connectionID)?.name ?? ""
-            detail.show(title: machineTitle, placeholder: space.name, button: "New Project",
+            detail.show(title: machineTitle, placeholder: space.name, button: "Nouveau projet",
                         perform: { [weak self] in self?.addProject(in: space) },
-                        secondaryButton: "Existing Folder…",
+                        secondaryButton: "Dossier existant…",
                         secondaryPerform: { [weak self] in self?.attachProject(in: space) })
         } else if let connection = activeConnectionID.flatMap({ document.connection(withID: $0) }) {
             detail.show(title: connection.projectsRoot,
-                        placeholder: connection.name, button: "New Space",
+                        placeholder: connection.name, button: "Nouvel espace",
                         perform: { [weak self] in self?.newSpace(on: connection) },
-                        secondaryButton: "New Project",
+                        secondaryButton: "Nouveau projet",
                         secondaryPerform: { [weak self] in self?.addProject(in: nil, on: connection) })
         } else {
-            detail.show(placeholder: canSave ? "" : "Projects unavailable",
-                        button: canSave ? "New Project" : nil, perform: { [weak self] in self?.addProject() },
-                        secondaryButton: canSave ? "Existing Folder…" : nil,
+            detail.show(placeholder: canSave ? "" : "Projets indisponibles",
+                        button: canSave ? "Nouveau projet" : nil, perform: { [weak self] in self?.addProject() },
+                        secondaryButton: canSave ? "Dossier existant…" : nil,
                         secondaryPerform: { [weak self] in self?.attachProject(in: nil) })
         }
     }

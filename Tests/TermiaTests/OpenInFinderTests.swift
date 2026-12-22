@@ -44,12 +44,12 @@ final class OpenInFinderTests: XCTestCase {
 
         let event = rightClickEvent(in: window)
         let withoutCallback = try XCTUnwrap(view.menu(for: event))
-        XCTAssertNil(withoutCallback.item(withTitle: "Open in Finder"))
+        XCTAssertNil(withoutCallback.item(withTitle: "Ouvrir dans le Finder"))
 
         var opened = false
         view.onOpenInFinder = { opened = true }
         let withCallback = try XCTUnwrap(view.menu(for: event))
-        let item = try XCTUnwrap(withCallback.item(withTitle: "Open in Finder"))
+        let item = try XCTUnwrap(withCallback.item(withTitle: "Ouvrir dans le Finder"))
         _ = item.target?.perform(item.action, with: item)
         XCTAssertTrue(opened)
     }
@@ -147,6 +147,6 @@ final class OpenInFinderTests: XCTestCase {
         pane.program = try XCTUnwrap(vt.programStatus)
         let event = rightClickEvent(in: window)
         let terminalMenu = try XCTUnwrap(pane.terminal.view.menu(for: event))
-        XCTAssertNotNil(terminalMenu.item(withTitle: "Open in Finder"))
+        XCTAssertNotNil(terminalMenu.item(withTitle: "Ouvrir dans le Finder"))
     }
 }

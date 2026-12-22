@@ -64,17 +64,17 @@ public enum RemoteExecution {
         } catch let error as SubprocessRunner.Failure {
             switch error {
             case .timedOut:
-                throw RemoteFailure("The SSH request timed out. Check that the machine is online.")
+                throw RemoteFailure("La requête SSH a dépassé le délai. Vérifiez que la machine est en ligne.")
             case .outputExceededLimit:
-                throw RemoteFailure("The remote command output exceeded the size limit.")
+                throw RemoteFailure("La sortie de la commande distante dépasse la taille autorisée.")
             case let .launchFailed(message):
-                throw RemoteFailure(message.isEmpty ? "The remote command could not be started." : message)
+                throw RemoteFailure(message.isEmpty ? "La commande distante n’a pas pu démarrer." : message)
             }
         }
 
         guard result.terminationStatus == 0 else {
             let message = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw RemoteFailure(message.isEmpty ? "The remote command failed (\(result.terminationStatus))." : message)
+            throw RemoteFailure(message.isEmpty ? "La commande distante a échoué (\(result.terminationStatus))." : message)
         }
         return result.stdout
     }
@@ -112,7 +112,7 @@ public enum RemoteExecution {
     }
 
     public static func probe(_ connection: SSHConnection) throws -> String {
-        let data = try run(connection, command: "printf '%s\\n' \"$(hostname)\"; command -v tmux >/dev/null && command -v python3 >/dev/null || { printf '%s\\n' 'Remote sessions require tmux and Python 3 on this machine.' >&2; exit 1; }")
+        let data = try run(connection, command: "printf '%s\\n' \"$(hostname)\"; command -v tmux >/dev/null && command -v python3 >/dev/null || { printf '%s\\n' 'Les sessions distantes nécessitent tmux et Python 3 sur cette machine.' >&2; exit 1; }")
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -133,7 +133,7 @@ public enum RemoteExecution {
             os.chmod(temporary, 0o700)
             os.replace(temporary, path)
         """
-        _ = try run(connection, command: "command -v tmux >/dev/null || { echo 'Install tmux on this machine to use persistent sessions.' >&2; exit 1; }; " + ShellQuote.command(["python3", "-c", script, payload]), timeout: timeout)
+        _ = try run(connection, command: "command -v tmux >/dev/null || { echo 'Installez tmux sur cette machine pour utiliser les sessions persistantes.' >&2; exit 1; }; " + ShellQuote.command(["python3", "-c", script, payload]), timeout: timeout)
     }
 
     public static func terminalCommand(directory: String, paneID: UUID) -> String {

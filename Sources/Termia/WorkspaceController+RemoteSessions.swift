@@ -35,7 +35,7 @@ extension WorkspaceController {
                     catch { project.sessions.removeAll { item in additions.contains { $0 === item } }; throw error }
                     updateSidebar(selecting: sidebar.selection as AnyObject?, expanding: project)
                     render()
-                } catch { showError("Couldn’t refresh remote sessions", error) }
+                } catch { showError("Les sessions distantes n’ont pas pu être actualisées", error) }
             }
         }
     }
@@ -62,7 +62,7 @@ extension WorkspaceController {
                 guard let self else { return }
                 endingRemotePanes.subtract(ids)
                 do { try result.get(); done() }
-                catch { showError("Couldn’t stop remote sessions", error) }
+                catch { showError("Les sessions distantes n’ont pas pu être arrêtées", error) }
             }
         }
         return true
@@ -77,7 +77,7 @@ extension WorkspaceController {
                 guard let self else { return }
                 endingRemotePanes.subtract(ids)
                 do { try result.get(); done() }
-                catch { showError("Couldn’t close remote terminal", error) }
+                catch { showError("Le terminal distant n’a pas pu être fermé", error) }
             }
         }
     }

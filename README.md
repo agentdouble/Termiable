@@ -9,8 +9,7 @@ locales, partagé avec les outils de leur agent. Onglets et panneaux sont
 sauvegardés à la fermeture puis rouverts à la demande.
 
 Juste après les trois commandes macOS, l'icône de barre latérale la masque ou
-la réaffiche, et **New** ouvre le menu de création. Les deux gardent cette place,
-barre latérale masquée comme en plein écran. Le masquage est conservé.
+la réaffiche. Elle garde cette place, barre latérale masquée comme en plein écran. Le masquage est conservé.
 
 Glissez un onglet Terminal ou Chrome vers le bord gauche, droit, haut ou bas
 du contenu pour créer un groupe visible à côté. La zone de dépôt est surlignée.
@@ -141,14 +140,14 @@ la jauge indique que la session a expiré et invite à ouvrir le CLI.
 
 ### Machines distantes
 
-**Settings → Connections** permet d’ajouter une connexion SSH : nom, hôte ou
+**Réglages → Connexions** permet d’ajouter une connexion SSH : nom, hôte ou
 alias SSH, utilisateur, port, clé locale facultative et dossier de projets.
 La configuration OpenSSH existante reste utilisée. La clé d’hôte doit déjà
 être vérifiée dans `known_hosts` ; les clés privées restent sur le Mac et les
 connexions des agents restent sur la machine distante.
 
-Dans **Project → Create…** ou **Existing Folder…**, choisir **This Mac** ou une
-connexion. **Browse…** parcourt les dossiers de cette machine. Le projet distant
+Dans **Nouveau projet…** ou **Ajouter un dossier existant…**, choisir **Ce Mac** ou une
+connexion. **Parcourir…** parcourt les dossiers de cette machine. Le projet distant
 porte une icône réseau ; son survol indique la machine et le chemin. Le **+**
 ouvre un terminal sur cette machine, et le petit **+** y crée un worktree Git.
 Déplacer le projet ou sa session dans un autre espace conserve sa machine.
@@ -159,15 +158,15 @@ ainsi que les CLI des agents souhaités. Mimpli installe ses petits lanceurs sou
 configuration tmux de l’utilisateur. `codex` et `claude` gardent leurs terminaux
 interactifs ; les titres et signaux d’activité reviennent dans Mimpli.
 
-**Disconnect** et quitter Mimpli détachent les terminaux distants : leurs
-processus continuent. **Reconnect** retrouve les mêmes processus, onglets et
+**Déconnecter** et quitter Mimpli détachent les terminaux distants : leurs
+processus continuent. **Reconnecter** retrouve les mêmes processus, onglets et
 panneaux. Fermer un panneau/onglet ou supprimer une session termine ses processus
 distants ; si la machine est inaccessible, l’élément reste disponible pour réessayer.
 Le retrait d’un projet termine également ses sessions distantes et garde ses fichiers.
 
 Depuis un autre Mac, ajouter la connexion avec les accès propres à ce Mac, puis
 rattacher le même dossier distant. Les sessions encore actives sont découvertes
-sur la machine distante ; **Refresh Remote Sessions** dans le menu du projet
+sur la machine distante ; **Actualiser les sessions distantes** dans le menu du projet
 actualise la liste. Les espaces restent organisés dans chaque installation.
 Seuls les noms, dossiers et dispositions de terminaux sont partagés : les
 historiques des agents et les authentifications ne sont pas copiés.
@@ -180,19 +179,14 @@ vérifie la transmission des métadonnées même quand les séquences sont fragm
 
 ### Projets locaux et rangement
 
-Le bouton **+** en haut de la barre latérale, à hauteur des boutons de la fenêtre, propose **Space**, **Project**
-et **Terminal**. **Project → Create…** crée un projet ; **Existing Folder…**
-rattache un dossier. **Terminal** ouvre un terminal dans la fenêtre principale,
-à la racine de la barre latérale, dans le dossier personnel. Son nom est conservé
-entre les lancements ; il propose les mêmes commandes de panneaux qu’une session de projet.
+Le bouton **Nouvelle session**, en haut de la barre latérale, ouvre une session dans
+le projet sélectionné. La flèche à sa droite propose les autres créations : session
+isolée, projet, dossier existant et espace.
 L’écran vide permet aussi de créer ou rattacher un projet directement,
 sans créer d’espace au préalable.
-Le **+** d’un espace propose les deux choix directement dans cet espace.
-Le menu contextuel d’un projet propose **Remove Project…** pour le retirer de Mimpli.
+Le menu contextuel d’un projet propose **Retirer le projet…** pour le retirer de Mimpli.
 Le retrait ferme les terminaux du projet et conserve ses fichiers sur le disque.
-Au survol d’un espace ou d’un projet, le bouton **…** apparaît à gauche des +
-et propose **Rename…**. Ces actions gardent leur place lorsqu’elles sont masquées.
-Le nom est conservé dans Mimpli ; renommer un projet ne déplace ni ne renomme
+**Renommer…** change le nom dans Mimpli ; renommer un projet ne déplace ni ne renomme
 son dossier sur le disque et conserve ses sessions.
 Glisser une ligne dans la barre latérale pour déplacer un projet dans un espace,
 ou un terminal dans un projet, un espace ou à la racine. Déposer entre deux lignes
@@ -200,9 +194,9 @@ pour changer leur ordre au sein du groupe. Le rangement est sauvegardé et chaqu
 terminal conserve son shell, sa sortie et son dossier de travail. Une session
 isolée garde sa copie Git lorsqu’elle change de groupe.
 
-Choisir **New Project** et saisir un nom pour créer un dossier sous la racine
-des projets. **Existing Folder…** rattache un dossier déjà présent. Coller son
-chemin complet (ou un chemin commençant par `~/`) ou le choisir avec **Browse…**.
+Choisir **Nouveau projet…** et saisir un nom pour créer un dossier sous la racine
+des projets. **Ajouter un dossier existant…** rattache un dossier déjà présent. Coller son
+chemin complet (ou un chemin commençant par `~/`) ou le choisir avec **Parcourir…**.
 Le menu contextuel d’un espace permet aussi de rattacher un dossier à cet espace. Cliquer
 ensuite sur le **+** du projet pour ouvrir directement un shell. Mimpli nomme
 la session automatiquement. Le terminal démarre dans le dossier du
@@ -216,9 +210,9 @@ locaux non suivis ne sont pas repris. Le chemin et la branche sont visibles au
 survol de la session. Les panneaux créés dans cette session utilisent la même
 copie, qui reste disponible après relance. Retirer une session déplace sa copie
 isolée dans le dossier **Archives** de Mimpli, sur la machine du worktree, en
-conservant ses fichiers et sa branche. **Settings → Personalization → Archived
-worktrees** affiche le nombre de copies et leur taille ; **Open Local Folder** ouvre
-les archives locales. **Empty Archives…** demande confirmation avant de supprimer
+conservant ses fichiers et sa branche. **Réglages → Général →
+Worktrees archivés** affiche le nombre de copies et leur taille ; **Ouvrir dans le Finder** ouvre
+les archives locales. **Vider…** demande confirmation avant de supprimer
 les dossiers archivés, y compris leurs fichiers non commités. Les branches Git
 restent conservées. Les worktrees encore utilisés par un projet ou un terminal
 ne sont ni déplacés ni nettoyés. Un déplacement impossible reste enregistré et
@@ -230,12 +224,12 @@ les shells d’une session en arrière-plan. La poubelle retire la session de
 la liste et ferme ses shells. Par défaut, ⌘N crée une session et ⇧⌘N ouvre
 une fenêtre shell autonome.
 
-Dans un terminal, **Split Right** (⌘D) ajoute un panneau à droite et
-**Split Down** (⇧⌘D) en ajoute un en dessous. Les deux commandes sont aussi
-dans **File** et le menu contextuel du terminal. Chaque panneau ouvre son
+Dans un terminal, **Diviser à droite** (⌘D) ajoute un panneau à droite et
+**Diviser en bas** (⇧⌘D) en ajoute un en dessous. Les deux commandes sont aussi
+dans **Fichier** et le menu contextuel du terminal. Chaque panneau ouvre son
 shell dans le dossier du projet ou dans le dossier personnel pour une fenêtre
 autonome. Glisser le séparateur pour ajuster les tailles et utiliser
-**Close Pane** (⇧⌘K) pour fermer le panneau actif. La disposition reste
+**Fermer le panneau** (⇧⌘K) pour fermer le panneau actif. La disposition reste
 attachée à la session pendant l’exécution de Mimpli.
 
 Quand Codex transmet son état au terminal, une roue indique une réponse en
@@ -328,9 +322,9 @@ service local n'isole pas un programme qui s'exécute déjà sous votre compte m
 Dans une session locale, **+ → Chrome** ouvre un vrai onglet Chromium dans
 Mimpli. Le terminal continue de tourner lorsque vous passez au navigateur.
 Précédent, suivant, rechargement, **⌘L**, formulaires, popups et téléchargements
-sont disponibles ; les fichiers téléchargés vont dans **Downloads**.
+sont disponibles ; les fichiers téléchargés vont dans **Téléchargements**.
 
-Dans **Settings → Agents**, **Agent Browser** donne aux nouvelles sessions locales
+Dans **Réglages → Agents**, **Autoriser les agents à utiliser Chrome** donne aux nouvelles sessions locales
 Codex et Claude les outils MCP qui contrôlent ces mêmes pages. Aucun compte ou
 réglage MCP global n'est modifié. Les commandes `codex` et `claude` sont branchées
 dans zsh après les fichiers habituels ; `mimpli-codex` et `mimpli-claude` restent
@@ -394,18 +388,29 @@ jetable distinct :
 TERMISH_BROWSER_INTEGRATION_TESTS=1 swift test -c release
 ```
 
-L’onglet **Agents**, en bas de la barre latérale, regroupe les terminaux
-des agents actifs dans le panneau principal. Cliquez dans un terminal pour
-y répondre. **Open** revient à la session et sélectionne le panneau de
-l’agent. **Hide** masque la carte
-sans arrêter l’agent et **Show Hidden** réaffiche les cartes masquées.
+La section **Agents**, en bas de la barre latérale, liste les agents ouverts. Un
+indicateur tournant signale un agent au travail et un point, un agent qui attend une
+réponse. Cliquer sur une ligne ouvre la session et sélectionne le panneau de l’agent.
 
 Mimpli conserve les dossiers et les noms des sessions entre les lancements.
 Les shells actifs gardent leur sortie en mémoire, même en arrière-plan.
 
+### Kanban
+
+La barre latérale liste les projets : cliquer sur l’un d’eux filtre le tableau, et un
+point signale qu’une tâche attend une réponse. Un clic droit met le projet en pause ou
+change sa couleur. Les colonnes vides se réduisent à un bandeau, qui s’ouvre d’un clic
+et accepte les cartes déposées.
+
+**+**, la touche `n` ou un double-clic dans une colonne ouvre la saisie d’une tâche :
+`Entrée` la crée, `Échap` l’abandonne. Cliquer sur une carte ouvre son panneau, qui
+permet de répondre à l’agent, de changer de colonne, de mettre en pause et de lire
+l’activité. Le menu **···** regroupe la pause générale, les idées refusées, le
+nettoyage des idées et l’accès aux réglages de SoftwareFactory.
+
 ### Explorateur de fichiers
 
-Le menu **+ → File Explorer** ouvre une arborescence et un éditeur dans la session.
+Le menu **+ → Explorateur de fichiers** ouvre une arborescence et un éditeur dans la session.
 Les racines sont les dossiers actuels de ses terminaux, sans doublons, y compris
 les terminaux des autres onglets. Pour SSH, les dossiers et fichiers sont lus
 sur la machine distante ; aucun chemin distant n'est interprété sur le Mac.
@@ -414,8 +419,8 @@ sur la machine distante ; aucun chemin distant n'est interprété sur le Mac.
   modification : onglet conservé. Les fichiers cachés sont visibles, les dossiers
   se déplient à la demande et l'arborescence s'actualise pendant son affichage.
 - Édition native avec numéros de ligne, coloration simple, recherche `⌘F`,
-  annulation/rétablissement et sauvegarde `⌘S`. Le bouton Split Editor et
-  **Open to the Side** affichent un second éditeur. `⌘W` ferme le fichier actif.
+  annulation/rétablissement et sauvegarde `⌘S`. Le bouton **Diviser l’éditeur** et
+  **Ouvrir sur le côté** affichent un second éditeur. `⌘W` ferme le fichier actif.
 - Le menu contextuel permet création, renommage, déplacement par glisser-déposer,
   mise à la corbeille, copie du chemin et, en local, ouverture externe/Finder.
 - Images et PDF ont un aperçu ; les autres binaires restent non éditables.
@@ -456,27 +461,17 @@ et une commande interrompue ne sont pas restaurés. Chaque agent reconstruit sa
 propre conversation depuis son historique enregistré. Les sessions SSH conservent
 leur fonctionnement avec tmux sur la machine distante.
 
-L’onglet **Settings**, en bas de la barre latérale, ouvre **Shortcuts** et **Personalization** dans le panneau principal,
-en sections homogènes : raccourcis par Sessions, Panes, Window et Agents ; Appearance, Terminal et Projects folder.
-**Personalization → Appearance → Day / Night** change immédiatement l’interface
-et conserve le choix après relance. L’ambiance **Trame** imprime toute la
-fenêtre comme un ciel en sérigraphie : une grille de points et de croix, de
-l’encre marine au crème. La nuit, ciel d’encre et nuages ardoise éclairés de
-crème ; le jour, ciel ardoise sous des nuages crème. Un banc de nuages monte en
-bas à droite et un autre pend en haut à droite. Le terminal flotte seul dans un
-panneau à peine arrondi, papier crème le jour et encre la nuit ; la bande du haut
-reste libre pour déplacer la fenêtre. Le décor est calculé au lancement, sans
-image embarquée. Le thème de terminal **Mimpli** suit ce mode ;
-les autres thèmes et les couleurs personnalisées restent disponibles.
-Dans **Personalization → Terminal appearance**, choisir un thème ou
-**Custom** pour régler le fond, le texte et la sélection. L’aperçu se met
-à jour avant **Apply**, qui enregistre le style et l’applique aux terminaux ouverts.
+La roue crantée, en bas à gauche, ouvre les réglages : leur navigation et une recherche
+remplacent la liste des projets dans la barre latérale, et chaque changement est
+enregistré aussitôt. **Apparence** propose l’interface Système, Jour ou Nuit et le thème
+du terminal. Le thème **Termiable** suit l’interface ; **Personnalisé** permet de régler
+le fond, le texte et la sélection.
 Cliquer sur un raccourci, puis saisir une combinaison avec ⌘ et une lettre ou
 un chiffre. Les changements prennent effet immédiatement.
 **Agent 1** à **Agent 9** (⌘⌥1 à ⌘⌥9 par défaut) ouvrent les agents actifs
 dans l’ordre de la barre latérale, puis des panneaux de chaque session, comme
-dans l’onglet Agents. Les agents masqués restent accessibles. Ces raccourcis
-sont personnalisables dans **Shortcuts**.
+dans la section Agents. Ces raccourcis
+sont personnalisables dans **Raccourcis**.
 Une icône de branche repère les terminaux ouverts dans une copie isolée via
 le petit **+** ; elle reste visible à côté de l’état de l’agent. Son survol
 affiche la branche et le dossier de la copie.
@@ -486,7 +481,7 @@ survol. À sa sortie, son logo et son titre disparaissent : la session retrouve
 son nom de terminal. Une session avec deux agents conserve le logo et le titre
 de celui qui reste ouvert. Un nouveau shell ou une relance de Mimpli ne reprend
 pas les titres et logos d’agents des processus précédents.
-Dans **Personalization**, **Projects folder** définit la racine des nouveaux
+Dans **Réglages → Général**, **Dossier des projets** définit la racine des nouveaux
 projets et vaut `~/Projects` par défaut. Par exemple, avec `~/projets`, le
 projet `Démo` ouvre ses shells dans `~/projets/Démo`.
 

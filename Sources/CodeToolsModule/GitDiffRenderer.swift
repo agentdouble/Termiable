@@ -108,7 +108,7 @@ public final class GitDiffTextView: NSTextView {
         textContainer?.containerSize = maxSize
         textContainer?.widthTracksTextView = false
         textContainer?.lineFragmentPadding = 4
-        setAccessibilityLabel("Git Diff contents")
+        setAccessibilityLabel("Contenu du Git Diff")
     }
 
     public override func drawBackground(in rect: NSRect) {

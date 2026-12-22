@@ -9,17 +9,17 @@ extension FileExplorerView {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self; item.isEnabled = enabled
         }
-        item("Open", #selector(openPinned), enabled: selectedNode?.entry.directory == false)
-        item("Open to the Side", #selector(openToSide), enabled: selectedNode?.entry.directory == false)
+        item("Ouvrir", #selector(openPinned), enabled: selectedNode?.entry.directory == false)
+        item("Ouvrir sur le côté", #selector(openToSide), enabled: selectedNode?.entry.directory == false)
         menu.addItem(.separator())
-        item("New File…", #selector(createFile)); item("New Folder…", #selector(createFolder))
-        item("Rename…", #selector(renameItem), enabled: selectedNode != nil && !roots.contains(where: { $0 === selectedNode }))
-        item("Move to Trash", #selector(trashItem), enabled: selectedNode != nil && !roots.contains(where: { $0 === selectedNode }))
+        item("Nouveau fichier…", #selector(createFile)); item("Nouveau dossier…", #selector(createFolder))
+        item("Renommer…", #selector(renameItem), enabled: selectedNode != nil && !roots.contains(where: { $0 === selectedNode }))
+        item("Placer dans la corbeille", #selector(trashItem), enabled: selectedNode != nil && !roots.contains(where: { $0 === selectedNode }))
         menu.addItem(.separator())
-        item("Copy Path", #selector(copyPath), enabled: selectedNode != nil)
-        item("Reveal in Finder", #selector(reveal), enabled: filesystem.connection == nil && selectedNode != nil)
-        item("Open in Default Application", #selector(openExternal), enabled: filesystem.connection == nil && selectedNode != nil)
-        item("Refresh", #selector(refreshAll))
+        item("Copier le chemin", #selector(copyPath), enabled: selectedNode != nil)
+        item("Afficher dans le Finder", #selector(reveal), enabled: filesystem.connection == nil && selectedNode != nil)
+        item("Ouvrir dans l’application par défaut", #selector(openExternal), enabled: filesystem.connection == nil && selectedNode != nil)
+        item("Actualiser", #selector(refreshAll))
         return menu
     }
     @objc public func openPinned() { openSelection(pinned: true) }
@@ -40,8 +40,8 @@ extension FileExplorerView {
     public func namePrompt(title: String, value: String = "", action: @escaping (String) -> Void) {
         let alert = NSAlert(); alert.messageText = title
         let field = NSTextField(string: value); field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
-        field.setAccessibilityLabel("Name"); alert.accessoryView = field
-        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        field.setAccessibilityLabel("Nom"); alert.accessoryView = field
+        alert.addButton(withTitle: "OK"); alert.addCancelButton()
         alert.window.initialFirstResponder = field
         present(alert) { result in if result == .alertFirstButtonReturn { action(field.stringValue) } }
     }
@@ -49,7 +49,7 @@ extension FileExplorerView {
     @objc public func createFolder() { create(directory: true) }
     public func create(directory: Bool) {
         guard let parent = parentDirectory else { return }
-        namePrompt(title: directory ? "New Folder" : "New File") { [weak self] name in
+        namePrompt(title: directory ? "Nouveau dossier" : "Nouveau fichier") { [weak self] name in
             guard let self else { return }
             perform({ [filesystem] in try filesystem.create(in: parent, name: name, directory: directory) }) { [weak self] path in
                 guard let self else { return }
@@ -61,7 +61,7 @@ extension FileExplorerView {
     @objc public func renameItem(_ sender: Any?) {
         guard let node = selectedNode, !roots.contains(node) else { return }
         let entry = node.entry
-        namePrompt(title: "Rename", value: entry.name) { [weak self] name in
+        namePrompt(title: "Renommer", value: entry.name) { [weak self] name in
             guard let self else { return }
             do { try FileExplorerFileSystem.validateName(name) } catch { show(error); return }
             let destination = URL(fileURLWithPath: entry.path).deletingLastPathComponent().appendingPathComponent(name).path
@@ -100,15 +100,15 @@ extension FileExplorerView {
         guard let node = selectedNode, !roots.contains(node) else { return }
         let path = node.entry.path
         let buffers = documents.filter { $0.path == path || $0.path.hasPrefix(path + "/") }
-        guard !buffers.contains(where: \.dirty) else { show(RemoteFailure("Save or close modified files before moving this item to Trash.")); return }
-        let alert = NSAlert(); alert.messageText = "Move \(node.entry.name) to Trash?"
-        alert.addButton(withTitle: "Move to Trash"); alert.addButton(withTitle: "Cancel")
+        guard !buffers.contains(where: \.dirty) else { show(RemoteFailure("Enregistrez ou fermez les fichiers modifiés avant de placer cet élément dans la corbeille.")); return }
+        let alert = NSAlert(); alert.messageText = "Placer « \(node.entry.name) » dans la corbeille ?"
+        alert.addButton(withTitle: "Placer dans la corbeille"); alert.addCancelButton()
         present(alert) { [weak self] result in
             guard result == .alertFirstButtonReturn, let self else { return }
             perform({ [filesystem] in try filesystem.trash(path) }) { [weak self] _ in
                 guard let self else { return }
                 buffers.filter { !$0.dirty }.forEach { self.remove($0) }
-                if buffers.contains(where: \.dirty) { show(RemoteFailure("The file moved to Trash. New edits are kept in the editor and its recovery buffer.")) }
+                if buffers.contains(where: \.dirty) { show(RemoteFailure("Le fichier est dans la corbeille. Les nouvelles modifications sont conservées dans l’éditeur et sa copie de récupération.")) }
                 refreshLoadedDirectories()
             }
         }

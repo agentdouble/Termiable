@@ -36,17 +36,17 @@ public enum GitWorktree {
     public static func create(projectPath: String, projectID: UUID, sessionID: UUID, under root: URL) throws -> Creation {
         let repository: String
         do { repository = try git(["rev-parse", "--show-toplevel"], in: projectPath) }
-        catch { throw Failure(message: "This folder is not an accessible Git repository.") }
+        catch { throw Failure(message: "Ce dossier n’est pas un dépôt Git accessible.") }
 
         let commit: String
         do { commit = try git(["rev-parse", "--verify", "HEAD^{commit}"], in: repository) }
-        catch { throw Failure(message: "Commit the initial version of this repository before creating an isolated terminal.") }
+        catch { throw Failure(message: "Faites un premier commit dans ce dépôt avant de créer un terminal isolé.") }
 
         let prefix = try git(["rev-parse", "--show-prefix"], in: projectPath)
         if !prefix.isEmpty {
             let tree = String(prefix.dropLast())
             guard (try? git(["cat-file", "-t", "\(commit):\(tree)"], in: repository)) == "tree" else {
-                throw Failure(message: "This project folder has no committed version to copy yet.")
+                throw Failure(message: "Ce dossier de projet n’a pas encore de commit à copier.")
             }
         }
         let sourceHasChanges = !(try git(["status", "--porcelain"], in: repository)).isEmpty
@@ -96,11 +96,11 @@ public enum GitWorktree {
         } catch let error as SubprocessRunner.Failure {
             switch error {
             case .timedOut:
-                throw Failure(message: "Git command timed out.")
+                throw Failure(message: "La commande Git a dépassé le délai.")
             case .outputExceededLimit:
-                throw Failure(message: "Git command output exceeded the size limit.")
+                throw Failure(message: "La sortie de la commande Git dépasse la taille autorisée.")
             case let .launchFailed(message):
-                throw Failure(message: message.isEmpty ? "Git could not create the isolated workspace." : message)
+                throw Failure(message: message.isEmpty ? "Git n’a pas pu créer l’espace isolé." : message)
             }
         }
 
@@ -109,7 +109,7 @@ public enum GitWorktree {
             let stderrText = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             let fallbackText = stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
             let message = !stderrText.isEmpty ? stderrText : fallbackText
-            throw Failure(message: message.isEmpty ? "Git could not create the isolated workspace." : message)
+            throw Failure(message: message.isEmpty ? "Git n’a pas pu créer l’espace isolé." : message)
         }
         return stdoutText
     }

@@ -128,7 +128,7 @@ public final class ChromiumEngine {
 
     private func start() async throws {
         guard !stopping else { throw BrowserFailure("Mimpli is closing.") }
-        guard parking.window != nil else { throw BrowserFailure("Open the Mimpli workspace before browsing.") }
+        guard parking.window != nil else { throw BrowserFailure("Ouvrez l’espace de travail avant de naviguer.") }
         if let startup { try await startup.value; return }
         let task = Task { @MainActor in
             let location = try await ChromiumRuntime.prepare()
@@ -164,7 +164,7 @@ public final class ChromiumEngine {
                 nativePending.insert(id)
                 guard mc_create(id.uuidString, Unmanaged.passUnretained(host).toOpaque(), tab.url) != 0 else {
                     nativePending.remove(id)
-                    throw BrowserFailure("Chrome could not create this page. Close the tab and retry.")
+                    throw BrowserFailure("Chrome n’a pas pu créer cette page. Fermez l’onglet et réessayez.")
                 }
             }
             // CEF reports creation asynchronously; no polling or recurring refresh timer.

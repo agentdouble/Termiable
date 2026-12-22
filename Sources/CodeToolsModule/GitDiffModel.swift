@@ -10,9 +10,9 @@ public enum GitDiffScope: String, Codable, CaseIterable, Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .all: return "All"
-        case .unstaged: return "Unstaged"
-        case .staged: return "Staged"
+        case .all: return "Tout"
+        case .unstaged: return "Non indexés"
+        case .staged: return "Indexés"
         }
     }
 }
@@ -23,8 +23,8 @@ public enum GitDiffViewMode: String, Codable, CaseIterable, Equatable, Sendable 
 
     public var title: String {
         switch self {
-        case .unified: return "Unified"
-        case .split: return "Split"
+        case .unified: return "Unifié"
+        case .split: return "Côte à côte"
         }
     }
 }
@@ -77,13 +77,13 @@ public enum GitFileStatus: String, Codable, Equatable {
 
     public var label: String {
         switch self {
-        case .modified: return "Modified"
-        case .added: return "Added"
-        case .deleted: return "Deleted"
-        case .renamed: return "Renamed"
-        case .copied: return "Copied"
-        case .untracked: return "Untracked"
-        case .unmerged: return "Conflicted"
+        case .modified: return "Modifié"
+        case .added: return "Ajouté"
+        case .deleted: return "Supprimé"
+        case .renamed: return "Renommé"
+        case .copied: return "Copié"
+        case .untracked: return "Non suivi"
+        case .unmerged: return "En conflit"
         }
     }
 }

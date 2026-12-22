@@ -121,7 +121,7 @@ extension WorkspaceController {
         if run.connection == nil { run.saveLocalState(inspectForeground: false) }
         else { run.saveRemoteLayout() }
         do { try store.save(document) }
-        catch { showError("Couldn’t save tab arrangement", error) }
+        catch { showError("La disposition des onglets n’a pas pu être enregistrée", error) }
     }
 
     func showDock(in run: WorkspaceSession, focus: Bool) {

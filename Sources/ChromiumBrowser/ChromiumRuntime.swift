@@ -20,7 +20,7 @@ public enum ChromiumRuntime {
         let helper = frameworks.appendingPathComponent("Mimpli Chromium Helper.app/Contents/MacOS/MimpliChromiumHelper")
         guard FileManager.default.fileExists(atPath: framework.appendingPathComponent("Chromium Embedded Framework").path),
               FileManager.default.isExecutableFile(atPath: helper.path) else {
-            throw BrowserFailure("The Chromium runtime is missing. Reinstall Mimpli to use Chrome tabs.")
+            throw BrowserFailure("Le moteur Chromium est introuvable. Réinstallez l’application pour utiliser les onglets Chrome.")
         }
         return Location(framework: framework, helper: helper)
     }

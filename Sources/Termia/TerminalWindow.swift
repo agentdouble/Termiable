@@ -75,13 +75,13 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             if panes.count > 1 { closePane(id) }
             else if status == 0 { window?.close() }
-            else { panes[id]?.showMessage("Shell closed (\(ProcessExit.description(status)))") }
+            else { panes[id]?.showMessage("Shell fermé (\(ProcessExit.description(status)))") }
         }
         do {
             let environment = try AgentBrowserCoordinator.shared.environment(session: id, label: "Shell")
             try pane.launch(shell: TerminalPane.loginShell, directory: directory, environment: environment)
         } catch {
-            pane.showMessage("Unable to open a shell: \(error.localizedDescription)")
+            pane.showMessage("Le shell n’a pas pu être ouvert : \(error.localizedDescription)")
         }
     }
 
@@ -118,6 +118,6 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
 enum ProcessExit {
     static func description(_ status: Int32) -> String {
         let signal = status & 0x7f
-        return signal == 0 ? "exit code \((status >> 8) & 0xff)" : "signal \(signal)"
+        return signal == 0 ? "code de sortie \((status >> 8) & 0xff)" : "signal \(signal)"
     }
 }

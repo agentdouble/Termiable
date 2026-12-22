@@ -74,7 +74,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
     private let totalAdditionsLabel = WorkspaceTheme.label("", size: 11.5, color: GitDiffColors.additionText, weight: .medium)
     private let totalDeletionsLabel = WorkspaceTheme.label("", size: 11.5, color: GitDiffColors.deletionText, weight: .medium)
     private var modeButtons: [GitDiffViewMode: WorkspaceButton] = [:]
-    private let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Refresh Git Diff (⌘R)", symbolSize: 12)
+    private let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser Git Diff (⌘R)", symbolSize: 12)
 
     // Split body
     public let columns = NSSplitView()
@@ -91,11 +91,11 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
     private let fileStatusBadge = WorkspaceTheme.label("", size: 11, weight: .bold)
     private let filePathLabel = WorkspaceTheme.label("", size: 12, weight: .medium)
     private let fileStatsLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted)
-    private let prevHunkButton = WorkspaceButton(symbol: "chevron.up", help: "Previous Hunk (⌥↑)", symbolSize: 11)
-    private let nextHunkButton = WorkspaceButton(symbol: "chevron.down", help: "Next Hunk (⌥↓)", symbolSize: 11)
-    private let stageToggleButton = WorkspaceButton("Stage")
-    private let openFileButton = WorkspaceButton(symbol: "doc.text", help: "Open in File Explorer", symbolSize: 12)
-    private let copyDiffButton = WorkspaceButton(symbol: "doc.on.doc", help: "Copy Diff", symbolSize: 12)
+    private let prevHunkButton = WorkspaceButton(symbol: "chevron.up", help: "Bloc précédent (⌥↑)", symbolSize: 11)
+    private let nextHunkButton = WorkspaceButton(symbol: "chevron.down", help: "Bloc suivant (⌥↓)", symbolSize: 11)
+    private let stageToggleButton = WorkspaceButton("Indexer")
+    private let openFileButton = WorkspaceButton(symbol: "doc.text", help: "Ouvrir dans l’explorateur", symbolSize: 12)
+    private let copyDiffButton = WorkspaceButton(symbol: "doc.on.doc", help: "Copier le diff", symbolSize: 12)
     public let codeView = GitDiffCodeView()
 
     public init(state: GitDiffState, connection: SSHConnection?) {
@@ -259,7 +259,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         liveDot.wantsLayer = true
         liveDot.layer?.cornerRadius = 3.5
         WorkspaceTheme.fill(liveDot, color: WorkspaceTheme.muted)
-        liveDot.toolTip = "Real-time Git watching"
+        liveDot.toolTip = "Suivi de Git en temps réel"
 
         branchIcon.image = WorkspaceTheme.symbol("arrow.triangle.branch", size: 12, weight: .semibold, color: WorkspaceTheme.muted)
         branchLabel.font = WorkspaceTheme.mono(12, weight: .semibold)
@@ -276,7 +276,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         repoPopup.target = self
         repoPopup.action = #selector(repoChanged)
         repoPopup.isHidden = true
-        repoPopup.setAccessibilityLabel("Git repository")
+        repoPopup.setAccessibilityLabel("Dépôt Git")
 
         let scopePill = makePill()
         let scopeStack = NSStackView()
@@ -396,11 +396,11 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         filterField.isBezeled = false
         filterField.focusRingType = .none
         filterField.placeholderAttributedString = NSAttributedString(
-            string: "Filter changed files…",
+            string: "Filtrer les fichiers…",
             attributes: [.font: WorkspaceTheme.ui(12), .foregroundColor: WorkspaceTheme.muted]
         )
         filterField.delegate = self
-        filterField.setAccessibilityLabel("Filter changed files")
+        filterField.setAccessibilityLabel("Filtrer les fichiers modifiés")
 
         for view in [filterIcon, filterField] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -426,7 +426,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         fileTable.intercellSpacing = NSSize(width: 0, height: 1)
         fileTable.dataSource = self
         fileTable.delegate = self
-        fileTable.setAccessibilityLabel("Changed files")
+        fileTable.setAccessibilityLabel("Fichiers modifiés")
         fileTable.makeMenu = { [weak self] in self?.contextMenu() }
 
         let scroll = NSScrollView()
@@ -436,7 +436,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         scroll.drawsBackground = false
 
         sidebarStatus.lineBreakMode = .byTruncatingMiddle
-        sidebarStatus.setAccessibilityLabel("Git Diff status")
+        sidebarStatus.setAccessibilityLabel("État de Git Diff")
 
         for view in [filterFrame, scroll, sidebarStatus] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -659,7 +659,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
             totalAdditionsLabel.isHidden = compactTopBar || adds == 0
             totalDeletionsLabel.isHidden = compactTopBar || dels == 0
         } else {
-            branchLabel.stringValue = "No Repository"
+            branchLabel.stringValue = "Aucun dépôt"
             branchLabel.toolTip = snapshot.searchedDirectories.first
             syncLabel.isHidden = true
             repoPopup.isHidden = true
@@ -700,16 +700,16 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         if snapshot.isRepository {
             WorkspaceTheme.fill(liveDot, color: GitDiffColors.liveDot)
             if snapshot.truncated {
-                sidebarStatus.stringValue = "Live · Large diff truncated"
+                sidebarStatus.stringValue = "En direct · Diff volumineux tronqué"
             } else if service.connection != nil {
-                sidebarStatus.stringValue = "Live SSH · \(snapshot.files.count) \(snapshot.files.count == 1 ? "file" : "files")"
+                sidebarStatus.stringValue = "SSH en direct · \(snapshot.files.count) \(snapshot.files.count == 1 ? "fichier" : "fichiers")"
             } else {
-                sidebarStatus.stringValue = "Live · \(snapshot.files.count) \(snapshot.files.count == 1 ? "file" : "files")"
+                sidebarStatus.stringValue = "En direct · \(snapshot.files.count) \(snapshot.files.count == 1 ? "fichier" : "fichiers")"
             }
             sidebarStatus.toolTip = snapshot.repositoryRoot
         } else {
             WorkspaceTheme.fill(liveDot, color: WorkspaceTheme.muted)
-            sidebarStatus.stringValue = snapshot.searchedDirectories.first ?? "No folder"
+            sidebarStatus.stringValue = snapshot.searchedDirectories.first ?? "Aucun dossier"
             sidebarStatus.toolTip = sidebarStatus.stringValue
         }
     }
@@ -793,7 +793,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
     private func renderSelectedDiff(preserveScroll: Bool) {
         guard let snapshot else {
             updateDiffHeader(files: [], single: nil)
-            codeView.showEmpty(symbol: "arrow.triangle.branch", title: "Loading Git status…", subtitle: "")
+            codeView.showEmpty(symbol: "arrow.triangle.branch", title: "Lecture de l’état Git…", subtitle: "")
             return
         }
         guard snapshot.isRepository else {
@@ -801,8 +801,8 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
             let dir = snapshot.searchedDirectories.first ?? ""
             codeView.showEmpty(
                 symbol: "arrow.triangle.branch",
-                title: "Not a Git repository",
-                subtitle: dir.isEmpty ? "Open a session inside a Git repository to inspect changes in real time." : dir
+                title: "Ce dossier n’est pas un dépôt Git",
+                subtitle: dir.isEmpty ? "Ouvrez une session dans un dépôt Git pour suivre les modifications en temps réel." : dir
             )
             return
         }
@@ -810,17 +810,17 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
             updateDiffHeader(files: [], single: nil)
             let subtitle: String
             switch scope {
-            case .all: subtitle = "Edits made in your terminal or editor will appear here automatically."
-            case .unstaged: subtitle = "No unstaged or untracked changes in \(snapshot.branch)."
-            case .staged: subtitle = "No staged changes ready to commit."
+            case .all: subtitle = "Les modifications faites dans le terminal ou l’éditeur apparaîtront ici automatiquement."
+            case .unstaged: subtitle = "Aucune modification non indexée ni fichier non suivi dans \(snapshot.branch)."
+            case .staged: subtitle = "Aucune modification n’est prête pour un commit."
             }
-            codeView.showEmpty(symbol: "checkmark.circle", title: "Working tree clean", subtitle: subtitle)
+            codeView.showEmpty(symbol: "checkmark.circle", title: "Aucune modification", subtitle: subtitle)
             return
         }
         if filteredFiles.isEmpty {
             updateDiffHeader(files: [], single: nil)
-            codeView.showEmpty(symbol: "line.3.horizontal.decrease.circle", title: "No matching files",
-                               subtitle: "Clear the filter to see all \(snapshot.files.count) changed files.")
+            codeView.showEmpty(symbol: "line.3.horizontal.decrease.circle", title: "Aucun fichier correspondant",
+                               subtitle: "Effacez le filtre pour voir les \(snapshot.files.count) fichiers modifiés.")
             return
         }
 
@@ -855,12 +855,12 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
             fileStatsLabel.isHidden = file.additions == 0 && file.deletions == 0
 
             let canUnstage = scope == .staged || (scope == .all && file.hasStaged && !file.hasUnstaged)
-            stageToggleButton.title = canUnstage ? "Unstage" : "Stage"
+            stageToggleButton.title = canUnstage ? "Désindexer" : "Indexer"
             stageToggleButton.isHidden = false
             openFileButton.isHidden = onOpenFile == nil || file.status == .deleted
         } else if !files.isEmpty {
             fileStatusBadge.isHidden = true
-            filePathLabel.stringValue = "All Changes · \(files.count) \(files.count == 1 ? "file" : "files")"
+            filePathLabel.stringValue = "Toutes les modifications · \(files.count) \(files.count == 1 ? "fichier" : "fichiers")"
             filePathLabel.toolTip = snapshot?.repositoryRoot
             let adds = files.reduce(0) { $0 + $1.additions }
             let dels = files.reduce(0) { $0 + $1.deletions }
@@ -926,7 +926,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         let cell = NSTableCellView()
         let icon = NSImageView()
         icon.image = WorkspaceTheme.symbol("plus.forwardslash.minus", size: 12, weight: .semibold, color: WorkspaceTheme.accent)
-        let title = WorkspaceTheme.label("All Changes (\(filteredFiles.count))", size: 12.5, weight: .semibold)
+        let title = WorkspaceTheme.label("Tout (\(filteredFiles.count))", size: 12.5, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
         let stats = NSTextField(labelWithAttributedString: formattedStats(
             additions: filteredFiles.reduce(0) { $0 + $1.additions },
@@ -950,7 +950,7 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
             stats.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -10),
             stats.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
-        cell.setAccessibilityLabel("All Changes")
+        cell.setAccessibilityLabel("Toutes les modifications")
         return cell
     }
 
@@ -1086,32 +1086,32 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         guard let file = selectedFile, let root = snapshot?.repositoryRoot else { return nil }
         let menu = NSMenu()
         if file.hasUnstaged {
-            let item = menu.addItem(withTitle: "Stage File", action: #selector(contextStage), keyEquivalent: "")
+            let item = menu.addItem(withTitle: "Indexer le fichier", action: #selector(contextStage), keyEquivalent: "")
             item.target = self
             item.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: nil)
         }
         if file.hasStaged {
-            let item = menu.addItem(withTitle: "Unstage File", action: #selector(contextUnstage), keyEquivalent: "")
+            let item = menu.addItem(withTitle: "Désindexer le fichier", action: #selector(contextUnstage), keyEquivalent: "")
             item.target = self
             item.image = NSImage(systemSymbolName: "minus.circle", accessibilityDescription: nil)
         }
         menu.addItem(.separator())
         if onOpenFile != nil && file.status != .deleted {
-            let open = menu.addItem(withTitle: "Open in File Explorer", action: #selector(openSelectedInExplorer), keyEquivalent: "")
+            let open = menu.addItem(withTitle: "Ouvrir dans l’explorateur", action: #selector(openSelectedInExplorer), keyEquivalent: "")
             open.target = self
             open.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
         }
-        let copyPath = menu.addItem(withTitle: "Copy Relative Path", action: #selector(contextCopyPath), keyEquivalent: "")
+        let copyPath = menu.addItem(withTitle: "Copier le chemin relatif", action: #selector(contextCopyPath), keyEquivalent: "")
         copyPath.target = self
         if service.connection == nil {
             let full = URL(fileURLWithPath: root).appendingPathComponent(file.path).path
             if FileManager.default.fileExists(atPath: full) {
-                let reveal = menu.addItem(withTitle: "Reveal in Finder", action: #selector(contextRevealInFinder), keyEquivalent: "")
+                let reveal = menu.addItem(withTitle: "Afficher dans le Finder", action: #selector(contextRevealInFinder), keyEquivalent: "")
                 reveal.target = self
             }
         }
         menu.addItem(.separator())
-        let discard = menu.addItem(withTitle: file.status == .untracked ? "Move to Trash…" : "Discard Changes…",
+        let discard = menu.addItem(withTitle: file.status == .untracked ? "Placer dans la corbeille…" : "Abandonner les modifications…",
                                    action: #selector(contextDiscard), keyEquivalent: "")
         discard.target = self
         discard.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
@@ -1143,15 +1143,15 @@ public final class GitDiffView: NSView, NSTableViewDataSource, NSTableViewDelega
         let alert = NSAlert()
         alert.alertStyle = .warning
         if file.status == .untracked {
-            alert.messageText = "Move \(file.fileName) to Trash?"
-            alert.informativeText = "This untracked file will be moved to Trash."
-            alert.addButton(withTitle: "Move to Trash")
+            alert.messageText = "Placer « \(file.fileName) » dans la corbeille ?"
+            alert.informativeText = "Ce fichier non suivi sera placé dans la corbeille."
+            alert.addButton(withTitle: "Placer dans la corbeille")
         } else {
-            alert.messageText = "Discard changes to \(file.fileName)?"
-            alert.informativeText = "This cannot be undone."
-            alert.addButton(withTitle: "Discard")
+            alert.messageText = "Abandonner les modifications de « \(file.fileName) » ?"
+            alert.informativeText = "Cette action est définitive."
+            alert.addButton(withTitle: "Abandonner")
         }
-        alert.addButton(withTitle: "Cancel")
+        alert.addCancelButton()
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
             runGitMutation { [service, scope] in

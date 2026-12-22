@@ -208,7 +208,7 @@ public struct GitDiffService {
             guard matches else { continue }
             seenPaths.insert(entry.path)
             let status = entry.status(for: scope)
-            let notice = status == .unmerged ? "File has unresolved merge conflicts." : "No textual diff available."
+            let notice = status == .unmerged ? "Ce fichier contient des conflits de fusion à résoudre." : "Aucun diff textuel n’est disponible."
             files.append(GitDiffFile(
                 path: entry.path,
                 oldPath: entry.oldPath,
@@ -314,17 +314,17 @@ public struct GitDiffService {
         } catch let error as SubprocessRunner.Failure {
             switch error {
             case .timedOut:
-                throw Failure(message: "Git command timed out.")
+                throw Failure(message: "La commande Git a dépassé le délai.")
             case .outputExceededLimit:
-                throw Failure(message: "Git command output exceeded the size limit.")
+                throw Failure(message: "La sortie de la commande Git dépasse la taille autorisée.")
             case let .launchFailed(message):
-                throw Failure(message: message.isEmpty ? "Git command failed to launch." : message)
+                throw Failure(message: message.isEmpty ? "La commande Git n’a pas pu démarrer." : message)
             }
         }
 
         if !result.stdoutTruncated && result.terminationStatus != 0 {
             let message = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failure(message: message.isEmpty ? "Git command failed (\(result.terminationStatus))." : message)
+            throw Failure(message: message.isEmpty ? "La commande Git a échoué (\(result.terminationStatus))." : message)
         }
         return GitOutput(data: result.stdout, truncated: result.stdoutTruncated)
     }
@@ -412,7 +412,7 @@ public struct GitDiffService {
                 deletions: 0,
                 hunks: [],
                 rawDiff: "",
-                notice: entry.isUnmerged ? "File has unresolved merge conflicts." : "No textual diff available."
+                notice: entry.isUnmerged ? "Ce fichier contient des conflits de fusion à résoudre." : "Aucun diff textuel n’est disponible."
             ))
         }
         files.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
@@ -434,7 +434,7 @@ public struct GitDiffService {
     }
 
     private func runRemote(action: String, repoRoot: String, extra: String = "", input: Data? = nil) throws -> Data {
-        guard let connection else { throw Failure(message: "No SSH connection.") }
+        guard let connection else { throw Failure(message: "Aucune connexion SSH.") }
         return try RemoteExecution.run(connection, command: ShellQuote.command(["python3", "-c", Self.remoteScript, action, repoRoot, extra]), input: input)
     }
 

@@ -318,7 +318,7 @@ public final class WorkspaceSession {
     }
 
     public func agentTitle(for pane: WorkspacePane) -> String {
-        let fallback = panes.count == 1 ? record.displayTitle : "\(record.title) · Pane \(pane.number)"
+        let fallback = panes.count == 1 ? record.displayTitle : "\(record.title) · Panneau \(pane.number)"
         let title = pane.conversationTitle ?? fallback
         let components = [pane.program.flatMap { SessionAgent(application: $0.application) == .agy ? SessionAgent.agy.title : nil },
                           project?.name, title]
@@ -355,8 +355,8 @@ public final class WorkspaceSession {
 
     private static func isGenericSessionTitle(_ title: String) -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed == "Terminal" || trimmed == "Isolated Terminal" { return true }
-        for prefix in ["Terminal ", "Isolated Terminal "] where trimmed.hasPrefix(prefix) {
+        if trimmed == "Terminal" || trimmed == "Terminal isolé" || trimmed == "Isolated Terminal" { return true }
+        for prefix in ["Terminal ", "Terminal isolé ", "Isolated Terminal "] where trimmed.hasPrefix(prefix) {
             let suffix = trimmed.dropFirst(prefix.count)
             if !suffix.isEmpty, suffix.allSatisfy(\.isNumber) { return true }
         }

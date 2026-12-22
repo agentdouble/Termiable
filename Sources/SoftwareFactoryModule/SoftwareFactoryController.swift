@@ -42,7 +42,7 @@ public final class SoftwareFactoryController: NSViewController {
         selected: 0,
         label: "Sections SoftwareFactory"
     )
-    public let serviceToggleButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter le service SoftwareFactory et tous les workers actifs", title: "Stop")
+    public let serviceToggleButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter le service SoftwareFactory et tous les workers actifs", title: "Arrêter")
     public let pauseAllButton = WorkspaceButton(symbol: "pause.fill", help: "Mettre SoftwareFactory en pause", title: "Pause")
     public let newJobButton = WorkspaceButton(symbol: "plus", help: "Soumettre une demande à SoftwareFactory", title: "Demande", emphasized: true)
     public let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser SoftwareFactory", title: "")
@@ -513,7 +513,7 @@ public final class SoftwareFactoryController: NSViewController {
     private func applySnapshot(_ overview: SFOverviewSnapshot) {
         rebuildProjectPopup()
         let serviceLoaded = overview.service.loaded
-        serviceToggleButton.title = serviceLoaded ? "Stop" : "Launch"
+        serviceToggleButton.title = serviceLoaded ? "Arrêter" : "Lancer"
         serviceToggleButton.symbolName = serviceLoaded ? "stop.fill" : "play.fill"
         let serviceHelp = serviceLoaded
             ? "Arrêter le service SoftwareFactory et tous les workers actifs"
@@ -717,7 +717,7 @@ public final class SoftwareFactoryController: NSViewController {
         alert.messageText = "Nouvelle demande SoftwareFactory"
         alert.informativeText = "La demande est soumise au coordinateur et lancée automatiquement."
         alert.addButton(withTitle: "Soumettre")
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
 
         let container = NSStackView()
         container.orientation = .vertical
@@ -760,7 +760,7 @@ public final class SoftwareFactoryController: NSViewController {
         alert.messageText = "Branche cible pour \(proj.name)"
         alert.informativeText = "Créée depuis dev si absente. Les branches prod et main restent interdites."
         alert.addButton(withTitle: "Appliquer")
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
 
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         field.placeholderString = "ex. sf"
@@ -780,7 +780,7 @@ public final class SoftwareFactoryController: NSViewController {
         alert.messageText = isClarify ? "Répondre au coordinateur" : "Demander une révision sur la PR"
         alert.informativeText = job.feedback.isEmpty ? job.title : job.feedback
         alert.addButton(withTitle: isClarify ? "Envoyer" : "Réviser")
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
 
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 64))
         field.placeholderString = isClarify ? "Précision pour le coordinateur…" : "Modification souhaitée…"
@@ -802,7 +802,7 @@ public final class SoftwareFactoryController: NSViewController {
         let alert = NSAlert()
         alert.messageText = "Signaler un bug"
         alert.addButton(withTitle: "Enregistrer")
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -872,7 +872,7 @@ public final class SoftwareFactoryController: NSViewController {
         alert.informativeText = bug.title
         alert.addButton(withTitle: "Marquer corrigé")
         alert.addButton(withTitle: "Ne pas corriger")
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
 
         let guardrailField = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
         guardrailField.placeholderString = "Garde-fou durable mémorisé pour ce projet"

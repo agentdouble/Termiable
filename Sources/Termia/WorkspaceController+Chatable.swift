@@ -300,7 +300,7 @@ extension WorkspaceController {
     private func saveChatableState() {
         guard canSave else { return }
         do { try store.save(document) }
-        catch { showError("Couldn’t save Chatable state", error) }
+        catch { showError("L’état de Chatable n’a pas pu être enregistré", error) }
     }
 }
 

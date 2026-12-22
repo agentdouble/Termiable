@@ -21,7 +21,12 @@ final class RemoteReconnectTests: XCTestCase {
         XCTAssertTrue(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure("Permission denied (publickey).")))
         XCTAssertTrue(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure("Host key verification failed.")))
         XCTAssertTrue(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure("Install tmux on this machine to use persistent sessions.")))
-        XCTAssertFalse(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure("The SSH request timed out. Check that the machine is online.")))
+        for message in ["Installez tmux sur cette machine pour utiliser les sessions persistantes.",
+                        "Les sessions distantes nécessitent tmux et Python 3 sur cette machine.",
+                        "Saisissez un chemin distant absolu ou un chemin commençant par ~/."] {
+            XCTAssertTrue(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure(message)), message)
+        }
+        XCTAssertFalse(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure("La requête SSH a dépassé le délai. Vérifiez que la machine est en ligne.")))
         XCTAssertFalse(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure("ssh: connect to host 100.76.241.16 port 22: Operation timed out")))
         XCTAssertFalse(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure("client_loop: send disconnect: Broken pipe")))
     }
@@ -133,7 +138,7 @@ final class RemoteReconnectTests: XCTestCase {
             if call == 1 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { firstFailed.fulfill() }
             }
-            throw RemoteFailure("The SSH request timed out. Check that the machine is online.")
+            throw RemoteFailure("La requête SSH a dépassé le délai. Vérifiez que la machine est en ligne.")
         }
 
         controller.loadProjects()
@@ -147,7 +152,7 @@ final class RemoteReconnectTests: XCTestCase {
         controller.stopPanes(Array(run.panes.values), in: run)
         XCTAssertTrue(pane.remoteReconnectSuppressed)
         XCTAssertNil(pane.remoteReconnectWork)
-        XCTAssertEqual(controller.sessionActionLabel(record), "Reconnect")
+        XCTAssertEqual(controller.sessionActionLabel(record), "Reconnecter")
 
         pumpMainRunLoop(for: 0.35)
         XCTAssertEqual(prepareCalls, 1)
@@ -264,7 +269,7 @@ final class RemoteReconnectTests: XCTestCase {
         secondPane.remoteReconnectSuppressed = true
         run.layout.focus(secondPane.id)
 
-        XCTAssertEqual(controller.sessionActionLabel(record), "Reconnect")
+        XCTAssertEqual(controller.sessionActionLabel(record), "Reconnecter")
 
         let secondReconnected = expectation(description: "second pane reconnected")
         controller.launchRemoteTerminal = { pane, _, _ in
@@ -436,7 +441,7 @@ final class RemoteReconnectTests: XCTestCase {
             let ok = online
             lock.unlock()
             if !ok {
-                throw RemoteFailure("The SSH request timed out. Check that the machine is online.")
+                throw RemoteFailure("La requête SSH a dépassé le délai. Vérifiez que la machine est en ligne.")
             }
         }
 

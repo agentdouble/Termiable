@@ -279,7 +279,7 @@ public struct RemoteKanbanBridge: Sendable {
         let encoder = JSONEncoder()
         let ticketData = try encoder.encode(ticket)
         guard let ticketObject = try JSONSerialization.jsonObject(with: ticketData) as? [String: Any] else {
-            throw RemoteFailure("Couldn’t encode Kanban ticket.")
+            throw RemoteFailure("La tâche n’a pas pu être préparée pour l’envoi.")
         }
         return try mutateBoard(connection, payload: [
             "op": "create",

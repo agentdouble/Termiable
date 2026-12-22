@@ -106,7 +106,7 @@ public final class SoftwareFactoryActivitySectionView: NSStackView {
         let stopLaunchBtn = WorkspaceButton(
             symbol: svc.loaded ? "stop.fill" : "play.fill",
             help: svc.loaded ? "Arrêter le service SoftwareFactory et tous les workers actifs" : "Lancer le service SoftwareFactory",
-            title: svc.loaded ? "Stop" : "Launch",
+            title: svc.loaded ? "Arrêter" : "Lancer",
             emphasized: !svc.loaded
         )
         stopLaunchBtn.setAccessibilityIdentifier("sf.service.stopLaunch")

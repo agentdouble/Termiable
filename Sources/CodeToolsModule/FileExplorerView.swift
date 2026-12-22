@@ -152,14 +152,14 @@ public final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineV
     }
 
     public func buildSidebar() {
-        let title = WorkspaceTheme.label("Explorer", size: 13, weight: .semibold)
+        let title = WorkspaceTheme.label("Explorateur", size: 13, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let newFile = button("doc.badge.plus", "New File", #selector(createFile))
-        let newFolder = button("folder.badge.plus", "New Folder", #selector(createFolder))
-        let refresh = button("arrow.clockwise", "Refresh Explorer", #selector(refreshAll))
-        let collapse = button("rectangle.compress.vertical", "Collapse Folders", #selector(collapseAll))
+        let newFile = button("doc.badge.plus", "Nouveau fichier", #selector(createFile))
+        let newFolder = button("folder.badge.plus", "Nouveau dossier", #selector(createFolder))
+        let refresh = button("arrow.clockwise", "Actualiser l’explorateur", #selector(refreshAll))
+        let collapse = button("rectangle.compress.vertical", "Replier les dossiers", #selector(collapseAll))
         let header = NSStackView(views: [title, newFile, newFolder, refresh, collapse])
         header.spacing = 2; header.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 5)
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("files"))
@@ -172,14 +172,14 @@ public final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineV
         outline.style = .plain; outline.intercellSpacing = NSSize(width: 0, height: 0)
         outline.dataSource = self; outline.delegate = self
         outline.target = self; outline.action = #selector(clicked); outline.doubleAction = #selector(doubleClicked)
-        outline.setAccessibilityLabel("File Explorer")
+        outline.setAccessibilityLabel("Explorateur de fichiers")
         outline.registerForDraggedTypes([Self.dragType])
         outline.setDraggingSourceOperationMask(.move, forLocal: true)
         let scroll = NSScrollView(); scroll.documentView = outline
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true; scroll.drawsBackground = false
         message.lineBreakMode = .byTruncatingMiddle
-        message.setAccessibilityLabel("Explorer status")
+        message.setAccessibilityLabel("État de l’explorateur")
         for view in [header, scroll, message] { view.translatesAutoresizingMaskIntoConstraints = false; sidebar.addSubview(view) }
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor), header.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),

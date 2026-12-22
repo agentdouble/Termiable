@@ -51,10 +51,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         if terminatingFromSignal { return .terminateNow }
         guard workspaceWindow?.workspace.hasActiveSessions == true else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "Quit \(AppIdentity.displayName) and stop running sessions?"
-        alert.informativeText = "Local processes will stop. Codex, Claude and AGY conversations resume when you reopen their terminals. Remote sessions stay running."
-        alert.addButton(withTitle: "Quit")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = "Quitter \(AppIdentity.displayName) et arrêter les sessions en cours ?"
+        alert.informativeText = "Les processus locaux s’arrêteront. Les conversations Codex, Claude et AGY reprendront à la réouverture de leurs terminaux. Les sessions distantes restent actives."
+        alert.addButton(withTitle: "Quitter")
+        alert.addCancelButton()
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 
@@ -151,20 +151,20 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         }
 
         let application = add(AppIdentity.displayName)
-        application.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",").target = self
+        application.addItem(withTitle: "Réglages…", action: #selector(showSettings(_:)), keyEquivalent: ",").target = self
         application.addItem(.separator())
-        application.addItem(withTitle: "Hide \(AppIdentity.displayName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        let hideOthers = application.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        application.addItem(withTitle: "Masquer \(AppIdentity.displayName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = application.addItem(withTitle: "Masquer les autres", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
-        application.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        application.addItem(withTitle: "Tout afficher", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         application.addItem(.separator())
-        application.addItem(withTitle: "Quit \(AppIdentity.displayName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        application.addItem(withTitle: "Quitter \(AppIdentity.displayName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
-        let shell = add("File")
+        let shell = add("Fichier")
         addShortcut(.newSession, to: shell, selector: #selector(newSession(_:)), target: self)
         addShortcut(.addProject, to: shell, selector: #selector(addProject(_:)), target: self)
         shell.addItem(withTitle: "Nouveau terminal hors projet", action: #selector(newTerminal(_:)), keyEquivalent: "").target = self
-        shell.addItem(withTitle: "New Space", action: #selector(newSpace(_:)), keyEquivalent: "").target = self
+        shell.addItem(withTitle: "Nouvel espace", action: #selector(newSpace(_:)), keyEquivalent: "").target = self
         addShortcut(.newShell, to: shell, selector: #selector(newWindow(_:)), target: self)
         shell.addItem(.separator())
         addShortcut(.splitRight, to: shell, selector: #selector(TerminalSplitView.splitRight(_:)))
@@ -173,17 +173,17 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         shell.addItem(.separator())
         addShortcut(.closeWindow, to: shell, selector: #selector(NSWindow.performClose(_:)))
 
-        let edit = add("Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        let edit = add("Édition")
+        edit.addItem(withTitle: "Annuler", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Rétablir", action: Selector(("redo:")), keyEquivalent: "Z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(TerminalView.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(TerminalView.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: "Couper", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copier", action: #selector(TerminalView.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Coller", action: #selector(TerminalView.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Tout sélectionner", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
 
-        let window = add("Window")
+        let window = add("Fenêtre")
         addShortcut(.minimizeWindow, to: window, selector: #selector(NSWindow.performMiniaturize(_:)))
         addShortcut(.showProjects, to: window, selector: #selector(showWorkspace(_:)), target: self)
         window.addItem(withTitle: "Kanban", action: #selector(showKanban(_:)), keyEquivalent: "").target = self

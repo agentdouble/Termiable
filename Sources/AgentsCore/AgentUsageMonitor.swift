@@ -72,7 +72,7 @@ public final class AgentUsageMonitor {
             switch result {
             case .success(let snapshot): state.snapshot = snapshot; state.error = nil
             case .failure(let error):
-                state.error = (error as? AgentUsageError)?.errorDescription ?? "Unable to refresh usage."
+                state.error = (error as? AgentUsageError)?.errorDescription ?? "Le quota n’a pas pu être actualisé."
                 if case AgentUsageError.rateLimited(let until) = error { self.retryAfter[agent] = until }
                 if case AgentUsageError.signIn = error { state.snapshot = nil }
                 if case AgentUsageError.expiredSession = error { state.snapshot = nil }

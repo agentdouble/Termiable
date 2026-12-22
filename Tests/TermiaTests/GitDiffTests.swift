@@ -623,7 +623,7 @@ final class GitDiffTests: XCTestCase {
             guard let failure = error as? GitDiffService.Failure else {
                 return XCTFail("Expected GitDiffService.Failure, got \(error)")
             }
-            XCTAssertTrue(failure.message.localizedCaseInsensitiveContains("timed out"))
+            XCTAssertTrue(failure.message.contains("délai"))
         }
 
         let bigOutputScript = try makeScript("dd if=/dev/zero bs=4096 count=32 2>/dev/null", name: "big-diff")

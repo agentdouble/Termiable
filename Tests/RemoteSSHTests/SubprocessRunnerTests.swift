@@ -218,7 +218,7 @@ final class SubprocessRunnerTests: XCTestCase {
             guard let failure = error as? GitWorktree.Failure else {
                 return XCTFail("Expected GitWorktree.Failure, got \(error)")
             }
-            XCTAssertTrue(failure.message.localizedCaseInsensitiveContains("timed out"))
+            XCTAssertTrue(failure.message.contains("délai"))
         }
 
         let noisyScript = try makeExecutableScript("dd if=/dev/zero bs=4096 count=8 2>/dev/null", name: "noisy-git", in: root)
@@ -230,7 +230,7 @@ final class SubprocessRunnerTests: XCTestCase {
                 guard let failure = error as? GitWorktree.Failure else {
                     return XCTFail("Expected GitWorktree.Failure, got \(error)")
                 }
-                XCTAssertTrue(failure.message.localizedCaseInsensitiveContains("limit"))
+                XCTAssertTrue(failure.message.contains("taille autorisée"))
             }
         }
 
@@ -241,7 +241,7 @@ final class SubprocessRunnerTests: XCTestCase {
             guard let failure = error as? GitWorktree.Failure else {
                 return XCTFail("Expected GitWorktree.Failure, got \(error)")
             }
-            XCTAssertEqual(failure.message, "Git could not create the isolated workspace.")
+            XCTAssertEqual(failure.message, "Git n’a pas pu créer l’espace isolé.")
         }
 
         let envScript = try makeExecutableScript("printf '%s|%s' \"${GIT_DIR:-unset}\" \"${GIT_TERMINAL_PROMPT:-unset}\"", name: "env-git", in: root)
@@ -259,7 +259,7 @@ final class SubprocessRunnerTests: XCTestCase {
             guard let failure = error as? RemoteFailure else {
                 return XCTFail("Expected RemoteFailure, got \(error)")
             }
-            XCTAssertEqual(failure.errorDescription, "The SSH request timed out. Check that the machine is online.")
+            XCTAssertEqual(failure.errorDescription, "La requête SSH a dépassé le délai. Vérifiez que la machine est en ligne.")
         }
 
         let noisyScript = try makeExecutableScript("dd if=/dev/zero bs=4096 count=8 2>/dev/null", name: "noisy-ssh", in: root)
@@ -271,7 +271,7 @@ final class SubprocessRunnerTests: XCTestCase {
                 guard let failure = error as? RemoteFailure else {
                     return XCTFail("Expected RemoteFailure, got \(error)")
                 }
-                XCTAssertEqual(failure.errorDescription, "The remote command output exceeded the size limit.")
+                XCTAssertEqual(failure.errorDescription, "La sortie de la commande distante dépasse la taille autorisée.")
             }
         }
 
@@ -282,7 +282,7 @@ final class SubprocessRunnerTests: XCTestCase {
             guard let failure = error as? RemoteFailure else {
                 return XCTFail("Expected RemoteFailure, got \(error)")
             }
-            XCTAssertEqual(failure.errorDescription, "The remote command failed (255).")
+            XCTAssertEqual(failure.errorDescription, "La commande distante a échoué (255).")
         }
 
         // Verify temporary-file standardInput forwarding works and leaves no temp file behind.

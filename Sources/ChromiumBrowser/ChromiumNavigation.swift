@@ -17,7 +17,7 @@ public enum ChromiumNavigation {
             return search.url!.absoluteString
         }
         try BrowserTools.validateURL(candidate)
-        guard let url = URL(string: candidate) else { throw BrowserFailure("Enter a website address.") }
+        guard let url = URL(string: candidate) else { throw BrowserFailure("Saisissez l’adresse d’un site.") }
         return url.absoluteString
     }
 }

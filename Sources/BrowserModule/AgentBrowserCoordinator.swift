@@ -55,7 +55,7 @@ public final class AgentBrowserCoordinator {
                     return try await backend.perform(owner: owner, tool: tool, arguments: arguments)
                 })
             } else {
-                guard BrowserController.chromeInstalled else { throw BrowserFailure("Install Google Chrome to use Agent Browser.") }
+                guard BrowserController.chromeInstalled else { throw BrowserFailure("Installez Google Chrome pour utiliser le navigateur de l’agent.") }
                 created = try BrowserService(profile: root.appendingPathComponent("Chrome"))
             }
             do {
@@ -88,7 +88,7 @@ public final class AgentBrowserCoordinator {
             do { try await service.controller.show(session: id.uuidString, label: label) }
             catch {
                 await MainActor.run {
-                    let alert = NSAlert(); alert.messageText = "Couldn’t open Agent Browser"
+                    let alert = NSAlert(); alert.messageText = "Le navigateur de l’agent n’a pas pu être ouvert"
                     alert.informativeText = error.localizedDescription
                     if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
                 }

@@ -118,10 +118,10 @@ extension ProjectSidebar {
             menu.addItem(.separator())
             add("Renommer…", #selector(renameProject(_:)), to: menu, for: project)
             if let colorInfo = projectColorInfo?(project), onSelectProjectColor != nil {
-                let colorItem = menu.addItem(withTitle: "Couleur des cartes", action: nil, keyEquivalent: "")
+                let colorItem = menu.addItem(withTitle: "Couleur du projet", action: nil, keyEquivalent: "")
                 colorItem.image = colorInfo.effective.swatchImage(size: 10)
                 colorItem.submenu = KanbanProjectColor.makeSelectionMenu(
-                    title: "Couleur des cartes",
+                    title: "Couleur du projet",
                     selected: colorInfo.custom,
                     target: self,
                     action: #selector(selectProjectColor(_:)),

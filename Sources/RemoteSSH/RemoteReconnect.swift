@@ -60,6 +60,9 @@ public struct RemoteReconnectPolicy: Equatable, Sendable {
             "enter an ssh hostname",
             "choose an absolute path",
             "enter an absolute remote folder path",
+            "installez tmux sur cette machine",
+            "sessions distantes nécessitent tmux",
+            "saisissez un chemin distant absolu",
             "no such identity",
             "bad configuration option",
         ]

@@ -10,7 +10,7 @@ final class WorkspaceHeader: NSView {
     private static let lightsGap: CGFloat = 12
     private static let labelGap: CGFloat = 6
 
-    let sidebarToggle = WorkspaceButton(symbol: "sidebar.left", help: "Hide Sidebar")
+    let sidebarToggle = WorkspaceButton(symbol: "sidebar.left", help: "Masquer la barre latérale")
     let machineLabel = NSTextField(labelWithString: "")
     private var labelMaxWidth: NSLayoutConstraint?
 
@@ -50,7 +50,7 @@ final class WorkspaceHeader: NSView {
     required init?(coder: NSCoder) { nil }
 
     func update(sidebarCollapsed collapsed: Bool) {
-        let label = collapsed ? "Show Sidebar" : "Hide Sidebar"
+        let label = collapsed ? "Afficher la barre latérale" : "Masquer la barre latérale"
         sidebarToggle.toolTip = label
         sidebarToggle.setAccessibilityLabel(label)
     }

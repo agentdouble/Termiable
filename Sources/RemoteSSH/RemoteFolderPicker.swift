@@ -7,7 +7,7 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
     private let path = NSTextField()
     private let table = NSTableView()
     private let status = NSTextField(labelWithString: "")
-    private let choose = NSButton(title: "Add Project", target: nil, action: nil)
+    private let choose = NSButton(title: "Ajouter le projet", target: nil, action: nil)
     private let queue = DispatchQueue(label: "Mimpli.SSH.Folders", qos: .userInitiated)
     private var folder: RemoteFolder?
     private var request = UUID()
@@ -22,9 +22,9 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
         window.isReleasedWhenClosed = false
         super.init(window: window)
         let up = NSButton(title: "↑", target: self, action: #selector(goUp))
-        up.setAccessibilityLabel("Parent folder")
+        up.setAccessibilityLabel("Dossier parent")
         path.target = self; path.action = #selector(goToPath)
-        path.setAccessibilityLabel("Remote folder path")
+        path.setAccessibilityLabel("Chemin du dossier distant")
         let go = NSButton(title: "Go", target: self, action: #selector(goToPath))
         let navigation = NSStackView(views: [up, path, go])
         navigation.spacing = 8
@@ -37,9 +37,9 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
         table.rowHeight = 28
         table.dataSource = self; table.delegate = self
         table.target = self; table.doubleAction = #selector(openFolder)
-        table.setAccessibilityLabel("Remote folders")
+        table.setAccessibilityLabel("Dossiers distants")
         scroll.documentView = table
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelPicker))
+        let cancel = NSButton(title: "Annuler", target: self, action: #selector(cancelPicker))
         cancel.keyEquivalent = "\u{1b}"
         choose.target = self; choose.action = #selector(chooseFolder)
         choose.keyEquivalent = "\r"
@@ -87,7 +87,7 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
         let token = UUID(); request = token
         path.stringValue = value
         choose.isEnabled = false
-        status.stringValue = "Connecting…"
+        status.stringValue = "Connexion…"
         queue.async { [weak self, connection] in
             let result = Result { try RemoteExecution.folders(connection, at: value) }
             DispatchQueue.main.async { [weak self] in

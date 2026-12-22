@@ -59,7 +59,7 @@ public struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendabl
         let path = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard path == "~" || path.hasPrefix("~/") || path.hasPrefix("/"),
               !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
-            throw RemoteFailure("Enter an absolute remote folder path or one starting with ~/.")
+            throw RemoteFailure("Saisissez un chemin distant absolu ou un chemin commençant par ~/.")
         }
         return path
     }

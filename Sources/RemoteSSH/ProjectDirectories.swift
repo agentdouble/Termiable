@@ -7,11 +7,11 @@ public enum ProjectDirectories {
 
         public var errorDescription: String? {
             switch self {
-            case .invalidPath: return "Enter an absolute folder path or a path starting with ~/."
-            case .invalidName: return "Enter a project name without slashes or control characters."
-            case .missingFolder: return "The folder does not exist."
-            case .alreadyExists: return "This folder already exists. Use Existing Folder to attach it."
-            case .terminalDirectoryUnavailable: return "The terminal’s current folder is unavailable."
+            case .invalidPath: return "Saisissez un chemin absolu ou un chemin commençant par ~/."
+            case .invalidName: return "Saisissez un nom de projet sans barre oblique ni caractère de contrôle."
+            case .missingFolder: return "Le dossier n’existe pas."
+            case .alreadyExists: return "Ce dossier existe déjà. Utilisez « Dossier existant » pour l’ajouter."
+            case .terminalDirectoryUnavailable: return "Le dossier courant du terminal est indisponible."
             }
         }
     }

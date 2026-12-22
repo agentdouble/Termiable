@@ -248,14 +248,14 @@ public enum AgentUsageError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notInstalled(let agent): return "Install \(agent.title) CLI to read its usage."
-        case .outdatedCLI(let agent): return "Update \(agent.title) CLI to read its usage."
-        case .signIn(let agent): return "Open \(agent.title) and sign in to read usage."
-        case .expiredSession(let agent): return "\(agent.title) session expired. Open its CLI to renew it, then refresh."
-        case .unavailable: return "Usage is currently unavailable."
-        case .timedOut: return "Usage request timed out."
-        case .rateLimited: return "Usage refresh is temporarily rate limited."
-        case .commandFailed(let status): return "Usage helper exited with status \(status)."
+        case .notInstalled(let agent): return "Installez la CLI \(agent.title) pour lire son quota."
+        case .outdatedCLI(let agent): return "Mettez à jour la CLI \(agent.title) pour lire son quota."
+        case .signIn(let agent): return "Ouvrez \(agent.title) et connectez-vous pour lire le quota."
+        case .expiredSession(let agent): return "La session \(agent.title) a expiré. Ouvrez sa CLI pour la renouveler, puis actualisez."
+        case .unavailable: return "Le quota est indisponible pour le moment."
+        case .timedOut: return "La lecture du quota a dépassé le délai."
+        case .rateLimited: return "L’actualisation du quota est temporairement limitée."
+        case .commandFailed(let status): return "La lecture du quota s’est arrêtée avec le code \(status)."
         }
     }
 }

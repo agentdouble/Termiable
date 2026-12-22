@@ -135,7 +135,7 @@ public final class ConnectionsSettingsView: NSStackView {
         let remove = alert.addButton(withTitle: "Supprimer la connexion")
         remove.hasDestructiveAction = true
         remove.keyEquivalent = ""
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
             do { try onRemove?(connection.id); tests[connection.id] = nil; show("") }

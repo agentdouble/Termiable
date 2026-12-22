@@ -148,7 +148,7 @@ extension WorkspaceController {
             if RemoteReconnectPolicy.isPermanentFailure(error) {
                 pane.remoteReconnectSuppressed = true
             }
-            pane.terminal.showMessage(error.localizedDescription + " Press Return or choose Reconnect from the session menu to retry.")
+            pane.terminal.showMessage(error.localizedDescription + " Appuyez sur Entrée ou choisissez Reconnecter dans le menu de la session pour réessayer.")
             installManualReconnectTrigger(for: pane, in: run)
         }
         refresh(run.record)
@@ -165,11 +165,11 @@ extension WorkspaceController {
         pane.remoteConnected = false
 
         if pane.remoteReconnectSuppressed {
-            pane.terminal.showMessage("Disconnected. Press Return or choose Reconnect from the session menu to return to this remote terminal.")
+            pane.terminal.showMessage("Déconnecté. Appuyez sur Entrée ou choisissez Reconnecter dans le menu de la session pour retrouver ce terminal distant.")
             installManualReconnectTrigger(for: pane, in: run)
         } else if !RemoteReconnectPolicy.shouldAutoReconnect(exitStatus: status) {
             pane.remoteReconnectSuppressed = true
-            pane.terminal.showMessage("Disconnected. Press Return or choose Reconnect from the session menu to return to this remote terminal.")
+            pane.terminal.showMessage("Déconnecté. Appuyez sur Entrée ou choisissez Reconnecter dans le menu de la session pour retrouver ce terminal distant.")
             installManualReconnectTrigger(for: pane, in: run)
         } else {
             scheduleRemoteReconnect(for: pane, in: run, reason: nil)
@@ -185,19 +185,19 @@ extension WorkspaceController {
         installManualReconnectTrigger(for: pane, in: run)
 
         guard let delay = remoteReconnectPolicy.delay(forAttempt: pane.remoteReconnectAttempt) else {
-            pane.terminal.showMessage("Disconnected. Will reconnect automatically when the network returns. Press Return or choose Reconnect from the session menu to retry now.")
+            pane.terminal.showMessage("Déconnecté. La reconnexion sera automatique au retour du réseau. Appuyez sur Entrée ou choisissez Reconnecter dans le menu de la session pour réessayer maintenant.")
             return
         }
 
         let delayText = RemoteReconnectPolicy.formatDelay(delay)
         if pane.remoteReconnectAttempt == 0 {
             if let reason, !reason.isEmpty {
-                pane.terminal.showMessage("\(reason) Reconnecting to \(connection.name) in \(delayText)…")
+                pane.terminal.showMessage("\(reason) Reconnexion à \(connection.name) dans \(delayText)…")
             } else {
-                pane.terminal.showMessage("Disconnected. Reconnecting to \(connection.name) in \(delayText)…")
+                pane.terminal.showMessage("Déconnecté. Reconnexion à \(connection.name) dans \(delayText)…")
             }
         } else {
-            pane.terminal.showMessage("Still disconnected. Retrying in \(delayText)…")
+            pane.terminal.showMessage("Toujours déconnecté. Nouvel essai dans \(delayText)…")
         }
 
         let work = DispatchWorkItem { [weak self, weak run, weak pane] in
@@ -234,7 +234,7 @@ extension WorkspaceController {
             case .failure(let error):
                 if RemoteReconnectPolicy.isPermanentFailure(error) {
                     pane.remoteReconnectSuppressed = true
-                    pane.terminal.showMessage(error.localizedDescription + " Press Return or choose Reconnect from the session menu to retry.")
+                    pane.terminal.showMessage(error.localizedDescription + " Appuyez sur Entrée ou choisissez Reconnecter dans le menu de la session pour réessayer.")
                     installManualReconnectTrigger(for: pane, in: run)
                     refresh(run.record)
                 } else {

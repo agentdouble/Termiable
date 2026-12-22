@@ -20,7 +20,7 @@ public final class SSHConnectionEditor: NSObject {
         let save = alert.addButton(withTitle: "Enregistrer")
         save.target = self
         save.action = #selector(saveConnection)
-        alert.addButton(withTitle: "Annuler")
+        alert.addCancelButton()
         if editing {
             alert.addButton(withTitle: "Supprimer…").hasDestructiveAction = true
         }

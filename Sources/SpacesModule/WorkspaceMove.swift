@@ -68,7 +68,7 @@ public enum WorkspaceMove {
     }
 
     public struct InvalidMove: LocalizedError {
-        public var errorDescription: String? { "This item cannot be placed here." }
+        public var errorDescription: String? { "Cet élément ne peut pas être placé ici." }
     }
 
     public static func object(_ item: WorkspaceDragItem, in document: WorkspaceDocument) -> AnyObject? {

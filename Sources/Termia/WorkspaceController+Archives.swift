@@ -85,7 +85,7 @@ extension WorkspaceController {
 
     func emptyWorktreeArchives(_ ids: [UUID], completion: @escaping (String?) -> Void) {
         guard canSave, !isShuttingDown, archiveOperations == 0 else {
-            completion("Archives are busy or the workspace is read-only. Try again after the current operation.")
+            completion("Les archives sont occupées ou l’espace de travail est en lecture seule. Réessayez après l’opération en cours.")
             return
         }
         let entries = document.archivedWorktrees.filter { ids.contains($0.id) }
@@ -114,7 +114,7 @@ extension WorkspaceController {
     private func showArchiveError(_ error: Error) {
         guard let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Couldn’t open Archives"
+        alert.messageText = "Les archives n’ont pas pu être ouvertes"
         alert.informativeText = error.localizedDescription
         alert.beginSheetModal(for: window)
     }

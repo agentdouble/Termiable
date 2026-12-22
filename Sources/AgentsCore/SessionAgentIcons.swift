@@ -51,7 +51,7 @@ public final class SessionAgentIcons: NSStackView {
             icon.imageScaling = .scaleProportionallyDown
             if agent == .codex || agent == .agy { icon.contentTintColor = .labelColor }
             icon.toolTip = agent.title
-            icon.setAccessibilityLabel("Agent: \(agent.title)")
+            icon.setAccessibilityLabel("Agent : \(agent.title)")
             icon.translatesAutoresizingMaskIntoConstraints = false
             addArrangedSubview(icon)
             NSLayoutConstraint.activate([

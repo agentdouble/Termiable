@@ -110,7 +110,7 @@ final class FileExplorerTests: XCTestCase {
         editor.show(document)
         editor.textView.setSelectedRange(NSRange(location: content.utf16.count, length: 0))
         editor.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification))
-        XCTAssertTrue(editor.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains("Ln 3, Col 3    UTF-8    CRLF"))
+        XCTAssertTrue(editor.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.contains("Ligne 3, colonne 3    UTF-8    CRLF"))
         XCTAssertEqual(document.encoded, Data(content.utf8))
     }
     func testRecoveryRestoresUnsavedEditsAfterRecreatingTheView() throws {

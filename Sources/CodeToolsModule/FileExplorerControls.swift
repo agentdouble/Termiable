@@ -44,7 +44,7 @@ public final class ExplorerFileTab: NSView {
         title.imagePosition = .imageLeading; title.imageScaling = .scaleProportionallyDown
         title.cell?.lineBreakMode = .byTruncatingMiddle
         title.toolTip = document.path; title.setAccessibilityLabel(title.title)
-        let close = WorkspaceButton(symbol: dirty ? "circle.fill" : "xmark", help: "Close \(title.title)", symbolSize: dirty ? 7 : 10)
+        let close = WorkspaceButton(symbol: dirty ? "circle.fill" : "xmark", help: "Fermer \(title.title)", symbolSize: dirty ? 7 : 10)
         close.target = self; close.action = #selector(closeTab)
         for view in [title, close] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         NSLayoutConstraint.activate([

@@ -11,6 +11,6 @@ public enum WorkspaceName {
     }
 
     private struct InvalidName: LocalizedError {
-        var errorDescription: String? { "Enter a name without control characters." }
+        var errorDescription: String? { "Saisissez un nom sans caractère de contrôle." }
     }
 }

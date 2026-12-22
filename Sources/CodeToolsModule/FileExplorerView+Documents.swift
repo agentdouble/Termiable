@@ -10,7 +10,7 @@ extension FileExplorerView {
             updateTabs(); publishState(); opened?(document); return
         }
         let token = UUID()
-        if activate { request = token; message.stringValue = "Opening…" }
+        if activate { request = token; message.stringValue = "Ouverture…" }
         perform({ [filesystem, recovery] () -> ExplorerDocument in
             if let draft = try recovery.load(path) {
                 let document = ExplorerDocument(path: path, file: ExplorerFile(data: draft.original), preview: false)
@@ -79,9 +79,9 @@ extension FileExplorerView {
     }
     public func close(_ document: ExplorerDocument) {
         if document.dirty {
-            let alert = NSAlert(); alert.messageText = "Save changes to \(URL(fileURLWithPath: document.path).lastPathComponent)?"
-            alert.informativeText = "Your changes will be lost if you don’t save them."
-            alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Don’t Save")
+            let alert = NSAlert(); alert.messageText = "Enregistrer les modifications de « \(URL(fileURLWithPath: document.path).lastPathComponent) » ?"
+            alert.informativeText = "Vos modifications seront perdues si vous ne les enregistrez pas."
+            alert.addButton(withTitle: "Enregistrer"); alert.addCancelButton(); alert.addButton(withTitle: "Ne pas enregistrer").keyEquivalent = "d"
             present(alert) { [weak self] result in
                 if result == .alertFirstButtonReturn { self?.save(document) { if !document.dirty { self?.remove(document) } } }
                 else if result == .alertThirdButtonReturn { self?.remove(document) }

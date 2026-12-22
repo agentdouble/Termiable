@@ -333,7 +333,7 @@ final class ChatableQueuedPromptRowView: NSView {
         layer?.borderWidth = 1
         layer?.cornerRadius = 7
 
-        let badge = WorkspaceTheme.label("File #\(index)", size: 10.5, color: WorkspaceTheme.accent, weight: .semibold)
+        let badge = WorkspaceTheme.label("Fichier \(index)", size: 10.5, color: WorkspaceTheme.accent, weight: .semibold)
         badge.setContentHuggingPriority(.required, for: .horizontal)
 
         let previewSource = item.text.isEmpty ? "Image jointe (\(item.attachments.count))" : item.text

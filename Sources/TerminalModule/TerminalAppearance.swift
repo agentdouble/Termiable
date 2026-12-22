@@ -8,10 +8,10 @@ public enum TerminalTheme: String, Codable, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .termia: return "Termiable"
-        case .midnight: return "Midnight"
-        case .forest: return "Forest"
-        case .amber: return "Amber"
-        case .paper: return "Paper"
+        case .midnight: return "Minuit"
+        case .forest: return "Forêt"
+        case .amber: return "Ambre"
+        case .paper: return "Papier"
         case .custom: return "Personnalisé"
         }
     }

@@ -36,9 +36,9 @@ public enum SubprocessRunner {
         public var errorDescription: String? {
             switch self {
             case .timedOut:
-                return "The command timed out."
+                return "La commande a dépassé le délai."
             case let .outputExceededLimit(stream, limit):
-                return "Command \(stream.rawValue) exceeded the \(limit)-byte limit."
+                return "La sortie \(stream.rawValue) de la commande dépasse la limite de \(limit) octets."
             case let .launchFailed(message):
                 return message
             }
