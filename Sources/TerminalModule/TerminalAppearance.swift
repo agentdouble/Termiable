@@ -12,7 +12,7 @@ public enum TerminalTheme: String, Codable, CaseIterable, Sendable {
         case .forest: return "Forest"
         case .amber: return "Amber"
         case .paper: return "Paper"
-        case .custom: return "Custom"
+        case .custom: return "Personnalisé"
         }
     }
 

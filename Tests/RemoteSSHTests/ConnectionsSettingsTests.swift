@@ -18,12 +18,12 @@ final class ConnectionsSettingsTests: XCTestCase {
             window.close()
         }
         view.reload()
-        try button("Add Connection", in: view).performClick(nil)
+        try button("Ajouter une connexion…", in: view).performClick(nil)
         let sheet = try XCTUnwrap(window.attachedSheet)
         let content = try XCTUnwrap(sheet.contentView)
-        let name = try field("Name", in: content)
-        let host = try field("Host or SSH alias", in: content)
-        for label in ["Name", "Host or SSH alias", "User", "Port", "SSH key (optional)", "Projects folder"] {
+        let name = try field("Nom", in: content)
+        let host = try field("Hôte ou alias SSH", in: content)
+        for label in ["Nom", "Hôte ou alias SSH", "Utilisateur", "Port", "Clé SSH (facultative)", "Dossier des projets"] {
             let field = try field(label, in: content)
             XCTAssertGreaterThan(field.visibleRect.width, 100, label)
             XCTAssertGreaterThan(field.visibleRect.height, 10, label)
@@ -31,16 +31,16 @@ final class ConnectionsSettingsTests: XCTestCase {
         }
         name.stringValue = "Test machine"
         host.stringValue = "user@host"
-        try button("Save", in: content).performClick(nil)
+        try button("Enregistrer", in: content).performClick(nil)
         XCTAssertTrue(saved.isEmpty)
         XCTAssertTrue(window.attachedSheet === sheet, "validation must leave the same form open")
         XCTAssertEqual(name.stringValue, "Test machine")
         XCTAssertEqual(host.stringValue, "user@host")
         XCTAssertTrue(descendants(content).compactMap { ($0 as? NSTextField)?.stringValue }
-            .contains { $0.contains("Enter an SSH hostname") })
+            .contains { $0.contains("Indiquez un nom d’hôte") })
 
         host.stringValue = "ssh-settings-test.invalid"
-        try button("Save", in: content).performClick(nil)
+        try button("Enregistrer", in: content).performClick(nil)
         XCTAssertEqual(saved.count, 1)
         XCTAssertEqual(saved.first?.host, "ssh-settings-test.invalid")
         XCTAssertEqual(saved.first?.name, "Test machine")

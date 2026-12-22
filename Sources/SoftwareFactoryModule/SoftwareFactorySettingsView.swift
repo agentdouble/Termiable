@@ -10,13 +10,6 @@ public final class SoftwareFactorySettingsView: NSStackView {
         let effortPopup: NSPopUpButton
     }
 
-    private struct NumericStepperRow {
-        let field: NSTextField
-        let stepper: NSStepper
-        let minValue: Int
-        let maxValue: Int
-    }
-
     public let store: SoftwareFactorySettingsStore
     public var onSelectMachine: ((UUID?) -> Void)?
 
@@ -31,25 +24,29 @@ public final class SoftwareFactorySettingsView: NSStackView {
 
     public let machinePopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private var roleControls: [SFRoleID: RoleRowControls] = [:]
-    private var allocTasksControl: NumericStepperRow!
-    private var allocPerProjectControl: NumericStepperRow!
-    private var allocWorkersControl: NumericStepperRow!
-    private var allocUnblockersControl: NumericStepperRow!
-    private let allocationUsageLabel = SFLayout.singleLineLabel("", size: 11.5, color: WorkspaceTheme.muted)
-    public let saveAllocationButton = WorkspaceButton("Enregistrer", emphasized: true)
+    private let tasksStepper = SettingsStepper("Tâches en parallèle", range: 1...20)
+    private let perProjectStepper = SettingsStepper("Max par projet", range: 0...20, zeroLabel: "Sans limite")
+    private let workersStepper = SettingsStepper("Workers par tâche", range: 1...12)
+    private let unblockersStepper = SettingsStepper("Débloqueurs en parallèle", range: 1...6)
+    private var allocationSteppers: [SettingsStepper] { [tasksStepper, perProjectStepper, workersStepper, unblockersStepper] }
+    private let rolesButton = WorkspaceButton("Configurer…")
+    private let rolesSection = NSStackView()
+    /// Only the last of several quick changes may replace what is on screen.
+    private var edits = 0
 
     public let ideasProjectPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     public let ideasEnabledSwitch = NSSwitch()
-    private var ideasMaxControl: NumericStepperRow!
+    let ideasMaxStepper = SettingsStepper("Nombre maximal d’idées", range: 1...20)
     public let ideasGuidanceView = NSTextView()
-    public let runIdeasButton = WorkspaceButton(symbol: "sparkles", help: "Générer des idées maintenant", title: "Générer")
-    public let saveIdeasButton = WorkspaceButton("Enregistrer", emphasized: true)
-    private let emptyProjectsLabel = SFLayout.singleLineLabel("Aucun projet enregistré dans SoftwareFactory.", size: 12, color: WorkspaceTheme.muted)
-    private var ideasDetailRows: [NSView] = []
-    private var ideasEmptyRow: NSView?
+    public let runIdeasButton = WorkspaceButton("Générer des idées maintenant")
+    private let emptyProjectsLabel = SFLayout.singleLineLabel("Aucun projet enregistré dans SoftwareFactory.", size: 13, color: WorkspaceTheme.muted)
+    private let ideasStatusLabel = SFLayout.wrappingLabel("", size: 12, color: WorkspaceTheme.muted, maxLines: 3)
+    private var ideasSection = NSStackView()
+    private var ideasEmptySection = NSStackView()
 
-    public let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser depuis SoftwareFactory", title: "Actualiser")
-    public let statusLabel = SFLayout.wrappingLabel("", size: 11.5, color: WorkspaceTheme.muted, maxLines: 2)
+    private let statusRow = NSStackView()
+    private let retryButton = WorkspaceButton("Réessayer")
+    public let statusLabel = SFLayout.wrappingLabel("", size: 12, color: WorkspaceTheme.muted, maxLines: 3)
 
     public init(store: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()) {
         self.store = store
@@ -66,8 +63,8 @@ public final class SoftwareFactorySettingsView: NSStackView {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
-        spacing = 20
-        edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 24, right: 0)
+        spacing = 26
+        detachesHiddenViews = true
         setAccessibilityIdentifier("settings.softwareFactory")
 
         buildLayout()
@@ -96,7 +93,7 @@ public final class SoftwareFactorySettingsView: NSStackView {
         }
     }
 
-    public func refresh(preferredProject: String? = nil, announceSync: Bool = false, preservingError: String? = nil) {
+    public func refresh(preferredProject: String? = nil, preservingError: String? = nil) {
         switch store.target {
         case .local:
             loadGeneration += 1
@@ -105,8 +102,6 @@ public final class SoftwareFactorySettingsView: NSStackView {
             applySnapshot(latest, preferredProject: preferredProject)
             if let preservingError {
                 showStatus(preservingError, isError: true)
-            } else if announceSync {
-                showStatus("Synchronisé avec SoftwareFactory.", isError: false)
             }
             if latest.sfAvailable && !modelsLoaded && !loadingModels {
                 loadModels()
@@ -129,10 +124,8 @@ public final class SoftwareFactorySettingsView: NSStackView {
                     self.applySnapshot(latest, preferredProject: preferredProject)
                     if let preservingError {
                         self.showStatus(preservingError, isError: true)
-                    } else if announceSync && latest.sfAvailable {
-                        self.showStatus("Synchronisé avec \(connection.name).", isError: false)
                     } else if latest.sfAvailable && latest.databasePresent {
-                        self.showStatus("Connecté · \(connection.name)", isError: false)
+                        self.showStatus("", isError: false)
                     }
                     if latest.sfAvailable && !self.modelsLoaded && !self.loadingModels {
                         self.loadModels()
@@ -167,115 +160,68 @@ public final class SoftwareFactorySettingsView: NSStackView {
     // MARK: - Layout
 
     private func buildLayout() {
-        // Header machine selector + status + refresh button
-        machinePopup.controlSize = .small
-        machinePopup.font = WorkspaceTheme.ui(12)
+        retryButton.target = self
+        retryButton.action = #selector(retryTapped)
+        statusRow.addArrangedSubview(statusLabel)
+        statusRow.addArrangedSubview(retryButton)
+        statusRow.spacing = 12
+        statusRow.detachesHiddenViews = true
+        statusRow.isHidden = true
+        addSection(statusRow)
+
         machinePopup.target = self
         machinePopup.action = #selector(machineChanged)
         machinePopup.setAccessibilityLabel("Machine SoftwareFactory")
         machinePopup.setAccessibilityIdentifier("sf.settings.machine")
-        machinePopup.setContentHuggingPriority(.required, for: .horizontal)
-        machinePopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 104).isActive = true
-        machinePopup.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+        machinePopup.widthAnchor.constraint(lessThanOrEqualToConstant: 200).isActive = true
+        rolesButton.target = self
+        rolesButton.action = #selector(configureRoles)
+        rolesButton.setAccessibilityLabel("Configurer les rôles IA")
+        addSection(SettingsLayout.section(rows: [
+            SettingsLayout.row("Machine", machinePopup),
+            SettingsLayout.row("Rôles IA", rolesButton),
+        ]))
+        rolesSection.addArrangedSubview(SettingsLayout.section(rows: SFRoleID.allCases.map { makeRoleRow(for: $0) }))
 
-        refreshButton.target = self
-        refreshButton.action = #selector(refreshTapped)
-        refreshButton.setAccessibilityIdentifier("sf.settings.refresh")
+        for stepper in allocationSteppers { stepper.onChange = { [weak self] _ in self?.saveAllocation() } }
+        addSection(SettingsLayout.section("Allocation d’agents", rows: [
+            SettingsLayout.row("Tâches en parallèle", tasksStepper),
+            SettingsLayout.row("Max par projet", perProjectStepper),
+            SettingsLayout.row("Workers par tâche", workersStepper),
+            SettingsLayout.row("Débloqueurs en parallèle", unblockersStepper),
+        ]))
 
-        let leftStack = NSStackView(views: [machinePopup, statusLabel])
-        leftStack.orientation = .horizontal
-        leftStack.alignment = .centerY
-        leftStack.spacing = 10
-        leftStack.detachesHiddenViews = true
-
-        let headerBar = NSView()
-        for child in [leftStack, refreshButton] as [NSView] {
-            child.translatesAutoresizingMaskIntoConstraints = false
-            headerBar.addSubview(child)
-        }
-        NSLayoutConstraint.activate([
-            headerBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 26),
-            leftStack.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: SettingsLayout.inset),
-            leftStack.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            leftStack.trailingAnchor.constraint(lessThanOrEqualTo: refreshButton.leadingAnchor, constant: -10),
-            refreshButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
-            refreshButton.topAnchor.constraint(equalTo: headerBar.topAnchor),
-            refreshButton.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
-        ])
-        addArrangedSubview(headerBar)
-        headerBar.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
-
-        // 1. Rôles IA
-        let roleRows = SFRoleID.allCases.map { makeRoleRow(for: $0) }
-        let rolesSection = SettingsLayout.section("Rôles IA", rows: roleRows)
-        addArrangedSubview(rolesSection)
-        rolesSection.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
-
-        // 2. Allocation d’agents
-        allocTasksControl = makeNumericStepper(min: 1, max: 20, label: "Tâches en parallèle", id: "sf.alloc.tasks")
-        allocPerProjectControl = makeNumericStepper(min: 0, max: 20, label: "Max par projet", id: "sf.alloc.perProject")
-        allocWorkersControl = makeNumericStepper(min: 1, max: 12, label: "Workers par tâche", id: "sf.alloc.workers")
-        allocUnblockersControl = makeNumericStepper(min: 1, max: 6, label: "Débloqueurs en parallèle", id: "sf.alloc.unblockers")
-
-        saveAllocationButton.target = self
-        saveAllocationButton.action = #selector(saveAllocationTapped)
-        saveAllocationButton.setAccessibilityIdentifier("sf.alloc.save")
-
-        let allocFooterBar = makeActionBar(left: allocationUsageLabel, right: [saveAllocationButton])
-        let allocSection = SettingsLayout.section(
-            "Allocation d’agents",
-            rows: [
-                SettingsLayout.row("Tâches en parallèle", makeStepperCluster(allocTasksControl)),
-                SettingsLayout.row("Max par projet (0 = libre)", makeStepperCluster(allocPerProjectControl)),
-                SettingsLayout.row("Workers par tâche", makeStepperCluster(allocWorkersControl)),
-                SettingsLayout.row("Débloqueurs en parallèle", makeStepperCluster(allocUnblockersControl)),
-                SettingsLayout.wide(allocFooterBar, verticalInset: 8),
-            ]
-        )
-        addArrangedSubview(allocSection)
-        allocSection.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
-
-        // 3. Idées agent par projet
-        ideasProjectPopup.controlSize = .small
-        ideasProjectPopup.font = WorkspaceTheme.ui(12)
         ideasProjectPopup.target = self
         ideasProjectPopup.action = #selector(ideasProjectChanged)
-        ideasProjectPopup.setAccessibilityLabel("Projet pour Idées agent")
+        ideasProjectPopup.setAccessibilityLabel("Projet des idées agent")
         ideasProjectPopup.setAccessibilityIdentifier("sf.ideas.project")
-        ideasProjectPopup.widthAnchor.constraint(equalToConstant: 210).isActive = true
-
+        ideasProjectPopup.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
         ideasEnabledSwitch.target = self
-        ideasEnabledSwitch.action = #selector(ideasFieldChanged)
+        ideasEnabledSwitch.action = #selector(ideasSwitched)
         ideasEnabledSwitch.setAccessibilityLabel("Idées automatiques")
         ideasEnabledSwitch.setAccessibilityIdentifier("sf.ideas.enabled")
-
-        ideasMaxControl = makeNumericStepper(min: 1, max: 20, label: "Plafond d’idées", id: "sf.ideas.max")
-
-        let guidanceFrame = makeGuidanceEditor()
-
+        ideasMaxStepper.onChange = { [weak self] _ in self?.saveIdeas() }
         runIdeasButton.target = self
         runIdeasButton.action = #selector(runIdeasTapped)
         runIdeasButton.setAccessibilityIdentifier("sf.ideas.run")
-        saveIdeasButton.target = self
-        saveIdeasButton.action = #selector(saveIdeasTapped)
-        saveIdeasButton.setAccessibilityIdentifier("sf.ideas.save")
+        ideasSection = SettingsLayout.section("Idées agent", rows: [
+            SettingsLayout.row("Projet", ideasProjectPopup),
+            SettingsLayout.row("Idées automatiques", ideasEnabledSwitch),
+            SettingsLayout.row("Nombre maximal d’idées", ideasMaxStepper),
+            SettingsLayout.wide(makeGuidanceEditor(), verticalInset: 12),
+        ])
+        ideasSection.addArrangedSubview(runIdeasButton)
+        ideasSection.addArrangedSubview(ideasStatusLabel)
+        ideasSection.setCustomSpacing(12, after: ideasSection.arrangedSubviews[1])
+        ideasStatusLabel.isHidden = true
+        ideasEmptySection = SettingsLayout.section("Idées agent", rows: [SettingsLayout.wide(emptyProjectsLabel, verticalInset: 16)])
+        addSection(ideasSection)
+        addSection(ideasEmptySection)
+    }
 
-        let projectRow = SettingsLayout.row("Projet", ideasProjectPopup)
-        let enabledRow = SettingsLayout.row("Idées automatiques", ideasEnabledSwitch)
-        let maxRow = SettingsLayout.row("Plafond d’idées", makeStepperCluster(ideasMaxControl))
-        let guidanceRow = SettingsLayout.wide(guidanceFrame, verticalInset: 10)
-        let actionsRow = SettingsLayout.wide(makeActionBar(left: runIdeasButton, right: [saveIdeasButton]), verticalInset: 8)
-        let emptyRow = SettingsLayout.wide(emptyProjectsLabel, verticalInset: 12)
-
-        ideasDetailRows = [projectRow, enabledRow, maxRow, guidanceRow, actionsRow]
-        ideasEmptyRow = emptyRow
-
-        let ideasSection = SettingsLayout.section(
-            "Idées agent",
-            rows: [projectRow, enabledRow, maxRow, guidanceRow, actionsRow, emptyRow]
-        )
-        addArrangedSubview(ideasSection)
-        ideasSection.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    private func addSection(_ section: NSView) {
+        addArrangedSubview(section)
+        section.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
 
     private func makeRoleRow(for role: SFRoleID) -> NSView {
@@ -328,44 +274,8 @@ public final class SoftwareFactorySettingsView: NSStackView {
         return SettingsLayout.row(role.label, stack)
     }
 
-    private func makeNumericStepper(min: Int, max: Int, label: String, id: String) -> NumericStepperRow {
-        let field = NSTextField()
-        field.alignment = .right
-        field.setAccessibilityIdentifier(id)
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        formatter.minimum = NSNumber(value: min)
-        formatter.maximum = NSNumber(value: max)
-        field.formatter = formatter
-
-        let stepper = NSStepper()
-        stepper.minValue = Double(min)
-        stepper.maxValue = Double(max)
-        stepper.increment = 1
-        stepper.valueWraps = false
-        stepper.controlSize = .small
-        stepper.setAccessibilityLabel(label)
-        stepper.target = self
-        stepper.action = #selector(stepperChanged(_:))
-
-        field.target = self
-        field.action = #selector(numericFieldEdited(_:))
-
-        return NumericStepperRow(field: field, stepper: stepper, minValue: min, maxValue: max)
-    }
-
-    private func makeStepperCluster(_ row: NumericStepperRow) -> NSView {
-        let framedField = SettingsLayout.field(row.field, label: row.stepper.accessibilityLabel() ?? "")
-        framedField.widthAnchor.constraint(equalToConstant: 58).isActive = true
-        let stack = NSStackView(views: [framedField, row.stepper])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 6
-        return stack
-    }
-
     private func makeGuidanceEditor() -> NSView {
-        let heading = WorkspaceTheme.label("Direction / guidance", size: 12, color: WorkspaceTheme.muted)
+        let heading = WorkspaceTheme.label("Consignes pour les idées", size: 13)
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -385,7 +295,8 @@ public final class SoftwareFactorySettingsView: NSStackView {
         ideasGuidanceView.isVerticallyResizable = true
         ideasGuidanceView.autoresizingMask = [.width]
         ideasGuidanceView.textContainer?.widthTracksTextView = true
-        ideasGuidanceView.setAccessibilityLabel("Direction pour Idées agent")
+        ideasGuidanceView.delegate = self
+        ideasGuidanceView.setAccessibilityLabel("Consignes pour les idées")
         ideasGuidanceView.setAccessibilityIdentifier("sf.ideas.guidance")
         scroll.documentView = ideasGuidanceView
 
@@ -412,28 +323,6 @@ public final class SoftwareFactorySettingsView: NSStackView {
         return container
     }
 
-    private func makeActionBar(left: NSView, right: [NSView]) -> NSView {
-        let bar = NSView()
-        let rightStack = NSStackView(views: right)
-        rightStack.orientation = .horizontal
-        rightStack.alignment = .centerY
-        rightStack.spacing = 8
-        for child in [left, rightStack] {
-            child.translatesAutoresizingMaskIntoConstraints = false
-            bar.addSubview(child)
-        }
-        NSLayoutConstraint.activate([
-            bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-            left.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
-            left.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            left.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -10),
-            rightStack.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
-            rightStack.topAnchor.constraint(equalTo: bar.topAnchor),
-            rightStack.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
-        ])
-        return bar
-    }
-
     // MARK: - Snapshot population
 
     private func applySnapshot(_ snap: SFSettingsSnapshot, preferredProject: String?) {
@@ -448,27 +337,25 @@ public final class SoftwareFactorySettingsView: NSStackView {
                 isError: true
             )
         } else if !snap.databasePresent {
-            showStatus("Base SoftwareFactory absente (\(snap.sfHomePath)).", isError: false)
-        } else if statusLabel.textColor == WorkspaceTheme.attention {
-            statusLabel.stringValue = ""
+            showStatus("SoftwareFactory n’a pas encore de base de données dans \(snap.sfHomePath).", isError: false)
+        } else {
+            showStatus("", isError: false)
         }
 
         // Roles
         refreshAllRolePopups()
 
         // Allocation
-        setNumericRow(allocTasksControl, value: snap.allocation.tasks)
-        setNumericRow(allocPerProjectControl, value: snap.allocation.tasksPerProject)
-        setNumericRow(allocWorkersControl, value: snap.allocation.workers)
-        setNumericRow(allocUnblockersControl, value: snap.allocation.unblockers)
-        allocationUsageLabel.stringValue =
-            "Actifs · \(snap.allocation.tasksRunning)/\(snap.allocation.tasks) tâche(s) · \(snap.allocation.unblockersRunning)/\(snap.allocation.unblockers) débloqueur(s)"
+        tasksStepper.setValue(snap.allocation.tasks)
+        perProjectStepper.setValue(snap.allocation.tasksPerProject)
+        workersStepper.setValue(snap.allocation.workers)
+        unblockersStepper.setValue(snap.allocation.unblockers)
 
         // Ideas projects
         ideasProjectPopup.removeAllItems()
         let hasProjects = !snap.projects.isEmpty
-        for row in ideasDetailRows { row.isHidden = !hasProjects }
-        ideasEmptyRow?.isHidden = hasProjects
+        ideasSection.isHidden = !hasProjects
+        ideasEmptySection.isHidden = hasProjects
 
         if hasProjects {
             for policy in snap.projects {
@@ -547,21 +434,8 @@ public final class SoftwareFactorySettingsView: NSStackView {
 
     private func populateIdeasFields(_ policy: SFProjectIdeasPolicy) {
         ideasEnabledSwitch.state = policy.enabled ? .on : .off
-        setNumericRow(ideasMaxControl, value: policy.maxIdeas)
+        ideasMaxStepper.setValue(policy.maxIdeas)
         ideasGuidanceView.string = policy.guidance
-    }
-
-    private func setNumericRow(_ row: NumericStepperRow, value: Int) {
-        let clamped = max(row.minValue, min(row.maxValue, value))
-        row.field.integerValue = clamped
-        row.stepper.integerValue = clamped
-    }
-
-    private func readNumericRow(_ row: NumericStepperRow) -> Int {
-        let raw = row.field.integerValue
-        let clamped = max(row.minValue, min(row.maxValue, raw))
-        setNumericRow(row, value: clamped)
-        return clamped
     }
 
     private func setControlsEnabled(_ enabled: Bool) {
@@ -570,26 +444,24 @@ public final class SoftwareFactorySettingsView: NSStackView {
             controls.modelPopup.isEnabled = enabled
             controls.effortPopup.isEnabled = enabled
         }
-        for row in [allocTasksControl, allocPerProjectControl, allocWorkersControl, allocUnblockersControl, ideasMaxControl] {
-            row?.field.isEnabled = enabled
-            row?.stepper.isEnabled = enabled
-        }
-        saveAllocationButton.isEnabled = enabled
+        rolesButton.isEnabled = enabled
+        for stepper in allocationSteppers + [ideasMaxStepper] { stepper.isEnabled = enabled }
         ideasProjectPopup.isEnabled = enabled && !snapshot.projects.isEmpty
         ideasEnabledSwitch.isEnabled = enabled && !snapshot.projects.isEmpty
         ideasGuidanceView.isEditable = enabled && !snapshot.projects.isEmpty
-        saveIdeasButton.isEnabled = enabled && !snapshot.projects.isEmpty
         runIdeasButton.isEnabled = enabled && !snapshot.projects.isEmpty
     }
 
+    /// Settings save themselves silently: only waits and problems are worth a line.
     private func showStatus(_ message: String, isError: Bool) {
-        statusLabel.textColor = isError ? WorkspaceTheme.attention : WorkspaceTheme.accent
+        statusLabel.textColor = isError ? WorkspaceTheme.attention : WorkspaceTheme.muted
         statusLabel.stringValue = message
+        retryButton.isHidden = !isError
+        statusRow.isHidden = message.isEmpty
     }
 
     private func rebuildMachinePopup() {
-        let shouldShow = !connections.isEmpty || store.target.isRemote
-        machinePopup.isHidden = !shouldShow
+        machinePopup.isEnabled = !connections.isEmpty || store.target.isRemote
         let wasPopulating = isPopulating
         isPopulating = true
         defer { isPopulating = wasPopulating }
@@ -632,30 +504,39 @@ public final class SoftwareFactorySettingsView: NSStackView {
         }
     }
 
-    private func reloadAfterMutation(preferredProject: String?, successStatus: String) {
-        switch store.target {
-        case .local:
-            self.snapshot = self.store.loadSnapshot()
-            self.applySnapshot(self.snapshot, preferredProject: preferredProject)
-            self.showStatus(successStatus, isError: false)
-        case .remote:
-            let generation = loadGeneration
-            store.loadSnapshotAsync { [weak self] result in
-                guard let self, self.loadGeneration == generation else { return }
-                if case .success(let latest) = result {
-                    self.snapshot = latest
-                    self.applySnapshot(latest, preferredProject: preferredProject)
-                }
-                self.showStatus(successStatus, isError: false)
-            }
-        }
-    }
-
     // MARK: - Actions
 
-    @objc private func refreshTapped() {
+    @objc private func retryTapped() {
         modelsLoaded = false
-        refresh(preferredProject: selectedProjectName, announceSync: true)
+        refresh(preferredProject: selectedProjectName)
+    }
+
+    /// The roles take one row of three menus each: they get their own sheet.
+    @objc private func configureRoles() {
+        guard let window, window.attachedSheet == nil else { return }
+        let done = WorkspaceButton("Terminé", emphasized: true)
+        done.keyEquivalent = "\r"
+        done.target = self
+        done.action = #selector(closeRoles)
+        let content = NSStackView(views: [SettingsLayout.title("Rôles IA"), rolesSection, done])
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 20
+        content.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 20, right: 24)
+        content.setCustomSpacing(16, after: rolesSection)
+        WorkspaceTheme.fill(content, color: WorkspaceTheme.canvas)
+        rolesSection.arrangedSubviews[0].widthAnchor.constraint(equalToConstant: 560).isActive = true
+        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        sheet.contentView = content
+        sheet.setContentSize(content.fittingSize)
+        window.beginSheet(sheet)
+    }
+
+    @objc private func closeRoles() {
+        guard let sheet = rolesSection.window, let parent = sheet.sheetParent else { return }
+        parent.endSheet(sheet)
+        sheet.orderOut(nil)
     }
 
     @objc private func roleProviderChanged(_ sender: NSPopUpButton) {
@@ -691,62 +572,48 @@ public final class SoftwareFactorySettingsView: NSStackView {
             effort: effort,
             model: rawModel.isEmpty ? nil : rawModel
         )
-        showStatus("Enregistrement · \(role.label)…", isError: false)
-        let generation = loadGeneration
-        store.saveRole(role, config: config) { [weak self] result in
-            guard let self, self.loadGeneration == generation else { return }
-            switch result {
-            case .success:
-                let modelPart = config.model.map { " · \($0)" } ?? ""
-                self.reloadAfterMutation(
-                    preferredProject: self.selectedProjectName,
-                    successStatus: "Enregistré · \(role.label) · \(provider.shortLabel) · \(effort)\(modelPart)"
-                )
-            case .failure(let error):
-                self.refresh(preferredProject: self.selectedProjectName, preservingError: error.localizedDescription)
-            }
-        }
+        save { store.saveRole(role, config: config, completion: $0) }
     }
 
-    @objc private func stepperChanged(_ sender: NSStepper) {
-        for row in [allocTasksControl, allocPerProjectControl, allocWorkersControl, allocUnblockersControl, ideasMaxControl] {
-            if let row, row.stepper === sender {
-                row.field.integerValue = sender.integerValue
-                break
-            }
-        }
-    }
-
-    @objc private func numericFieldEdited(_ sender: NSTextField) {
-        for row in [allocTasksControl, allocPerProjectControl, allocWorkersControl, allocUnblockersControl, ideasMaxControl] {
-            if let row, row.field === sender {
-                _ = readNumericRow(row)
-                break
-            }
-        }
-    }
-
-    @objc private func saveAllocationTapped() {
+    private func saveAllocation() {
+        guard !isPopulating else { return }
         let next = SFAllocationConfig(
-            tasks: readNumericRow(allocTasksControl),
-            tasksPerProject: readNumericRow(allocPerProjectControl),
-            workers: readNumericRow(allocWorkersControl),
-            unblockers: readNumericRow(allocUnblockersControl),
+            tasks: tasksStepper.value,
+            tasksPerProject: perProjectStepper.value,
+            workers: workersStepper.value,
+            unblockers: unblockersStepper.value,
             tasksRunning: snapshot.allocation.tasksRunning,
             unblockersRunning: snapshot.allocation.unblockersRunning
         )
-        saveAllocationButton.isEnabled = false
-        showStatus("Enregistrement de l’allocation…", isError: false)
-        let generation = loadGeneration
-        store.saveAllocation(next) { [weak self] result in
-            guard let self, self.loadGeneration == generation else { return }
-            self.saveAllocationButton.isEnabled = self.snapshot.sfAvailable
-            switch result {
-            case .success:
-                self.reloadAfterMutation(preferredProject: self.selectedProjectName, successStatus: "Allocation enregistrée.")
-            case .failure(let error):
-                self.showStatus(error.localizedDescription, isError: true)
+        save { store.saveAllocation(next, completion: $0) }
+    }
+
+    /// Writes go out one after the other. The screen already shows the new value, so a success only
+    /// rereads the settings, once the last write is done; a failure puts the real value back.
+    private func save(_ write: (@escaping @MainActor (Result<Void, Error>) -> Void) -> Void) {
+        edits += 1
+        let edit = edits
+        let machine = store.target
+        write { [weak self] result in
+            guard let self, self.store.target == machine else { return }
+            if case .failure(let error) = result {
+                self.refresh(preferredProject: self.selectedProjectName, preservingError: error.localizedDescription)
+            } else if edit == self.edits {
+                self.rereadSnapshot(after: edit)
             }
+        }
+    }
+
+    private func rereadSnapshot(after edit: Int) {
+        let machine = store.target
+        let apply: (SFSettingsSnapshot) -> Void = { [weak self] latest in
+            guard let self, edit == self.edits, self.store.target == machine else { return }
+            self.snapshot = latest
+            self.applySnapshot(latest, preferredProject: self.selectedProjectName)
+        }
+        guard machine.isRemote else { apply(store.loadSnapshot()); return }
+        store.loadSnapshotAsync(for: machine) { result in
+            if case .success(let latest) = result { apply(latest) }
         }
     }
 
@@ -760,51 +627,53 @@ public final class SoftwareFactorySettingsView: NSStackView {
         isPopulating = false
     }
 
-    @objc private func ideasFieldChanged() {
-        // Explicit Save commits enabled + max + guidance atomically.
-    }
+    @objc private func ideasSwitched() { saveIdeas() }
 
-    @objc private func saveIdeasTapped() {
-        guard let name = selectedProjectName,
+    private func saveIdeas() {
+        guard !isPopulating, let name = selectedProjectName,
               let existing = snapshot.projects.first(where: { $0.project == name }) else { return }
         let updated = SFProjectIdeasPolicy(
             project: name,
             repoPath: existing.repoPath,
             enabled: ideasEnabledSwitch.state == .on,
-            maxIdeas: readNumericRow(ideasMaxControl),
+            maxIdeas: ideasMaxStepper.value,
             guidance: ideasGuidanceView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         )
-        saveIdeasButton.isEnabled = false
-        showStatus("Enregistrement Idées · \(name)…", isError: false)
-        let generation = loadGeneration
-        store.saveIdeasPolicy(updated) { [weak self] result in
-            guard let self, self.loadGeneration == generation else { return }
-            self.saveIdeasButton.isEnabled = self.snapshot.sfAvailable
-            switch result {
-            case .success:
-                self.reloadAfterMutation(preferredProject: name, successStatus: "Idées enregistrées · \(name).")
-            case .failure(let error):
-                self.showStatus(error.localizedDescription, isError: true)
-            }
-        }
+        guard updated != existing else { return }
+        // Choosing another project before the reread must not bring the old values back.
+        snapshot = SFSettingsSnapshot(
+            sfAvailable: snapshot.sfAvailable, sfBinaryPath: snapshot.sfBinaryPath, sfHomePath: snapshot.sfHomePath,
+            databasePresent: snapshot.databasePresent, roles: snapshot.roles, allocation: snapshot.allocation,
+            projects: snapshot.projects.map { $0.project == name ? updated : $0 }
+        )
+        save { store.saveIdeasPolicy(updated, completion: $0) }
     }
 
     @objc private func runIdeasTapped() {
         guard let name = selectedProjectName else { return }
         let generation = loadGeneration
         runIdeasButton.isEnabled = false
-        showStatus("Génération d’idées lancée pour \(name)…", isError: false)
+        showIdeasStatus("Génération des idées pour \(name)…", isError: false)
         store.runIdeasNow(project: name) { [weak self] result in
-            guard let self, self.loadGeneration == generation else { return }
+            guard let self else { return }
             self.runIdeasButton.isEnabled = self.snapshot.sfAvailable && !self.snapshot.projects.isEmpty
+            guard self.loadGeneration == generation else { self.showIdeasStatus("", isError: false); return }
             switch result {
-            case .success(let summary):
-                self.showStatus("\(name) · \(summary)", isError: false)
-            case .failure(let error):
-                self.showStatus(error.localizedDescription, isError: true)
+            case .success(let summary): self.showIdeasStatus("\(name) : \(summary)", isError: false)
+            case .failure(let error): self.showIdeasStatus(error.localizedDescription, isError: true)
             }
         }
     }
+
+    private func showIdeasStatus(_ message: String, isError: Bool) {
+        ideasStatusLabel.textColor = isError ? WorkspaceTheme.attention : WorkspaceTheme.muted
+        ideasStatusLabel.stringValue = message
+        ideasStatusLabel.isHidden = message.isEmpty
+    }
+}
+
+extension SoftwareFactorySettingsView: NSTextViewDelegate {
+    public func textDidEndEditing(_ notification: Notification) { saveIdeas() }
 }
 
 private extension String {

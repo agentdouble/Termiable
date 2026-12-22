@@ -1,41 +1,5 @@
 import AppKit
 
-/// Distinct accent palette for remote SSH machines in the dock rail and sidebar.
-/// Tuned to contrast sharply against the local workspace's solar-orange accent in both Day and Night modes.
-enum WorkspaceMachineAccent {
-    private static let palette: [NSColor] = [
-        WorkspaceTheme.color(0x2DD4BF, day: 0x0D9488), // Teal
-        WorkspaceTheme.color(0x60A5FA, day: 0x2563EB), // Cobalt
-        WorkspaceTheme.color(0xA78BFA, day: 0x7C3AED), // Violet
-        WorkspaceTheme.color(0x4ADE80, day: 0x16A34A), // Emerald
-        WorkspaceTheme.color(0xF472B6, day: 0xDB2777), // Rose
-        WorkspaceTheme.color(0x38BDF8, day: 0x0284C7), // Sky
-    ]
-
-    static func color(for connectionID: UUID, in connections: [SSHConnection]) -> NSColor {
-        let index = connections.firstIndex(where: { $0.id == connectionID }) ?? 0
-        return palette[index % palette.count]
-    }
-
-    static func monogram(for name: String) -> String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = trimmed
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-        if parts.count >= 2, let first = parts[0].first, let second = parts[1].first {
-            return String([first, second]).uppercased()
-        }
-        let alnum = trimmed.filter { $0.isLetter || $0.isNumber }
-        if alnum.count >= 2 {
-            return String(alnum.prefix(2)).uppercased()
-        }
-        if let first = alnum.first {
-            return String(first).uppercased()
-        }
-        return "SH"
-    }
-}
-
 /// Fixed-width left navigation dock sitting to the left of the project sidebar.
 /// Stays visible even when the sidebar is collapsed so local and remote workspaces remain one click away.
 final class WorkspaceRail: NSViewController {
@@ -48,16 +12,12 @@ final class WorkspaceRail: NSViewController {
     var onAttachProjectForMachine: ((SSHConnection) -> Void)?
     var onKanban: (() -> Void)?
     var onSoftwareFactory: (() -> Void)?
-    var onShowArchivedProjects: (() -> Void)?
     var onSettings: (() -> Void)?
-    var onToggleAppearance: (() -> Void)?
 
     let projectsButton = RailButton(symbol: "terminal", help: "Ce Mac")
     let kanbanButton = RailButton(symbol: "rectangle.split.3x1", help: "Kanban")
     let factoryButton = RailButton(symbol: "cpu", help: "SoftwareFactory")
-    let appearanceButton = RailButton(symbol: "moon", help: "Switch to Night Mode")
-    let archivesButton = RailButton(symbol: "archivebox", help: "Archived Projects")
-    let settingsButton = RailButton(symbol: "gearshape", help: "Settings")
+    let settingsButton = RailButton(symbol: "gearshape", help: "Réglages (⌘,)")
     private(set) var machineButtons: [RailMachineButton] = []
 
     private let machinesStack = NSStackView()
@@ -77,11 +37,6 @@ final class WorkspaceRail: NSViewController {
     private var activeTab: WorkspaceTab?
     private var activeConnectionID: UUID?
     private var connections: [SSHConnection] = []
-    private var appearanceObservation: NSKeyValueObservation?
-
-    deinit {
-        appearanceObservation?.invalidate()
-    }
 
     override func loadView() {
         view = NSView()
@@ -102,11 +57,6 @@ final class WorkspaceRail: NSViewController {
         factoryButton.target = self
         factoryButton.action = #selector(openSoftwareFactory)
         factoryButton.setAccessibilityIdentifier("sidebar.softwareFactory")
-        appearanceButton.target = self
-        appearanceButton.action = #selector(toggleAppearance)
-        appearanceButton.setAccessibilityIdentifier("rail.appearance")
-        archivesButton.target = self
-        archivesButton.action = #selector(openArchivedProjects)
         settingsButton.target = self
         settingsButton.action = #selector(openSettings)
 
@@ -144,7 +94,7 @@ final class WorkspaceRail: NSViewController {
         usageStack.alignment = .centerX
         usageStack.spacing = 4
 
-        let bottomStack = NSStackView(views: [appearanceButton, archivesButton, settingsButton])
+        let bottomStack = NSStackView(views: [settingsButton])
         bottomStack.orientation = .vertical
         bottomStack.alignment = .centerX
         bottomStack.spacing = 6
@@ -166,7 +116,7 @@ final class WorkspaceRail: NSViewController {
             railContent.addSubview(child)
         }
 
-        for button in [projectsButton, kanbanButton, factoryButton, appearanceButton, archivesButton, settingsButton] {
+        for button in [projectsButton, kanbanButton, factoryButton, settingsButton] {
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 34),
                 button.heightAnchor.constraint(equalToConstant: 34),
@@ -219,18 +169,6 @@ final class WorkspaceRail: NSViewController {
 
         rebuildMachineButtons()
         refreshActiveHighlight()
-        appearanceObservation = NSApp?.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self] app, _ in
-            let isNight = InterfaceColorScheme(appearance: app.effectiveAppearance) == .night
-            self?.updateAppearanceButton(isNight: isNight)
-        }
-        updateAppearanceButton(isNight: InterfaceColorScheme(appearance: NSApp?.effectiveAppearance) == .night)
-    }
-
-    func updateAppearanceButton(isNight: Bool) {
-        appearanceButton.symbolName = isNight ? "sun.max" : "moon"
-        let label = isNight ? "Switch to Day Mode" : "Switch to Night Mode"
-        appearanceButton.toolTip = label
-        appearanceButton.setAccessibilityLabel(label)
     }
 
     override func viewDidAppear() {
@@ -287,7 +225,7 @@ final class WorkspaceRail: NSViewController {
             machineButtons.append(button)
         }
         machineDivider.isHidden = connections.isEmpty
-        projectsButton.toolTip = connections.isEmpty ? "Projects" : "Ce Mac"
+        projectsButton.toolTip = connections.isEmpty ? "Projets" : "Ce Mac"
     }
 
     private func refreshActiveHighlight() {
@@ -298,8 +236,7 @@ final class WorkspaceRail: NSViewController {
             switch activeTab {
             case .kanban: selectedView = kanbanButton
             case .factory: selectedView = factoryButton
-            case .archivedProjects: selectedView = archivesButton
-            case .settings: selectedView = settingsButton
+            case .settings, .archivedProjects: selectedView = settingsButton
             }
             indicatorColor = WorkspaceTheme.spark
         } else if let activeConnectionID, let machineButton = machineButton(for: activeConnectionID) {
@@ -310,7 +247,7 @@ final class WorkspaceRail: NSViewController {
             indicatorColor = WorkspaceTheme.spark
         }
 
-        for button in [projectsButton, kanbanButton, factoryButton, archivesButton, settingsButton] {
+        for button in [projectsButton, kanbanButton, factoryButton, settingsButton] {
             button.isActive = (button === selectedView)
         }
         for button in machineButtons {
@@ -338,9 +275,7 @@ final class WorkspaceRail: NSViewController {
 
     @objc private func openKanban() { onKanban?() }
     @objc private func openSoftwareFactory() { onSoftwareFactory?() }
-    @objc private func openArchivedProjects() { onShowArchivedProjects?() }
     @objc private func openSettings() { onSettings?() }
-    @objc private func toggleAppearance() { onToggleAppearance?() }
 }
 
 private final class RailFlippedContentView: NSView {

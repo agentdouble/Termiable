@@ -113,6 +113,35 @@ final class SoftwareFactorySettingsTests: XCTestCase {
         XCTAssertEqual(view.machinePopup.selectedItem?.title, "radis")
     }
 
+    @MainActor
+    func testStepperPressesSaveInOrderWithoutASaveButton() throws {
+        _ = NSApplication.shared
+        _ = try createFixtureDB()
+        let recorder = CallRecorder()
+        let store = SoftwareFactorySettingsStore(sfHomeURL: tempDir, binaryPath: "/fake/sf") { _, args in
+            recorder.record(args)
+            return SFCommandResult(exitCode: 0, stdout: "{}", stderr: "")
+        }
+        let view = SoftwareFactorySettingsView(store: store)
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let steppers = descendants(view).compactMap { $0 as? SettingsStepper }
+        let tasks = try XCTUnwrap(steppers.first { $0.increment.accessibilityLabel() == "Augmenter : Tâches en parallèle" })
+        let initial = tasks.value
+        tasks.increment.performClick(nil)
+        tasks.increment.performClick(nil)
+        XCTAssertEqual(tasks.value, initial + 2)
+        let saved = { recorder.all().filter { $0.contains("allocation") }.compactMap { args in
+            args.firstIndex(of: "--tasks").map { args[$0 + 1] }
+        } }
+        let deadline = Date().addingTimeInterval(5)
+        while saved().count < 2, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(saved(), ["\(initial + 1)", "\(initial + 2)"])
+
+        tasks.setValue(tasks.range.upperBound)
+        XCTAssertFalse(tasks.increment.isEnabled)
+        XCTAssertTrue(tasks.decrement.isEnabled)
+    }
+
     private final class CallRecorder: @unchecked Sendable {
         private let lock = NSLock()
         private var calls: [[String]] = []

@@ -43,6 +43,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private var preferredAgentsHeight: CGFloat = SidebarAgentsPanel.defaultExpandedHeight
     private var agentsHeightConstraint: NSLayoutConstraint?
     private(set) var preferences = SidebarPreferences()
+    private let scroll = NSScrollView()
+    private let topDivider = NSView()
+    private var contextView: NSView?
+    private var contextHidesAgents = false
     private var selectionBeforeTab: AnyObject?
     private(set) var document = WorkspaceDocument()
     private(set) var activeConnectionID: UUID?
@@ -129,12 +133,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         contextMenu.delegate = self
         outline.menu = contextMenu
 
-        let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        let topDivider = NSView()
         WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
 
         agentsPanel.onSelectAgent = { [weak self] sessionID, paneID in
@@ -192,6 +194,29 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         applyAgentsPanelHeight()
     }
 
+    /// Lends the column to the open page, whose own navigation replaces the project tree.
+    func setContext(_ context: NSView?, keepsAgents: Bool = true) {
+        _ = view
+        contextHidesAgents = context != nil && !keepsAgents
+        if contextView !== context {
+            contextView?.removeFromSuperview()
+            contextView = context
+            if let context {
+                context.translatesAutoresizingMaskIntoConstraints = false
+                view.addSubview(context)
+                NSLayoutConstraint.activate([
+                    context.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
+                    context.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                    context.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                    context.bottomAnchor.constraint(equalTo: agentsDivider.topAnchor),
+                ])
+            }
+            createControl.isHidden = context != nil
+            scroll.isHidden = context != nil
+        }
+        applyAgentsPanelHeight()
+    }
+
     func setPreferredAgentsHeight(_ height: CGFloat) {
         preferredAgentsHeight = max(SidebarAgentsPanel.minimumExpandedHeight, height)
         if isViewLoaded {
@@ -228,7 +253,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     private func applyAgentsPanelHeight() {
-        let isShown = preferences.showsAgents
+        let isShown = preferences.showsAgents && !contextHidesAgents
         agentsPanel.isHidden = !isShown
         agentsDivider.isHidden = !isShown
         let isExpanded = isShown && !agentsPanel.items.isEmpty && !agentsPanel.isCollapsed

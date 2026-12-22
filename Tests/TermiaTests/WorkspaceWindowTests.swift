@@ -92,12 +92,17 @@ final class WorkspaceWindowTests: XCTestCase {
         let restoredPanel = panel.convert(panel.bounds, to: nil)
         XCTAssertEqual(restoredPanel.maxY, contentBounds.height, accuracy: 1)
 
-        // The left dock rail includes a quick Day / Night appearance toggle.
-        let initialNight = InterfaceColorScheme(appearance: NSApp.effectiveAppearance) == .night
-        XCTAssertEqual(controller.workspace.rail.appearanceButton.symbolName, initialNight ? "sun.max" : "moon")
-        controller.workspace.rail.appearanceButton.performClick(nil)
-        XCTAssertEqual(controller.workspace.settings.interfaceAppearance, initialNight ? .day : .night)
-        XCTAssertEqual(controller.workspace.rail.appearanceButton.symbolName, initialNight ? "moon" : "sun.max")
+        // Settings borrow the sidebar for their navigation, then give the projects back.
+        let workspace = try XCTUnwrap(controller.workspace)
+        workspace.rail.settingsButton.performClick(nil)
+        let navigation = workspace.detail.settingsPanel.navigation
+        XCTAssertTrue(navigation.isDescendant(of: workspace.sidebar.view))
+        XCTAssertTrue(workspace.sidebar.createControl.isHidden)
+        XCTAssertTrue(workspace.sidebar.agentsPanel.isHidden)
+        navigation.backButton.performClick(nil)
+        XCTAssertNil(navigation.superview)
+        XCTAssertFalse(workspace.sidebar.createControl.isHidden)
+        XCTAssertEqual(workspace.controlView, "projects")
     }
 
     /// Full screen hides the title bar and its safe area: the header keeps the same band,
@@ -261,12 +266,12 @@ final class WorkspaceWindowTests: XCTestCase {
         // 2. Settings (all 4 panes at 1040 and 640)
         resetWidth(1040)
         workspace.showSettings()
-        for pane in [SettingsController.Pane.shortcuts, .personalization, .connections, .agents] {
+        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .connections, .agents] {
             workspace.detail.settingsPanel.select(pane)
             assertWindowBounded("Settings \(pane) @1040", expectedWidth: 1040)
         }
         resetWidth(640)
-        for pane in [SettingsController.Pane.shortcuts, .personalization, .connections, .agents] {
+        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .connections, .agents] {
             workspace.detail.settingsPanel.select(pane)
             assertWindowBounded("Settings \(pane) @640", expectedWidth: 640)
         }

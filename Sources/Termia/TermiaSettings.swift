@@ -10,15 +10,15 @@ enum ShortcutAction: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .newSession: return "New Session"
-        case .addProject: return "New Project"
-        case .newShell: return "New Shell Window"
-        case .splitRight: return "Split Right"
-        case .splitDown: return "Split Down"
-        case .closePane: return "Close Pane"
-        case .showProjects: return "Show Projects"
-        case .closeWindow: return "Close Window"
-        case .minimizeWindow: return "Minimize Window"
+        case .newSession: return "Nouvelle session"
+        case .addProject: return "Nouveau projet"
+        case .newShell: return "Nouvelle fenêtre shell"
+        case .splitRight: return "Diviser à droite"
+        case .splitDown: return "Diviser en bas"
+        case .closePane: return "Fermer le panneau"
+        case .showProjects: return "Afficher les projets"
+        case .closeWindow: return "Fermer la fenêtre"
+        case .minimizeWindow: return "Réduire la fenêtre"
         case .agent1, .agent2, .agent3, .agent4, .agent5, .agent6, .agent7, .agent8, .agent9:
             return "Agent \(agentNumber!)"
         }
@@ -160,11 +160,11 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
         if let item = ShortcutAction.allCases.first(where: { $0 != action && self.shortcut(for: $0) == shortcut }) {
             return item.title
         }
-        let reserved = ["a": "Select All", "c": "Copy", "h": "Hide", "q": "Quit",
-                        "v": "Paste", "x": "Cut", "z": "Undo"]
+        let reserved = ["a": "Tout sélectionner", "c": "Copier", "h": "Masquer", "q": "Quitter",
+                        "v": "Coller", "x": "Couper", "z": "Annuler"]
         if shortcut.modifiers == .command { return reserved[shortcut.key] }
-        if shortcut == Shortcut("z", [.command, .shift]) { return "Redo" }
-        if shortcut == Shortcut("h", [.command, .option]) { return "Hide Others" }
+        if shortcut == Shortcut("z", [.command, .shift]) { return "Rétablir" }
+        if shortcut == Shortcut("h", [.command, .option]) { return "Masquer les autres" }
         return nil
     }
 

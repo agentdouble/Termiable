@@ -707,7 +707,7 @@ public final class SoftwareFactoryController: NSViewController {
     @objc private func refreshTapped() {
         refresh(force: true)
         if selectedSection == .settings {
-            settingsView.refresh(preferredProject: selectedProject, announceSync: true)
+            settingsView.refresh(preferredProject: selectedProject)
         }
     }
 

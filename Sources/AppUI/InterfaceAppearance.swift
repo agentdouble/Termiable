@@ -3,11 +3,11 @@ import AppKit
 public enum InterfaceAppearance: String, CaseIterable, Sendable {
     case system, day, night
 
-    public var option: (title: String, symbol: String?) {
+    public var title: String {
         switch self {
-        case .system: return ("System", "desktopcomputer")
-        case .day: return ("Day", "sun.max")
-        case .night: return ("Night", "moon")
+        case .system: return "Système"
+        case .day: return "Jour"
+        case .night: return "Nuit"
         }
     }
 

@@ -42,13 +42,13 @@ public struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendabl
               result.host.unicodeScalars.allSatisfy(hostCharacters.contains),
               !result.user.hasPrefix("-"), result.user.unicodeScalars.allSatisfy(userCharacters.contains),
               (1...65535).contains(port) else {
-            throw RemoteFailure("Enter an SSH hostname or alias, a valid user and a port from 1 to 65535.")
+            throw RemoteFailure("Indiquez un nom d’hôte ou un alias SSH, un utilisateur valide et un port entre 1 et 65535.")
         }
         result.identityFile = identityFile.trimmingCharacters(in: .whitespacesAndNewlines)
         if !result.identityFile.isEmpty {
             result.identityFile = (result.identityFile as NSString).expandingTildeInPath
             guard result.identityFile.hasPrefix("/"), !result.identityFile.contains("\0") else {
-                throw RemoteFailure("Choose an absolute path for the SSH key.")
+                throw RemoteFailure("Indiquez le chemin complet de la clé SSH.")
             }
         }
         result.projectsRoot = try Self.folderPath(projectsRoot)

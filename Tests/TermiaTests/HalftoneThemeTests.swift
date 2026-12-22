@@ -144,23 +144,39 @@ final class HalftoneThemeTests: XCTestCase {
         settings.view.layoutSubtreeIfNeeded()
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         let shortcuts = descendants(settings.view).compactMap { $0 as? WorkspaceButton }
-            .filter { button in ShortcutAction.allCases.contains { button.accessibilityLabel()?.hasPrefix("\($0.title):") == true } }
+            .filter { button in ShortcutAction.allCases.contains { button.accessibilityLabel()?.hasPrefix("\($0.title) :") == true } }
         XCTAssertEqual(shortcuts.count, ShortcutAction.allCases.count)
         let headings = descendants(settings.view).compactMap { ($0 as? NSTextField)?.stringValue }
-        XCTAssertTrue(["SESSIONS", "PANES", "WINDOW", "AGENTS"].allSatisfy(headings.contains))
+        XCTAssertTrue(["Sessions", "Panneaux", "Fenêtre", "Agents"].allSatisfy(headings.contains))
 
-        settings.select(.personalization)
+        settings.select(.general)
         settings.view.layoutSubtreeIfNeeded()
         let visible = descendants(settings.view).compactMap { ($0 as? NSTextField)?.stringValue }
-        XCTAssertTrue(["APPEARANCE", "TERMINAL", "PROJECTS FOLDER"].allSatisfy(visible.contains))
-        XCTAssertFalse(visible.contains("SESSIONS"))
-        // Controls sharing a row never overlap.
-        let theme = try XCTUnwrap(descendants(settings.view).compactMap { $0 as? WorkspaceButton }
-            .first { $0.toolTip == "Terminal theme" })
-        let apply = try XCTUnwrap(descendants(settings.view).compactMap { $0 as? WorkspaceButton }
-            .first { $0.title == "Apply" })
-        XCTAssertLessThanOrEqual(theme.convert(theme.bounds, to: nil).maxX, apply.convert(apply.bounds, to: nil).minX)
-        XCTAssertGreaterThan(theme.intrinsicContentSize.width, 60)
+        XCTAssertTrue(["Général", "Dossier des projets", "Archives", "Worktrees archivés"].allSatisfy(visible.contains))
+        XCTAssertFalse(visible.contains("Sessions"))
+        XCTAssertEqual(settings.navigation.selectedPane, .general)
+    }
+
+    func testChoosingATerminalThemeAppliesAtOnceAndKeepsCustomColors() throws {
+        _ = NSApplication.shared
+        let suite = "Termish.SettingsTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TermiaSettings(defaults: defaults)
+        let controller = SettingsController(settings: settings)
+        controller.view.setFrameSize(NSSize(width: 700, height: 600))
+        controller.select(.appearance)
+        controller.view.layoutSubtreeIfNeeded()
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func tile(_ title: String) throws -> NSButton {
+            try XCTUnwrap(descendants(controller.view).compactMap { $0 as? NSButton }.first { $0.title == title })
+        }
+        try tile("Forest").performClick(nil)
+        XCTAssertEqual(settings.terminalAppearance.style.theme, .forest)
+        try tile("Personnalisé").performClick(nil)
+        XCTAssertEqual(settings.terminalAppearance.style.customColors, TerminalTheme.forest.colors,
+                       "custom colors start from the theme on screen")
+        XCTAssertEqual(TermiaSettings(defaults: defaults).terminalAppearance.style, settings.terminalAppearance.style)
     }
 
     private func png(_ image: CGImage) throws -> Data {

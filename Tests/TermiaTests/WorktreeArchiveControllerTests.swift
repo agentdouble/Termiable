@@ -105,14 +105,14 @@ final class WorktreeArchiveControllerTests: XCTestCase {
         window.orderFront(nil)
         archives.refresh(); window.layoutIfNeeded()
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
-        let empty = try XCTUnwrap(descendants(archives).compactMap { $0 as? NSButton }.first { $0.title == "Empty Archives…" })
+        let empty = try XCTUnwrap(descendants(archives).compactMap { $0 as? NSButton }.first { $0.title == "Vider…" })
         empty.performClick(nil)
         let sheet = try XCTUnwrap(window.attachedSheet)
         sheet.alphaValue = 0
         sheet.hasShadow = false
         let copy = descendants(try XCTUnwrap(sheet.contentView)).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
-        XCTAssertTrue(copy.contains("uncommitted"))
-        XCTAssertTrue(copy.contains("Git branches are kept"))
+        XCTAssertTrue(copy.contains("non validés"))
+        XCTAssertTrue(copy.contains("Les branches Git sont conservées"))
         XCTAssertFalse(emptied)
         window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         // The sheet completion runs on the main queue after dismissal.

@@ -153,6 +153,7 @@ final class WorkspaceDetail: NSViewController {
     func setSidebarCollapsed(_ collapsed: Bool) {
         sidebarCollapsed = collapsed
         if isViewLoaded { panel.setSidebarCollapsed(collapsed) }
+        settingsPanel.setSidebarCollapsed(collapsed)
     }
 
     func setHeaderInset(_ inset: CGFloat) {
@@ -163,8 +164,6 @@ final class WorkspaceDetail: NSViewController {
         dock.setTopLeftHeaderInset(clamped)
         kanban.setHeaderInset(clamped)
         softwareFactory.setHeaderInset(clamped)
-        settingsPanel.setHeaderInset(clamped)
-        archivedProjects.setHeaderInset(clamped)
     }
 
     func show(title: String = "", terminals: TerminalSplitView? = nil, browser: NSView? = nil,

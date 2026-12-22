@@ -113,11 +113,11 @@ final class WorkspaceController: NSSplitViewController {
 
         detail.settingsPanel.connectionsView.read = { [weak self] in self?.document.connections ?? [] }
         detail.settingsPanel.connectionsView.onSave = { [weak self] connection in
-            guard let self, canSave else { throw RemoteFailure("The workspace is read-only.") }
+            guard let self, canSave else { throw RemoteFailure("L’espace de travail est en lecture seule.") }
             var updated = document
             if let index = updated.connections.firstIndex(where: { $0.id == connection.id }) {
                 guard !runs.values.contains(where: { $0.connection?.id == connection.id && $0.hasActiveShell }) else {
-                    throw RemoteFailure("Disconnect this machine’s terminals before editing its connection.")
+                    throw RemoteFailure("Déconnectez les terminaux de cette machine avant de modifier sa connexion.")
                 }
                 let previous = updated.connections[index]
                 if previous.host != connection.host || previous.user != connection.user || previous.port != connection.port {
@@ -125,7 +125,7 @@ final class WorkspaceController: NSSplitViewController {
                         || document.projects.contains { $0.connectionID == connection.id }
                         || (document.sessions + document.projects.flatMap(\.sessions)).contains { $0.connectionID == connection.id }
                         || document.archivedWorktrees.contains { $0.connectionID == connection.id }
-                    guard !referenced else { throw RemoteFailure("Add another connection to use a different machine for existing projects.") }
+                    guard !referenced else { throw RemoteFailure("Des projets utilisent cette connexion. Ajoutez une autre connexion pour une machine différente.") }
                 }
                 updated.connections[index] = connection
             } else { updated.connections.append(connection) }
@@ -136,12 +136,12 @@ final class WorkspaceController: NSSplitViewController {
             updateSidebar(selecting: sidebar.selection as AnyObject?)
         }
         detail.settingsPanel.connectionsView.onRemove = { [weak self] id in
-            guard let self, canSave else { throw RemoteFailure("The workspace is read-only.") }
+            guard let self, canSave else { throw RemoteFailure("L’espace de travail est en lecture seule.") }
             guard !document.spaces.contains(where: { $0.connectionID == id }),
                   !document.projects.contains(where: { $0.connectionID == id }),
                   !(document.sessions + document.projects.flatMap(\.sessions)).contains(where: { $0.connectionID == id }),
                   !document.archivedWorktrees.contains(where: { $0.connectionID == id }) else {
-                throw RemoteFailure("Remove this connection’s spaces, projects, sessions and archived worktrees before removing the connection.")
+                throw RemoteFailure("Retirez d’abord les espaces, projets, sessions et worktrees archivés de cette connexion.")
             }
             var updated = document
             updated.connections.removeAll { $0.id == id }
@@ -212,9 +212,13 @@ final class WorkspaceController: NSSplitViewController {
         rail.onAttachProjectForMachine = { [weak self] connection in self?.attachProject(in: nil, on: connection) }
         rail.onKanban = { [weak self] in self?.showKanban() }
         rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
-        rail.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
         rail.onSettings = { [weak self] in self?.showSettings() }
-        rail.onToggleAppearance = { [weak self] in self?.toggleInterfaceAppearance() }
+        detail.settingsPanel.onShow = { [weak self] in self?.showTab(.settings) }
+        detail.settingsPanel.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
+        detail.settingsPanel.navigation.onBack = { [weak self] in
+            self?.leaveTab()
+            self?.render(focus: true)
+        }
         detail.terminalTabs.onNewTerminal = { [weak self] in self?.newTerminalTab() }
         detail.terminalTabs.onNewChatable = { [weak self] in self?.newChatableTab() }
         detail.terminalTabs.onNewChrome = { [weak self] in self?.newChromeTab() }
@@ -595,14 +599,6 @@ final class WorkspaceController: NSSplitViewController {
         showTab(.settings)
     }
 
-    func toggleInterfaceAppearance() {
-        let current = InterfaceColorScheme(appearance: NSApp?.effectiveAppearance)
-        let next: InterfaceAppearance = current == .day ? .night : .day
-        settings.setInterfaceAppearance(next)
-        rail.updateAppearanceButton(isNight: next == .night)
-        detail.settingsPanel.updateAppearanceChoice()
-    }
-
     func showSoftwareFactorySettings(projectName: String? = nil) {
         detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
         showTab(.settings)
@@ -617,6 +613,10 @@ final class WorkspaceController: NSSplitViewController {
         rail.setActiveTab(tab)
         sidebar.selectTab(tab)
         detail.showTab(tab)
+        switch tab {
+        case .settings, .archivedProjects: sidebar.setContext(detail.settingsPanel.navigation, keepsAgents: false)
+        case .kanban, .factory: sidebar.setContext(nil)
+        }
         if tab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshSidebarAgents()
         reconcileRemoteKanbanPolling()
@@ -635,6 +635,7 @@ final class WorkspaceController: NSSplitViewController {
         guard let activeTab else { return }
         self.activeTab = nil
         rail.setActiveTab(nil)
+        sidebar.setContext(nil)
         sidebar.leaveTab(restoreSelection: restoreSelection)
         detail.hideTab(activeTab)
         refreshSidebarAgents()

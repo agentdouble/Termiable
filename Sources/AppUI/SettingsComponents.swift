@@ -85,12 +85,20 @@ public final class SegmentedPill: NSView {
 
 /// Settings come as titled sections of rounded cards with evenly spaced rows.
 public enum SettingsLayout {
-    public static let rowHeight: CGFloat = 44
+    public static let rowHeight: CGFloat = 48
     public static let inset: CGFloat = 14
     public static let maximumWidth: CGFloat = 640
 
-    /// A heading above a card holding `rows`, separated by hairlines.
-    public static func section(_ title: String, rows: [NSView], footer: NSView? = nil) -> NSStackView {
+    /// The name of the page, above its first section.
+    public static func title(_ value: String) -> NSTextField {
+        let label = WorkspaceTheme.label(value, size: 22, weight: .semibold)
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    /// A card holding `rows`, separated by hairlines, under an optional heading.
+    public static func section(_ title: String? = nil, rows: [NSView], footer: NSView? = nil) -> NSStackView {
         let card = NSStackView()
         card.orientation = .vertical
         card.spacing = 0
@@ -98,7 +106,7 @@ public enum SettingsLayout {
         WorkspaceTheme.fill(card, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(card, color: WorkspaceTheme.border)
         card.layer?.borderWidth = 1
-        card.layer?.cornerRadius = 6
+        card.layer?.cornerRadius = 8
         for (index, row) in rows.enumerated() {
             if index > 0 {
                 let line = NSView()
@@ -113,14 +121,16 @@ public enum SettingsLayout {
             card.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: card.widthAnchor).isActive = true
         }
-        let heading = WorkspaceTheme.heading(title)
-        let section = NSStackView(views: [heading, card])
+        let section = NSStackView(views: [card])
         section.orientation = .vertical
         section.alignment = .leading
         section.spacing = 8
+        section.detachesHiddenViews = true
+        if let title {
+            section.insertArrangedSubview(WorkspaceTheme.label(title, size: 13, weight: .semibold), at: 0)
+        }
         if let footer { section.addArrangedSubview(footer) }
         card.widthAnchor.constraint(equalTo: section.widthAnchor).isActive = true
-        heading.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: inset).isActive = true
         return section
     }
 

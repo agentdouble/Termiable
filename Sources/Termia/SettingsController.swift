@@ -1,21 +1,28 @@
 import AppKit
 
-/// Settings share one layout: a pill to switch panes, then titled sections of
-/// rounded cards with evenly spaced rows, centered in the panel.
+/// One page at a time: its name, then titled cards, in a readable column. The pages are chosen from
+/// `navigation`, which the sidebar hosts, or from a menu beside the title while the sidebar is folded.
 final class SettingsController: NSViewController {
-    enum Pane: Int { case shortcuts, personalization, connections, agents, softwareFactory }
+    let navigation = SettingsNavigationView()
+    /// Brings the settings back on screen when a page is chosen from the archived projects.
+    var onShow: (() -> Void)?
+    var onShowArchivedProjects: (() -> Void)?
+    var onSelectSoftwareFactoryMachine: ((UUID?) -> Void)?
 
     private let settings: TermiaSettings
     let sfSettingsStore: SoftwareFactorySettingsStore
-    private let tabs = SegmentedPill([("Shortcuts", "keyboard"), ("Personalization", "paintbrush"), ("Connections", "network"), ("Agents", "sparkles"), ("SoftwareFactory", "cpu")], label: "Settings")
-    private var tabsTop: NSLayoutConstraint?
-    private var headerInset: CGFloat = 0
-    let connectionsView = ConnectionsSettingsView()
-    let archivesView = WorktreeArchivesView()
+    private(set) var pane: SettingsPane = .general
+    private(set) var searchResults: [SettingsSearchEntry] = []
+    private let titleLabel = SettingsLayout.title("")
+    private let panePicker = WorkspacePopUpButton()
     private let scroll = NSScrollView()
     private let content = SettingsDocumentView()
+    private let general = NSStackView()
+    private let appearance = NSStackView()
     private let keyboard = NSStackView()
-    private let personalization = NSStackView()
+    let connectionsView = ConnectionsSettingsView()
+    let archivesView = WorktreeArchivesView()
+    private lazy var sidebarSettings = SidebarSettingsView(settings: settings)
     private lazy var agentBrowserSettings = AgentBrowserSettingsView(settings: settings)
     private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
     lazy var softwareFactorySettings: SoftwareFactorySettingsView = {
@@ -26,15 +33,15 @@ final class SettingsController: NSViewController {
         view.updateMachines(sfConnections, selected: sfMachineTarget)
         return view
     }()
-    var onSelectSoftwareFactoryMachine: ((UUID?) -> Void)?
     private var sfConnections: [SSHConnection] = []
     private var sfMachineTarget: KanbanMachineTarget = .local
     private var sfViewLoaded = false
     private var preferredSFProject: String?
-    private let status = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
-    private let rootField = NSTextField()
-    private let rootStatus = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
-    private let appearanceChoice = SegmentedPill(InterfaceAppearance.allCases.map(\.option), label: "Appearance")
+    private let rootPath = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
+    private let rootStatus = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.attention)
+    private let appearanceChoice = SegmentedPill(InterfaceAppearance.allCases.map { ($0.title, nil) }, label: "Interface")
+    private let recordingStatus = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
+    private let resetStatus = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private var shortcutButtons: [ShortcutAction: WorkspaceButton] = [:]
     private var monitor: Any?
     private var recording: ShortcutAction?
@@ -42,8 +49,8 @@ final class SettingsController: NSViewController {
     /// Shortcut groups, in display order; actions added later land in the last group.
     private static let shortcutGroups: [(title: String, actions: [ShortcutAction])] = [
         ("Sessions", [.newSession, .addProject, .newShell, .showProjects]),
-        ("Panes", [.splitRight, .splitDown, .closePane]),
-        ("Window", [.closeWindow, .minimizeWindow]),
+        ("Panneaux", [.splitRight, .splitDown, .closePane]),
+        ("Fenêtre", [.closeWindow, .minimizeWindow]),
         ("Agents", ShortcutAction.agentActions),
     ]
 
@@ -51,6 +58,18 @@ final class SettingsController: NSViewController {
         self.settings = settings
         self.sfSettingsStore = sfSettingsStore
         super.init(nibName: nil, bundle: nil)
+        navigation.onSelect = { [weak self] pane in
+            self?.onShow?()
+            self?.select(pane)
+        }
+        navigation.onSearch = { [weak self] query in
+            self?.onShow?()
+            self?.search(query)
+        }
+        navigation.onSubmitSearch = { [weak self] in
+            if let first = self?.searchResults.first { self?.select(first.pane) }
+        }
+        navigation.selectedPane = pane
     }
 
     required init?(coder: NSCoder) { nil }
@@ -62,28 +81,25 @@ final class SettingsController: NSViewController {
     override func loadView() {
         view = NSView()
         WorkspaceTheme.fill(view, color: WorkspaceTheme.canvas)
-        tabs.onChange = { [weak self] index in self?.select(Pane(rawValue: index) ?? .shortcuts) }
         appearanceChoice.onChange = { [weak self] index in
             self?.settings.setInterfaceAppearance(InterfaceAppearance.allCases[index])
         }
+        panePicker.addItems(withTitles: SettingsPane.allCases.map(\.title))
+        panePicker.target = self
+        panePicker.action = #selector(pickPane)
+        panePicker.setAccessibilityLabel("Page de réglages")
 
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = content
         content.translatesAutoresizingMaskIntoConstraints = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
         let clip = scroll.contentView
-
-        for child in [tabs, scroll] as [NSView] {
-            child.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(child)
-        }
-        let top = tabs.topAnchor.constraint(equalTo: view.topAnchor, constant: headerInset > 0 ? 44 : 18)
-        tabsTop = top
         NSLayoutConstraint.activate([
-            top,
-            tabs.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            scroll.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 18),
+            // Below the title bar band, where macOS would blur the content.
+            scroll.topAnchor.constraint(equalTo: view.topAnchor, constant: 36),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -91,28 +107,18 @@ final class SettingsController: NSViewController {
             content.topAnchor.constraint(equalTo: clip.topAnchor),
             content.widthAnchor.constraint(equalTo: clip.widthAnchor),
         ])
+        makeGeneralPane()
+        makeAppearancePane()
         makeKeyboardPane()
-        makePersonalizationPane()
-        select(.shortcuts)
+        select(pane)
     }
 
-    func setHeaderInset(_ inset: CGFloat) {
-        headerInset = max(0, inset.rounded())
-        tabsTop?.constant = headerInset > 0 ? 44 : 18
-    }
+    func setSidebarCollapsed(_ collapsed: Bool) { panePicker.isHidden = !collapsed }
 
     func prepareToShow() {
         _ = view
-        rootField.stringValue = settings.projectsRoot
-        rootStatus.stringValue = ""
-        updateAppearanceChoice()
-        terminalStyleSettings.resetDraft()
-        connectionsView.reload()
-        agentBrowserSettings.refresh()
-        if tabs.selectedIndex == Pane.personalization.rawValue { archivesView.refresh() }
-        if tabs.selectedIndex == Pane.softwareFactory.rawValue {
-            softwareFactorySettings.refresh(preferredProject: preferredSFProject)
-        }
+        navigation.clearSearch()
+        select(pane)
     }
 
     func updateSoftwareFactoryMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
@@ -132,30 +138,116 @@ final class SettingsController: NSViewController {
     func cancelRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if recording != nil { status.stringValue = "" }
         recording = nil
+        recordingStatus.stringValue = ""
+        recordingStatus.removeFromSuperview()
         updateShortcutLabels()
     }
 
-    func select(_ pane: Pane) {
+    /// Shows a page with its current values.
+    func select(_ pane: SettingsPane) {
         _ = view
-        if pane != .shortcuts { cancelRecording() }
-        tabs.selectedIndex = pane.rawValue
+        cancelRecording()
+        resetStatus.stringValue = ""
+        self.pane = pane
+        searchResults = []
+        navigation.clearSearch()
+        navigation.selectedPane = pane
+        panePicker.selectItem(at: SettingsPane.allCases.firstIndex(of: pane) ?? 0)
         switch pane {
-        case .shortcuts: display(keyboard)
-        case .personalization: archivesView.refresh(); display(personalization)
-        case .connections: connectionsView.reload(); display(connectionsView)
-        case .agents: agentBrowserSettings.refresh(); display(agentBrowserSettings)
+        case .general:
+            updateRoot()
+            archivesView.refresh()
+            display(general, title: pane.title)
+        case .appearance:
+            appearanceChoice.selectedIndex = InterfaceAppearance.allCases.firstIndex(of: settings.interfaceAppearance) ?? 0
+            terminalStyleSettings.refresh()
+            display(appearance, title: pane.title)
+        case .sidebar:
+            sidebarSettings.refresh()
+            display(sidebarSettings, title: pane.title)
+        case .shortcuts: display(keyboard, title: pane.title)
+        case .connections:
+            connectionsView.reload()
+            display(connectionsView, title: pane.title)
+        case .agents:
+            agentBrowserSettings.refresh()
+            display(agentBrowserSettings, title: pane.title)
         case .softwareFactory:
             sfViewLoaded = true
             softwareFactorySettings.updateMachines(sfConnections, selected: sfMachineTarget)
             softwareFactorySettings.refresh(preferredProject: preferredSFProject)
-            display(softwareFactorySettings)
+            display(softwareFactorySettings, title: pane.title)
         }
+    }
+
+    /// Lists the settings named like `query`; an empty search returns to the page left behind.
+    func search(_ query: String) {
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { select(pane); return }
+        _ = view
+        cancelRecording()
+        searchResults = SettingsSearchEntry.matching(query)
+        navigation.selectedPane = nil
+        let rows: [NSView]
+        if searchResults.isEmpty {
+            let empty = WorkspaceTheme.label("Aucun réglage ne correspond à cette recherche.", size: 13)
+            empty.lineBreakMode = .byTruncatingTail
+            empty.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            rows = [SettingsLayout.wide(empty, verticalInset: 16)]
+        } else {
+            rows = searchResults.enumerated().map { index, entry in
+                let row = SettingsResultRow(entry)
+                row.tag = index
+                row.target = self
+                row.action = #selector(openResult(_:))
+                return row
+            }
+        }
+        let results = NSStackView()
+        Self.configure(results)
+        add(SettingsLayout.section(rows: rows), to: results)
+        display(results, title: "Résultats")
+    }
+
+    @objc private func openResult(_ sender: NSButton) { select(searchResults[sender.tag].pane) }
+    @objc private func pickPane() { select(SettingsPane.allCases[max(0, panePicker.indexOfSelectedItem)]) }
+    @objc private func showArchivedProjects() { onShowArchivedProjects?() }
+
+    private func makeGeneralPane() {
+        Self.configure(general)
+        rootPath.font = WorkspaceTheme.mono(12)
+        rootPath.lineBreakMode = .byTruncatingMiddle
+        rootPath.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(200), for: .horizontal)
+        rootStatus.lineBreakMode = .byWordWrapping
+        rootStatus.maximumNumberOfLines = 3
+        rootStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let browse = WorkspaceButton("Choisir…")
+        browse.setAccessibilityLabel("Choisir le dossier des projets")
+        browse.target = self
+        browse.action = #selector(chooseRoot)
+        let controls = NSStackView(views: [rootPath, browse])
+        controls.spacing = 12
+        add(SettingsLayout.section(rows: [SettingsLayout.row("Dossier des projets", controls)], footer: rootStatus), to: general)
+
+        let show = WorkspaceButton("Afficher")
+        show.setAccessibilityLabel("Afficher les projets archivés")
+        show.target = self
+        show.action = #selector(showArchivedProjects)
+        add(SettingsLayout.section("Archives", rows: [SettingsLayout.row("Projets archivés", show), archivesView]), to: general)
+    }
+
+    private func makeAppearancePane() {
+        Self.configure(appearance)
+        add(SettingsLayout.section(rows: [SettingsLayout.row("Interface", appearanceChoice)]), to: appearance)
+        add(terminalStyleSettings, to: appearance)
     }
 
     private func makeKeyboardPane() {
         Self.configure(keyboard)
+        for label in [recordingStatus, resetStatus] {
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         var groups = Self.shortcutGroups
         let listed = Set(groups.flatMap(\.actions))
         groups[groups.count - 1].actions += ShortcutAction.allCases.filter { !listed.contains($0) }
@@ -166,75 +258,63 @@ final class SettingsController: NSViewController {
                 button.tag = ShortcutAction.allCases.firstIndex(of: action) ?? 0
                 button.target = self
                 button.action = #selector(recordShortcut(_:))
-                button.widthAnchor.constraint(equalToConstant: 128).isActive = true
+                button.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
                 shortcutButtons[action] = button
-                return SettingsLayout.row(action.title, button)
+                let controls = NSStackView(views: [button])
+                controls.spacing = 12
+                return SettingsLayout.row(action.title, controls)
             }
             add(SettingsLayout.section(group.title, rows: rows), to: keyboard)
         }
-        let reset = WorkspaceButton(symbol: "arrow.counterclockwise", help: "Reset Shortcuts", title: "Reset")
+        let reset = WorkspaceButton("Rétablir les raccourcis par défaut")
         reset.target = self
         reset.action = #selector(resetShortcuts)
-        status.lineBreakMode = .byWordWrapping
-        status.maximumNumberOfLines = 2
-        let footer = NSStackView(views: [reset, status])
-        footer.spacing = 12
-        add(footer, to: keyboard, fullWidth: false)
+        let footer = NSStackView(views: [reset, resetStatus])
+        footer.spacing = 14
+        add(footer, to: keyboard)
         updateShortcutLabels()
-    }
-
-    private func makePersonalizationPane() {
-        Self.configure(personalization)
-        updateAppearanceChoice()
-        add(SettingsLayout.section("Appearance", rows: [SettingsLayout.row("Interface", appearanceChoice)]),
-            to: personalization)
-        add(terminalStyleSettings, to: personalization)
-
-        rootField.target = self
-        rootField.action = #selector(saveRoot)
-        let field = SettingsLayout.field(rootField, label: "Projects folder")
-        let browse = WorkspaceButton(symbol: "folder", help: "Browse…", title: "Browse…")
-        browse.target = self
-        browse.action = #selector(chooseRoot)
-        let save = WorkspaceButton("Save", emphasized: true)
-        save.target = self
-        save.action = #selector(saveRoot)
-        let controls = NSStackView(views: [field, browse, save])
-        controls.spacing = 8
-        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        add(SettingsLayout.section("Projects folder", rows: [SettingsLayout.wide(controls)], footer: rootStatus),
-            to: personalization)
-        rootStatus.leadingAnchor.constraint(equalTo: personalization.leadingAnchor, constant: SettingsLayout.inset)
-            .isActive = true
-        add(archivesView, to: personalization)
     }
 
     private static func configure(_ pane: NSStackView) {
         pane.orientation = .vertical
         pane.alignment = .leading
-        pane.spacing = 22
-        pane.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 24, right: 0)
+        pane.spacing = 26
     }
 
-    private func add(_ section: NSView, to pane: NSStackView, fullWidth: Bool = true) {
+    private func add(_ section: NSView, to pane: NSStackView) {
         pane.addArrangedSubview(section)
-        if fullWidth { section.widthAnchor.constraint(equalTo: pane.widthAnchor).isActive = true }
+        section.widthAnchor.constraint(equalTo: pane.widthAnchor).isActive = true
     }
 
-    private func display(_ pane: NSView) {
+    private func display(_ page: NSView, title: String) {
+        titleLabel.stringValue = title
         content.subviews.forEach { $0.removeFromSuperview() }
-        pane.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(pane)
         // A readable column, centered in wide panels without forcing narrow windows wider.
-        let preferred = pane.widthAnchor.constraint(equalToConstant: SettingsLayout.maximumWidth)
+        let column = NSView()
+        column.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(column)
+        for child in [titleLabel, panePicker, page] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            column.addSubview(child)
+        }
+        let preferred = column.widthAnchor.constraint(equalToConstant: SettingsLayout.maximumWidth)
         preferred.priority = NSLayoutConstraint.Priority(450)
         NSLayoutConstraint.activate([
             preferred,
-            pane.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            pane.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 24),
-            pane.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
-            pane.topAnchor.constraint(equalTo: content.topAnchor),
-            pane.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            column.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            column.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 24),
+            column.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
+            column.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+            column.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -32),
+            titleLabel.topAnchor.constraint(equalTo: column.topAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: panePicker.leadingAnchor, constant: -12),
+            panePicker.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            panePicker.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            page.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 24),
+            page.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            page.bottomAnchor.constraint(equalTo: column.bottomAnchor),
         ])
         scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -243,21 +323,28 @@ final class SettingsController: NSViewController {
     @objc private func recordShortcut(_ sender: NSButton) {
         let action = ShortcutAction.allCases[sender.tag]
         cancelRecording()
+        resetStatus.stringValue = ""
         recording = action
-        status.stringValue = "Press a shortcut. Esc cancels."
+        recordingStatus.stringValue = "Appuyez sur un raccourci, ou sur Échap pour annuler."
+        // The message sits on the row being edited, wherever the page is scrolled.
+        (sender.superview as? NSStackView)?.insertArrangedSubview(recordingStatus, at: 0)
         updateShortcutLabels()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
             guard let self, view.window?.isKeyWindow == true, let recording else { return event }
+            guard event.type == .keyDown else {
+                cancelRecording()
+                return event
+            }
             if event.keyCode == 53 {
                 cancelRecording()
                 return nil
             }
             guard let shortcut = Shortcut(event: event) else {
-                status.stringValue = "Use Command and a letter or number."
+                recordingStatus.stringValue = "Utilisez Commande avec une lettre ou un chiffre."
                 return nil
             }
             if let conflict = settings.conflict(for: shortcut, excluding: recording) {
-                status.stringValue = "\(shortcut.label) is already used by \(conflict)."
+                recordingStatus.stringValue = "\(shortcut.label) est déjà utilisé par \(conflict)."
                 return nil
             }
             settings.setShortcut(shortcut, for: recording)
@@ -268,9 +355,9 @@ final class SettingsController: NSViewController {
 
     private func updateShortcutLabels() {
         for (action, button) in shortcutButtons {
-            let label = recording == action ? "Press shortcut…" : (settings.shortcut(for: action)?.label ?? "—")
+            let label = recording == action ? "Appuyez…" : (settings.shortcut(for: action)?.label ?? "—")
             button.title = label
-            button.setAccessibilityLabel("\(action.title): \(label)")
+            button.setAccessibilityLabel("\(action.title) : \(label)")
             button.emphasized = recording == action
         }
     }
@@ -279,41 +366,84 @@ final class SettingsController: NSViewController {
         cancelRecording()
         settings.resetShortcuts()
         updateShortcutLabels()
-        status.stringValue = "Default shortcuts restored."
+        resetStatus.stringValue = "Les raccourcis par défaut sont rétablis."
     }
 
     @objc private func chooseRoot() {
-        guard let window = view.window else { return }
+        guard let window = view.window, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
-        panel.title = "Choose Projects Folder"
-        panel.prompt = "Choose"
+        panel.prompt = "Choisir"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: (settings.projectsRoot as NSString).expandingTildeInPath)
         panel.beginSheetModal(for: window) { [weak self] response in
-            if response == .OK, let url = panel.url {
-                self?.rootField.stringValue = url.path
-                self?.saveRoot()
-            }
+            guard response == .OK, let url = panel.url, let self else { return }
+            do {
+                try settings.setProjectsRoot(url.path)
+                updateRoot()
+            } catch { updateRoot(error: error.localizedDescription) }
         }
     }
 
-    @objc private func saveRoot() {
-        do {
-            try settings.setProjectsRoot(rootField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-            rootField.stringValue = settings.projectsRoot
-            rootStatus.textColor = WorkspaceTheme.accent
-            rootStatus.stringValue = "Saved."
-        } catch {
-            rootStatus.textColor = WorkspaceTheme.attention
-            rootStatus.stringValue = error.localizedDescription
-        }
-    }
-
-    func updateAppearanceChoice() {
-        appearanceChoice.selectedIndex = InterfaceAppearance.allCases.firstIndex(of: settings.interfaceAppearance) ?? 0
+    private func updateRoot(error: String = "") {
+        rootPath.stringValue = (settings.projectsRoot as NSString).abbreviatingWithTildeInPath
+        rootPath.toolTip = settings.projectsRoot
+        rootStatus.stringValue = error
+        rootStatus.isHidden = error.isEmpty
     }
 }
 
+/// A search result: the setting on the left, its page on the right.
+private final class SettingsResultRow: NSButton {
+    private let pane: String
+    private var hover = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    init(_ entry: SettingsSearchEntry) {
+        pane = entry.pane.title
+        super.init(frame: .zero)
+        title = entry.label
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        setAccessibilityLabel("\(entry.label), \(entry.pane.title)")
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: SettingsLayout.rowHeight) }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow],
+                                  owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hover || isHighlighted {
+            WorkspaceTheme.selected.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6).fill()
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let muted: [NSAttributedString.Key: Any] = [.font: WorkspaceTheme.ui(13), .foregroundColor: WorkspaceTheme.muted]
+        let size = (pane as NSString).size(withAttributes: muted)
+        let y = ((bounds.height - size.height) / 2).rounded()
+        let paneX = bounds.width - SettingsLayout.inset - size.width
+        (pane as NSString).draw(at: NSPoint(x: paneX, y: y), withAttributes: muted)
+        (title as NSString).draw(in: NSRect(x: SettingsLayout.inset, y: y, width: max(0, paneX - SettingsLayout.inset - 12),
+                                            height: size.height), withAttributes: [
+            .font: WorkspaceTheme.ui(13), .foregroundColor: WorkspaceTheme.text, .paragraphStyle: paragraph,
+        ])
+    }
+}
 
 private final class SettingsDocumentView: NSView {
     override var isFlipped: Bool { true }

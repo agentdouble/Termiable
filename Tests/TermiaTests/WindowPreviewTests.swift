@@ -16,7 +16,8 @@ final class WindowPreviewTests: XCTestCase {
             WorkspaceTheme.refresh()
         }
         for mode in [InterfaceAppearance.night, .day] {
-            for scene in ["session", "collapsed", "project", "kanban", "settings", "empty"] {
+            for scene in ["session", "collapsed", "project", "kanban", "empty"]
+                + ["archives"] + SettingsPane.allCases.map({ "settings-\($0.rawValue)" }) {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
         }
@@ -157,12 +158,22 @@ final class WindowPreviewTests: XCTestCase {
                     KanbanProjectOption(id: notes.id, name: "notes", path: notes.path),
                 ]
             )
-        case "settings":
+        case "archives":
+            sidebar.update(document)
+            rail.setActiveTab(.archivedProjects)
+            sidebar.setContext(detail.settingsPanel.navigation, keepsAgents: false)
+            detail.showTab(.archivedProjects)
+            notes.archivedAt = Date()
+            detail.archivedProjects.update(document)
+        case let scene where scene.hasPrefix("settings"):
             sidebar.update(document)
             rail.setActiveTab(.settings)
             sidebar.selectTab(.settings)
             detail.showTab(.settings)
-            if mode == .day { detail.settingsPanel.select(.personalization) }
+            sidebar.setContext(detail.settingsPanel.navigation, keepsAgents: false)
+            detail.settingsPanel.connectionsView.read = { [SSHConnection(name: "radis", host: "radis.example"), SSHConnection(name: "codein", host: "codein.example")] }
+            let page = scene.split(separator: "-").last.flatMap { SettingsPane(rawValue: String($0)) }
+            detail.settingsPanel.select(page ?? .general)
         default:
             sidebar.update(document)
             detail.show(button: "New Project", secondaryButton: "Existing Folder…")

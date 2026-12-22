@@ -16,13 +16,16 @@ public final class SSHConnectionEditor: NSObject {
                   connection.identityFile, connection.projectsRoot].map { NSTextField(string: $0) }
         super.init()
 
-        alert.messageText = editing ? "Edit Connection" : "Add Connection"
-        let save = alert.addButton(withTitle: "Save")
+        alert.messageText = editing ? "Modifier la connexion" : "Ajouter une connexion"
+        let save = alert.addButton(withTitle: "Enregistrer")
         save.target = self
         save.action = #selector(saveConnection)
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Annuler")
+        if editing {
+            alert.addButton(withTitle: "Supprimer…").hasDestructiveAction = true
+        }
 
-        let labels = ["Name", "Host or SSH alias", "User", "Port", "SSH key (optional)", "Projects folder"]
+        let labels = ["Nom", "Hôte ou alias SSH", "Utilisateur", "Port", "Clé SSH (facultative)", "Dossier des projets"]
         let grid = NSGridView(views: zip(labels, fields).map { label, field in
             field.font = WorkspaceTheme.mono(12)
             field.setAccessibilityLabel(label)
@@ -48,8 +51,9 @@ public final class SSHConnectionEditor: NSObject {
         alert.window.initialFirstResponder = fields[0]
     }
 
-    public func begin(for window: NSWindow, onClose: @escaping () -> Void) {
-        alert.beginSheetModal(for: window) { _ in onClose() }
+    /// `onClose` tells whether the user asked to remove the connection.
+    public func begin(for window: NSWindow, onClose: @escaping (Bool) -> Void) {
+        alert.beginSheetModal(for: window) { onClose($0 == .alertThirdButtonReturn) }
     }
 
     @objc private func saveConnection() {

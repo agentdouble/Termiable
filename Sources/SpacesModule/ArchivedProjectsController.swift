@@ -12,8 +12,6 @@ public final class ArchivedProjectsController: NSViewController {
     private let content = ArchiveDocumentView()
     private var projects: [WorkspaceProject] = []
     private var section: NSStackView?
-    private var sectionTop: NSLayoutConstraint?
-    private var headerInset: CGFloat = 0
 
     public init() {
         super.init(nibName: nil, bundle: nil)
@@ -34,7 +32,17 @@ public final class ArchivedProjectsController: NSViewController {
             content.topAnchor.constraint(equalTo: clip.topAnchor),
             content.widthAnchor.constraint(equalTo: clip.widthAnchor),
         ])
-        view = scroll
+        // Below the title bar band, where macOS would blur the content.
+        view = NSView()
+        WorkspaceTheme.fill(view, color: WorkspaceTheme.canvas)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor, constant: 36),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
     }
 
     public func update(_ document: WorkspaceDocument) {
@@ -47,28 +55,23 @@ public final class ArchivedProjectsController: NSViewController {
             let machine = document.connections.first { $0.id == project.connectionID }?.name
             return row(for: project, location: [space, machine, project.path].compactMap { $0 }.joined(separator: " · "))
         }
-        let empty = WorkspaceTheme.label("No archived projects", size: 13, color: WorkspaceTheme.muted)
-        let section = SettingsLayout.section("Archived Projects", rows: rows.isEmpty ? [SettingsLayout.wide(empty)] : rows)
+        let empty = WorkspaceTheme.label("Aucun projet archivé", size: 13, color: WorkspaceTheme.muted)
+        let section = SettingsLayout.section(rows: rows.isEmpty ? [SettingsLayout.wide(empty, verticalInset: 16)] : rows)
+        section.insertArrangedSubview(SettingsLayout.title("Projets archivés"), at: 0)
+        section.spacing = 26
         section.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(section)
         self.section = section
         let width = section.widthAnchor.constraint(equalToConstant: SettingsLayout.maximumWidth)
         width.priority = NSLayoutConstraint.Priority(450)
-        let top = section.topAnchor.constraint(equalTo: content.topAnchor, constant: headerInset > 0 ? 44 : 18)
-        sectionTop = top
         NSLayoutConstraint.activate([
             width,
             section.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            section.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 18),
-            section.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -18),
-            top,
+            section.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 24),
+            section.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -24),
+            section.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
             section.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
         ])
-    }
-
-    public func setHeaderInset(_ inset: CGFloat) {
-        headerInset = max(0, inset.rounded())
-        sectionTop?.constant = headerInset > 0 ? 44 : 18
     }
 
     private func row(for project: WorkspaceProject, location: String) -> NSView {
@@ -83,8 +86,8 @@ public final class ArchivedProjectsController: NSViewController {
         labels.orientation = .vertical
         labels.alignment = .leading
         labels.spacing = 3
-        let restore = WorkspaceButton("Restore")
-        restore.setAccessibilityLabel("Restore \(project.name)")
+        let restore = WorkspaceButton("Restaurer")
+        restore.setAccessibilityLabel("Restaurer \(project.name)")
         restore.target = self
         restore.action = #selector(restoreProject(_:))
         restore.identifier = NSUserInterfaceItemIdentifier(project.id.uuidString)

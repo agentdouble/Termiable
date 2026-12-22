@@ -45,12 +45,12 @@ final class ArchivedProjectsTests: XCTestCase {
         let archived = try XCTUnwrap(reopened.document.projects.first)
         XCTAssertEqual(reopened.sidebar.outline.row(forItem: archived), -1)
         XCTAssertTrue(reopened.runs.isEmpty)
-        reopened.rail.onShowArchivedProjects?()
+        reopened.detail.settingsPanel.onShowArchivedProjects?()
         XCTAssertEqual(reopened.controlView, "archived_projects")
 
         func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         let buttons = descendants(of: reopened.detail.archivedProjects.view).compactMap { $0 as? NSButton }
-        let restore = try XCTUnwrap(buttons.first { $0.title == "Restore" })
+        let restore = try XCTUnwrap(buttons.first { $0.title == "Restaurer" })
         window.layoutIfNeeded()
         let row = try XCTUnwrap(restore.superview)
         XCTAssertGreaterThan(row.bounds.width, 300)
