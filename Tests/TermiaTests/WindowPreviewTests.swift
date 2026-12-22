@@ -16,7 +16,8 @@ final class WindowPreviewTests: XCTestCase {
             WorkspaceTheme.refresh()
         }
         for mode in [InterfaceAppearance.night, .day] {
-            for scene in ["session", "collapsed", "project", "kanban", "empty"]
+            for scene in ["session", "collapsed", "project", "empty"]
+                + ["kanban", "kanban-panel", "kanban-edit", "kanban-compose", "kanban-wide"]
                 + ["archives"] + SettingsPane.allCases.map({ "settings-\($0.rawValue)" }) {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
@@ -117,12 +118,12 @@ final class WindowPreviewTests: XCTestCase {
             header.leadingAnchor.constraint(equalTo: split.view.leadingAnchor, constant: placement.leading),
             header.centerYAnchor.constraint(equalTo: split.view.topAnchor, constant: placement.centerFromTop),
         ])
-        if scene == "collapsed" { sidebarItem.isCollapsed = true }
+        if scene == "collapsed" || scene == "kanban-wide" { sidebarItem.isCollapsed = true }
         window.layoutIfNeeded()
         header.update(sidebarCollapsed: sidebarItem.isCollapsed)
         detail.setSidebarCollapsed(sidebarItem.isCollapsed)
         let detailOriginX = detail.view.convert(detail.view.bounds, to: split.view).minX
-        detail.setHeaderInset(sidebarItem.isCollapsed ? max(0, placement.leading + WorkspaceHeader.buttonHeight + 10 - detailOriginX) : 0)
+        detail.setHeaderInset(sidebarItem.isCollapsed ? max(0, placement.leading + header.fittingSize.width + 10 - detailOriginX) : 0)
 
         switch scene {
         case "session", "collapsed":
@@ -137,27 +138,44 @@ final class WindowPreviewTests: XCTestCase {
         case "project":
             sidebar.update(document, selecting: brefgo)
             detail.show(placeholder: "No sessions yet", button: "New Session")
-        case "kanban":
+        case let scene where scene.hasPrefix("kanban"):
             sidebar.update(document)
             rail.setActiveTab(.kanban)
             sidebar.selectTab(.kanban)
             detail.showTab(.kanban)
+            sidebar.setContext(detail.kanban.filterView)
+            func task(_ title: String, _ status: KanbanStatus, _ project: WorkspaceProject, pr: Int? = nil) -> KanbanTicket {
+                KanbanTicket(title: title, status: status, projectID: project.id, projectName: project.name, projectPath: project.path,
+                             prURL: pr.map { "https://github.com/agentdouble/\(project.name)/pull/\($0)" })
+            }
+            var paused = task("Synchroniser les notes du jour", .todo, notes)
+            paused.paused = true
+            var running = task("Corriger le redimensionnement du terminal", .inProgress, mimpli)
+            running.jobID = "preview-running"
+            var question = task("Clarifier le raccourci de partage", .inProgress, brefgo, pr: 12)
+            question.description = "Le raccourci actuel entre en conflit avec celui du système.\n\n- Choisir une combinaison libre\n- Mettre à jour `Shortcut.swift`"
+            question.jobID = "preview-question"
+            question.replies = [KanbanReply(text: "Regarde d’abord les raccourcis déjà pris.")]
+            question.needsAttention = true
+            question.error = "Quel raccourci faut-il utiliser pour le partage ?"
+            detail.kanban.updateMachines([SSHConnection(name: "radis", host: "radis.example")], selected: .local)
             detail.kanban.update(
-                tickets: [
-                    KanbanTicket(title: "Add export CSV", status: .todo, projectID: brefgo.id, projectName: "brefgo", projectPath: brefgo.path),
-                    KanbanTicket(title: "Sync daily notes", status: .todo, projectID: notes.id, projectName: "notes", projectPath: notes.path, paused: true),
-                    KanbanTicket(title: "Fix PTY resize", status: .inProgress, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, progress: "Worker · TerminalView.swift", branch: "sf-task/1/pty"),
-                    KanbanTicket(title: "Clarify shortcut", status: .inProgress, projectID: brefgo.id, projectName: "brefgo", projectPath: brefgo.path, jobID: "sf-demo", needsAttention: true, error: "Confirm key binding"),
-                    KanbanTicket(title: "Kanban mode", status: .review, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, progress: "Checks passed", prURL: "https://github.com/agentdouble/termia/pull/42"),
-                    KanbanTicket(title: "Markdown index", status: .merge, projectID: notes.id, projectName: "notes", projectPath: notes.path, progress: "Merge queue", prURL: "https://github.com/agentdouble/notes/pull/8"),
-                    KanbanTicket(title: "Inherit split dir", status: .done, projectID: mimpli.id, projectName: "mimpli", projectPath: mimpli.path, prURL: "https://github.com/agentdouble/termia/pull/39"),
-                ],
-                projects: [
-                    KanbanProjectOption(id: mimpli.id, name: "mimpli", path: mimpli.path),
-                    KanbanProjectOption(id: brefgo.id, name: "brefgo", path: brefgo.path),
-                    KanbanProjectOption(id: notes.id, name: "notes", path: notes.path),
-                ]
+                tickets: [task("Ajouter l’export CSV", .todo, brefgo), paused, running, question,
+                          task("Isoler le module Kanban", .review, mimpli, pr: 42),
+                          task("Restaurer les onglets au lancement", .done, mimpli, pr: 39), task("Importer le journal", .done, notes, pr: 7)],
+                projects: [mimpli, brefgo, notes].map { KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path) }
             )
+            window.layoutIfNeeded()
+            switch scene {
+            case "kanban-panel": detail.kanban.openTicket(question)
+            case "kanban-edit":
+                detail.kanban.openTicket(question)
+                detail.kanban.panel?.beginEditing()
+            case "kanban-compose":
+                detail.kanban.setProjectFilter(brefgo.id)
+                detail.kanban.compose()
+            default: break
+            }
         case "archives":
             sidebar.update(document)
             rail.setActiveTab(.archivedProjects)

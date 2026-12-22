@@ -429,7 +429,7 @@ final class RemoteKanbanSSHTests: XCTestCase {
         window.layoutIfNeeded()
 
         // Initially on local Mac, machine selector is visible because `radis` connection exists
-        XCTAssertFalse(controller.detail.kanban.machineSelector.isHidden)
+        XCTAssertFalse(controller.detail.kanban.filterView.machineSelector.isHidden)
         XCTAssertEqual(controller.kanbanTarget, .local)
         XCTAssertEqual(controller.detail.kanban.tickets.map(\.title), ["Tâche locale Mac"])
         XCTAssertFalse(controller.detail.kanban.view.hasAmbiguousLayout)
@@ -445,6 +445,9 @@ final class RemoteKanbanSSHTests: XCTestCase {
         }
         XCTAssertEqual(controller.detail.kanban.tickets.map(\.title), ["Tâche distante radis"])
         XCTAssertEqual(controller.detail.kanban.projects.map(\.name), ["mimpli"])
+        // Only a failure deserves a place in the bar.
+        XCTAssertTrue(controller.detail.kanban.remoteStatusButton.isHidden)
+        controller.detail.kanban.setRemoteSyncState(.error("délai dépassé"))
         XCTAssertFalse(controller.detail.kanban.remoteStatusButton.isHidden)
         window.layoutIfNeeded()
         XCTAssertFalse(controller.detail.kanban.view.hasAmbiguousLayout)

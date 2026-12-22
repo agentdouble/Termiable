@@ -253,7 +253,7 @@ final class SoftwareFactorySettingsTests: XCTestCase {
         XCTAssertFalse(controller.view.hasAmbiguousLayout)
         XCTAssertFalse(controller.softwareFactorySettings.hasAmbiguousLayout)
 
-        // Verify Kanban top-bar SF settings button passes active project filter
+        // Verify Kanban options pass the active project filter
         let kanban = KanbanController()
         let kanbanWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1080, height: 700),
@@ -270,7 +270,8 @@ final class SoftwareFactorySettingsTests: XCTestCase {
         kanban.setProjectFilter(projID)
         var openedProject: String?
         kanban.onOpenSFSettings = { openedProject = $0 }
-        kanban.sfSettingsButtonTapped()
+        let open = try XCTUnwrap(kanban.makeOptionsMenu().item(withTitle: "Réglages SoftwareFactory") as? ActionMenuItem)
+        open.run()
         XCTAssertEqual(openedProject, "ProjetB")
         kanbanWindow.layoutIfNeeded()
         XCTAssertFalse(kanban.view.hasAmbiguousLayout)

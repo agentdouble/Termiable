@@ -5,7 +5,7 @@ import XCTest
 @testable import SoftwareFactoryModule
 
 final class KanbanClearIdeasTests: XCTestCase {
-    func testIdeasColumnShowsClearAllButtonAndDeletesAllIdeasLocally() throws {
+    func testOptionsClearAllIdeasLocallyAfterConfirmation() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Mimpli.KanbanClearIdeas.\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -34,17 +34,19 @@ final class KanbanClearIdeasTests: XCTestCase {
         defer { controller.stopAll() }
         controller.showKanban()
 
-        let clearButton = try XCTUnwrap(controller.detail.kanban.clearAllButton(for: .ideas))
-        XCTAssertTrue(clearButton.isEnabled)
-        XCTAssertNil(controller.detail.kanban.clearAllButton(for: .todo))
-        XCTAssertNil(controller.detail.kanban.clearAllButton(for: .rejected))
-
-        // Delete all ideas via clearColumn
-        controller.detail.kanban.clearColumn(.ideas)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        defer { window.close() }
+        let kanban = controller.detail.kanban
+        let clear = try XCTUnwrap(kanban.makeOptionsMenu().item(withTitle: "Vider les idées…") as? ActionMenuItem)
+        XCTAssertTrue(clear.isEnabled)
+        clear.run()
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
 
         let saved = try kanbanStore.load().document
-        XCTAssertEqual(saved.tickets.map(\.id), [todoA.id], "Only Idées agent tickets are deleted; Todo stays intact")
-        XCTAssertFalse(clearButton.isEnabled, "Clear button disables once Idées agent is empty")
+        XCTAssertEqual(saved.tickets.map(\.id), [todoA.id], "Only ideas are deleted; Todo stays intact")
+        XCTAssertEqual(kanban.makeOptionsMenu().item(withTitle: "Vider les idées…")?.isEnabled, false)
     }
 
     func testClearIdeasRespectsActiveProjectFilter() throws {

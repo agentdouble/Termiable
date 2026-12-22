@@ -9,6 +9,9 @@ public enum KanbanRemoteSyncState: Equatable {
 }
 
 public final class KanbanController: NSViewController {
+    static let boardMargin: CGFloat = 16
+    static let columnSpacing: CGFloat = 14
+
     public var onCreateTicket: ((KanbanTicketDraft) -> Void)?
     public var onUpdateTicket: ((UUID, KanbanTicketDraft) -> Void)?
     public var onMoveTicket: ((UUID, KanbanStatus, Int?) -> Void)?
@@ -24,38 +27,48 @@ public final class KanbanController: NSViewController {
     public var onSelectMachine: ((UUID?) -> Void)?
     public var onRefreshRemote: (() -> Void)?
     public var onVisibilityChanged: ((Bool) -> Void)?
-    public var presentEditorSheetOverride: ((KanbanTicketSheet, KanbanStatus) -> Void)?
 
     public private(set) var tickets: [KanbanTicket] = []
     public private(set) var projects: [KanbanProjectOption] = []
     public private(set) var pauseState = KanbanPauseState()
-    public private(set) var projectColors: [String: KanbanProjectColor] = [:]
     public private(set) var colorResolver = KanbanProjectPaletteResolver()
     public private(set) var selectedProjectID: UUID?
     public private(set) var connections: [SSHConnection] = []
     public private(set) var machineTarget: KanbanMachineTarget = .local
     public private(set) var remoteSyncState: KanbanRemoteSyncState = .idle
+    public private(set) var showsRejected = false
     public var remoteBridge: RemoteKanbanBridge = .shared
     public var defaultCreateProjectID: UUID?
 
+    /// Project list shown in the sidebar while the Kanban is open.
+    public let filterView = KanbanFilterView()
+    public private(set) var composer: KanbanComposerView?
+    public private(set) var panel: KanbanTicketPanel?
+
+    public let titleLabel = WorkspaceTheme.label("", size: 13, color: WorkspaceTheme.text, weight: .semibold)
+    public let stateSign = ActivitySignView()
+    public let remoteStatusButton = WorkspaceButton(symbol: "exclamationmark.triangle.fill", help: "", title: "Hors ligne")
+    public let optionsButton = WorkspaceButton(symbol: "ellipsis", help: "Options du Kanban")
+    public let newButton = WorkspaceButton(symbol: "plus", help: "Nouvelle tâche")
+    public let boardScroll = KanbanBoardScrollView()
+    /// The sidebar holds both choices; the bar only shows them while the sidebar is hidden.
+    let barMachineSelector: NSPopUpButton = WorkspacePopUpButton()
+    let barProjectFilter: NSPopUpButton = WorkspacePopUpButton()
+
     private let topBar = NSView()
-    private let leftControls = NSStackView()
     private var leftControlsLeading: NSLayoutConstraint?
     private var headerInset: CGFloat = 0
-    public let machineSelector: NSPopUpButton = WorkspacePopUpButton()
-    private let projectFilter: NSPopUpButton = WorkspacePopUpButton()
-    public let pauseButton = WorkspaceButton(symbol: "pause.fill", help: "Pause SoftwareFactory", title: "Pause")
-    public let columnsButton = WorkspaceButton(symbol: "rectangle.split.3x1", help: "Afficher ou replier des colonnes", title: "Colonnes")
-    public let remoteStatusButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Actualiser le Kanban distant", title: "")
-    public let sfSettingsButton = WorkspaceButton(symbol: "slider.horizontal.3", help: "Réglages SoftwareFactory", title: "")
-    private let newButton = WorkspaceButton(symbol: "plus", help: "New Task", title: "New", emphasized: true)
-    public let boardScroll = KanbanBoardScrollView()
+    private var sidebarCollapsed = false
     private let boardContent = KanbanDoubleClickView()
     private let columnsStack = NSStackView()
+    private var columnsTrailing: [NSLayoutConstraint] = []
     private var columnViews: [KanbanStatus: KanbanColumnView] = [:]
-    private var columnWidthConstraints: [NSLayoutConstraint] = []
-    public private(set) var collapsedColumns: Set<KanbanStatus> = [.rejected]
-    public var isRejectedColumnCollapsed: Bool { collapsedColumns.contains(.rejected) }
+    private var columnConstraints: [NSLayoutConstraint] = []
+    /// Empty columns the user unfolded, until another project is shown.
+    private var openedColumns: Set<KanbanStatus> = []
+    private var panelWidth: NSLayoutConstraint?
+    private var replyDrafts: [UUID: String] = [:]
+    private var composerDraft = ""
 
     private var pendingFocusTicketID: UUID?
     private var pendingFallbackFocus: (status: KanbanStatus, index: Int)?
@@ -64,148 +77,130 @@ public final class KanbanController: NSViewController {
 
     deinit {
         visibilityObserver.detach()
-        if let endSheetObserver {
-            NotificationCenter.default.removeObserver(endSheetObserver)
-        }
+        if let endSheetObserver { NotificationCenter.default.removeObserver(endSheetObserver) }
     }
+
+    // MARK: - View
 
     public override func loadView() {
         let root = KanbanBoardRootView()
-        root.onNewTaskShortcut = { [weak self] in self?.presentEditor(existing: nil, status: .todo) }
+        root.onNewTaskShortcut = { [weak self] in self?.compose() }
         root.onArrowEnter = { [weak self] in self?.focusFirstCard() }
         root.onWindowChanged = { [weak self] window in
             self?.visibilityObserver.attach(to: window)
             self?.notifyVisibilityChanged()
         }
-        root.onVisibilityFlagChanged = { [weak self] in
-            self?.notifyVisibilityChanged()
-        }
-        visibilityObserver.onVisibilityChanged = { [weak self] _ in
-            self?.notifyVisibilityChanged()
-        }
+        root.onVisibilityFlagChanged = { [weak self] in self?.notifyVisibilityChanged() }
+        visibilityObserver.onVisibilityChanged = { [weak self] _ in self?.notifyVisibilityChanged() }
         root.setAccessibilityRole(.group)
-        root.setAccessibilityLabel("Kanban Board")
+        root.setAccessibilityLabel("Kanban")
         root.setAccessibilityIdentifier("kanban.board")
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
+        buildTopBar(in: root)
+        buildBoard(in: root)
+        view = root
 
-        // Top bar: Machine + Project filter + Pause + Columns on the left, Remote sync + SF Settings + New on the right
+        filterView.onSelect = { [weak self] in self?.setProjectFilter($0) }
+        filterView.menuForProject = { [weak self] in self?.makeProjectMenu(for: $0) }
+        for selector in [filterView.machineSelector, barMachineSelector] {
+            selector.target = self
+            selector.action = #selector(changeMachine(_:))
+        }
+        barProjectFilter.target = self
+        barProjectFilter.action = #selector(changeProjectFilter)
+
+        endSheetObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didEndSheetNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let self, let window = notification.object as? NSWindow, window === self.view.window else { return }
+            self.restorePendingFocusIfNeeded()
+        }
+        rebuildMachineSelectors()
+        updateRemoteStatus()
+        render()
+    }
+
+    private func buildTopBar(in root: NSView) {
         WorkspaceTheme.fill(topBar, color: WorkspaceTheme.canvas)
-        topBar.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(topBar)
-
         let divider = NSView()
         WorkspaceTheme.fill(divider, color: WorkspaceTheme.border)
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(divider)
 
-        machineSelector.toolTip = "Machine Kanban (Ce Mac ou SSH)"
-        machineSelector.setAccessibilityLabel("Machine Kanban")
-        machineSelector.setAccessibilityIdentifier("kanban.machineSelector")
-        machineSelector.setContentHuggingPriority(.required, for: .horizontal)
-        machineSelector.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        machineSelector.target = self
-        machineSelector.action = #selector(changeMachineSelector)
-        machineSelector.translatesAutoresizingMaskIntoConstraints = false
-
-        projectFilter.toolTip = "Filter by project"
-        projectFilter.setAccessibilityLabel("Filter by project")
-        projectFilter.setAccessibilityIdentifier("kanban.projectFilter")
-        projectFilter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        projectFilter.target = self
-        projectFilter.action = #selector(changeProjectFilter)
-        projectFilter.translatesAutoresizingMaskIntoConstraints = false
-
-        pauseButton.setAccessibilityIdentifier("kanban.pauseButton")
-        pauseButton.target = self
-        pauseButton.action = #selector(pauseButtonTapped)
-        pauseButton.setContentHuggingPriority(.required, for: .horizontal)
-        pauseButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        pauseButton.translatesAutoresizingMaskIntoConstraints = false
-
-        columnsButton.setAccessibilityIdentifier("kanban.columnsButton")
-        columnsButton.target = self
-        columnsButton.action = #selector(columnsButtonTapped)
-        columnsButton.setContentHuggingPriority(.required, for: .horizontal)
-        columnsButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        columnsButton.translatesAutoresizingMaskIntoConstraints = false
-
-        leftControls.orientation = .horizontal
-        leftControls.alignment = .centerY
-        leftControls.spacing = 8
-        leftControls.detachesHiddenViews = true
-        leftControls.translatesAutoresizingMaskIntoConstraints = false
-        leftControls.addArrangedSubview(machineSelector)
-        leftControls.addArrangedSubview(projectFilter)
-        leftControls.addArrangedSubview(pauseButton)
-        leftControls.addArrangedSubview(columnsButton)
-        topBar.addSubview(leftControls)
-
-        remoteStatusButton.setAccessibilityLabel("Actualiser le Kanban distant")
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for popup in [barMachineSelector, barProjectFilter] {
+            popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        barMachineSelector.setAccessibilityLabel("Machine du Kanban")
+        barProjectFilter.setAccessibilityLabel("Projet affiché")
         remoteStatusButton.setAccessibilityIdentifier("kanban.remoteStatusButton")
         remoteStatusButton.target = self
-        remoteStatusButton.action = #selector(remoteStatusButtonTapped)
-        remoteStatusButton.setContentHuggingPriority(.required, for: .horizontal)
-        remoteStatusButton.translatesAutoresizingMaskIntoConstraints = false
-        remoteStatusButton.isHidden = true
-        topBar.addSubview(remoteStatusButton)
-
-        sfSettingsButton.setAccessibilityLabel("Réglages SoftwareFactory")
-        sfSettingsButton.setAccessibilityIdentifier("kanban.sfSettingsButton")
-        sfSettingsButton.target = self
-        sfSettingsButton.action = #selector(sfSettingsButtonTapped)
-        sfSettingsButton.setContentHuggingPriority(.required, for: .horizontal)
-        sfSettingsButton.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(sfSettingsButton)
-
+        remoteStatusButton.action = #selector(refreshRemote)
+        optionsButton.setAccessibilityIdentifier("kanban.optionsButton")
+        optionsButton.target = self
+        optionsButton.action = #selector(showOptions)
         newButton.setAccessibilityIdentifier("kanban.newButton")
         newButton.target = self
-        newButton.action = #selector(openNewTicketSheet)
-        newButton.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(newButton)
+        newButton.action = #selector(composeInTodo)
 
-        // Board columns inside horizontal scroll view (fills width when wide, scrolls cleanly when narrow)
+        let left = NSStackView(views: [barMachineSelector, barProjectFilter, titleLabel, stateSign])
+        let right = NSStackView(views: [remoteStatusButton, optionsButton, newButton])
+        right.setHuggingPriority(.required, for: .horizontal)
+        for stack in [left, right] {
+            stack.orientation = .horizontal
+            stack.alignment = .centerY
+            stack.spacing = stack === left ? 8 : 4
+            stack.detachesHiddenViews = true
+        }
+        for (child, parent) in [(topBar, root), (divider, topBar), (left, topBar), (right, topBar)] as [(NSView, NSView)] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            parent.addSubview(child)
+        }
+        let leading = left.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: leadingInset)
+        leftControlsLeading = leading
+        NSLayoutConstraint.activate([
+            topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            topBar.topAnchor.constraint(equalTo: root.topAnchor),
+            topBar.heightAnchor.constraint(equalToConstant: 44),
+            divider.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            divider.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+            leading,
+            left.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            left.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -10),
+            right.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -10),
+            right.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+        ])
+    }
+
+    private func buildBoard(in root: NSView) {
         columnsStack.orientation = .horizontal
         columnsStack.distribution = .fill
         columnsStack.alignment = .top
-        columnsStack.spacing = 10
+        columnsStack.spacing = Self.columnSpacing
         columnsStack.translatesAutoresizingMaskIntoConstraints = false
-
         for status in KanbanStatus.allCases {
-            let column = KanbanColumnView(
-                status: status,
-                showAdd: status == .todo,
-                showHeaderCollapse: status == .rejected,
-                showClearAll: status == .ideas,
-                initiallyCollapsed: collapsedColumns.contains(status)
-            )
-            column.onAdd = { [weak self] in self?.presentEditor(existing: nil, status: status) }
-            column.onClearAll = { [weak self] in self?.confirmClearColumn(status) }
-            column.onDropTicket = { [weak self] ticketID, targetStatus, index in
+            let column = KanbanColumnView(status: status)
+            column.onCompose = { [weak self] in self?.compose(in: status) }
+            column.onOpen = { [weak self] in self?.openColumn(status) }
+            column.onDropTicket = { [weak self] ticketID, target, index in
                 self?.pendingFocusTicketID = ticketID
-                self?.onMoveTicket?(ticketID, targetStatus, index)
-            }
-            column.onToggleCollapse = { [weak self] collapsed in
-                self?.setColumn(status, collapsed: collapsed)
+                self?.onMoveTicket?(ticketID, target, index)
             }
             columnViews[status] = column
-            columnsStack.addArrangedSubview(column)
         }
-        rebuildColumnWidthConstraints()
 
-        // Keep translatesAutoresizingMaskIntoConstraints = true on boardContent so NSClipView can
-        // scroll horizontally freely without Auto Layout pinning documentView.minX to clipView.minX.
-        // Start with a valid non-zero frame matching minimumBoardWidth so initial layout has zero conflicts.
-        boardContent.translatesAutoresizingMaskIntoConstraints = true
+        // boardContent keeps its autoresizing mask so the clip view scrolls it freely.
         boardContent.frame = NSRect(x: 0, y: 0, width: minimumBoardWidth(), height: 480)
         boardContent.shouldIgnoreDoubleClick = { [weak self] point in
             guard let self else { return false }
-            return self.columnViews.values.contains { $0.bounds.contains($0.convert(point, from: self.boardContent)) }
+            return self.columnViews.values.contains {
+                $0.superview != nil && $0.bounds.contains($0.convert(point, from: self.boardContent))
+            }
         }
-        boardContent.onDoubleClick = { [weak self] in
-            self?.presentEditor(existing: nil, status: .todo)
-        }
+        boardContent.onDoubleClick = { [weak self] in self?.compose() }
         boardContent.addSubview(columnsStack)
-
         boardScroll.minimumBoardWidth = { [weak self] in self?.minimumBoardWidth() ?? 0 }
         boardScroll.documentView = boardContent
         boardScroll.drawsBackground = false
@@ -216,164 +211,35 @@ public final class KanbanController: NSViewController {
         boardScroll.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(boardScroll)
 
-        let preferredFilterMinWidth = projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 150)
-        preferredFilterMinWidth.priority = NSLayoutConstraint.Priority(450)
-        let preferredMachineMinWidth = machineSelector.widthAnchor.constraint(greaterThanOrEqualToConstant: 96)
-        preferredMachineMinWidth.priority = NSLayoutConstraint.Priority(450)
-
-        let stackTrailing = columnsStack.trailingAnchor.constraint(equalTo: boardContent.trailingAnchor, constant: -14)
-        stackTrailing.priority = NSLayoutConstraint.Priority(999)
-        let stackBottom = columnsStack.bottomAnchor.constraint(equalTo: boardContent.bottomAnchor, constant: -12)
-        stackBottom.priority = NSLayoutConstraint.Priority(999)
-
-        let rightCluster = NSStackView(views: [remoteStatusButton, sfSettingsButton, newButton])
-        rightCluster.orientation = .horizontal
-        rightCluster.alignment = .centerY
-        rightCluster.spacing = 8
-        rightCluster.detachesHiddenViews = true
-        rightCluster.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(rightCluster)
-
-        let leadingConstraint = leftControls.leadingAnchor.constraint(
-            equalTo: topBar.leadingAnchor,
-            constant: max(14, headerInset > 0 ? headerInset + 10 : 14)
-        )
-        leftControlsLeading = leadingConstraint
-
+        // Columns fill the board until they reach their maximum width, then stay on the left.
+        let fill = columnsStack.trailingAnchor.constraint(equalTo: boardContent.trailingAnchor, constant: -Self.boardMargin)
+        fill.priority = NSLayoutConstraint.Priority(500)
+        let limit = columnsStack.trailingAnchor.constraint(lessThanOrEqualTo: boardContent.trailingAnchor, constant: -Self.boardMargin)
+        limit.priority = NSLayoutConstraint.Priority(998)
+        columnsTrailing = [fill, limit]
+        let bottom = columnsStack.bottomAnchor.constraint(equalTo: boardContent.bottomAnchor, constant: -12)
+        bottom.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
-            topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            topBar.topAnchor.constraint(equalTo: root.topAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 44),
-
-            divider.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
-            divider.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
-            divider.heightAnchor.constraint(equalToConstant: 1),
-
-            leadingConstraint,
-            leftControls.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            leftControls.trailingAnchor.constraint(lessThanOrEqualTo: rightCluster.leadingAnchor, constant: -10),
-
-            preferredMachineMinWidth,
-            machineSelector.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
-
-            projectFilter.widthAnchor.constraint(greaterThanOrEqualToConstant: 110),
-            preferredFilterMinWidth,
-            projectFilter.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
-
-            pauseButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            columnsButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
-
-            rightCluster.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -14),
-            rightCluster.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-
             boardScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             boardScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             boardScroll.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             boardScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-
-            columnsStack.leadingAnchor.constraint(equalTo: boardContent.leadingAnchor, constant: 14),
-            stackTrailing,
+            columnsStack.leadingAnchor.constraint(equalTo: boardContent.leadingAnchor, constant: Self.boardMargin),
             columnsStack.topAnchor.constraint(equalTo: boardContent.topAnchor, constant: 12),
-            stackBottom,
+            fill, limit, bottom,
         ])
-
-        for column in columnViews.values {
-            column.heightAnchor.constraint(equalTo: columnsStack.heightAnchor).isActive = true
-        }
-
-        view = root
-        endSheetObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didEndSheetNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let self, let sheetWindow = notification.object as? NSWindow, sheetWindow === self.view.window else { return }
-            self.restorePendingFocusIfNeeded()
-        }
-        rebuildMachineSelector()
-        rebuildFilterMenu()
-        updatePauseButton()
-        updateColumnsButton()
-        updateRemoteStatusButton()
-        renderColumns()
-        boardScroll.syncDocumentFrame()
     }
 
-    public func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
-        self.connections = connections
-        self.machineTarget = selected
-        guard isViewLoaded else { return }
-        rebuildMachineSelector()
-        updateRemoteStatusButton()
+    private var leadingInset: CGFloat { headerInset > 0 ? headerInset + 10 : 18 }
+
+    public func setHeaderInset(_ inset: CGFloat) {
+        headerInset = max(0, inset.rounded())
+        leftControlsLeading?.constant = leadingInset
     }
 
-    public func setRemoteSyncState(_ state: KanbanRemoteSyncState) {
-        remoteSyncState = state
-        guard isViewLoaded else { return }
-        updateRemoteStatusButton()
-    }
-
-    private func rebuildMachineSelector() {
-        let shouldShow = !connections.isEmpty || machineTarget.isRemote
-        machineSelector.isHidden = !shouldShow
-        machineSelector.removeAllItems()
-
-        machineSelector.addItem(withTitle: "Ce Mac")
-        if let localItem = machineSelector.lastItem {
-            localItem.representedObject = nil
-            localItem.image = Self.machineSymbol("desktopcomputer")
-        }
-        for connection in connections {
-            machineSelector.addItem(withTitle: connection.name)
-            if let item = machineSelector.lastItem {
-                item.representedObject = connection.id
-                item.image = Self.machineSymbol("server.rack")
-            }
-        }
-        if let targetID = machineTarget.connectionID,
-           let idx = machineSelector.itemArray.firstIndex(where: { ($0.representedObject as? UUID) == targetID }) {
-            machineSelector.selectItem(at: idx)
-        } else {
-            machineSelector.selectItem(at: 0)
-        }
-    }
-
-    private func updateRemoteStatusButton() {
-        guard machineTarget.isRemote else {
-            remoteStatusButton.isHidden = true
-            return
-        }
-        remoteStatusButton.isHidden = false
-        switch remoteSyncState {
-        case .idle:
-            remoteStatusButton.symbolName = "arrow.clockwise"
-            remoteStatusButton.title = ""
-            remoteStatusButton.emphasized = false
-            let label = "Actualiser \(machineTarget.displayName)"
-            remoteStatusButton.toolTip = label
-            remoteStatusButton.setAccessibilityLabel(label)
-        case .loading:
-            remoteStatusButton.symbolName = "arrow.clockwise"
-            remoteStatusButton.title = "Synchro…"
-            remoteStatusButton.emphasized = false
-            let label = "Synchronisation avec \(machineTarget.displayName)…"
-            remoteStatusButton.toolTip = label
-            remoteStatusButton.setAccessibilityLabel(label)
-        case .error(let message):
-            remoteStatusButton.symbolName = "exclamationmark.triangle.fill"
-            remoteStatusButton.title = "Hors ligne"
-            remoteStatusButton.emphasized = true
-            remoteStatusButton.toolTip = "\(machineTarget.displayName) : \(message)\nCliquer pour réessayer."
-            remoteStatusButton.setAccessibilityLabel("Erreur SSH \(machineTarget.displayName) : \(message)")
-        }
-    }
-
-    private static func machineSymbol(_ name: String) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
+    public func setSidebarCollapsed(_ collapsed: Bool) {
+        sidebarCollapsed = collapsed
+        if isViewLoaded { updateTopBar() }
     }
 
     private func notifyVisibilityChanged() {
@@ -384,14 +250,70 @@ public final class KanbanController: NSViewController {
         onVisibilityChanged?(visible)
     }
 
-    @objc private func changeMachineSelector() {
-        let connectionID = machineSelector.selectedItem?.representedObject as? UUID
-        onSelectMachine?(connectionID)
+    public override func viewDidLayout() {
+        super.viewDidLayout()
+        syncPanelRoom()
     }
 
-    @objc private func remoteStatusButtonTapped() {
-        onRefreshRemote?()
+    // MARK: - Machines
+
+    public func updateMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
+        // An unsaved edit belongs to the machine it was opened on.
+        if selected.connectionID != machineTarget.connectionID {
+            panel?.cancelEditing()
+            closePanel()
+        }
+        self.connections = connections
+        machineTarget = selected
+        guard isViewLoaded else { return }
+        rebuildMachineSelectors()
+        updateRemoteStatus()
     }
+
+    public func setRemoteSyncState(_ state: KanbanRemoteSyncState) {
+        remoteSyncState = state
+        if isViewLoaded { updateRemoteStatus() }
+    }
+
+    private var offersMachines: Bool { !connections.isEmpty || machineTarget.isRemote }
+
+    private func rebuildMachineSelectors() {
+        filterView.machineSelector.isHidden = !offersMachines
+        for selector in [filterView.machineSelector, barMachineSelector] {
+            selector.removeAllItems()
+            selector.addItem(withTitle: "Ce Mac")
+            for connection in connections {
+                selector.addItem(withTitle: connection.name)
+                selector.lastItem?.representedObject = connection.id
+            }
+            let index = selector.itemArray.firstIndex { ($0.representedObject as? UUID) == machineTarget.connectionID }
+            selector.selectItem(at: index ?? 0)
+        }
+        updateTopBar()
+    }
+
+    /// Only a problem is worth a permanent place in the bar.
+    private func updateRemoteStatus() {
+        guard machineTarget.isRemote, case .error(let message) = remoteSyncState else {
+            remoteStatusButton.isHidden = true
+            updateTopBar()
+            return
+        }
+        remoteStatusButton.isHidden = false
+        let label = "\(machineTarget.displayName) : \(message)"
+        remoteStatusButton.toolTip = label + "\nCliquer pour réessayer."
+        remoteStatusButton.setAccessibilityLabel("Hors ligne. \(label)")
+        updateTopBar()
+    }
+
+    @objc private func changeMachine(_ sender: NSPopUpButton) {
+        closePanel()
+        onSelectMachine?(sender.selectedItem?.representedObject as? UUID)
+    }
+
+    @objc private func refreshRemote() { onRefreshRemote?() }
+
+    // MARK: - Data
 
     public func update(
         tickets: [KanbanTicket],
@@ -399,39 +321,40 @@ public final class KanbanController: NSViewController {
         pauseState: KanbanPauseState = KanbanPauseState(),
         projectColors: [String: KanbanProjectColor] = [:]
     ) {
+        let projectsChanged = projects != self.projects
         self.tickets = tickets
         self.projects = projects
         self.pauseState = pauseState
-        self.projectColors = projectColors
-        self.colorResolver = KanbanProjectPaletteResolver(
-            projects: projects,
-            tickets: tickets,
-            overrides: projectColors
-        )
+        colorResolver = KanbanProjectPaletteResolver(projects: projects, tickets: tickets, overrides: projectColors)
         if let selectedProjectID, !projects.contains(where: { $0.id == selectedProjectID }) {
             self.selectedProjectID = nil
         }
-        guard isViewLoaded else { return }
-        rebuildFilterMenu()
-        updatePauseButton()
-        updateColumnsButton()
-        renderColumns()
-        boardScroll.syncDocumentFrame()
+        if projectsChanged, let composer {
+            composer.project.update(projects: projects, colors: colorResolver, selecting: composer.project.selection.id)
+        }
+        updatePanel()
+        if isViewLoaded { render() }
     }
 
     public func setProjectFilter(_ projectID: UUID?) {
-        if let projectID, projects.contains(where: { $0.id == projectID }) {
-            selectedProjectID = projectID
-        } else {
-            selectedProjectID = nil
+        let target = projectID.flatMap { id in projects.contains { $0.id == id } ? id : nil }
+        if target != selectedProjectID {
+            closePanel()
+            openedColumns.removeAll()
+            selectedProjectID = target
+            if let target { composer?.project.select(target) }
         }
         guard isViewLoaded else { return }
-        rebuildFilterMenu()
-        updatePauseButton()
-        updateColumnsButton()
-        renderColumns()
-        boardScroll.syncDocumentFrame()
+        render()
+        let count = filteredTickets.count == 1 ? "1 tâche" : "\(filteredTickets.count) tâches"
+        announce("\(boardTitle), \(count)")
     }
+
+    public var selectedProject: KanbanProjectOption? {
+        selectedProjectID.flatMap { id in projects.first { $0.id == id } }
+    }
+
+    private var boardTitle: String { selectedProject?.name ?? "Tous les projets" }
 
     public var filteredTickets: [KanbanTicket] {
         guard let selectedProjectID else { return tickets }
@@ -471,158 +394,335 @@ public final class KanbanController: NSViewController {
         return nil
     }
 
-    public func cards(in status: KanbanStatus) -> [KanbanTicket] {
-        filteredTickets.filter { $0.status == status }
+    public func cards(in status: KanbanStatus) -> [KanbanTicket] { filteredTickets.filter { $0.status == status } }
+    public func cardViews(in status: KanbanStatus) -> [KanbanCardView] { columnViews[status]?.cardViews ?? [] }
+    public func columnView(for status: KanbanStatus) -> NSView? { columnViews[status] }
+    public func columnBodyView(for status: KanbanStatus) -> NSView? { columnViews[status]?.bodyDocumentView }
+    public func isNarrow(_ status: KanbanStatus) -> Bool { columnViews[status]?.isNarrow == true }
+
+    // MARK: - Rendering
+
+    private func render() {
+        renderColumns()
+        layoutColumns()
+        updateTopBar()
+        updateFilter()
+        rebuildKeyViewLoop()
+        restorePendingFocusIfNeeded()
     }
 
-    public func cardViews(in status: KanbanStatus) -> [KanbanCardView] {
-        columnViews[status]?.cardViews ?? []
+    private func isHalted(_ ticket: KanbanTicket) -> Bool {
+        pauseState.all || pauseState.isProjectPaused(name: ticket.displayProjectName, path: ticket.projectPath)
     }
 
-    public func columnView(for status: KanbanStatus) -> NSView? {
-        columnViews[status]
+    private func renderColumns() {
+        let focusedID = (view.window?.firstResponder as? KanbanCardView)?.ticket.id
+        let groups = Dictionary(grouping: filteredTickets, by: \.status)
+        let actions = makeCardActions()
+        for status in KanbanStatus.allCases {
+            let tickets = groups[status] ?? []
+            columnViews[status]?.update(cards: tickets.enumerated().map { index, ticket in
+                let card = KanbanCardView(
+                    ticket: ticket,
+                    showProject: selectedProjectID == nil,
+                    projectColor: colorResolver.canonicalKey(for: ticket).map { colorResolver.color(forKey: $0) },
+                    isHalted: isHalted(ticket),
+                    positionInColumn: index,
+                    columnCount: tickets.count
+                )
+                card.actions = actions
+                card.isSelected = ticket.id == panel?.ticket.id
+                return card
+            })
+        }
+        if pendingFocusTicketID == nil && pendingFallbackFocus == nil { pendingFocusTicketID = focusedID }
     }
 
-    public func columnBodyView(for status: KanbanStatus) -> NSView? {
-        columnViews[status]?.bodyDocumentView
+    private func makeCardActions() -> KanbanCardActions {
+        var actions = KanbanCardActions()
+        actions.open = { [weak self] in self?.openTicket($0, focusReply: $1) }
+        actions.reply = { [weak self] in self?.openTicket($0, focusReply: true) }
+        actions.setPaused = { [weak self] in self?.setTicketPaused($0, $1) }
+        actions.resume = { [weak self] in self?.resumeTicket($0) }
+        actions.move = { [weak self] id, status in
+            self?.pendingFocusTicketID = id
+            self?.onMoveTicket?(id, status, nil)
+        }
+        actions.reorder = { [weak self] id, index in
+            guard let self, let status = tickets.first(where: { $0.id == id })?.status else { return }
+            pendingFocusTicketID = id
+            onMoveTicket?(id, status, index)
+        }
+        actions.delete = { [weak self] in self?.confirmDelete($0) }
+        actions.openURL = { [weak self] in self?.onOpenURL?($0) }
+        actions.navigate = { [weak self] in self?.navigate(from: $0, direction: $1) }
+        actions.keyboardMove = { [weak self] in self?.keyboardMove(ticketID: $0, direction: $1) }
+        actions.compose = { [weak self] in self?.compose(in: $0) }
+        return actions
     }
 
-    public func setHeaderInset(_ inset: CGFloat) {
-        headerInset = max(0, inset.rounded())
-        leftControlsLeading?.constant = max(14, headerInset > 0 ? headerInset + 10 : 14)
+    private func setTicketPaused(_ id: UUID, _ paused: Bool) {
+        pendingFocusTicketID = id
+        onToggleTicketPause?(id, paused)
+        announce(paused ? "Tâche mise en pause" : "Tâche reprise")
     }
 
-    public func setRejectedColumnCollapsed(_ collapsed: Bool) {
-        setColumn(.rejected, collapsed: collapsed)
+    private func resumeTicket(_ id: UUID) {
+        pendingFocusTicketID = id
+        onResumeTicket?(id)
+        announce("Tâche reprise")
     }
 
-    public func setColumn(_ status: KanbanStatus, collapsed: Bool) {
-        if collapsed {
-            if !collapsedColumns.contains(status) && collapsedColumns.count + 1 >= KanbanStatus.allCases.count {
-                return
-            }
-            collapsedColumns.insert(status)
+    private func updateTopBar() {
+        titleLabel.stringValue = boardTitle
+        titleLabel.isHidden = sidebarCollapsed
+        barProjectFilter.isHidden = !sidebarCollapsed
+        barMachineSelector.isHidden = !sidebarCollapsed || !offersMachines
+        barProjectFilter.removeAllItems()
+        barProjectFilter.addItem(withTitle: "Tous les projets")
+        for project in projects {
+            barProjectFilter.addItem(withTitle: project.name)
+            barProjectFilter.lastItem?.representedObject = project.id
+            barProjectFilter.lastItem?.image = colorResolver.color(for: project).tileImage(size: 8)
+        }
+        barProjectFilter.selectItem(at: selectedProjectID.flatMap { id in projects.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0)
+
+        if pauseState.all {
+            stateSign.sign = .paused
+            stateSign.toolTip = "SoftwareFactory est en pause"
+        } else if let project = selectedProject, pauseState.isProjectPaused(name: project.name, path: project.path) {
+            stateSign.sign = .paused
+            stateSign.toolTip = "\(project.name) est en pause"
+        } else if machineTarget.isRemote, remoteSyncState == .loading {
+            stateSign.sign = .working
+            stateSign.toolTip = "Synchronisation avec \(machineTarget.displayName)"
         } else {
-            collapsedColumns.remove(status)
+            stateSign.sign = .none
         }
-        NSLayoutConstraint.deactivate(columnWidthConstraints)
-        columnViews[status]?.setCollapsed(collapsed)
-        if isViewLoaded {
-            boardScroll.syncDocumentFrame()
+    }
+
+    private func updateFilter() {
+        // A project waits as soon as one of its tasks does, whatever the current filter.
+        let waiting = Set(tickets.filter { $0.awaitsUser && !$0.paused }.compactMap(resolvedProjectID(for:)))
+        let rows = projects.map { project in
+            let paused = pauseState.isProjectPaused(name: project.name, path: project.path)
+            return KanbanFilterView.Row(
+                id: project.id, name: project.name, color: colorResolver.color(for: project).accent,
+                sign: waiting.contains(project.id) ? .waiting : paused ? .paused : .none
+            )
         }
-        rebuildColumnWidthConstraints()
-        updateColumnsButton()
-        if isViewLoaded {
-            rebuildKeyViewLoop()
-            boardScroll.syncDocumentFrame()
-            view.needsLayout = true
-            announce(collapsed ? "Collapsed \(status.title)" : "Expanded \(status.title)")
+        let all = KanbanFilterView.Row(id: nil, name: "Tous les projets", color: WorkspaceTheme.muted, sign: .none)
+        filterView.update([all] + rows, selected: selectedProjectID)
+    }
+
+    @objc private func changeProjectFilter() {
+        setProjectFilter(barProjectFilter.selectedItem?.representedObject as? UUID)
+    }
+
+    // MARK: - Columns
+
+    private var visibleStatuses: [KanbanStatus] { KanbanStatus.allCases.filter { showsRejected || $0 != .rejected } }
+
+    private var wideStatuses: Set<KanbanStatus> {
+        let filled = Set(filteredTickets.map(\.status))
+        let wide = Set(visibleStatuses.filter {
+            filled.contains($0) || openedColumns.contains($0) || composer?.status == $0
+        })
+        return wide.isEmpty ? [.todo] : wide
+    }
+
+    private func layoutColumns() {
+        let visible = visibleStatuses.compactMap { columnViews[$0] }
+        let wide = wideStatuses
+        NSLayoutConstraint.deactivate(columnConstraints)
+        if columnsStack.arrangedSubviews != visible {
+            columnsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            visible.forEach(columnsStack.addArrangedSubview)
         }
+        visible.forEach { $0.setNarrow(!wide.contains($0.status)) }
+        columnConstraints = visible.map { $0.heightAnchor.constraint(equalTo: columnsStack.heightAnchor) }
+        let wideColumns = visible.filter { !$0.isNarrow }
+        var widths = visible.filter(\.isNarrow).map { $0.widthAnchor.constraint(equalToConstant: KanbanColumnView.stripWidth) }
+        for column in wideColumns {
+            widths.append(column.widthAnchor.constraint(greaterThanOrEqualToConstant: KanbanColumnView.minimumWidth))
+            widths.append(column.widthAnchor.constraint(lessThanOrEqualToConstant: KanbanColumnView.maximumWidth))
+            if let first = wideColumns.first, first !== column {
+                widths.append(column.widthAnchor.constraint(equalTo: first.widthAnchor))
+            }
+        }
+        widths.forEach { $0.priority = NSLayoutConstraint.Priority(999) }
+        columnConstraints += widths
+        NSLayoutConstraint.activate(columnConstraints)
+        boardScroll.syncDocumentFrame()
     }
 
     public func minimumBoardWidth() -> CGFloat {
-        let statuses = KanbanStatus.allCases
-        var collapsedCount = 0
-        var expandedCount = 0
-        for status in statuses {
-            if columnViews[status]?.isCollapsed == true {
-                collapsedCount += 1
-            } else {
-                expandedCount += 1
-            }
-        }
-        let margins: CGFloat = 28
-        let spacing = CGFloat(max(0, statuses.count - 1)) * 10
-        return margins + spacing + CGFloat(collapsedCount) * 42 + CGFloat(expandedCount) * 185
+        let count = CGFloat(visibleStatuses.count), wide = CGFloat(wideStatuses.count)
+        return Self.boardMargin * 2 + Self.columnSpacing * (count - 1)
+            + KanbanColumnView.minimumWidth * wide + KanbanColumnView.stripWidth * (count - wide)
     }
 
-    private func updateColumnsButton() {
-        let extraCollapsed = collapsedColumns.subtracting([.rejected]).count
-        if extraCollapsed > 0 {
-            columnsButton.title = "Colonnes (\(KanbanStatus.allCases.count - collapsedColumns.count))"
-            columnsButton.emphasized = true
-        } else {
-            columnsButton.title = "Colonnes"
-            columnsButton.emphasized = false
-        }
+    public func openColumn(_ status: KanbanStatus) {
+        openedColumns.insert(status)
+        layoutColumns()
+        rebuildKeyViewLoop()
     }
 
-    public func buildColumnsMenu() -> NSMenu {
-        let menu = NSMenu(title: "Colonnes")
-        for status in KanbanStatus.allCases {
-            let visible = !collapsedColumns.contains(status)
-            let count = cards(in: status).count
-            let item = NSMenuItem(
-                title: "\(status.title) (\(count))",
-                action: #selector(columnsMenuToggle(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.state = visible ? .on : .off
-            item.representedObject = status.rawValue
-            menu.addItem(item)
-        }
-        if !collapsedColumns.subtracting([.rejected]).isEmpty {
-            menu.addItem(.separator())
-            let reset = NSMenuItem(title: "Afficher toutes les colonnes actives", action: #selector(columnsMenuShowActive), keyEquivalent: "")
-            reset.target = self
-            menu.addItem(reset)
-        }
-        return menu
+    public func setShowsRejected(_ shows: Bool) {
+        showsRejected = shows
+        guard isViewLoaded else { return }
+        layoutColumns()
+        rebuildKeyViewLoop()
+        if shows { boardScroll.scrollHorizontally(to: 0) }
     }
 
-    @objc public func columnsButtonTapped() {
-        let menu = buildColumnsMenu()
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: columnsButton.bounds.height + 4), in: columnsButton)
-    }
+    // MARK: - New task
 
-    @objc public func sfSettingsButtonTapped() {
-        let selectedName = selectedProjectID.flatMap { id in projects.first { $0.id == id }?.name }
-        onOpenSFSettings?(selectedName)
-    }
+    @objc private func composeInTodo() { compose() }
 
-    @objc private func columnsMenuToggle(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let status = KanbanStatus(rawValue: raw) else { return }
-        let currentlyCollapsed = collapsedColumns.contains(status)
-        // Always keep at least one column expanded
-        if !currentlyCollapsed && collapsedColumns.count + 1 >= KanbanStatus.allCases.count {
+    /// Opens the inline composer at the top of a column, keeping what was already typed.
+    public func compose(in status: KanbanStatus = .todo) {
+        closePanel()
+        if let composer, composer.status == status {
+            view.window?.makeFirstResponder(composer.requestView)
             return
         }
-        setColumn(status, collapsed: !currentlyCollapsed)
+        let draft = composer?.requestView.string ?? composerDraft
+        removeComposer()
+        let composer = KanbanComposerView(status: status)
+        composer.project.update(projects: projects, colors: colorResolver, selecting: selectedProjectID ?? defaultCreateProjectID)
+        composer.requestView.string = draft
+        composer.onCancel = { [weak self] in
+            self?.composerDraft = ""
+            self?.removeComposer()
+            self?.view.window?.makeFirstResponder(self?.view)
+        }
+        composer.onCreate = { [weak self] draft in
+            self?.composerDraft = draft.request
+            self?.removeComposer()
+            self?.onCreateTicket?(draft)
+        }
+        self.composer = composer
+        columnViews[status]?.setComposer(composer)
+        layoutColumns()
+        rebuildKeyViewLoop()
+        view.layoutSubtreeIfNeeded()
+        composer.scrollToVisible(composer.bounds)
+        view.window?.makeFirstResponder(composer.requestView)
     }
 
-    @objc private func columnsMenuShowActive() {
-        for status in KanbanStatus.allCases where status != .rejected && collapsedColumns.contains(status) {
-            setColumn(status, collapsed: false)
+    private func removeComposer() {
+        guard let composer else { return }
+        self.composer = nil
+        columnViews[composer.status]?.setComposer(nil)
+        layoutColumns()
+        rebuildKeyViewLoop()
+    }
+
+    // MARK: - Task panel
+
+    public func openTicket(_ ticket: KanbanTicket, focusReply: Bool = false, tab: KanbanPanelTab? = nil) {
+        guard view.window?.attachedSheet == nil else { return }
+        if panel?.ticket.id != ticket.id {
+            let previousTab = panel?.selectedTab
+            closePanel()
+            // Saving the previous task may have refreshed this one.
+            let current = tickets.first { $0.id == ticket.id } ?? ticket
+            showPanel(for: current)
+            if let previousTab { panel?.select(previousTab) }
+        }
+        if let tab { panel?.select(tab) }
+        syncPanelRoom()
+        reveal(ticketID: ticket.id)
+        if focusReply, let panel { view.window?.makeFirstResponder(panel.replyView) }
+    }
+
+    private func showPanel(for ticket: KanbanTicket) {
+        let id = ticket.id
+        let panel = KanbanTicketPanel(
+            ticket: ticket, projects: projects, colors: colorResolver, resolvedProjectID: resolvedProjectID(for: ticket),
+            replyDraft: replyDrafts[id] ?? "", machineTarget: machineTarget, remoteBridge: remoteBridge
+        )
+        panel.onSubmit = { [weak self] in self?.onUpdateTicket?(id, $0) }
+        panel.onMove = { [weak self] in self?.onMoveTicket?(id, $0, nil) }
+        panel.onSetPaused = { [weak self] in self?.setTicketPaused(id, $0) }
+        panel.onResume = { [weak self] in self?.resumeTicket(id) }
+        panel.onOpenURL = { [weak self] in self?.onOpenURL?($0) }
+        panel.onClose = { [weak self] in
+            self?.closePanel()
+            self?.focusTicket(id: id)
+        }
+        panel.onLayoutChange = { [weak self] in
+            self?.syncPanelRoom()
+            self?.rebuildKeyViewLoop()
+        }
+        self.panel = panel
+        view.addSubview(panel)
+        // Below the split view's priorities: the panel gives way before the window grows.
+        let width = panel.widthAnchor.constraint(equalToConstant: KanbanTicketPanel.width)
+        width.priority = NSLayoutConstraint.Priority(450)
+        panelWidth = width
+        NSLayoutConstraint.activate([
+            width,
+            panel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        markSelectedCard()
+        rebuildKeyViewLoop()
+    }
+
+    /// Closes the panel, saving an edit in progress and keeping an unsent reply for later.
+    public func closePanel() {
+        guard let panel else { return }
+        self.panel = nil
+        replyDrafts[panel.ticket.id] = KanbanTicket.cleanedOptional(panel.replyView.string)
+        panel.saveEditing()
+        panel.removeFromSuperview()
+        panelWidth = nil
+        syncPanelRoom()
+        markSelectedCard()
+        rebuildKeyViewLoop()
+    }
+
+    private func updatePanel() {
+        guard let panel else { return }
+        if let ticket = tickets.first(where: { $0.id == panel.ticket.id }) {
+            panel.update(ticket: ticket, projects: projects, colors: colorResolver, resolvedProjectID: resolvedProjectID(for: ticket))
+        } else {
+            panel.cancelEditing()
+            closePanel()
         }
     }
 
-    private func rebuildColumnWidthConstraints() {
-        NSLayoutConstraint.deactivate(columnWidthConstraints)
-        columnWidthConstraints.removeAll(keepingCapacity: true)
-        var expanded: [KanbanColumnView] = []
-        for status in KanbanStatus.allCases {
-            guard let column = columnViews[status] else { continue }
-            if column.isCollapsed {
-                let width = column.widthAnchor.constraint(equalToConstant: 42)
-                width.priority = NSLayoutConstraint.Priority(999)
-                columnWidthConstraints.append(width)
-            } else {
-                let minWidth = column.widthAnchor.constraint(greaterThanOrEqualToConstant: 185)
-                minWidth.priority = NSLayoutConstraint.Priority(999)
-                columnWidthConstraints.append(minWidth)
-                expanded.append(column)
-            }
-        }
-        if let first = expanded.first {
-            for other in expanded.dropFirst() {
-                let equal = other.widthAnchor.constraint(equalTo: first.widthAnchor)
-                equal.priority = NSLayoutConstraint.Priority(999)
-                columnWidthConstraints.append(equal)
-            }
-        }
-        NSLayoutConstraint.activate(columnWidthConstraints)
+    private func markSelectedCard() {
+        for card in columnViews.values.flatMap(\.cardViews) { card.isSelected = card.ticket.id == panel?.ticket.id }
     }
+
+    /// The board can scroll its last columns out from under the panel.
+    private func syncPanelRoom() {
+        guard isViewLoaded else { return }
+        let width = panel?.selectedTab == .activity ? KanbanTicketPanel.activityWidth : KanbanTicketPanel.width
+        if let panelWidth, panelWidth.constant != width { panelWidth.constant = width }
+        let room = panel == nil ? 0 : min(width, view.bounds.width)
+        guard boardScroll.trailingRoom != room else { return }
+        for constraint in columnsTrailing { constraint.constant = -(Self.boardMargin + room) }
+        boardScroll.trailingRoom = room
+    }
+
+    private func reveal(ticketID: UUID) {
+        view.layoutSubtreeIfNeeded()
+        guard let card = cardView(withID: ticketID) else { return }
+        let frame = boardContent.convert(card.bounds, from: card)
+        let visible = max(0, boardScroll.contentView.bounds.width - boardScroll.trailingRoom)
+        let origin = boardScroll.contentView.bounds.origin.x
+        if frame.maxX > origin + visible {
+            boardScroll.scrollHorizontally(to: min(frame.minX - Self.boardMargin, frame.maxX - visible + Self.boardMargin))
+        }
+    }
+
+    // MARK: - Focus
 
     public func focusBoard() {
         guard isViewLoaded, let window = view.window, window.attachedSheet == nil else { return }
@@ -640,177 +740,66 @@ public final class KanbanController: NSViewController {
         }
     }
 
-    public func handleTicketCreated(_ ticket: KanbanTicket) {
-        pendingFocusTicketID = ticket.id
-        pendingFallbackFocus = nil
-        if isViewLoaded { restorePendingFocusIfNeeded() }
-        announce("Task created in \(ticket.status.title)")
-    }
-
     public func focusTicket(id: UUID) {
         pendingFocusTicketID = id
         pendingFallbackFocus = nil
         if isViewLoaded { restorePendingFocusIfNeeded() }
     }
 
+    public func handleTicketCreated(_ ticket: KanbanTicket) {
+        composerDraft = ""
+        focusTicket(id: ticket.id)
+        announce("Tâche créée dans \(ticket.status.title)")
+    }
+
     public func handleTicketUpdated(id: UUID) {
-        pendingFocusTicketID = id
-        pendingFallbackFocus = nil
-        if isViewLoaded { restorePendingFocusIfNeeded() }
-        announce("Task saved")
+        focusTicket(id: id)
+        announce("Tâche enregistrée")
     }
 
     public func handleTicketMoved(id: UUID, to status: KanbanStatus) {
-        pendingFocusTicketID = id
-        pendingFallbackFocus = nil
-        if isViewLoaded { restorePendingFocusIfNeeded() }
-        announce("Moved to \(status.title)")
+        focusTicket(id: id)
+        announce("Déplacée vers \(status.title)")
     }
 
-    public func handleTicketDeleted() {
-        announce("Task deleted")
-    }
+    public func handleTicketDeleted() { announce("Tâche supprimée") }
 
-    private func rebuildFilterMenu() {
-        projectFilter.removeAllItems()
-        projectFilter.addItem(withTitle: "All Projects")
-        projectFilter.lastItem?.representedObject = nil
-        if !projects.isEmpty {
-            projectFilter.menu?.addItem(.separator())
-            for project in projects {
-                let isPaused = pauseState.isProjectPaused(name: project.name, path: project.path)
-                projectFilter.addItem(withTitle: isPaused ? "\(project.name) · En pause" : project.name)
-                projectFilter.lastItem?.representedObject = project.id
-                projectFilter.lastItem?.image = colorResolver.color(for: project).swatchImage(size: 8)
-            }
-        }
-        if let selectedProjectID,
-           let item = projectFilter.itemArray.first(where: { ($0.representedObject as? UUID) == selectedProjectID }) {
-            projectFilter.select(item)
-        } else {
-            projectFilter.selectItem(at: 0)
-        }
-    }
-
-    private func renderColumns() {
-        let previouslyFocusedID = (view.window?.firstResponder as? KanbanCardView)?.ticket.id
-        let showProject = selectedProjectID == nil
-
-        for status in KanbanStatus.allCases {
-            let statusTickets = cards(in: status)
-            columnViews[status]?.update(
-                tickets: statusTickets,
-                showProject: showProject,
-                colorResolver: colorResolver,
-                onEdit: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false, initialTab: .task) },
-                onReply: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: true, initialTab: .task) },
-                onInspectActivity: { [weak self] ticket in self?.presentEditor(existing: ticket, status: ticket.status, focusReply: false, initialTab: .activity) },
-                onTogglePause: { [weak self] id, paused in
-                    self?.pendingFocusTicketID = id
-                    self?.onToggleTicketPause?(id, paused)
-                    self?.announce(paused ? "Task paused" : "Task resumed")
-                },
-                onResume: { [weak self] id in
-                    self?.pendingFocusTicketID = id
-                    self?.onResumeTicket?(id)
-                    self?.announce("Task resumed")
-                },
-                onMove: { [weak self] id, destination in
-                    self?.pendingFocusTicketID = id
-                    self?.onMoveTicket?(id, destination, nil)
-                },
-                onReorder: { [weak self] id, index in
-                    self?.pendingFocusTicketID = id
-                    self?.onMoveTicket?(id, status, index)
-                },
-                onDelete: { [weak self] id in self?.requestDelete(ticketID: id) },
-                onOpenURL: { [weak self] url in self?.onOpenURL?(url) },
-                onNavigate: { [weak self] id, direction in self?.navigate(from: id, direction: direction) },
-                onKeyboardMove: { [weak self] id, direction in self?.keyboardMove(ticketID: id, direction: direction) },
-                onNewTask: { [weak self] colStatus in self?.presentEditor(existing: nil, status: colStatus) },
-                onSelectProjectColor: { [weak self] projectKey, color in
-                    self?.onSelectProjectColor?(projectKey, color)
-                }
-            )
-        }
-
-        rebuildKeyViewLoop()
-        boardScroll.syncDocumentFrame()
-
-        if pendingFocusTicketID == nil && pendingFallbackFocus == nil {
-            pendingFocusTicketID = previouslyFocusedID
-        }
-        restorePendingFocusIfNeeded()
-    }
-
-    private func rebuildKeyViewLoop() {
-        var views: [NSView] = []
-        if !machineSelector.isHidden {
-            views.append(machineSelector)
-        }
-        views.append(contentsOf: [projectFilter, pauseButton, columnsButton])
-        if !remoteStatusButton.isHidden {
-            views.append(remoteStatusButton)
-        }
-        views.append(contentsOf: [sfSettingsButton, newButton])
-        for status in KanbanStatus.allCases {
-            guard let column = columnViews[status] else { continue }
-            if let toggleButton = column.collapseButton {
-                views.append(toggleButton)
-            }
-            if column.isCollapsed {
-                continue
-            }
-            if let addButton = column.addButton {
-                views.append(addButton)
-            }
-            for card in column.cardViews {
-                views.append(card)
-                views.append(contentsOf: card.prButtons)
-                if let pauseButton = card.pauseButton {
-                    views.append(pauseButton)
-                }
-                if let resumeButton = card.resumeButton {
-                    views.append(resumeButton)
-                }
-                if let replyButton = card.replyButton {
-                    views.append(replyButton)
-                }
-            }
-        }
-        guard views.count > 1 else { return }
-        for index in views.indices {
-            views[index].nextKeyView = views[(index + 1) % views.count]
-        }
+    /// Refreshing the board must never interrupt typing in the composer or the panel.
+    private var isTypingBesideCards: Bool {
+        guard let responder = view.window?.firstResponder as? NSView else { return false }
+        return [composer, panel].contains { $0.map(responder.isDescendant(of:)) == true }
     }
 
     private func restorePendingFocusIfNeeded() {
         guard let window = view.window, window.attachedSheet == nil else { return }
-        if let targetID = pendingFocusTicketID {
+        defer {
             pendingFocusTicketID = nil
             pendingFallbackFocus = nil
-            if let card = cardView(withID: targetID) {
-                window.makeFirstResponder(card)
-                card.scrollToVisible(card.bounds)
-                return
-            }
         }
-        if let fallback = pendingFallbackFocus {
-            pendingFallbackFocus = nil
+        guard !isTypingBesideCards else { return }
+        if let id = pendingFocusTicketID, let card = cardView(withID: id) {
+            window.makeFirstResponder(card)
+        } else if let fallback = pendingFallbackFocus {
             let remaining = cardViews(in: fallback.status)
-            if !remaining.isEmpty {
-                let target = remaining[min(fallback.index, remaining.count - 1)]
-                window.makeFirstResponder(target)
-                target.scrollToVisible(target.bounds)
-                return
-            }
-            if let anyCard = KanbanStatus.allCases.lazy.flatMap({ self.cardViews(in: $0) }).first {
-                window.makeFirstResponder(anyCard)
-                anyCard.scrollToVisible(anyCard.bounds)
-                return
-            }
-            window.makeFirstResponder(newButton)
+            let next = remaining.isEmpty ? columnViews.values.lazy.flatMap(\.cardViews).first
+                : remaining[min(fallback.index, remaining.count - 1)]
+            window.makeFirstResponder(next ?? newButton)
         }
+    }
+
+    private func rebuildKeyViewLoop() {
+        var views: [NSView] = [barMachineSelector, barProjectFilter, remoteStatusButton].filter { !$0.isHidden }
+        views += [optionsButton, newButton]
+        for column in visibleStatuses.compactMap({ columnViews[$0] }) {
+            if column.isNarrow {
+                views.append(column.strip)
+                continue
+            }
+            if let composer, composer.status == column.status { views += composer.keyViews }
+            for card in column.cardViews { views += [card] + card.prButtons as [NSView] }
+        }
+        if let panel { views += panel.keyViews }
+        for index in views.indices { views[index].nextKeyView = views[(index + 1) % views.count] }
     }
 
     private func cardView(withID id: UUID) -> KanbanCardView? {
@@ -853,10 +842,6 @@ public final class KanbanController: NSViewController {
             let step = direction == .left ? -1 : 1
             var candidate = colIndex + step
             while statuses.indices.contains(candidate) {
-                if columnViews[statuses[candidate]]?.isCollapsed == true {
-                    candidate += step
-                    continue
-                }
                 let views = cardViews(in: statuses[candidate])
                 if !views.isEmpty {
                     let target = views[min(pos.index, views.count - 1)]
@@ -891,51 +876,42 @@ public final class KanbanController: NSViewController {
         }
     }
 
-    private func requestDelete(ticketID: UUID) {
-        if let pos = cardPosition(for: ticketID) {
-            pendingFallbackFocus = (pos.status, pos.index)
-        }
-        onDeleteTicket?(ticketID)
-    }
+    // MARK: - Deletion
 
-    public func clearAllButton(for status: KanbanStatus) -> WorkspaceButton? {
-        columnViews[status]?.clearAllButton
+    private func confirmDelete(_ id: UUID) {
+        guard let ticket = tickets.first(where: { $0.id == id }) else { return }
+        confirm("Supprimer la tâche « \(ticket.title) » ?", action: "Supprimer") { [weak self] in
+            guard let self else { return }
+            if let position = cardPosition(for: id) { pendingFallbackFocus = (position.status, position.index) }
+            onDeleteTicket?(id)
+        }
     }
 
     public func clearColumn(_ status: KanbanStatus) {
-        let ids = filteredTickets.filter { $0.status == status }.map(\.id)
-        guard !ids.isEmpty else { return }
-        onDeleteTickets?(ids)
+        let ids = cards(in: status).map(\.id)
+        if !ids.isEmpty { onDeleteTickets?(ids) }
     }
 
-    private func confirmClearColumn(_ status: KanbanStatus) {
-        let ids = filteredTickets.filter { $0.status == status }.map(\.id)
-        guard !ids.isEmpty else { return }
-        let noun = ids.count == 1 ? "ticket" : "tickets"
+    func confirmClearIdeas() {
+        let count = cards(in: .ideas).count
+        guard count > 0 else { return }
+        let scope = selectedProject.map { " de « \($0.name) »" } ?? ""
+        confirm(count == 1 ? "Supprimer l’idée\(scope) ?" : "Supprimer les \(count) idées\(scope) ?", action: "Supprimer") { [weak self] in
+            self?.clearColumn(.ideas)
+        }
+    }
+
+    private func confirm(_ message: String, action: String, perform: @escaping () -> Void) {
+        guard let window = view.window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        if let project = selectedProject {
-            alert.messageText = "Supprimer \(ids.count) \(noun) de « \(project.name) » dans « \(status.title) » ?"
-        } else {
-            alert.messageText = "Supprimer \(ids.count) \(noun) dans « \(status.title) » ?"
-        }
-        alert.informativeText = "Cette action supprimera définitivement tous les tickets affichés dans cette colonne."
-        let confirm = alert.addButton(withTitle: "Supprimer tout")
-        confirm.hasDestructiveAction = true
-        confirm.keyEquivalent = ""
-        alert.addButton(withTitle: "Annuler")
-        if let window = view.window {
-            guard window.attachedSheet == nil else { return }
-            alert.beginSheetModal(for: window) { [weak self] response in
-                if response == .alertFirstButtonReturn {
-                    self?.clearColumn(status)
-                }
-            }
-        } else if alert.runModal() == .alertFirstButtonReturn {
-            clearColumn(status)
-        }
+        alert.messageText = message
+        alert.informativeText = "Cette suppression est définitive."
+        alert.addButton(withTitle: action).hasDestructiveAction = true
+        alert.addButton(withTitle: "Annuler").keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { perform() } }
     }
 
-    private func announce(_ message: String) {
+    func announce(_ message: String) {
         guard let app = NSApp else { return }
         NSAccessibility.post(
             element: app,
@@ -947,772 +923,7 @@ public final class KanbanController: NSViewController {
         )
     }
 
-    @objc private func changeProjectFilter() {
-        selectedProjectID = projectFilter.selectedItem?.representedObject as? UUID
-        updatePauseButton()
-        renderColumns()
-        let count = filteredTickets.count
-        let noun = count == 1 ? "task" : "tasks"
-        if let selectedProjectID, let name = projects.first(where: { $0.id == selectedProjectID })?.name {
-            announce("Showing \(count) \(noun) for \(name)")
-        } else {
-            announce("Showing all \(count) \(noun)")
-        }
-    }
-
-    private var selectedProject: KanbanProjectOption? {
-        guard let selectedProjectID else { return nil }
-        return projects.first(where: { $0.id == selectedProjectID })
-    }
-
-    private func knownPauseTargets() -> [(name: String, path: String?)] {
-        var targets: [(name: String, path: String?)] = []
-        let isRemote = machineTarget.isRemote
-        func appendIfNew(name: String?, path: String?) {
-            let cleanedPath = KanbanTicket.cleanedOptional(path).map { KanbanTicket.standardizedPath($0, isRemote: isRemote) }
-            let cleanedName = KanbanTicket.cleanedOptional(name)
-                ?? cleanedPath.map { URL(fileURLWithPath: $0).lastPathComponent }
-                ?? ""
-            guard !cleanedName.isEmpty || cleanedPath != nil else { return }
-            let exists = targets.contains { existing in
-                if let p1 = existing.path, let p2 = cleanedPath, p1 == p2 { return true }
-                return !existing.name.isEmpty && existing.name.caseInsensitiveCompare(cleanedName) == .orderedSame
-            }
-            if !exists {
-                targets.append((name: cleanedName, path: cleanedPath))
-            }
-        }
-        for project in projects {
-            appendIfNew(name: project.name, path: project.path)
-        }
-        for ticket in tickets {
-            appendIfNew(name: ticket.displayProjectName, path: ticket.projectPath)
-        }
-        for paused in pauseState.projects {
-            appendIfNew(name: paused.name, path: paused.path)
-        }
-        return targets
-    }
-
-    private func updatePauseButton() {
-        if pauseState.all {
-            pauseButton.symbolName = "play.fill"
-            pauseButton.title = "En pause · Tout"
-            pauseButton.emphasized = true
-            pauseButton.toolTip = "SoftwareFactory est en pause globale"
-            pauseButton.setAccessibilityLabel("SoftwareFactory en pause globale")
-            return
-        }
-        if let selectedProject {
-            let paused = pauseState.isProjectPaused(name: selectedProject.name, path: selectedProject.path)
-            pauseButton.symbolName = paused ? "play.fill" : "pause.fill"
-            pauseButton.title = paused ? "Reprendre" : "Pause"
-            pauseButton.emphasized = paused
-            let label = paused ? "Reprendre \(selectedProject.name)" : "Mettre \(selectedProject.name) en pause"
-            pauseButton.toolTip = label
-            pauseButton.setAccessibilityLabel(label)
-            return
-        }
-        let pausedCount = pauseState.projects.count
-        if pausedCount == 1, let only = pauseState.projects.first {
-            pauseButton.symbolName = "pause.fill"
-            pauseButton.title = "En pause · \(only.name)"
-            pauseButton.emphasized = true
-            let label = "\(only.name) est en pause"
-            pauseButton.toolTip = label
-            pauseButton.setAccessibilityLabel(label)
-        } else if pausedCount > 1 {
-            pauseButton.symbolName = "pause.fill"
-            pauseButton.title = "En pause (\(pausedCount))"
-            pauseButton.emphasized = true
-            let label = "\(pausedCount) projets en pause"
-            pauseButton.toolTip = label
-            pauseButton.setAccessibilityLabel(label)
-        } else {
-            pauseButton.symbolName = "pause.fill"
-            pauseButton.title = "Pause"
-            pauseButton.emphasized = false
-            pauseButton.toolTip = "Mettre en pause un projet ou toute la factory"
-            pauseButton.setAccessibilityLabel("Pause SoftwareFactory")
-        }
-    }
-
-    public func buildPauseMenu() -> NSMenu {
-        let menu = NSMenu(title: "Pause")
-        if pauseState.all {
-            let resumeAll = NSMenuItem(title: "Reprendre tout", action: #selector(pauseMenuToggleAll(_:)), keyEquivalent: "")
-            resumeAll.target = self
-            resumeAll.representedObject = PauseAllMenuPayload(shouldPause: false, clearProjects: true)
-            menu.addItem(resumeAll)
-        } else {
-            let pauseAllItem = NSMenuItem(title: "Tout mettre en pause", action: #selector(pauseMenuToggleAll(_:)), keyEquivalent: "")
-            pauseAllItem.target = self
-            pauseAllItem.representedObject = PauseAllMenuPayload(shouldPause: true, clearProjects: false)
-            menu.addItem(pauseAllItem)
-            if !pauseState.projects.isEmpty {
-                let resumeAll = NSMenuItem(title: "Tout reprendre", action: #selector(pauseMenuToggleAll(_:)), keyEquivalent: "")
-                resumeAll.target = self
-                resumeAll.representedObject = PauseAllMenuPayload(shouldPause: false, clearProjects: true)
-                menu.addItem(resumeAll)
-            }
-        }
-        let targets = knownPauseTargets()
-        if !targets.isEmpty {
-            menu.addItem(.separator())
-            for target in targets {
-                let isPaused = pauseState.isProjectPaused(name: target.name, path: target.path)
-                let item = NSMenuItem(title: target.name, action: #selector(pauseMenuToggleProject(_:)), keyEquivalent: "")
-                item.target = self
-                item.state = isPaused ? .on : .off
-                let colorKey = target.path.map(KanbanProjectPaletteResolver.projectKey(forPath:))
-                    ?? KanbanProjectPaletteResolver.normalizeStorageKey(target.name)
-                if let colorKey {
-                    item.image = colorResolver.color(forKey: colorKey).swatchImage(size: 8)
-                }
-                item.representedObject = PauseProjectMenuPayload(name: target.name, path: target.path, shouldPause: !isPaused)
-                menu.addItem(item)
-            }
-        }
-        return menu
-    }
-
-    @objc public func pauseButtonTapped() {
-        if let selectedProject, !pauseState.all {
-            let isPaused = pauseState.isProjectPaused(name: selectedProject.name, path: selectedProject.path)
-            onToggleProjectPause?(selectedProject.name, selectedProject.path, !isPaused)
-            announce(isPaused ? "Resumed \(selectedProject.name)" : "Paused \(selectedProject.name)")
-            return
-        }
-        let menu = buildPauseMenu()
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: pauseButton.bounds.height + 4), in: pauseButton)
-    }
-
-    @objc private func pauseMenuToggleProject(_ sender: NSMenuItem) {
-        guard let payload = sender.representedObject as? PauseProjectMenuPayload else { return }
-        onToggleProjectPause?(payload.name, payload.path, payload.shouldPause)
-        announce(payload.shouldPause ? "Paused \(payload.name)" : "Resumed \(payload.name)")
-    }
-
-    @objc private func pauseMenuToggleAll(_ sender: NSMenuItem) {
-        guard let payload = sender.representedObject as? PauseAllMenuPayload else { return }
-        onToggleAllPause?(payload.shouldPause, payload.clearProjects)
-        announce(payload.shouldPause ? "Paused all projects" : "Resumed all projects")
-    }
-
-    @objc private func openNewTicketSheet() {
-        presentEditor(existing: nil, status: .todo)
-    }
-
-    public func makeEditorSheet(
-        existing: KanbanTicket?,
-        status: KanbanStatus,
-        focusReply: Bool = false,
-        initialTab: KanbanSheetTab = .task
-    ) -> KanbanTicketSheet {
-        let preferredProject: UUID?
-        if let existing {
-            preferredProject = resolvedProjectID(for: existing)
-        } else {
-            preferredProject = selectedProjectID ?? defaultCreateProjectID
-        }
-        let sheet = KanbanTicketSheet(
-            existing: existing,
-            projects: projects,
-            defaultStatus: status,
-            defaultProjectID: preferredProject,
-            focusReply: focusReply,
-            initialTab: initialTab,
-            machineTarget: machineTarget,
-            remoteBridge: remoteBridge,
-            hostWindowSize: view.window?.contentLayoutRect.size,
-            colorResolver: colorResolver
-        )
-        sheet.onSubmit = { [weak self] draft in
-            guard let self else { return }
-            if let existing {
-                onUpdateTicket?(existing.id, draft)
-            } else {
-                onCreateTicket?(draft)
-            }
-        }
-        sheet.onDelete = { [weak self] id in
-            self?.requestDelete(ticketID: id)
-        }
-        sheet.onTogglePause = { [weak self] id, paused in
-            self?.onToggleTicketPause?(id, paused)
-            self?.announce(paused ? "Task paused" : "Task resumed")
-        }
-        sheet.onResume = { [weak self] id in
-            self?.pendingFocusTicketID = id
-            self?.onResumeTicket?(id)
-            self?.announce("Task resumed")
-        }
-        sheet.onOpenURL = { [weak self] url in
-            self?.onOpenURL?(url)
-        }
-        return sheet
-    }
-
-    public func presentEditor(
-        existing: KanbanTicket?,
-        status: KanbanStatus,
-        focusReply: Bool = false,
-        initialTab: KanbanSheetTab = .task
-    ) {
-        guard view.window?.attachedSheet == nil else { return }
-        let sheet = makeEditorSheet(existing: existing, status: status, focusReply: focusReply, initialTab: initialTab)
-        if let override = presentEditorSheetOverride {
-            override(sheet, status)
-            return
-        }
-        if view.window != nil {
-            presentAsSheet(sheet)
-        }
-    }
-}
-
-private final class PauseProjectMenuPayload: NSObject {
-    let name: String
-    let path: String?
-    let shouldPause: Bool
-
-    init(name: String, path: String?, shouldPause: Bool) {
-        self.name = name
-        self.path = path
-        self.shouldPause = shouldPause
-    }
-}
-
-private final class PauseAllMenuPayload: NSObject {
-    let shouldPause: Bool
-    let clearProjects: Bool
-
-    init(shouldPause: Bool, clearProjects: Bool) {
-        self.shouldPause = shouldPause
-        self.clearProjects = clearProjects
-    }
-}
-
-private final class KanbanBoardRootView: NSView {
-    var onNewTaskShortcut: (() -> Void)?
-    var onArrowEnter: (() -> Void)?
-    var onWindowChanged: ((NSWindow?) -> Void)?
-    var onVisibilityFlagChanged: (() -> Void)?
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        onWindowChanged?(window)
-    }
-
-    override func viewDidHide() {
-        super.viewDidHide()
-        onVisibilityFlagChanged?()
-    }
-
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        onVisibilityFlagChanged?()
-    }
-
-    override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if modifiers.isEmpty, event.charactersIgnoringModifiers?.lowercased() == "n" {
-            onNewTaskShortcut?()
-            return
-        }
-        if modifiers.isEmpty, [123, 124, 125, 126].contains(event.keyCode) {
-            onArrowEnter?()
-            return
-        }
-        super.keyDown(with: event)
-    }
-}
-
-private final class KanbanDoubleClickView: NSView {
-    override var isFlipped: Bool { true }
-    var onDoubleClick: (() -> Void)?
-    var shouldIgnoreDoubleClick: ((NSPoint) -> Bool)?
-
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 {
-            let point = convert(event.locationInWindow, from: nil)
-            if shouldIgnoreDoubleClick?(point) == true {
-                return
-            }
-            onDoubleClick?()
-            return
-        }
-        super.mouseDown(with: event)
-    }
-}
-
-public final class KanbanBoardScrollView: NSScrollView {
-    public var minimumBoardWidth: () -> CGFloat = { 0 }
-
-    public override func layout() {
-        super.layout()
-        syncDocumentFrame()
-    }
-
-    public func syncDocumentFrame() {
-        guard let doc = documentView else { return }
-        let clipSize = contentView.bounds.size
-        guard clipSize.width > 0 || clipSize.height > 0 else { return }
-        let targetWidth = max(clipSize.width, minimumBoardWidth())
-        let targetHeight = max(clipSize.height, 0)
-        if abs(doc.frame.width - targetWidth) > 0.5 ||
-           abs(doc.frame.height - targetHeight) > 0.5 ||
-           doc.frame.origin != .zero {
-            doc.frame = NSRect(origin: .zero, size: NSSize(width: targetWidth, height: targetHeight))
-            doc.needsLayout = true
-            reflectScrolledClipView(contentView)
-        }
-        let maxX = max(0, targetWidth - clipSize.width)
-        let currentX = contentView.bounds.origin.x
-        if currentX > maxX + 0.5 || currentX < -0.5 {
-            contentView.scroll(to: NSPoint(x: min(max(0, currentX), maxX), y: 0))
-            reflectScrolledClipView(contentView)
-        }
-    }
-}
-
-private final class KanbanColumnScrollView: NSScrollView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        horizontalScrollElasticity = .none
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func scrollWheel(with event: NSEvent) {
-        if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY),
-           let enclosing = enclosingScrollView {
-            enclosing.scrollWheel(with: event)
-            return
-        }
-        super.scrollWheel(with: event)
-    }
-}
-
-private final class KanbanColumnView: NSView {
-    let status: KanbanStatus
-    let showHeaderCollapse: Bool
-    private(set) var isCollapsed: Bool
-    var onAdd: (() -> Void)?
-    var onClearAll: (() -> Void)?
-    var onDropTicket: ((UUID, KanbanStatus, Int?) -> Void)?
-    var onToggleCollapse: ((Bool) -> Void)?
-
-    private(set) var addButton: WorkspaceButton?
-    private(set) var clearAllButton: WorkspaceButton?
-    private(set) var collapseButton: WorkspaceButton?
-    private var headerCollapseButton: WorkspaceButton?
-    private(set) var cardViews: [KanbanCardView] = []
-    private let header = NSView()
-    private let collapsedRail = NSView()
-    private let collapsedExpandButton: WorkspaceButton
-    private let collapsedCountLabel = WorkspaceTheme.label("0", size: 11, color: WorkspaceTheme.muted, weight: .medium)
-    private let countLabel = WorkspaceTheme.label("0", size: 11, color: WorkspaceTheme.muted, weight: .medium)
-    private let scroll = KanbanColumnScrollView()
-    private let documentView = KanbanDoubleClickView()
-    private let cardsStack = NSStackView()
-    private var expandedConstraints: [NSLayoutConstraint] = []
-    private var collapsedConstraints: [NSLayoutConstraint] = []
-    private var lastTicketCount = 0
-    private var isDropHighlighted = false { didSet { updateBorder() } }
-
-    var bodyDocumentView: NSView { documentView }
-
-    init(status: KanbanStatus, showAdd: Bool, showHeaderCollapse: Bool = false, showClearAll: Bool = false, initiallyCollapsed: Bool = false) {
-        self.status = status
-        self.showHeaderCollapse = showHeaderCollapse
-        self.isCollapsed = initiallyCollapsed
-        self.collapsedExpandButton = WorkspaceButton(symbol: "chevron.right", help: "Expand \(status.title)", symbolSize: 11.5)
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
-        layer?.cornerRadius = 6
-        updateBorder()
-
-        setAccessibilityElement(false)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel("\(status.title), 0 tasks")
-        setAccessibilityIdentifier("kanban.column.\(status.rawValue)")
-        setAccessibilityHelp("Double-click empty area to create a new task in \(status.title).")
-
-        header.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(header)
-
-        let title = WorkspaceTheme.heading(status.title)
-        title.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(title)
-
-        countLabel.font = WorkspaceTheme.mono(11, weight: .medium)
-        countLabel.setAccessibilityLabel("0 tasks")
-        countLabel.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(countLabel)
-
-        var headerConstraints: [NSLayoutConstraint] = [
-            header.leadingAnchor.constraint(equalTo: leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            header.topAnchor.constraint(equalTo: topAnchor),
-            header.heightAnchor.constraint(equalToConstant: 36),
-            title.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 10),
-            title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            countLabel.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 6),
-            countLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-        ]
-
-        if showAdd {
-            let button = WorkspaceButton(symbol: "plus", help: "New Task in \(status.title)", symbolSize: 11.5)
-            button.setAccessibilityIdentifier("kanban.column.\(status.rawValue).add")
-            button.target = self
-            button.action = #selector(addClicked)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            header.addSubview(button)
-            addButton = button
-            headerConstraints += [
-                button.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
-                button.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-                button.widthAnchor.constraint(equalToConstant: 26),
-                button.heightAnchor.constraint(equalToConstant: 26),
-                countLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -6),
-            ]
-        } else if showHeaderCollapse {
-            let button = WorkspaceButton(symbol: "chevron.left", help: "Collapse \(status.title)", symbolSize: 11.5)
-            button.setAccessibilityIdentifier("kanban.column.\(status.rawValue).toggle")
-            button.target = self
-            button.action = #selector(toggleCollapseClicked)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            header.addSubview(button)
-            headerCollapseButton = button
-            collapseButton = button
-            headerConstraints += [
-                button.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
-                button.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-                button.widthAnchor.constraint(equalToConstant: 26),
-                button.heightAnchor.constraint(equalToConstant: 26),
-                countLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -6),
-            ]
-        } else if showClearAll {
-            let button = WorkspaceButton(symbol: "trash", help: "Supprimer tous les tickets dans \(status.title)", symbolSize: 11.5)
-            button.setAccessibilityIdentifier("kanban.column.\(status.rawValue).clear")
-            button.target = self
-            button.action = #selector(clearAllClicked)
-            button.isEnabled = false
-            button.alphaValue = 0.35
-            button.translatesAutoresizingMaskIntoConstraints = false
-            header.addSubview(button)
-            clearAllButton = button
-            headerConstraints += [
-                button.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -6),
-                button.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-                button.widthAnchor.constraint(equalToConstant: 26),
-                button.heightAnchor.constraint(equalToConstant: 26),
-                countLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -6),
-            ]
-        } else {
-            headerConstraints.append(countLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -10))
-        }
-
-        let hairline = NSView()
-        WorkspaceTheme.fill(hairline, color: WorkspaceTheme.border)
-        hairline.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(hairline)
-        headerConstraints += [
-            hairline.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
-            hairline.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -8),
-            hairline.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-            hairline.heightAnchor.constraint(equalToConstant: 1),
-        ]
-
-        cardsStack.orientation = .vertical
-        cardsStack.alignment = .leading
-        cardsStack.spacing = 8
-        cardsStack.translatesAutoresizingMaskIntoConstraints = false
-
-        documentView.translatesAutoresizingMaskIntoConstraints = false
-        documentView.shouldIgnoreDoubleClick = { [weak self] point in
-            guard let self else { return false }
-            return self.cardViews.contains { $0.bounds.contains($0.convert(point, from: self.documentView)) }
-        }
-        documentView.onDoubleClick = { [weak self] in self?.onAdd?() }
-        documentView.addSubview(cardsStack)
-
-        scroll.documentView = documentView
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
-
-        collapsedRail.translatesAutoresizingMaskIntoConstraints = false
-        collapsedExpandButton.setAccessibilityIdentifier("kanban.column.\(status.rawValue).expand")
-        collapsedExpandButton.target = self
-        collapsedExpandButton.action = #selector(toggleCollapseClicked)
-        collapsedExpandButton.translatesAutoresizingMaskIntoConstraints = false
-        collapsedCountLabel.font = WorkspaceTheme.mono(11, weight: .medium)
-        collapsedCountLabel.alignment = .center
-        collapsedCountLabel.translatesAutoresizingMaskIntoConstraints = false
-        collapsedRail.addSubview(collapsedExpandButton)
-        collapsedRail.addSubview(collapsedCountLabel)
-        collapsedRail.toolTip = "\(status.title) · cliquer pour déplier ou glisser une carte ici"
-        addSubview(collapsedRail)
-
-        let clip = scroll.contentView
-        let fitHeight = documentView.heightAnchor.constraint(equalTo: scroll.heightAnchor)
-        fitHeight.priority = NSLayoutConstraint.Priority(200)
-
-            let cardsTrailing = cardsStack.trailingAnchor.constraint(equalTo: documentView.trailingAnchor, constant: -8)
-            cardsTrailing.priority = NSLayoutConstraint.Priority(999)
-            let docWidth = documentView.widthAnchor.constraint(equalTo: clip.widthAnchor)
-            docWidth.priority = NSLayoutConstraint.Priority(999)
-
-        expandedConstraints = headerConstraints + [
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            documentView.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            documentView.topAnchor.constraint(equalTo: clip.topAnchor),
-            docWidth,
-            documentView.heightAnchor.constraint(greaterThanOrEqualTo: scroll.heightAnchor),
-            fitHeight,
-
-            cardsStack.leadingAnchor.constraint(equalTo: documentView.leadingAnchor, constant: 8),
-            cardsTrailing,
-            cardsStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 8),
-            cardsStack.bottomAnchor.constraint(lessThanOrEqualTo: documentView.bottomAnchor, constant: -10),
-        ]
-
-        collapsedConstraints = [
-            collapsedRail.leadingAnchor.constraint(equalTo: leadingAnchor),
-            collapsedRail.trailingAnchor.constraint(equalTo: trailingAnchor),
-            collapsedRail.topAnchor.constraint(equalTo: topAnchor),
-            collapsedRail.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            collapsedExpandButton.centerXAnchor.constraint(equalTo: collapsedRail.centerXAnchor),
-            collapsedExpandButton.topAnchor.constraint(equalTo: collapsedRail.topAnchor, constant: 8),
-            collapsedExpandButton.widthAnchor.constraint(equalToConstant: 26),
-            collapsedExpandButton.heightAnchor.constraint(equalToConstant: 26),
-
-            collapsedCountLabel.centerXAnchor.constraint(equalTo: collapsedRail.centerXAnchor),
-            collapsedCountLabel.topAnchor.constraint(equalTo: collapsedExpandButton.bottomAnchor, constant: 6),
-        ]
-
-        applyCollapsedState()
-        registerForDraggedTypes([KanbanCardView.dragPasteboardType])
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func setCollapsed(_ collapsed: Bool) {
-        isCollapsed = collapsed
-        applyCollapsedState()
-    }
-
-    private func applyCollapsedState() {
-        header.isHidden = isCollapsed
-        scroll.isHidden = isCollapsed
-        collapsedRail.isHidden = !isCollapsed
-        if isCollapsed {
-            NSLayoutConstraint.deactivate(expandedConstraints)
-            NSLayoutConstraint.activate(collapsedConstraints)
-        } else {
-            NSLayoutConstraint.deactivate(collapsedConstraints)
-            NSLayoutConstraint.activate(expandedConstraints)
-        }
-        collapseButton = isCollapsed ? collapsedExpandButton : headerCollapseButton
-        updateAccessibilityLabel()
-    }
-
-    private func updateAccessibilityLabel() {
-        let countText = "\(lastTicketCount) \(lastTicketCount == 1 ? "task" : "tasks")"
-        if isCollapsed {
-            setAccessibilityLabel("\(status.title), collapsed, \(countText)")
-        } else {
-            setAccessibilityLabel("\(status.title), \(countText)")
-        }
-    }
-
-    func update(
-        tickets: [KanbanTicket],
-        showProject: Bool,
-        colorResolver: KanbanProjectPaletteResolver,
-        onEdit: @escaping (KanbanTicket) -> Void,
-        onReply: @escaping (KanbanTicket) -> Void,
-        onInspectActivity: @escaping (KanbanTicket) -> Void,
-        onTogglePause: @escaping (UUID, Bool) -> Void,
-        onResume: @escaping (UUID) -> Void,
-        onMove: @escaping (UUID, KanbanStatus) -> Void,
-        onReorder: @escaping (UUID, Int) -> Void,
-        onDelete: @escaping (UUID) -> Void,
-        onOpenURL: @escaping (URL) -> Void,
-        onNavigate: @escaping (UUID, KanbanNavigationDirection) -> Void,
-        onKeyboardMove: @escaping (UUID, KanbanNavigationDirection) -> Void,
-        onNewTask: @escaping (KanbanStatus) -> Void,
-        onSelectProjectColor: @escaping (String, KanbanProjectColor?) -> Void
-    ) {
-        lastTicketCount = tickets.count
-        clearAllButton?.isEnabled = !tickets.isEmpty
-        clearAllButton?.alphaValue = tickets.isEmpty ? 0.35 : 1
-        let countText = "\(tickets.count) \(tickets.count == 1 ? "task" : "tasks")"
-        countLabel.stringValue = "\(tickets.count)"
-        countLabel.setAccessibilityLabel(countText)
-        collapsedCountLabel.stringValue = "\(tickets.count)"
-        collapsedCountLabel.setAccessibilityLabel(countText)
-        updateAccessibilityLabel()
-
-        for child in cardsStack.arrangedSubviews {
-            cardsStack.removeArrangedSubview(child)
-            child.removeFromSuperview()
-        }
-        cardViews.removeAll(keepingCapacity: true)
-
-        for (index, ticket) in tickets.enumerated() {
-            let colorKey = colorResolver.canonicalKey(for: ticket)
-            let card = KanbanCardView(
-                ticket: ticket,
-                showProject: showProject,
-                projectColor: colorKey.map { colorResolver.color(forKey: $0) },
-                projectColorKey: colorKey,
-                customProjectColor: colorKey.flatMap { colorResolver.customColor(forKey: $0) },
-                positionInColumn: index,
-                columnCount: tickets.count
-            )
-            card.onEdit = onEdit
-            card.onReply = onReply
-            card.onInspectActivity = onInspectActivity
-            card.onTogglePause = onTogglePause
-            card.onResume = onResume
-            card.onMove = onMove
-            card.onReorder = onReorder
-            card.onDelete = onDelete
-            card.onOpenURL = onOpenURL
-            card.onNavigate = onNavigate
-            card.onKeyboardMove = onKeyboardMove
-            card.onNewTask = onNewTask
-            card.onSelectProjectColor = onSelectProjectColor
-            cardsStack.addArrangedSubview(card)
-            let cardWidth = card.widthAnchor.constraint(equalTo: cardsStack.widthAnchor)
-            cardWidth.priority = NSLayoutConstraint.Priority(999)
-            cardWidth.isActive = true
-            cardViews.append(card)
-        }
-    }
-
-    private func updateBorder() {
-        layer?.borderWidth = isDropHighlighted ? 2 : 1
-        WorkspaceTheme.setBorder(self, color: isDropHighlighted ? WorkspaceTheme.spark : WorkspaceTheme.border)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if isCollapsed {
-            onToggleCollapse?(false)
-            return
-        }
-        if event.clickCount == 2 {
-            let point = convert(event.locationInWindow, from: nil)
-            let onAddButton = addButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
-            let onClearButton = clearAllButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
-            let onCollapseButton = collapseButton.map { $0.bounds.contains($0.convert(point, from: self)) } ?? false
-            let onCard = cardViews.contains { $0.bounds.contains($0.convert(point, from: self)) }
-            if !onAddButton && !onClearButton && !onCollapseButton && !onCard {
-                onAdd?()
-                return
-            }
-        }
-        super.mouseDown(with: event)
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = NSMenu()
-        menu.appearance = NSApp.effectiveAppearance
-        let toggle = menu.addItem(
-            withTitle: isCollapsed ? "Expand \(status.title)" : "Collapse \(status.title)",
-            action: #selector(toggleCollapseClicked),
-            keyEquivalent: ""
-        )
-        toggle.target = self
-        let add = menu.addItem(withTitle: "New Task…", action: #selector(addClicked), keyEquivalent: "")
-        add.target = self
-        if clearAllButton != nil && lastTicketCount > 0 {
-            menu.addItem(.separator())
-            let clear = menu.addItem(withTitle: "Supprimer tous les tickets…", action: #selector(clearAllClicked), keyEquivalent: "")
-            clear.target = self
-        }
-        return menu
-    }
-
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        var actions: [NSAccessibilityCustomAction] = []
-        let label = isCollapsed ? "Expand \(status.title)" : "Collapse \(status.title)"
-        actions.append(
-            NSAccessibilityCustomAction(name: label) { [weak self] in
-                guard let self else { return false }
-                self.onToggleCollapse?(!self.isCollapsed)
-                return true
-            }
-        )
-        actions.append(
-            NSAccessibilityCustomAction(name: "New Task in \(status.title)") { [weak self] in
-                self?.onAdd?()
-                return true
-            }
-        )
-        return actions
-    }
-
-    @objc private func addClicked() { onAdd?() }
-
-    @objc private func clearAllClicked() { onClearAll?() }
-
-    @objc private func toggleCollapseClicked() {
-        onToggleCollapse?(!isCollapsed)
-    }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard ticketID(from: sender) != nil else { return [] }
-        isDropHighlighted = true
-        return .move
-    }
-
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        ticketID(from: sender) != nil ? .move : []
-    }
-
-    override func draggingExited(_ sender: NSDraggingInfo?) {
-        isDropHighlighted = false
-    }
-
-    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
-        isDropHighlighted = false
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        isDropHighlighted = false
-        guard let id = ticketID(from: sender) else { return false }
-        if isCollapsed {
-            onDropTicket?(id, status, nil)
-            return true
-        }
-        let point = cardsStack.convert(sender.draggingLocation, from: nil)
-        let flipped = cardsStack.isFlipped
-        var targetIndex = cardsStack.arrangedSubviews.firstIndex { flipped ? point.y < $0.frame.midY : point.y > $0.frame.midY }
-        if let rawIndex = targetIndex,
-           let sourceIndex = cardViews.firstIndex(where: { $0.ticket.id == id }),
-           sourceIndex < rawIndex {
-            targetIndex = rawIndex - 1
-        }
-        onDropTicket?(id, status, targetIndex)
-        return true
-    }
-
-    private func ticketID(from info: NSDraggingInfo) -> UUID? {
-        guard let raw = info.draggingPasteboard.string(forType: KanbanCardView.dragPasteboardType) else { return nil }
-        return UUID(uuidString: raw)
+    @objc private func showOptions() {
+        makeOptionsMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: optionsButton.isFlipped ? optionsButton.bounds.height + 4 : -4), in: optionsButton)
     }
 }

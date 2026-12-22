@@ -247,10 +247,14 @@ final class WorkspaceWindowTests: XCTestCase {
 
         workspace.showKanban()
         assertWindowBounded("Kanban collapsed @1040", expectedWidth: 1040)
-        workspace.detail.kanban.setRejectedColumnCollapsed(false)
+        workspace.detail.kanban.setShowsRejected(true)
         assertWindowBounded("Kanban expanded @1040", expectedWidth: 1040)
-        workspace.detail.kanban.setRejectedColumnCollapsed(true)
+        workspace.detail.kanban.setShowsRejected(false)
+        workspace.detail.kanban.openTicket(denseTicket)
+        assertWindowBounded("Kanban panel @1040", expectedWidth: 1040)
         resetWidth(640)
+        assertWindowBounded("Kanban panel @640", expectedWidth: 640)
+        workspace.detail.kanban.closePanel()
         assertWindowBounded("Kanban collapsed @640", expectedWidth: 640)
 
         // When wide enough, Kanban columns still expand to fill the visible scroll width.
@@ -345,7 +349,7 @@ final class WorkspaceWindowTests: XCTestCase {
 
         // Round-trip Kanban (expanded) -> back to split terminals: right pane stays inside window
         workspace.showKanban()
-        workspace.detail.kanban.setRejectedColumnCollapsed(false)
+        workspace.detail.kanban.setShowsRejected(true)
         assertWindowBounded("Kanban round-trip @1040", expectedWidth: 1040)
         workspace.leaveTab()
         workspace.render(focus: false)

@@ -615,7 +615,8 @@ final class WorkspaceController: NSSplitViewController {
         detail.showTab(tab)
         switch tab {
         case .settings, .archivedProjects: sidebar.setContext(detail.settingsPanel.navigation, keepsAgents: false)
-        case .kanban, .factory: sidebar.setContext(nil)
+        case .kanban: sidebar.setContext(detail.kanban.filterView)
+        case .factory: sidebar.setContext(nil)
         }
         if tab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshSidebarAgents()

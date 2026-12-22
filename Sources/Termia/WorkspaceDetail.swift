@@ -154,6 +154,7 @@ final class WorkspaceDetail: NSViewController {
         sidebarCollapsed = collapsed
         if isViewLoaded { panel.setSidebarCollapsed(collapsed) }
         settingsPanel.setSidebarCollapsed(collapsed)
+        kanban.setSidebarCollapsed(collapsed)
     }
 
     func setHeaderInset(_ inset: CGFloat) {

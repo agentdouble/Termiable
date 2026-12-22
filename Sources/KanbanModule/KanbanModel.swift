@@ -14,24 +14,12 @@ public enum KanbanStatus: String, Codable, CaseIterable, Equatable, Sendable {
     public var title: String {
         switch self {
         case .rejected: return "Idées refusées"
-        case .ideas: return "Idées agent"
-        case .todo: return "Todo"
-        case .inProgress: return "In Progress"
-        case .review: return "Review"
-        case .merge: return "Merge"
-        case .done: return "Done"
-        }
-    }
-
-    public var shortTitle: String {
-        switch self {
-        case .rejected: return "Refusées"
         case .ideas: return "Idées"
-        case .todo: return "Todo"
-        case .inProgress: return "In Progress"
-        case .review: return "Review"
-        case .merge: return "Merge"
-        case .done: return "Done"
+        case .todo: return "À faire"
+        case .inProgress: return "En cours"
+        case .review: return "Relecture"
+        case .merge: return "Fusion"
+        case .done: return "Terminé"
         }
     }
 

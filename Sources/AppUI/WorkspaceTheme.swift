@@ -330,6 +330,9 @@ public final class WorkspacePopUpButton: NSPopUpButton {
         focusRingType = .none
     }
 
+    /// The button is drawn to its bounds, unlike the system bezel these insets describe.
+    public override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     private var preferredHeight: CGFloat {
         controlSize == .small ? 26 : 28
     }
@@ -435,14 +438,22 @@ public final class WorkspacePopUpButton: NSPopUpButton {
         var x = horizontalInset
         if let itemImage = selectedItem?.image {
             let iconSize: CGFloat = controlSize == .small ? 12 : 13
-            let rect = NSRect(x: x, y: ((bounds.height - iconSize) / 2).rounded(), width: iconSize, height: iconSize)
-            let tinted = NSImage(size: rect.size, flipped: false) { drawRect in
-                itemImage.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
-                iconColor.setFill()
-                drawRect.fill(using: .sourceIn)
-                return true
+            // Colored images, such as project swatches, keep their size and color.
+            let tints = itemImage.isTemplate
+            let size = tints ? NSSize(width: iconSize, height: iconSize)
+                : NSSize(width: min(iconSize, itemImage.size.width), height: min(iconSize, itemImage.size.height))
+            let rect = NSRect(x: x + ((iconSize - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
+                              width: size.width, height: size.height)
+            if tints {
+                NSImage(size: rect.size, flipped: false) { drawRect in
+                    itemImage.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1)
+                    iconColor.setFill()
+                    drawRect.fill(using: .sourceIn)
+                    return true
+                }.draw(in: rect)
+            } else {
+                itemImage.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
-            tinted.draw(in: rect)
             x += iconSize + 6
         }
 

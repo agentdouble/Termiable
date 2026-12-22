@@ -379,7 +379,7 @@ extension WorkspaceController {
             updatedAt: now
         )
         if kanbanTarget.isRemote {
-            runRemoteKanbanMutation(errorTitle: "Couldn’t save Kanban ticket") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "La tâche n’a pas pu être enregistrée") { connection, bridge in
                 try bridge.createTicket(connection, ticket: ticket)
             } onSuccess: { [weak self] in
                 self?.detail.kanban.handleTicketCreated(ticket)
@@ -392,7 +392,7 @@ extension WorkspaceController {
             }
             detail.kanban.handleTicketCreated(ticket)
         } catch {
-            showError("Couldn’t save Kanban ticket", error)
+            showError("La tâche n’a pas pu être enregistrée", error)
         }
     }
 
@@ -461,7 +461,7 @@ extension WorkspaceController {
                         }
                         if let firstError {
                             self.detail.kanban.setRemoteSyncState(.error(firstError.localizedDescription))
-                            self.showError("Couldn’t save Kanban ticket", firstError)
+                            self.showError("La tâche n’a pas pu être enregistrée", firstError)
                         } else {
                             self.detail.kanban.setRemoteSyncState(.idle)
                         }
@@ -470,7 +470,7 @@ extension WorkspaceController {
                             self.detail.kanban.handleTicketCreated(last)
                         }
                     } else if let firstError {
-                        self.showError("Couldn’t save Kanban ticket", firstError)
+                        self.showError("La tâche n’a pas pu être enregistrée", firstError)
                     }
                     completion(created)
                 }
@@ -486,7 +486,7 @@ extension WorkspaceController {
             }
             completion(tickets)
         } catch {
-            showError("Couldn’t save Kanban ticket", error)
+            showError("La tâche n’a pas pu être enregistrée", error)
             completion([])
         }
     }
@@ -496,7 +496,7 @@ extension WorkspaceController {
         guard !content.title.isEmpty else { return }
         if kanbanTarget.isRemote {
             let now = Date()
-            runRemoteKanbanMutation(errorTitle: "Couldn’t update Kanban ticket") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "La tâche n’a pas pu être modifiée") { connection, bridge in
                 try bridge.updateTicket(connection, id: id, title: content.title, description: content.description, draft: draft, updatedAt: now)
             } onSuccess: { [weak self] in
                 self?.detail.kanban.handleTicketUpdated(id: id)
@@ -560,7 +560,7 @@ extension WorkspaceController {
             }
             detail.kanban.handleTicketUpdated(id: id)
         } catch {
-            showError("Couldn’t update Kanban ticket", error)
+            showError("La tâche n’a pas pu être modifiée", error)
         }
     }
 
@@ -568,7 +568,7 @@ extension WorkspaceController {
         if kanbanTarget.isRemote {
             let visibleIDs = detail.kanban.filteredTickets.map(\.id)
             let now = Date()
-            runRemoteKanbanMutation(errorTitle: "Couldn’t move Kanban ticket") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "La tâche n’a pas pu être déplacée") { connection, bridge in
                 try bridge.moveTicket(connection, id: id, to: status, targetIndex: targetIndex, visibleIDs: visibleIDs, updatedAt: now)
             } onSuccess: { [weak self] in
                 self?.detail.kanban.handleTicketMoved(id: id, to: status)
@@ -600,13 +600,13 @@ extension WorkspaceController {
             }
             detail.kanban.handleTicketMoved(id: id, to: status)
         } catch {
-            showError("Couldn’t move Kanban ticket", error)
+            showError("La tâche n’a pas pu être déplacée", error)
         }
     }
 
     func deleteKanbanTicket(id: UUID) {
         if kanbanTarget.isRemote {
-            runRemoteKanbanMutation(errorTitle: "Couldn’t delete Kanban ticket") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "La tâche n’a pas pu être supprimée") { connection, bridge in
                 try bridge.deleteTicket(connection, id: id)
             } onSuccess: { [weak self] in
                 self?.detail.kanban.handleTicketDeleted()
@@ -619,14 +619,14 @@ extension WorkspaceController {
             }
             detail.kanban.handleTicketDeleted()
         } catch {
-            showError("Couldn’t delete Kanban ticket", error)
+            showError("La tâche n’a pas pu être supprimée", error)
         }
     }
 
     func deleteKanbanTickets(ids: [UUID]) {
         guard !ids.isEmpty else { return }
         if kanbanTarget.isRemote {
-            runRemoteKanbanMutation(errorTitle: "Couldn’t delete Kanban tickets") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "Les tâches n’ont pas pu être supprimées") { connection, bridge in
                 try bridge.deleteTickets(connection, ids: ids)
             } onSuccess: { [weak self] in
                 self?.detail.kanban.handleTicketDeleted()
@@ -640,14 +640,14 @@ extension WorkspaceController {
             }
             detail.kanban.handleTicketDeleted()
         } catch {
-            showError("Couldn’t delete Kanban tickets", error)
+            showError("Les tâches n’ont pas pu être supprimées", error)
         }
     }
 
     func setKanbanProjectPaused(_ paused: Bool, name: String, path: String?) {
         if kanbanTarget.isRemote {
             let now = Date()
-            runRemoteKanbanMutation(errorTitle: "Couldn’t update Kanban pause state") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "La pause n’a pas pu être modifiée") { connection, bridge in
                 try bridge.setProjectPaused(connection, paused: paused, name: name, path: path, updatedAt: now)
             }
             return
@@ -659,14 +659,14 @@ extension WorkspaceController {
                 doc.pause = state
             }
         } catch {
-            showError("Couldn’t update Kanban pause state", error)
+            showError("La pause n’a pas pu être modifiée", error)
         }
     }
 
     func setKanbanAllPaused(_ paused: Bool, clearProjects: Bool = false) {
         if kanbanTarget.isRemote {
             let now = Date()
-            runRemoteKanbanMutation(errorTitle: "Couldn’t update Kanban pause state") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "La pause n’a pas pu être modifiée") { connection, bridge in
                 try bridge.setAllPaused(connection, paused: paused, clearProjects: clearProjects, updatedAt: now)
             }
             return
@@ -678,14 +678,14 @@ extension WorkspaceController {
                 doc.pause = state
             }
         } catch {
-            showError("Couldn’t update Kanban pause state", error)
+            showError("La pause n’a pas pu être modifiée", error)
         }
     }
 
     func setKanbanTicketPaused(id: UUID, paused: Bool) {
         if kanbanTarget.isRemote {
             let now = Date()
-            runRemoteKanbanMutation(errorTitle: "Couldn’t update Kanban task pause state") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "La pause de la tâche n’a pas pu être modifiée") { connection, bridge in
                 try bridge.setTicketPaused(connection, id: id, paused: paused, updatedAt: now)
             } onSuccess: { [weak self] in
                 self?.detail.kanban.handleTicketUpdated(id: id)
@@ -710,14 +710,14 @@ extension WorkspaceController {
             }
             detail.kanban.handleTicketUpdated(id: id)
         } catch {
-            showError("Couldn’t update Kanban task pause state", error)
+            showError("La pause de la tâche n’a pas pu être modifiée", error)
         }
     }
 
     func resumeKanbanTicket(id: UUID) {
         if kanbanTarget.isRemote {
             let now = Date()
-            runRemoteKanbanMutation(errorTitle: "Couldn’t resume Kanban task") { connection, bridge in
+            runRemoteKanbanMutation(errorTitle: "La tâche n’a pas pu être reprise") { connection, bridge in
                 try bridge.resumeTicket(connection, id: id, updatedAt: now)
             } onSuccess: { [weak self] in
                 self?.detail.kanban.handleTicketUpdated(id: id)
@@ -738,7 +738,7 @@ extension WorkspaceController {
             }
             detail.kanban.handleTicketUpdated(id: id)
         } catch {
-            showError("Couldn’t resume Kanban task", error)
+            showError("La tâche n’a pas pu être reprise", error)
         }
     }
 
@@ -796,7 +796,7 @@ extension WorkspaceController {
         if case .remote(let connection) = activeTarget {
             let keysToRemove = removeKeys
             if activeTarget == kanbanTarget {
-                runRemoteKanbanMutation(errorTitle: "Couldn’t update project card color") { conn, bridge in
+                runRemoteKanbanMutation(errorTitle: "La couleur du projet n’a pas pu être modifiée") { conn, bridge in
                     try bridge.setProjectColor(conn, color: color, projectKey: normalizedKey, removeKeys: keysToRemove)
                 }
             } else {
@@ -806,7 +806,7 @@ extension WorkspaceController {
                         _ = try bridge.setProjectColor(connection, color: color, projectKey: normalizedKey, removeKeys: keysToRemove)
                     } catch {
                         DispatchQueue.main.async {
-                            self?.showError("Couldn’t update project card color", error)
+                            self?.showError("La couleur du projet n’a pas pu être modifiée", error)
                         }
                     }
                 }
@@ -827,7 +827,7 @@ extension WorkspaceController {
                 doc.projectColors = colors
             }
         } catch {
-            showError("Couldn’t update project card color", error)
+            showError("La couleur du projet n’a pas pu être modifiée", error)
         }
     }
 

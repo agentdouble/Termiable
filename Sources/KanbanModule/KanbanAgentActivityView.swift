@@ -186,7 +186,7 @@ public final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
             .cursor: NSCursor.pointingHand,
         ]
         markdownView.delegate = self
-        markdownView.setAccessibilityLabel("Agent activity")
+        markdownView.setAccessibilityLabel("Activité de l’agent")
         markdownView.setAccessibilityIdentifier("kanban.sheet.activity.markdown")
         markdownScroll.documentView = markdownView
         rightPane.addSubview(markdownScroll)
@@ -214,7 +214,7 @@ public final class KanbanAgentActivityView: NSView, NSTextViewDelegate {
         rawTextView.minSize = NSSize(width: 0, height: 120)
         rawTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         rawTextView.textContainer?.widthTracksTextView = true
-        rawTextView.setAccessibilityLabel("Raw agent log")
+        rawTextView.setAccessibilityLabel("Log brut de l’agent")
         rawTextView.setAccessibilityIdentifier("kanban.sheet.activity.raw")
         rawScroll.documentView = rawTextView
         rightPane.addSubview(rawScroll)

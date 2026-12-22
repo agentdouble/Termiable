@@ -251,50 +251,173 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(decoded.tickets.first?.requestText, "Single field payload\nSecond line")
     }
 
-    @MainActor func testSingleFieldTicketSheetSubmissionAndAccessibility() throws {
+    @MainActor func testComposerCreatesTaskInlineAndKeepsDraftAcrossColumns() throws {
         _ = NSApplication.shared
         let project = KanbanProjectOption(id: UUID(), name: "mimpli", path: "/tmp/mimpli")
-        let sheet = KanbanTicketSheet(existing: nil, projects: [project], defaultStatus: .inProgress, defaultProjectID: project.id)
-        _ = sheet.view
+        let other = KanbanProjectOption(id: UUID(), name: "notes", path: "/tmp/notes")
+        let kanban = KanbanController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = kanban
+        defer { window.close() }
+        kanban.update(tickets: [], projects: [project, other])
+        kanban.setProjectFilter(project.id)
 
-        // Only the single request text view is shown in create mode (no separate editable title NSTextField).
-        func editableTextFields(in view: NSView) -> [NSTextField] {
-            var found: [NSTextField] = []
-            if let field = view as? NSTextField, field.isEditable { found.append(field) }
-            for child in view.subviews { found.append(contentsOf: editableTextFields(in: child)) }
-            return found
-        }
-        XCTAssertTrue(editableTextFields(in: sheet.view).isEmpty)
-        XCTAssertEqual(sheet.requestView.accessibilityLabel(), "Task")
-        XCTAssertEqual(sheet.requestView.accessibilityIdentifier(), "kanban.sheet.request")
-        XCTAssertFalse(sheet.submitButton.isEnabled)
+        kanban.newButton.performClick(nil)
+        let composer = try XCTUnwrap(kanban.composer)
+        XCTAssertEqual(composer.status, .todo)
+        XCTAssertTrue(window.firstResponder === composer.requestView)
+        XCTAssertEqual(composer.project.popup.titleOfSelectedItem, "mimpli")
+        XCTAssertFalse(composer.createButton.isEnabled)
 
-        // Status SegmentedPill exposes accessible radio buttons and supports arrow key selection.
-        let inProgressIndex = try XCTUnwrap(KanbanStatus.allCases.firstIndex(of: .inProgress))
-        XCTAssertFalse(sheet.statusPicker.isAccessibilityElement())
-        XCTAssertEqual(sheet.statusPicker.accessibilityRole(), .radioGroup)
-        XCTAssertEqual(sheet.statusPicker.buttons.count, KanbanStatus.allCases.count)
-        XCTAssertEqual(sheet.statusPicker.buttons[inProgressIndex].accessibilityRole(), .radioButton)
-        XCTAssertEqual(sheet.statusPicker.buttons[inProgressIndex].accessibilityValue() as? Int, 1)
-        XCTAssertEqual(sheet.statusPicker.buttons[0].accessibilityValue() as? Int, 0)
+        // A board refresh while typing keeps the text and the keyboard.
+        composer.requestView.string = "Exporter en CSV\nAvec un séparateur point-virgule"
+        XCTAssertTrue(composer.createButton.isEnabled)
+        kanban.update(tickets: [KanbanTicket(title: "Arrivée", status: .todo, projectID: project.id)], projects: [project, other])
+        XCTAssertTrue(window.firstResponder === composer.requestView)
+        XCTAssertTrue(composer.isDescendant(of: try XCTUnwrap(kanban.columnView(for: .todo))))
 
-        var submitted: KanbanTicketDraft?
-        sheet.onSubmit = { submitted = $0 }
-        sheet.requestView.string = "Improve Kanban accessibility\nSupport keyboard navigation"
-        sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.requestView))
-        XCTAssertTrue(sheet.submitButton.isEnabled)
-        sheet.submitAction()
+        // Composing in another column carries the draft over.
+        kanban.compose(in: .ideas)
+        let moved = try XCTUnwrap(kanban.composer)
+        XCTAssertEqual(moved.requestView.string, "Exporter en CSV\nAvec un séparateur point-virgule")
+        XCTAssertFalse(kanban.isNarrow(.ideas))
 
-        let draft = try XCTUnwrap(submitted)
-        XCTAssertEqual(draft.request, "Improve Kanban accessibility\nSupport keyboard navigation")
-        XCTAssertEqual(draft.status, .inProgress)
+        var created: KanbanTicketDraft?
+        kanban.onCreateTicket = { created = $0 }
+        moved.requestView.insertNewline(nil)
+        let draft = try XCTUnwrap(created)
+        XCTAssertEqual(draft.request, "Exporter en CSV\nAvec un séparateur point-virgule")
+        XCTAssertEqual(draft.status, .ideas)
         XCTAssertEqual(draft.projectID, project.id)
+        XCTAssertNil(kanban.composer)
+        XCTAssertTrue(kanban.isNarrow(.ideas))
 
-        // Editing an existing ticket with legacy title + description combines both into the single request field.
-        let legacy = KanbanTicket(title: "Legacy title", description: "Legacy details", status: .review, projectID: project.id, projectName: project.name, projectPath: project.path)
-        let editSheet = KanbanTicketSheet(existing: legacy, projects: [project], defaultStatus: legacy.status, defaultProjectID: project.id)
-        _ = editSheet.view
-        XCTAssertEqual(editSheet.requestView.string, "Legacy title\nLegacy details")
+        // The text survives until the board confirms the creation; Escape discards it.
+        kanban.compose()
+        XCTAssertEqual(kanban.composer?.requestView.string, draft.request)
+        kanban.composer?.requestView.cancelOperation(nil)
+        XCTAssertNil(kanban.composer)
+        kanban.compose()
+        XCTAssertEqual(kanban.composer?.requestView.string, "")
+    }
+
+    @MainActor func testPanelFollowsTaskAppliesActionsAtOnceAndKeepsUnsentText() throws {
+        _ = NSApplication.shared
+        let project = KanbanProjectOption(id: UUID(), name: "mimpli", path: "/tmp/mimpli")
+        var first = KanbanTicket(title: "Corriger le redimensionnement", description: "Voir la vue scindée", status: .inProgress,
+                                 projectID: project.id, projectName: project.name, projectPath: project.path, jobID: "job-1")
+        let second = KanbanTicket(title: "Ajouter un export", status: .done, projectID: project.id,
+                                  projectName: project.name, projectPath: project.path)
+        let kanban = KanbanController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = kanban
+        window.setContentSize(NSSize(width: 900, height: 600))
+        defer { window.close() }
+        kanban.update(tickets: [first, second], projects: [project])
+        window.layoutIfNeeded()
+        let columnWidth = try XCTUnwrap(kanban.columnView(for: .inProgress)).frame.width
+
+        kanban.openTicket(second)
+        window.layoutIfNeeded()
+        let secondPanel = try XCTUnwrap(kanban.panel)
+        XCTAssertEqual(secondPanel.frame.width, KanbanTicketPanel.width, accuracy: 1)
+        XCTAssertEqual(window.frame.width, 900, accuracy: 1)
+        XCTAssertFalse(secondPanel.hasAmbiguousLayout)
+        XCTAssertTrue(secondPanel.tabPicker.isHidden, "no activity without a job")
+        XCTAssertTrue(secondPanel.pauseButton.isHidden, "a finished task cannot be paused")
+        XCTAssertEqual(try XCTUnwrap(kanban.columnView(for: .inProgress)).frame.width, columnWidth, accuracy: 1,
+                       "opening a task must not move the board")
+        // The opened card stays reachable beside the panel.
+        let card = try XCTUnwrap(kanban.cardViews(in: .done).first)
+        XCTAssertTrue(card.isSelected)
+        XCTAssertLessThanOrEqual(card.convert(card.bounds, to: kanban.view).maxX, secondPanel.frame.minX + 1)
+
+        // An unsent reply waits for the task to be opened again.
+        secondPanel.replyView.string = "Ne pas oublier les accents"
+        kanban.openTicket(first)
+        kanban.openTicket(second)
+        XCTAssertEqual(kanban.panel?.replyView.string, "Ne pas oublier les accents")
+
+        kanban.openTicket(first)
+        let panel = try XCTUnwrap(kanban.panel)
+        XCTAssertFalse(panel.tabPicker.isHidden)
+        var moves: [KanbanStatus] = []
+        kanban.onMoveTicket = { _, status, _ in moves.append(status) }
+        panel.statusPopup.selectItem(withTitle: "Relecture")
+        _ = panel.statusPopup.sendAction(panel.statusPopup.action, to: panel.statusPopup.target)
+        XCTAssertEqual(moves, [.review])
+
+        // SoftwareFactory updates the task while a reply is being typed.
+        window.makeFirstResponder(panel.replyView)
+        panel.replyView.string = "Raccourci"
+        first.needsAttention = true
+        first.error = "Quel raccourci faut-il utiliser ?"
+        first.replies = [KanbanReply(text: "Commencer par le terminal")]
+        kanban.update(tickets: [first, second], projects: [project])
+        XCTAssertTrue(kanban.panel === panel)
+        XCTAssertEqual(panel.replyView.string, "Raccourci")
+        XCTAssertTrue(window.firstResponder === panel.replyView)
+        XCTAssertEqual(panel.messages, [KanbanMessage(author: "Vous", text: "Commencer par le terminal"),
+                                        KanbanMessage(author: "Agent", text: "Quel raccourci faut-il utiliser ?")])
+
+        // Closing the panel saves an edit in progress; Escape in the editor drops it.
+        var saved: [KanbanTicketDraft] = []
+        kanban.onUpdateTicket = { _, draft in saved.append(draft) }
+        panel.beginEditing()
+        panel.requestView.string = "Titre abandonné"
+        panel.requestView.cancelOperation(nil)
+        XCTAssertFalse(panel.isEditing)
+        panel.beginEditing()
+        panel.requestView.string = "Titre corrigé"
+        panel.closeButton.performClick(nil)
+        XCTAssertNil(kanban.panel)
+        XCTAssertEqual(saved.map(\.request), ["Titre corrigé"])
+        XCTAssertEqual(kanban.boardScroll.trailingRoom, 0)
+
+        // The panel leaves with its task.
+        kanban.openTicket(first)
+        kanban.update(tickets: [second], projects: [project])
+        XCTAssertNil(kanban.panel)
+    }
+
+    @MainActor func testFilterListShowsWaitingProjectsAndDrivesTheBoard() throws {
+        _ = NSApplication.shared
+        let alpha = KanbanProjectOption(id: UUID(), name: "alpha", path: "/tmp/alpha")
+        let beta = KanbanProjectOption(id: UUID(), name: "beta", path: "/tmp/beta")
+        let gamma = KanbanProjectOption(id: UUID(), name: "gamma", path: "/tmp/gamma")
+        var question = KanbanTicket(title: "Question", status: .inProgress, projectPath: alpha.path, jobID: "job")
+        question.needsAttention = true
+        var finished = KanbanTicket(title: "Ancienne erreur", status: .done, projectPath: gamma.path)
+        finished.error = "Échec déjà traité"
+        let kanban = KanbanController()
+        _ = kanban.view
+        kanban.update(tickets: [question, finished, KanbanTicket(title: "Libre", status: .todo, projectID: beta.id)],
+                      projects: [alpha, beta, gamma],
+                      pauseState: KanbanPauseState(all: false, projects: [KanbanPausedProject(name: "beta", path: beta.path)]))
+
+        let rows = kanban.filterView.rowButtons
+        XCTAssertEqual(rows.map(\.title), ["Tous les projets", "alpha", "beta", "gamma"])
+        XCTAssertEqual(rows.map(\.signView.sign), [.none, .waiting, .paused, .none])
+        XCTAssertTrue(rows[0].isSelected)
+        XCTAssertEqual(kanban.titleLabel.stringValue, "Tous les projets")
+        XCTAssertNotNil(kanban.cardViews(in: .inProgress).first?.projectLabel)
+
+        rows[1].performClick(nil)
+        XCTAssertEqual(kanban.selectedProjectID, alpha.id)
+        XCTAssertEqual(kanban.titleLabel.stringValue, "alpha")
+        XCTAssertTrue(kanban.filterView.rowButtons[1].isSelected)
+        XCTAssertEqual(kanban.cards(in: .inProgress).map(\.title), ["Question"])
+        XCTAssertNil(kanban.cardViews(in: .inProgress).first?.projectLabel, "the project is implied by the filter")
+
+        // Without the sidebar, the bar offers the same choice.
+        kanban.setSidebarCollapsed(true)
+        XCTAssertTrue(kanban.titleLabel.isHidden)
+        XCTAssertFalse(kanban.barProjectFilter.isHidden)
+        XCTAssertEqual(kanban.barProjectFilter.titleOfSelectedItem, "alpha")
     }
 
     @MainActor func testDoubleClickInColumnCreatesNewTaskAndIgnoresCards() throws {
@@ -312,8 +435,10 @@ final class KanbanTests: XCTestCase {
         kanban.update(tickets: [existing], projects: [])
         window.layoutIfNeeded()
 
-        var openedStatuses: [KanbanStatus] = []
-        kanban.presentEditorSheetOverride = { _, status in openedStatuses.append(status) }
+        func composingStatus() -> KanbanStatus? {
+            defer { kanban.composer?.cancelButton.performClick(nil) }
+            return kanban.composer?.status
+        }
 
         func doubleClick(at locationInWindow: NSPoint, on target: NSView) throws {
             let event = try XCTUnwrap(NSEvent.mouseEvent(
@@ -330,30 +455,33 @@ final class KanbanTests: XCTestCase {
             target.mouseDown(with: event)
         }
 
-        // Double-click empty area of the Review column -> opens New Task sheet with .review status.
+        // Empty columns are strips; an opened one composes on double-click.
+        kanban.openColumn(.review)
+        window.layoutIfNeeded()
         let reviewBody = try XCTUnwrap(kanban.columnBodyView(for: .review))
         let reviewPoint = reviewBody.convert(NSPoint(x: reviewBody.bounds.midX, y: reviewBody.bounds.midY), to: nil)
         try doubleClick(at: reviewPoint, on: reviewBody)
-        XCTAssertEqual(openedStatuses, [.review])
+        XCTAssertEqual(composingStatus(), .review)
+        window.layoutIfNeeded()
 
-        // Double-click empty area below cards in Todo column -> opens New Task sheet with .todo status.
         let todoBody = try XCTUnwrap(kanban.columnBodyView(for: .todo))
         let card = try XCTUnwrap(kanban.cardViews(in: .todo).first)
         XCTAssertGreaterThan(todoBody.bounds.height, card.bounds.height + 100)
         let todoEmptyPoint = todoBody.convert(NSPoint(x: todoBody.bounds.midX, y: todoBody.bounds.maxY - 12), to: nil)
         try doubleClick(at: todoEmptyPoint, on: todoBody)
-        XCTAssertEqual(openedStatuses, [.review, .todo])
+        XCTAssertEqual(composingStatus(), .todo)
+        window.layoutIfNeeded()
 
-        // Double-click directly on an existing card must NOT open a new task sheet via column double-click.
+        // A double-click on a card never composes.
         let cardPoint = card.convert(NSPoint(x: card.bounds.midX, y: card.bounds.midY), to: nil)
         try doubleClick(at: cardPoint, on: todoBody)
-        XCTAssertEqual(openedStatuses, [.review, .todo])
+        XCTAssertNil(composingStatus())
 
-        // Double-click on a column header (outside any button) also opens New Task for that column.
-        let doneColumn = try XCTUnwrap(kanban.columnView(for: .done))
-        let doneHeaderPoint = doneColumn.convert(NSPoint(x: doneColumn.bounds.midX, y: doneColumn.bounds.maxY - 18), to: nil)
-        try doubleClick(at: doneHeaderPoint, on: doneColumn)
-        XCTAssertEqual(openedStatuses, [.review, .todo, .done])
+        // The header composes too.
+        let todoColumn = try XCTUnwrap(kanban.columnView(for: .todo))
+        let headerPoint = todoColumn.convert(NSPoint(x: todoColumn.bounds.midX, y: todoColumn.bounds.maxY - 12), to: nil)
+        try doubleClick(at: headerPoint, on: todoColumn)
+        XCTAssertEqual(composingStatus(), .todo)
     }
 
     @MainActor func testKanbanKeyboardNavigationMoveAndAccessibilityMetadata() throws {
@@ -392,8 +520,8 @@ final class KanbanTests: XCTestCase {
 
         let todoColumn = try XCTUnwrap(controller.detail.kanban.columnView(for: .todo))
         XCTAssertEqual(todoColumn.accessibilityRole(), .group)
-        XCTAssertEqual(todoColumn.accessibilityLabel(), "Todo, 2 tasks")
-        XCTAssertTrue((todoColumn.accessibilityCustomActions() ?? []).contains { $0.name == "New Task in Todo" })
+        XCTAssertEqual(todoColumn.accessibilityLabel(), "À faire, 2 tâches")
+        XCTAssertTrue((todoColumn.accessibilityCustomActions() ?? []).contains { $0.name == "Nouvelle tâche dans À faire" })
 
         let todoCards = controller.detail.kanban.cardViews(in: .todo)
         XCTAssertEqual(todoCards.count, 2)
@@ -401,17 +529,17 @@ final class KanbanTests: XCTestCase {
         XCTAssertTrue(firstCard.acceptsFirstResponder)
         XCTAssertTrue(firstCard.canBecomeKeyView)
         XCTAssertEqual(firstCard.accessibilityRole(), .button)
-        XCTAssertEqual(firstCard.accessibilityRoleDescription(), "Kanban task")
+        XCTAssertEqual(firstCard.accessibilityRoleDescription(), "Tâche")
         XCTAssertEqual(firstCard.accessibilityLabel(), "First task")
         let summary = try XCTUnwrap(firstCard.accessibilityValue() as? String)
-        XCTAssertTrue(summary.contains("Needs attention: Confirm label"))
+        XCTAssertTrue(summary.contains("en attente de réponse : Confirm label"))
         XCTAssertTrue(summary.contains("PR #42"))
         let actionNames = (firstCard.accessibilityCustomActions() ?? []).map(\.name)
-        XCTAssertTrue(actionNames.contains("Edit Task"))
-        XCTAssertTrue(actionNames.contains("Move to In Progress"))
-        XCTAssertTrue(actionNames.contains("Move Down"))
-        XCTAssertTrue(actionNames.contains("Open PR #42"))
-        XCTAssertTrue(actionNames.contains("Delete Task"))
+        XCTAssertTrue(actionNames.contains("Répondre"))
+        XCTAssertTrue(actionNames.contains("Déplacer vers En cours"))
+        XCTAssertTrue(actionNames.contains("Descendre"))
+        XCTAssertTrue(actionNames.contains("Ouvrir PR #42"))
+        XCTAssertTrue(actionNames.contains("Supprimer"))
 
         func keyEvent(_ keyCode: UInt16, chars: String = "", modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
             try XCTUnwrap(NSEvent.keyEvent(
@@ -450,25 +578,31 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(controller.detail.kanban.cards(in: .inProgress).map(\.title), ["Second task"])
         XCTAssertEqual((window.firstResponder as? KanbanCardView)?.ticket.title, "Second task")
 
-        // Pressing 'n' on a focused card opens New Task for that card's column.
-        var openedNewStatus: KanbanStatus?
+        // 'n' on a focused card composes in its column.
         let currentCard = try XCTUnwrap(window.firstResponder as? KanbanCardView)
-        controller.detail.kanban.presentEditorSheetOverride = { _, status in
-            openedNewStatus = status
-        }
         currentCard.keyDown(with: try keyEvent(45, chars: "n"))
-        XCTAssertEqual(openedNewStatus, .inProgress)
+        let composer = try XCTUnwrap(controller.detail.kanban.composer)
+        XCTAssertEqual(composer.status, .inProgress)
+        composer.requestView.cancelOperation(nil)
 
-        // accessibilityPerformPress opens edit sheet for the card.
-        var openedEdit = false
-        controller.detail.kanban.presentEditorSheetOverride = { sheet, _ in
-            openedEdit = sheet.requestView.string == "Second task"
-        }
-        XCTAssertTrue(currentCard.accessibilityPerformPress())
-        XCTAssertTrue(openedEdit)
+        // Return opens the task ready for a reply; closing it gives the keyboard back to the card.
+        currentCard.keyDown(with: try keyEvent(36))
+        let panel = try XCTUnwrap(controller.detail.kanban.panel)
+        XCTAssertEqual(panel.titleLabel.stringValue, "Second task")
+        XCTAssertTrue(window.firstResponder === panel.replyView)
+        panel.replyView.cancelOperation(nil)
+        XCTAssertNil(controller.detail.kanban.panel)
+        XCTAssertEqual((window.firstResponder as? KanbanCardView)?.ticket.title, "Second task")
+
+        // Deleting asks first.
+        currentCard.keyDown(with: try keyEvent(51, modifiers: [.command]))
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        XCTAssertEqual(controller.detail.kanban.tickets.count, 3)
+        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        XCTAssertEqual(controller.detail.kanban.tickets.map(\.title), ["First task", "Third task"])
     }
 
-    @MainActor func testReviewAndAttentionFeedbackSheetAndControlAPI() async throws {
+    @MainActor func testReviewAndAttentionRepliesAndControlAPI() async throws {
         _ = NSApplication.shared
         let project = KanbanProjectOption(id: UUID(), name: "demo", path: "/tmp/demo")
 
@@ -487,37 +621,32 @@ final class KanbanTests: XCTestCase {
         )
         XCTAssertTrue(reviewTicket.canSendFeedback)
 
-        let reviewSheet = KanbanTicketSheet(existing: reviewTicket, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
-        _ = reviewSheet.view
-        XCTAssertNotNil(reviewSheet.feedbackView.superview)
-        XCTAssertEqual(reviewSheet.feedbackView.accessibilityIdentifier(), "kanban.sheet.feedback")
-        XCTAssertEqual(reviewSheet.feedbackView.placeholder, "Request changes…")
-        XCTAssertNil(reviewSheet.agentMessageView.superview)
-        XCTAssertFalse(reviewSheet.sendFeedbackButton.isEnabled)
+        let reviewPanel = KanbanTicketPanel(ticket: reviewTicket, projects: [project])
+        XCTAssertEqual(reviewPanel.replyView.placeholder, "Demander des modifications")
+        XCTAssertTrue(reviewPanel.messages.isEmpty)
+        XCTAssertFalse(reviewPanel.sendButton.isEnabled)
 
         var submitted: KanbanTicketDraft?
-        reviewSheet.onSubmit = { submitted = $0 }
-        reviewSheet.feedbackView.string = "Align button to the right"
-        reviewSheet.textDidChange(Notification(name: NSText.didChangeNotification, object: reviewSheet.feedbackView))
-        XCTAssertTrue(reviewSheet.sendFeedbackButton.isEnabled)
-        reviewSheet.sendFeedbackAction()
+        reviewPanel.onSubmit = { submitted = $0 }
+        reviewPanel.replyView.string = "Align button to the right"
+        XCTAssertTrue(reviewPanel.sendButton.isEnabled)
+        reviewPanel.sendReply()
+        XCTAssertEqual(reviewPanel.replyView.string, "")
 
         let draft = try XCTUnwrap(submitted)
         XCTAssertEqual(draft.request, "Add export button\nCSV export in toolbar")
         XCTAssertEqual(draft.status, .inProgress)
-        XCTAssertEqual(draft.progress, "Revision requested…")
+        XCTAssertEqual(draft.progress, "Modifications demandées…")
         XCTAssertEqual(draft.reviewFeedback, "Align button to the right")
         XCTAssertFalse(draft.needsAttention)
         XCTAssertNil(draft.error)
 
-        // Saving without typing feedback keeps .review and does not set reviewFeedback
-        let emptySheet = KanbanTicketSheet(existing: reviewTicket, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
-        _ = emptySheet.view
-        var savedOnly: KanbanTicketDraft?
-        emptySheet.onSubmit = { savedOnly = $0 }
-        emptySheet.submitAction()
-        XCTAssertEqual(savedOnly?.status, .review)
-        XCTAssertNil(savedOnly?.reviewFeedback)
+        // Nothing is submitted without a reply or an actual edit.
+        submitted = nil
+        reviewPanel.sendReply()
+        reviewPanel.beginEditing()
+        reviewPanel.saveEditing()
+        XCTAssertNil(submitted)
 
         // 2. Attention card (question/issue waiting for reply) shows full readable agent message + multiline Reply + card Reply pill
         let longQuestion = "Ce dépôt ne contient que trois agents : coordinateur, workers et vérificateur.\nFaut-il créer un chasseur de bug ou seulement désactiver le vérificateur ?"
@@ -533,62 +662,46 @@ final class KanbanTests: XCTestCase {
         )
         XCTAssertTrue(clarifyTicket.canSendFeedback)
 
-        // Card exposes an explicit Reply button & accessibility action for attention tickets
+        // The card shows one sign; replying lives in its menu.
         let clarifyCard = KanbanCardView(ticket: clarifyTicket, showProject: true)
-        XCTAssertNotNil(clarifyCard.replyButton)
-        XCTAssertEqual(clarifyCard.replyButton?.accessibilityLabel(), "Reply to agent")
+        XCTAssertEqual(clarifyCard.signView.sign, .waiting)
         var repliedFromCard = false
-        clarifyCard.onReply = { ticket in repliedFromCard = (ticket.id == clarifyTicket.id) }
-        clarifyCard.replyButton?.performClick(nil)
+        clarifyCard.actions.reply = { ticket in repliedFromCard = (ticket.id == clarifyTicket.id) }
+        (clarifyCard.makeContextMenu().item(withTitle: "Répondre") as? ActionMenuItem)?.run()
         XCTAssertTrue(repliedFromCard)
-        XCTAssertTrue((clarifyCard.accessibilityCustomActions() ?? []).contains { $0.name == "Reply to Agent" })
+        XCTAssertTrue((clarifyCard.accessibilityCustomActions() ?? []).contains { $0.name == "Répondre" })
 
-        let replySheet = KanbanTicketSheet(existing: clarifyTicket, projects: [project], defaultStatus: .inProgress, defaultProjectID: project.id)
-        _ = replySheet.view
-        XCTAssertNotNil(replySheet.agentMessageView.superview)
-        XCTAssertEqual(replySheet.agentMessageView.string, longQuestion)
-        XCTAssertFalse(replySheet.agentMessageView.isEditable)
-        XCTAssertTrue(replySheet.agentMessageView.isSelectable)
-        XCTAssertNotNil(replySheet.feedbackView.superview)
-        XCTAssertEqual(replySheet.feedbackView.placeholder, "Reply to agent…")
+        let replyPanel = KanbanTicketPanel(ticket: clarifyTicket, projects: [project])
+        XCTAssertEqual(replyPanel.messages, [KanbanMessage(author: "Agent", text: longQuestion)])
+        XCTAssertEqual(replyPanel.replyView.placeholder, "Répondre à l’agent")
 
-        // Saving attention ticket without replying preserves the agent message
-        var unchangedDraft: KanbanTicketDraft?
-        replySheet.onSubmit = { unchangedDraft = $0 }
-        replySheet.submitAction()
-        XCTAssertEqual(unchangedDraft?.error, longQuestion)
-        XCTAssertEqual(unchangedDraft?.needsAttention, true)
-        XCTAssertNil(unchangedDraft?.reviewFeedback)
-
-        // Pressing Return in feedbackView sends multiline reply and clears attention
+        // Editing the text without replying preserves the agent message
         var replyDraft: KanbanTicketDraft?
-        replySheet.onSubmit = { replyDraft = $0 }
-        replySheet.feedbackView.string = "Désactiver uniquement le vérificateur\nPar projet via sfactory init"
-        replySheet.textDidChange(Notification(name: NSText.didChangeNotification, object: replySheet.feedbackView))
-        replySheet.feedbackView.insertNewline(nil)
+        replyPanel.onSubmit = { replyDraft = $0 }
+        replyPanel.beginEditing()
+        replyPanel.requestView.string = "Choose a theme"
+        replyPanel.saveEditing()
+        XCTAssertEqual(replyDraft?.error, longQuestion)
+        XCTAssertEqual(replyDraft?.needsAttention, true)
+        XCTAssertNil(replyDraft?.reviewFeedback)
+        XCTAssertEqual(replyDraft?.changedFields, [])
+
+        // Return sends the multiline reply and clears attention
+        replyPanel.replyView.string = "Désactiver uniquement le vérificateur\nPar projet via sfactory init"
+        replyPanel.replyView.insertNewline(nil)
         XCTAssertEqual(replyDraft?.reviewFeedback, "Désactiver uniquement le vérificateur\nPar projet via sfactory init")
-        XCTAssertEqual(replyDraft?.progress, "Reply sent…")
+        XCTAssertEqual(replyDraft?.progress, "Réponse envoyée…")
         XCTAssertEqual(replyDraft?.status, .inProgress)
         XCTAssertFalse(replyDraft?.needsAttention ?? true)
         XCTAssertNil(replyDraft?.error)
 
-        // 3. Every existing ticket (including Idées agent and non-SF cards) supports replying directly
+        // 3. A task without a job accepts a note but has no agent to answer
         let plainReview = KanbanTicket(title: "Manual review", status: .review)
         XCTAssertFalse(plainReview.canSendFeedback)
-        let plainCard = KanbanCardView(ticket: plainReview, showProject: true)
-        XCTAssertNotNil(plainCard.replyButton)
-        XCTAssertEqual(plainCard.replyButton?.title, "Reply")
-        let plainSheet = KanbanTicketSheet(existing: plainReview, projects: [project], defaultStatus: .review, defaultProjectID: project.id)
-        _ = plainSheet.view
-        XCTAssertNotNil(plainSheet.feedbackView.superview)
-        XCTAssertEqual(plainSheet.feedbackView.placeholder, "Reply…")
-        XCTAssertNil(plainSheet.agentMessageView.superview)
-        XCTAssertNil(plainSheet.repliesView.superview)
-
-        // Create mode (existing == nil) stays single-field without reply section
-        let newSheet = KanbanTicketSheet(existing: nil, projects: [project], defaultStatus: .todo, defaultProjectID: project.id)
-        _ = newSheet.view
-        XCTAssertNil(newSheet.feedbackView.superview)
+        XCTAssertEqual(KanbanCardView(ticket: plainReview, showProject: true).signView.sign, .none)
+        let plainPanel = KanbanTicketPanel(ticket: plainReview, projects: [project])
+        XCTAssertEqual(plainPanel.replyView.placeholder, "Ajouter une précision")
+        XCTAssertTrue(plainPanel.messages.isEmpty)
 
         // 4. JSON round-trip & Control API support review_feedback and reply/replies
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
@@ -653,13 +766,11 @@ final class KanbanTests: XCTestCase {
         let decodedIdea = try XCTUnwrap(decoded.tickets.first)
         XCTAssertEqual(decodedIdea.replies.map(\.text), ["Uniquement pour les admins", "Séparateur point-virgule"])
 
-        // 2. Card displays Reply button with reply count + preview tooltip
-        let ideaCardWithReplies = KanbanCardView(ticket: decodedIdea, showProject: true)
-        XCTAssertEqual(ideaCardWithReplies.replyButton?.title, "Reply · 2")
-        XCTAssertTrue((ideaCardWithReplies.accessibilityValue() as? String)?.contains("2 replies") == true)
-        XCTAssertTrue((ideaCardWithReplies.accessibilityCustomActions() ?? []).contains { $0.name == "Reply" })
+        // 2. The panel lists the replies in order
+        let ideaPanelWithReplies = KanbanTicketPanel(ticket: decodedIdea)
+        XCTAssertEqual(ideaPanelWithReplies.messages.map(\.text), ["Uniquement pour les admins", "Séparateur point-virgule"])
 
-        // 3. Sheet on an Idées agent card shows existing replies, "Reply before launching…" placeholder, and keeps status .ideas on Send
+        // 3. Replying to an idea keeps it in place
         let freshIdea = KanbanTicket(
             title: "Ajouter cache Redis",
             description: "Mettre en cache les sessions",
@@ -668,23 +779,11 @@ final class KanbanTests: XCTestCase {
             projectName: project.name,
             projectPath: project.path
         )
-        let ideaSheet = KanbanTicketSheet(
-            existing: freshIdea,
-            projects: [project],
-            defaultStatus: .ideas,
-            defaultProjectID: project.id,
-            focusReply: true
-        )
-        _ = ideaSheet.view
-        XCTAssertTrue(ideaSheet.focusReply)
-        XCTAssertEqual(ideaSheet.feedbackView.placeholder, "Reply before launching…")
-        XCTAssertNil(ideaSheet.repliesView.superview)
-
+        let ideaPanel = KanbanTicketPanel(ticket: freshIdea, projects: [project])
         var ideaDraft: KanbanTicketDraft?
-        ideaSheet.onSubmit = { ideaDraft = $0 }
-        ideaSheet.feedbackView.string = "Prévoir un fallback mémoire en dev"
-        ideaSheet.textDidChange(Notification(name: NSText.didChangeNotification, object: ideaSheet.feedbackView))
-        ideaSheet.sendFeedbackAction()
+        ideaPanel.onSubmit = { ideaDraft = $0 }
+        ideaPanel.replyView.string = "Prévoir un fallback mémoire en dev"
+        ideaPanel.sendReply()
 
         let submittedIdea = try XCTUnwrap(ideaDraft)
         XCTAssertEqual(submittedIdea.status, .ideas)
@@ -719,20 +818,12 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(afterFirstReply.replies.map(\.text), ["Commencer par les endpoints auth"])
         XCTAssertNil(afterFirstReply.reviewFeedback)
 
-        // Second reply via sheet preserves first reply and displays thread in repliesView
-        let secondSheet = KanbanTicketSheet(
-            existing: afterFirstReply,
-            projects: [project],
-            defaultStatus: .ideas,
-            defaultProjectID: project.id
-        )
-        _ = secondSheet.view
-        XCTAssertNotNil(secondSheet.repliesView.superview)
-        XCTAssertTrue(secondSheet.repliesView.string.contains("Commencer par les endpoints auth"))
-        secondSheet.onSubmit = { controller.updateKanbanTicket(id: ideaID, draft: $0) }
-        secondSheet.feedbackView.string = "Ajouter un test d'intégration"
-        secondSheet.textDidChange(Notification(name: NSText.didChangeNotification, object: secondSheet.feedbackView))
-        secondSheet.sendFeedbackAction()
+        // Second reply from the panel preserves the first one
+        let secondPanel = KanbanTicketPanel(ticket: afterFirstReply, projects: [project])
+        XCTAssertEqual(secondPanel.messages.map(\.text), ["Commencer par les endpoints auth"])
+        secondPanel.onSubmit = { controller.updateKanbanTicket(id: ideaID, draft: $0) }
+        secondPanel.replyView.string = "Ajouter un test d'intégration"
+        secondPanel.sendReply()
 
         let reloadedIdea = try XCTUnwrap(try kanbanStore.load().document.tickets.first { $0.id == ideaID })
         XCTAssertEqual(reloadedIdea.status, .ideas)
@@ -786,22 +877,32 @@ final class KanbanTests: XCTestCase {
         window.layoutIfNeeded()
 
         XCTAssertEqual(KanbanStatus.allCases, [.rejected, .ideas, .todo, .inProgress, .review, .merge, .done])
-        XCTAssertTrue(kanban.isRejectedColumnCollapsed)
+        // Refused ideas stay out of the way until asked for; empty columns shrink to strips.
         let rejectedCol = try XCTUnwrap(kanban.columnView(for: .rejected))
-        XCTAssertEqual(rejectedCol.frame.width, 42, accuracy: 1)
-        XCTAssertTrue(rejectedCol.accessibilityLabel()?.contains("collapsed") == true)
+        XCTAssertNil(rejectedCol.superview)
+        XCTAssertFalse(kanban.isNarrow(.ideas))
+        XCTAssertTrue(kanban.isNarrow(.todo))
+        let todoCol = try XCTUnwrap(kanban.columnView(for: .todo))
+        XCTAssertEqual(todoCol.frame.width, 34, accuracy: 1)
 
-        // Expand Idées refusées column -> full column width
-        kanban.setRejectedColumnCollapsed(false)
+        (kanban.makeOptionsMenu().item(withTitle: "Afficher les idées refusées") as? ActionMenuItem)?.run()
         window.layoutIfNeeded()
-        XCTAssertFalse(kanban.isRejectedColumnCollapsed)
-        XCTAssertGreaterThanOrEqual(rejectedCol.frame.width, 185)
-        XCTAssertEqual(rejectedCol.accessibilityLabel(), "Idées refusées, 1 task")
+        XCTAssertGreaterThanOrEqual(rejectedCol.frame.width, 184)
+        XCTAssertEqual(rejectedCol.accessibilityLabel(), "Idées refusées, 1 tâche")
+        (kanban.makeOptionsMenu().item(withTitle: "Masquer les idées refusées") as? ActionMenuItem)?.run()
+        XCTAssertNil(rejectedCol.superview)
 
-        // Collapse again
-        kanban.setRejectedColumnCollapsed(true)
+        // A strip opens on click.
+        let strip = try XCTUnwrap(todoCol.subviews.compactMap { $0 as? KanbanColumnStrip }.first)
+        strip.performClick(nil)
         window.layoutIfNeeded()
-        XCTAssertEqual(rejectedCol.frame.width, 42, accuracy: 1)
+        XCTAssertFalse(kanban.isNarrow(.todo))
+        XCTAssertGreaterThanOrEqual(todoCol.frame.width, 184)
+
+        // An empty board still offers one full column.
+        kanban.update(tickets: [], projects: [])
+        kanban.setProjectFilter(nil)
+        XCTAssertFalse(kanban.isNarrow(.todo))
 
         // Control API accepts rejected, ideas, and merge statuses
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
@@ -922,7 +1023,7 @@ final class KanbanTests: XCTestCase {
         XCTAssertTrue(foundRule)
     }
 
-    @MainActor func testEnlargedMarkdownTicketSheetSizingResizingAndToggle() throws {
+    @MainActor func testPanelRendersMarkdownOpensLinksAndEdits() throws {
         _ = NSApplication.shared
         let project = KanbanProjectOption(id: UUID(), name: "formable", path: "/tmp/formable")
         let richDescription = """
@@ -961,113 +1062,46 @@ final class KanbanTests: XCTestCase {
             ]
         )
 
-        // Existing ticket opens large & in Markdown Preview mode by default
-        let sheet = KanbanTicketSheet(
-            existing: ticket,
-            projects: [project],
-            defaultStatus: .ideas,
-            defaultProjectID: project.id,
-            hostWindowSize: NSSize(width: 1440, height: 900)
-        )
-        _ = sheet.view
-        XCTAssertGreaterThanOrEqual(sheet.targetSheetSize.width, 880)
-        XCTAssertGreaterThanOrEqual(sheet.targetSheetSize.height, 640)
-        XCTAssertEqual(sheet.view.fittingSize.width, sheet.targetSheetSize.width, accuracy: 2)
-        XCTAssertEqual(sheet.view.fittingSize.height, sheet.targetSheetSize.height, accuracy: 2)
-        XCTAssertFalse(sheet.isEditingRequest)
-        XCTAssertEqual(sheet.editToggleButton.title, "Edit")
-        XCTAssertFalse(sheet.requestMarkdownView.isHidden)
-        XCTAssertTrue(sheet.requestMarkdownView.string.contains("Streamer les exports ZIP"))
-        XCTAssertTrue(sheet.requestMarkdownView.string.contains("Preflight + streaming"))
-
-        // Clicking a rendered web link forwards to onOpenURL
-        var openedURLs: [URL] = []
-        sheet.onOpenURL = { openedURLs.append($0) }
-        let validURL = try XCTUnwrap(URL(string: "https://github.com/agentdouble/termia/pull/42"))
-        XCTAssertTrue(sheet.textView(sheet.requestMarkdownView, clickedOnLink: validURL, at: 0))
-        XCTAssertEqual(openedURLs, [validURL])
-        XCTAssertTrue(sheet.textView(sheet.requestMarkdownView, clickedOnLink: "javascript:alert(1)", at: 0))
-        XCTAssertEqual(openedURLs, [validURL])
-
-        // Toggle to Edit mode, modify text, toggle back -> Markdown preview refreshes
-        sheet.toggleRequestEditMode()
-        XCTAssertTrue(sheet.isEditingRequest)
-        XCTAssertEqual(sheet.editToggleButton.title, "Preview")
-        sheet.requestView.string += "\n- Vérifier les en-têtes `Content-Disposition`"
-        sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.requestView))
-        sheet.toggleRequestEditMode()
-        XCTAssertFalse(sheet.isEditingRequest)
-        XCTAssertTrue(sheet.requestMarkdownView.string.contains("Content-Disposition"))
-
-        // Sheet window supports live resizing cleanly across small and large sizes
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: sheet.targetSheetSize),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
+        let kanban = KanbanController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 700),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentViewController = sheet
+        window.contentViewController = kanban
+        window.setContentSize(NSSize(width: 980, height: 700))
         defer { window.close() }
-
-        sheet.viewWillAppear()
-        XCTAssertTrue(window.styleMask.contains(.resizable))
-        window.setContentSize(NSSize(width: 960, height: 780))
+        kanban.update(tickets: [ticket], projects: [project])
+        kanban.openTicket(ticket)
         window.layoutIfNeeded()
-        sheet.view.layoutSubtreeIfNeeded()
-        let largeHeight = sheet.requestMarkdownView.enclosingScrollView?.frame.height ?? 0
-        XCTAssertGreaterThan(largeHeight, 360)
+        let panel = try XCTUnwrap(kanban.panel)
+        XCTAssertEqual(panel.titleLabel.stringValue, ticket.title)
+        XCTAssertGreaterThan(panel.descriptionView.frame.height, 400, "the whole description is laid out and scrolls")
+        XCTAssertLessThanOrEqual(panel.descriptionView.frame.width, KanbanTicketPanel.width)
+        XCTAssertEqual(window.frame.width, 980, accuracy: 1)
 
-        window.setContentSize(NSSize(width: 720, height: 500))
+        // Only web links leave the panel
+        var openedURLs: [URL] = []
+        kanban.onOpenURL = { openedURLs.append($0) }
+        let validURL = try XCTUnwrap(URL(string: "https://github.com/agentdouble/termia/pull/42"))
+        panel.descriptionView.onOpenURL?(validURL)
+        panel.descriptionView.onOpenURL?(try XCTUnwrap(URL(string: "javascript:alert(1)")))
+        XCTAssertEqual(openedURLs, [validURL])
+
+        // Editing covers the text, the project and the links, and reports only what changed
+        var saved: KanbanTicketDraft?
+        kanban.onUpdateTicket = { _, draft in saved = draft }
+        panel.editButton.performClick(nil)
+        XCTAssertTrue(panel.isEditing)
+        XCTAssertTrue(window.firstResponder === panel.requestView)
         window.layoutIfNeeded()
-        sheet.view.layoutSubtreeIfNeeded()
-        let compactHeight = sheet.requestMarkdownView.enclosingScrollView?.frame.height ?? 0
-        XCTAssertGreaterThanOrEqual(compactHeight, 170)
-        XCTAssertLessThan(compactHeight, largeHeight)
-
-        // Create mode stays editable from the start and is also comfortably sized
-        let createSheet = KanbanTicketSheet(
-            existing: nil,
-            projects: [project],
-            defaultStatus: .todo,
-            defaultProjectID: project.id,
-            hostWindowSize: NSSize(width: 1440, height: 900)
-        )
-        _ = createSheet.view
-        XCTAssertTrue(createSheet.isEditingRequest)
-        XCTAssertNil(createSheet.editToggleButton.superview)
-        XCTAssertGreaterThanOrEqual(createSheet.targetSheetSize.width, 640)
-        XCTAssertGreaterThanOrEqual(createSheet.targetSheetSize.height, 340)
-
-        // Optional PNG visual previews when TERMISH_PREVIEW_DIR is set
-        if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
-            let previousAppearance = NSApp.appearance
-            defer {
-                NSApp.appearance = previousAppearance
-                WorkspaceTheme.refresh()
-            }
-            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
-            for (name, editing, appearance) in [
-                ("kanban-sheet-night.png", false, NSAppearance.Name.darkAqua),
-                ("kanban-sheet-day.png", false, NSAppearance.Name.aqua),
-                ("kanban-sheet-edit-night.png", true, NSAppearance.Name.darkAqua),
-            ] {
-                NSApp.appearance = NSAppearance(named: appearance)
-                WorkspaceTheme.refresh()
-                sheet.setEditingRequest(editing, focus: false)
-                window.setContentSize(NSSize(width: 940, height: 760))
-                window.layoutIfNeeded()
-                sheet.view.layoutSubtreeIfNeeded()
-                window.orderFront(nil)
-                window.displayIfNeeded()
-                RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-                let bitmap = try XCTUnwrap(sheet.view.bitmapImageRepForCachingDisplay(in: sheet.view.bounds))
-                sheet.view.cacheDisplay(in: sheet.view.bounds, to: bitmap)
-                try bitmap.representation(using: .png, properties: [:])?.write(
-                    to: URL(fileURLWithPath: output).appendingPathComponent(name)
-                )
-            }
-        }
+        XCTAssertGreaterThan(panel.requestView.enclosingScrollView?.frame.height ?? 0, 300)
+        panel.requestView.string += "\n- Vérifier les en-têtes `Content-Disposition`"
+        panel.branchField.stringValue = "sf-task/zip-stream-2"
+        panel.saveButton.performClick(nil)
+        XCTAssertFalse(panel.isEditing)
+        XCTAssertTrue(try XCTUnwrap(saved).request.hasSuffix("`Content-Disposition`"))
+        XCTAssertEqual(saved?.branch, "sf-task/zip-stream-2")
+        XCTAssertEqual(saved?.prURL, "https://github.com/agentdouble/termia/pull/42")
+        XCTAssertEqual(saved?.changedFields, ["branch"])
     }
 
     @MainActor func testKanbanPauseButtonMenuAndPersistence() async throws {
@@ -1119,46 +1153,38 @@ final class KanbanTests: XCTestCase {
         _ = try await controller.performControl("mimpli_project_create", arguments: ["name": "SoftwareFactory"])
         controller.showKanban()
 
-        // Initially active on "All Projects"
-        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "Pause")
-        XCTAssertFalse(controller.detail.kanban.pauseButton.emphasized)
+        let kanban = controller.detail.kanban
+        func choose(_ title: String, in menu: NSMenu?) throws {
+            try XCTUnwrap(menu?.item(withTitle: title) as? ActionMenuItem, "missing \(title)").run()
+        }
+        XCTAssertEqual(kanban.stateSign.sign, .none)
 
-        // Filter to ProjetB -> 1-click pause toggles ProjetB directly and persists to kanban.json
-        controller.detail.kanban.setProjectFilter(projBID)
-        controller.detail.kanban.pauseButtonTapped()
-        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "Reprendre")
-        XCTAssertTrue(controller.detail.kanban.pauseButton.emphasized)
-
+        // Filtered on a project, the options pause it and the bar says so
+        kanban.setProjectFilter(projBID)
+        try choose("Mettre ProjetB en pause", in: kanban.makeOptionsMenu())
+        XCTAssertEqual(kanban.stateSign.sign, .paused)
         let savedAfterPause = try kanbanStore.load().document
         XCTAssertTrue(savedAfterPause.effectivePause.isProjectPaused(name: "ProjetB", path: nil))
         XCTAssertFalse(savedAfterPause.effectivePause.all)
 
-        // Switch back to All Projects -> button displays "En pause · ProjetB" and menu has checkmark
-        controller.detail.kanban.setProjectFilter(nil)
-        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "En pause · ProjetB")
-        XCTAssertTrue(controller.detail.kanban.pauseButton.emphasized)
-        let menu = controller.detail.kanban.buildPauseMenu()
-        let projBItem = try XCTUnwrap(menu.items.first(where: { $0.title == "ProjetB" }))
-        XCTAssertEqual(projBItem.state, .on)
-        let sfItem = try XCTUnwrap(menu.items.first(where: { $0.title == "SoftwareFactory" }))
-        XCTAssertEqual(sfItem.state, .off)
-        XCTAssertTrue(menu.items.contains(where: { $0.title == "Tout mettre en pause" }))
-        XCTAssertTrue(menu.items.contains(where: { $0.title == "Tout reprendre" }))
+        // On all projects, the list carries the sign and offers the same action
+        kanban.setProjectFilter(nil)
+        XCTAssertEqual(kanban.stateSign.sign, .none)
+        let row = try XCTUnwrap(kanban.filterView.rowButtons.first { $0.projectID == projBID })
+        XCTAssertEqual(row.signView.sign, .paused)
+        XCTAssertNotNil(kanban.makeProjectMenu(for: projBID)?.item(withTitle: "Reprendre ProjetB"))
+        try choose("Reprendre tous les projets", in: kanban.makeOptionsMenu())
+        XCTAssertTrue(controller.kanbanDocument.effectivePause.projects.isEmpty)
+        XCTAssertNil(kanban.makeOptionsMenu().item(withTitle: "Reprendre tous les projets"))
 
-        // Pause SoftwareFactory too -> "En pause (2)"
+        // Pausing SoftwareFactory shows everywhere, and resuming it keeps a project's own pause
         controller.setKanbanProjectPaused(true, name: "SoftwareFactory", path: nil)
-        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "En pause (2)")
-
-        // Global pause -> "En pause · Tout"
-        controller.setKanbanAllPaused(true, clearProjects: false)
-        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "En pause · Tout")
-        let globalMenu = controller.detail.kanban.buildPauseMenu()
-        XCTAssertEqual(globalMenu.items.first?.title, "Reprendre tout")
-
-        // Resume all -> back to "Pause"
+        try choose("Mettre SoftwareFactory en pause", in: kanban.makeOptionsMenu())
+        XCTAssertEqual(kanban.stateSign.sign, .paused)
+        try choose("Reprendre SoftwareFactory", in: kanban.makeOptionsMenu())
+        XCTAssertEqual(kanban.stateSign.sign, .none)
+        XCTAssertEqual(controller.kanbanDocument.effectivePause.projects.map(\.name), ["SoftwareFactory"])
         controller.setKanbanAllPaused(false, clearProjects: true)
-        XCTAssertEqual(controller.detail.kanban.pauseButton.title, "Pause")
-        XCTAssertFalse(controller.detail.kanban.pauseButton.emphasized)
 
         let listed = try controller.controlKanbanList([:])
         let pauseDict = try XCTUnwrap(listed["pause"] as? [String: Any])
@@ -1276,19 +1302,14 @@ final class KanbanTests: XCTestCase {
             progress: "Worker · cors-api",
             jobID: jobID
         )
-        let sheet = KanbanTicketSheet(
-            existing: ticket,
-            projects: [project],
-            initialTab: .activity,
-            sfHomeURL: sfHome,
-            hostWindowSize: NSSize(width: 1280, height: 840)
-        )
-        _ = sheet.view
-        sheet.selectTab(.activity, synchronous: true)
+        let panel = KanbanTicketPanel(ticket: ticket, projects: [project], sfHomeURL: sfHome)
+        XCTAssertNil(panel.activityView, "the log is read only when asked for")
+        panel.select(.activity)
 
-        let activity = try XCTUnwrap(sheet.activityView)
-        XCTAssertEqual(sheet.selectedTab, .activity)
-        XCTAssertTrue(sheet.editToggleButton.isHidden)
+        let activity = try XCTUnwrap(panel.activityView)
+        activity.reloadSynchronously()
+        XCTAssertEqual(panel.selectedTab, .activity)
+        XCTAssertTrue(panel.editButton.isHidden)
         XCTAssertTrue(activity.sourceTitles.contains("Worker · cors-api"))
         XCTAssertTrue(activity.markdownView.string.contains("backend/cors.go"))
 
@@ -1306,46 +1327,13 @@ final class KanbanTests: XCTestCase {
         }
         XCTAssertTrue(markdownRestored, "Expected markdownView to repopulate asynchronously after toggling back from raw mode")
 
-        // Optional visual preview captures of the Activité tab in Night and Day modes
-        if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
-            let window = NSWindow(
-                contentRect: NSRect(origin: .zero, size: sheet.targetSheetSize),
-                styleMask: [.titled, .closable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            window.isReleasedWhenClosed = false
-            window.contentViewController = sheet
-            defer { window.close() }
-            let previousAppearance = NSApp.appearance
-            defer {
-                NSApp.appearance = previousAppearance
-                WorkspaceTheme.refresh()
-            }
-            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
-            for (name, appearance) in [
-                ("kanban-activity-night.png", NSAppearance.Name.darkAqua),
-                ("kanban-activity-day.png", NSAppearance.Name.aqua),
-            ] {
-                NSApp.appearance = NSAppearance(named: appearance)
-                WorkspaceTheme.refresh()
-                sheet.selectTab(.activity, synchronous: true)
-                window.setContentSize(NSSize(width: 940, height: 720))
-                window.layoutIfNeeded()
-                sheet.view.layoutSubtreeIfNeeded()
-                window.orderFront(nil)
-                window.displayIfNeeded()
-                RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-                let bitmap = try XCTUnwrap(sheet.view.bitmapImageRepForCachingDisplay(in: sheet.view.bounds))
-                sheet.view.cacheDisplay(in: sheet.view.bounds, to: bitmap)
-                try bitmap.representation(using: .png, properties: [:])?.write(
-                    to: URL(fileURLWithPath: output).appendingPathComponent(name)
-                )
-            }
-        }
+        // Back to the task, polling stops with the hidden log
+        panel.select(.task)
+        XCTAssertTrue(activity.isHidden)
+        XCTAssertFalse(activity.isPollingActive)
     }
 
-    @MainActor func testKanbanCardPauseButtonSheetAndPersistence() async throws {
+    @MainActor func testCardAndPanelPauseTasksAndPersist() async throws {
         _ = NSApplication.shared
 
         // 1. JSON serialization omits `paused` when false and encodes `true` when paused
@@ -1415,46 +1403,47 @@ final class KanbanTests: XCTestCase {
         ])
         let mergeID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(mergeCreated["id"] as? String)))
 
-        // Done card hides pause button; active/todo/merge cards show it
-        let doneCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .done).first(where: { $0.ticket.id == doneID }))
-        XCTAssertNil(doneCard.pauseButton)
+        let kanban = controller.detail.kanban
+        func card(_ id: UUID, _ status: KanbanStatus) throws -> KanbanCardView {
+            try XCTUnwrap(kanban.cardViews(in: status).first { $0.ticket.id == id })
+        }
+        func choose(_ title: String, on card: KanbanCardView) throws {
+            try XCTUnwrap(card.makeContextMenu().item(withTitle: title) as? ActionMenuItem, "missing \(title)").run()
+        }
 
-        let runningCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == runningID }))
-        let runningPauseBtn = try XCTUnwrap(runningCard.pauseButton)
-        XCTAssertEqual(runningPauseBtn.accessibilityLabel(), "Pause task")
+        // One sign per card, and only active tasks can be paused
+        let doneMenu = try card(doneID, .done).makeContextMenu()
+        XCTAssertNil(doneMenu.item(withTitle: "Mettre en pause"))
+        XCTAssertEqual(try card(doneID, .done).signView.sign, .none)
+        XCTAssertEqual(try card(runningID, .inProgress).signView.sign, .working)
+        XCTAssertEqual(try card(todoID, .todo).signView.sign, .paused)
+        XCTAssertNotNil(try card(todoID, .todo).makeContextMenu().item(withTitle: "Reprendre"))
 
-        let todoCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .todo).first(where: { $0.ticket.id == todoID }))
-        let todoPauseBtn = try XCTUnwrap(todoCard.pauseButton)
-        XCTAssertEqual(todoPauseBtn.accessibilityLabel(), "Resume task")
-
-        // Click pause button on the running card -> persists paused=true and "En pause"
-        runningPauseBtn.performClick(nil)
-        let savedPaused = try kanbanStore.load().document
-        let savedRunning = try XCTUnwrap(savedPaused.tickets.first(where: { $0.id == runningID }))
+        try choose("Mettre en pause", on: card(runningID, .inProgress))
+        let savedRunning = try XCTUnwrap(try kanbanStore.load().document.tickets.first(where: { $0.id == runningID }))
         XCTAssertTrue(savedRunning.paused)
         XCTAssertEqual(savedRunning.progress, "En pause")
+        XCTAssertEqual(try card(runningID, .inProgress).signView.sign, .paused)
 
-        let pausedCardAfter = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == runningID }))
-        XCTAssertEqual(pausedCardAfter.pauseButton?.accessibilityLabel(), "Resume task")
-
-        // Click pause button on merge card -> "En pause · Fusion"
-        let mergeCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .merge).first(where: { $0.ticket.id == mergeID }))
-        try XCTUnwrap(mergeCard.pauseButton).performClick(nil)
+        try choose("Mettre en pause", on: card(mergeID, .merge))
         let savedMerge = try XCTUnwrap(try kanbanStore.load().document.tickets.first(where: { $0.id == mergeID }))
         XCTAssertTrue(savedMerge.paused)
         XCTAssertEqual(savedMerge.progress, "En pause · Fusion")
 
-        // Sheet pause toggle button works directly on linked card
-        let sheet = controller.detail.kanban.makeEditorSheet(existing: savedRunning, status: .inProgress)
-        _ = sheet.view
-        XCTAssertTrue(sheet.isPaused)
-        XCTAssertEqual(sheet.pauseToggleButton.title, "Reprendre")
-        sheet.togglePauseAction()
-        XCTAssertFalse(sheet.isPaused)
-        XCTAssertEqual(sheet.pauseToggleButton.title, "Pause")
+        // The panel resumes the task and follows its new state
+        kanban.openTicket(savedRunning)
+        let panel = try XCTUnwrap(kanban.panel)
+        XCTAssertEqual(panel.pauseButton.title, "Reprendre")
+        panel.pauseButton.performClick(nil)
+        XCTAssertEqual(panel.pauseButton.title, "Mettre en pause")
         let savedResumed = try XCTUnwrap(try kanbanStore.load().document.tickets.first(where: { $0.id == runningID }))
         XCTAssertFalse(savedResumed.paused)
         XCTAssertNil(savedResumed.progress)
+
+        // Nothing spins while SoftwareFactory is paused
+        controller.setKanbanAllPaused(true)
+        XCTAssertEqual(try card(runningID, .inProgress).signView.sign, .none)
+        controller.setKanbanAllPaused(false)
 
         // Control API update can toggle paused back on
         let updated = try await controller.performControl("mimpli_kanban_update", arguments: [
@@ -1464,49 +1453,6 @@ final class KanbanTests: XCTestCase {
         let ticketDict = try XCTUnwrap(updated["ticket"] as? [String: Any])
         XCTAssertEqual(ticketDict["paused"] as? Bool, true)
         XCTAssertEqual(ticketDict["progress"] as? String, "En pause")
-
-        // Optional visual preview captures of the Kanban board with active & paused cards
-        if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
-            // Re-enable running card as active so we see both active and paused side by side
-            controller.setKanbanTicketPaused(id: runningID, paused: false)
-            _ = try await controller.performControl("mimpli_kanban_update", arguments: [
-                "id": runningID.uuidString,
-                "progress": "Worker · nav · en cours",
-            ])
-            let window = NSWindow(
-                contentRect: NSRect(origin: .zero, size: NSSize(width: 1180, height: 620)),
-                styleMask: [.titled, .closable, .resizable],
-                backing: .buffered,
-                defer: false
-            )
-            window.isReleasedWhenClosed = false
-            window.contentViewController = controller.detail.kanban
-            defer { window.close() }
-            let previousAppearance = NSApp.appearance
-            defer {
-                NSApp.appearance = previousAppearance
-                WorkspaceTheme.refresh()
-            }
-            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
-            for (name, appearance) in [
-                ("kanban-card-pause-night.png", NSAppearance.Name.darkAqua),
-                ("kanban-card-pause-day.png", NSAppearance.Name.aqua),
-            ] {
-                NSApp.appearance = NSAppearance(named: appearance)
-                WorkspaceTheme.refresh()
-                window.setContentSize(NSSize(width: 1180, height: 620))
-                window.layoutIfNeeded()
-                controller.detail.kanban.view.layoutSubtreeIfNeeded()
-                window.orderFront(nil)
-                window.displayIfNeeded()
-                try await Task.sleep(nanoseconds: 80_000_000)
-                let bitmap = try XCTUnwrap(controller.detail.kanban.view.bitmapImageRepForCachingDisplay(in: controller.detail.kanban.view.bounds))
-                controller.detail.kanban.view.cacheDisplay(in: controller.detail.kanban.view.bounds, to: bitmap)
-                try bitmap.representation(using: .png, properties: [:])?.write(
-                    to: URL(fileURLWithPath: output).appendingPathComponent(name)
-                )
-            }
-        }
     }
 
     @MainActor func testExistingTicketWithoutProjectIDKeepsOwnProjectDespiteSidebarDefault() throws {
@@ -1528,13 +1474,15 @@ final class KanbanTests: XCTestCase {
             projectName: "ProjetB",
             projectPath: projB.path
         )
-        let ideaSheet = kanban.makeEditorSheet(existing: sfIdea, status: .ideas)
-        _ = ideaSheet.view
-        XCTAssertEqual(ideaSheet.projectPopup.selectedItem?.title, "ProjetB")
-
+        kanban.update(tickets: [sfIdea], projects: [sfProject, projB])
+        kanban.openTicket(sfIdea)
+        let ideaPanel = try XCTUnwrap(kanban.panel)
         var savedDraft: KanbanTicketDraft?
-        ideaSheet.onSubmit = { savedDraft = $0 }
-        ideaSheet.submitAction()
+        ideaPanel.onSubmit = { savedDraft = $0 }
+        ideaPanel.beginEditing()
+        XCTAssertEqual(ideaPanel.project.popup.titleOfSelectedItem, "ProjetB")
+        ideaPanel.requestView.string = "Bloquer les liens symboliques"
+        ideaPanel.saveEditing()
         XCTAssertEqual(savedDraft?.projectID, projB.id)
         XCTAssertEqual(savedDraft?.projectName, "ProjetB")
         XCTAssertEqual(savedDraft?.projectPath, projB.path)
@@ -1547,20 +1495,22 @@ final class KanbanTests: XCTestCase {
             projectName: "LegacyRepo",
             projectPath: "/Users/example/Projects/LegacyRepo"
         )
-        let extSheet = kanban.makeEditorSheet(existing: externalTicket, status: .todo)
-        _ = extSheet.view
-        XCTAssertEqual(extSheet.projectPopup.selectedItem?.title, "LegacyRepo")
-        var extDraft: KanbanTicketDraft?
-        extSheet.onSubmit = { extDraft = $0 }
-        extSheet.submitAction()
-        XCTAssertNil(extDraft?.projectID)
-        XCTAssertEqual(extDraft?.projectName, "LegacyRepo")
-        XCTAssertEqual(extDraft?.projectPath, "/Users/example/Projects/LegacyRepo")
+        kanban.update(tickets: [externalTicket], projects: [sfProject, projB])
+        kanban.openTicket(externalTicket)
+        let externalPanel = try XCTUnwrap(kanban.panel)
+        var externalDraft: KanbanTicketDraft?
+        externalPanel.onSubmit = { externalDraft = $0 }
+        externalPanel.beginEditing()
+        XCTAssertEqual(externalPanel.project.popup.titleOfSelectedItem, "LegacyRepo")
+        externalPanel.requestView.string = "Tâche externe"
+        externalPanel.saveEditing()
+        XCTAssertNil(externalDraft?.projectID)
+        XCTAssertEqual(externalDraft?.projectName, "LegacyRepo")
+        XCTAssertEqual(externalDraft?.projectPath, "/Users/example/Projects/LegacyRepo")
 
-        // 3. Brand-new ticket still defaults to sidebar project (SoftwareFactory) when All Projects is selected
-        let newSheet = kanban.makeEditorSheet(existing: nil, status: .todo)
-        _ = newSheet.view
-        XCTAssertEqual(newSheet.projectPopup.selectedItem?.title, "SoftwareFactory")
+        // 3. A new task still defaults to the sidebar project when all projects are shown
+        kanban.compose()
+        XCTAssertEqual(kanban.composer?.project.popup.titleOfSelectedItem, "SoftwareFactory")
     }
 
     func testKanbanStoreMutateSerializesWithExternalSiblingLock() throws {
@@ -1845,7 +1795,7 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(errorOps, [LOCK_SH | LOCK_NB])
     }
 
-    @MainActor func testKanbanBoardScrollsAllTheWayRightToDoneAndColumnsMenuTogglesColumns() throws {
+    @MainActor func testKanbanBoardScrollsAllTheWayRightToDone() throws {
         _ = NSApplication.shared
 
         let projB = KanbanProjectOption(id: UUID(), name: "ProjetB", path: "/Users/example/Projects/ProjetB")
@@ -1898,15 +1848,16 @@ final class KanbanTests: XCTestCase {
         defer { window.close() }
 
         kanban.update(tickets: [mergeCard1, mergeCard2, doneCard], projects: [projB])
+        for status in KanbanStatus.allCases { kanban.openColumn(status) }
         window.setContentSize(NSSize(width: 920, height: 600))
         window.layoutIfNeeded()
         kanban.view.layoutSubtreeIfNeeded()
 
-        // 1. Multi-PR cards must NOT inflate board width past the standard 1240pt minimum
+        // 1. Multi-PR cards must NOT inflate board width past the sum of its columns
         let docView = try XCTUnwrap(kanban.boardScroll.documentView)
         let clipView = kanban.boardScroll.contentView
-        XCTAssertEqual(kanban.minimumBoardWidth(), 1240, accuracy: 1)
-        XCTAssertEqual(docView.frame.width, 1240, accuracy: 1)
+        XCTAssertEqual(kanban.minimumBoardWidth(), 1206, accuracy: 1)
+        XCTAssertEqual(docView.frame.width, 1206, accuracy: 1)
         XCTAssertEqual(docView.frame.origin, .zero)
         XCTAssertGreaterThan(docView.frame.width, clipView.bounds.width)
 
@@ -1923,49 +1874,6 @@ final class KanbanTests: XCTestCase {
         let doneInScroll = kanban.boardScroll.convert(doneColumn.bounds, from: doneColumn)
         XCTAssertGreaterThanOrEqual(doneInScroll.minX, 0)
         XCTAssertLessThanOrEqual(doneInScroll.maxX, kanban.boardScroll.bounds.width + 1)
-
-        // Optional visual preview capture while scrolled all the way to the right (Day + Night)
-        if let output = ProcessInfo.processInfo.environment["TERMISH_PREVIEW_DIR"] {
-            let previousAppearance = NSApp.appearance
-            defer {
-                NSApp.appearance = previousAppearance
-                WorkspaceTheme.refresh()
-            }
-            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
-            for (name, appearance) in [
-                ("kanban-scroll-right-day.png", NSAppearance.Name.aqua),
-                ("kanban-scroll-right-night.png", NSAppearance.Name.darkAqua),
-            ] {
-                NSApp.appearance = NSAppearance(named: appearance)
-                WorkspaceTheme.refresh()
-                window.layoutIfNeeded()
-                kanban.view.layoutSubtreeIfNeeded()
-                window.orderFront(nil)
-                window.displayIfNeeded()
-                let bitmap = try XCTUnwrap(kanban.view.bitmapImageRepForCachingDisplay(in: kanban.view.bounds))
-                kanban.view.cacheDisplay(in: kanban.view.bounds, to: bitmap)
-                try bitmap.representation(using: .png, properties: [:])?.write(
-                    to: URL(fileURLWithPath: output).appendingPathComponent(name)
-                )
-            }
-        }
-
-        // 3. Columns dropdown menu lets the user collapse/expand any column cleanly
-        let menu = kanban.buildColumnsMenu()
-        XCTAssertEqual(menu.items.count, KanbanStatus.allCases.count)
-        let ideasItem = try XCTUnwrap(menu.items.first(where: { $0.title.hasPrefix("Idées agent") }))
-        XCTAssertEqual(ideasItem.state, .on)
-        kanban.setColumn(.ideas, collapsed: true)
-        XCTAssertTrue(kanban.collapsedColumns.contains(.ideas))
-        XCTAssertEqual(kanban.columnsButton.title, "Colonnes (5)")
-        XCTAssertTrue(kanban.columnsButton.emphasized)
-        XCTAssertLessThan(kanban.minimumBoardWidth(), 1150)
-
-        let updatedMenu = kanban.buildColumnsMenu()
-        XCTAssertTrue(updatedMenu.items.contains(where: { $0.title == "Afficher toutes les colonnes actives" }))
-        kanban.setColumn(.ideas, collapsed: false)
-        XCTAssertEqual(kanban.columnsButton.title, "Colonnes")
-        XCTAssertFalse(kanban.columnsButton.emphasized)
     }
 
     @MainActor
@@ -2024,22 +1932,19 @@ final class KanbanTests: XCTestCase {
         ])
         let clarifyID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(clarifyCreated["id"] as? String)))
 
-        // 1. Blocked in_progress card shows Reprendre button + keeps compact Reply button, hides redundant Pause
+        // 1. A blocked card offers Reprendre instead of a pause
         let failedCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == failedID }))
-        let failedResumeBtn = try XCTUnwrap(failedCard.resumeButton)
-        XCTAssertEqual(failedResumeBtn.title, "Reprendre")
-        XCTAssertEqual(failedResumeBtn.accessibilityLabel(), "Reprendre")
-        XCTAssertNil(failedCard.pauseButton)
-        XCTAssertNotNil(failedCard.replyButton)
-        XCTAssertTrue((failedCard.accessibilityCustomActions() ?? []).contains { $0.name == "Reprendre la tâche" })
+        let resume = try XCTUnwrap(failedCard.makeContextMenu().item(withTitle: "Reprendre") as? ActionMenuItem)
+        XCTAssertEqual(failedCard.signView.sign, .waiting)
+        XCTAssertNil(failedCard.makeContextMenu().item(withTitle: "Mettre en pause"))
+        XCTAssertTrue((failedCard.accessibilityCustomActions() ?? []).contains { $0.name == "Reprendre" })
 
-        // 2. Clarify card (Question en attente) does NOT show Reprendre button — user must Reply
+        // 2. A pending question is answered, not resumed
         let clarifyCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == clarifyID }))
-        XCTAssertNil(clarifyCard.resumeButton)
-        XCTAssertNotNil(clarifyCard.replyButton)
+        XCTAssertNil(clarifyCard.makeContextMenu().item(withTitle: "Reprendre"))
 
-        // 3. Clicking Reprendre on failed card persists resume_requested=true, clears attention/error, sets Reprise…
-        failedResumeBtn.performClick(nil)
+        // 3. Resuming persists resume_requested=true, clears attention/error, sets Reprise…
+        resume.run()
         let savedAfterFailedResume = try kanbanStore.load().document
         let resumedFailed = try XCTUnwrap(savedAfterFailedResume.tickets.first(where: { $0.id == failedID }))
         XCTAssertTrue(resumedFailed.resumeRequested)
@@ -2049,18 +1954,15 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(resumedFailed.status, .inProgress)
         XCTAssertEqual(resumedFailed.progress, "Reprise…")
 
-        // After resume click, card is no longer blocked so Reprendre button disappears and Pause returns
         let refreshedFailedCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .inProgress).first(where: { $0.ticket.id == failedID }))
-        XCTAssertNil(refreshedFailedCard.resumeButton)
-        XCTAssertNotNil(refreshedFailedCard.pauseButton)
+        XCTAssertNotNil(refreshedFailedCard.makeContextMenu().item(withTitle: "Mettre en pause"))
 
-        // 4. Blocked merge card exposes Reprendre on card AND in detail sheet, setting "Reprise fusion…"
+        // 4. The panel resumes a blocked merge too, setting "Reprise fusion…"
         let mergeCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .merge).first(where: { $0.ticket.id == mergeBlockedID }))
-        XCTAssertNotNil(mergeCard.resumeButton)
-        let sheet = controller.detail.kanban.makeEditorSheet(existing: mergeCard.ticket, status: .merge)
-        _ = sheet.view
-        XCTAssertNotNil(sheet.resumeBlockedButton.superview)
-        sheet.resumeBlockedAction()
+        controller.detail.kanban.openTicket(mergeCard.ticket)
+        let panel = try XCTUnwrap(controller.detail.kanban.panel)
+        XCTAssertEqual(panel.pauseButton.title, "Reprendre")
+        panel.pauseButton.performClick(nil)
         let savedMerge = try XCTUnwrap(try kanbanStore.load().document.tickets.first(where: { $0.id == mergeBlockedID }))
         XCTAssertTrue(savedMerge.resumeRequested)
         XCTAssertFalse(savedMerge.needsAttention)
@@ -2492,7 +2394,7 @@ final class KanbanTests: XCTestCase {
 
     // MARK: - Project card colors
 
-    @MainActor func testProjectCardColorsResolveDeterministicallyPersistOverridesAndStyleCards() async throws {
+    @MainActor func testProjectCardColorsResolveDeterministicallyPersistOverridesAndLabelCards() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -2570,37 +2472,26 @@ final class KanbanTests: XCTestCase {
         let unlinkedTicketID = try XCTUnwrap(UUID(uuidString: try XCTUnwrap(unlinkedTicket["id"] as? String)))
 
         let todoCards = controller.detail.kanban.cardViews(in: .todo)
-        let alphaCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == alphaTicketID }))
-        let betaCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == betaTicketID }))
-        let unlinkedCard = try XCTUnwrap(todoCards.first(where: { $0.ticket.id == unlinkedTicketID }))
+        let kanban = controller.detail.kanban
+        XCTAssertEqual(todoCards.first { $0.ticket.id == alphaTicketID }?.projectLabel?.stringValue, "Alpha")
+        XCTAssertEqual(todoCards.first { $0.ticket.id == betaTicketID }?.projectLabel?.stringValue, "Beta")
+        XCTAssertNil(try XCTUnwrap(todoCards.first { $0.ticket.id == unlinkedTicketID }).projectLabel)
+        let projectID = try XCTUnwrap(UUID(uuidString: alphaID))
+        let alphaKey = KanbanProjectPaletteResolver.projectKey(forPath: alphaPath)
 
-        XCTAssertNotNil(alphaCard.projectColor)
-        XCTAssertNotNil(betaCard.projectColor)
-        XCTAssertNotEqual(alphaCard.projectColor, betaCard.projectColor)
-        XCTAssertNotNil(alphaCard.projectAccentBar)
-        XCTAssertNil(unlinkedCard.projectColor)
-        XCTAssertNil(unlinkedCard.projectAccentBar)
-
-        // Context menu exposes "Couleur du projet" submenu for project cards, not for unlinked cards.
-        let alphaMenu = alphaCard.makeContextMenu()
-        let colorParent = try XCTUnwrap(alphaMenu.item(withTitle: "Couleur du projet"))
-        let colorSubmenu = try XCTUnwrap(colorParent.submenu)
+        // The project's own menu in the sidebar sets its color, for every card at once.
+        let colorSubmenu = try XCTUnwrap(kanban.makeProjectMenu(for: projectID)?.item(withTitle: "Couleur du projet")?.submenu)
         XCTAssertEqual(colorSubmenu.item(withTitle: "Automatique")?.state, .on)
-        XCTAssertNil(unlinkedCard.makeContextMenu().item(withTitle: "Couleur du projet"))
-
-        // Selecting a custom color persists to kanban.json and updates the card immediately.
         let roseItem = try XCTUnwrap(colorSubmenu.item(withTitle: KanbanProjectColor.rose.displayName))
         let action = try XCTUnwrap(roseItem.action)
         _ = (roseItem.target as AnyObject?)?.perform(action, with: roseItem)
 
         let persisted = try kanbanStore.load().document
         XCTAssertEqual(persisted.projectColors[KanbanTicket.standardizedPath(alphaPath)], .rose)
-        let updatedAlphaCard = try XCTUnwrap(controller.detail.kanban.cardViews(in: .todo).first(where: { $0.ticket.id == alphaTicketID }))
-        XCTAssertEqual(updatedAlphaCard.projectColor, .rose)
-        XCTAssertEqual(updatedAlphaCard.customProjectColor, .rose)
+        XCTAssertEqual(kanban.colorResolver.color(forKey: alphaKey), .rose)
 
         // Resetting back to Automatique clears the override cleanly.
-        let updatedColorSubmenu = try XCTUnwrap(updatedAlphaCard.makeContextMenu().item(withTitle: "Couleur du projet")?.submenu)
+        let updatedColorSubmenu = try XCTUnwrap(kanban.makeProjectMenu(for: projectID)?.item(withTitle: "Couleur du projet")?.submenu)
         XCTAssertEqual(updatedColorSubmenu.item(withTitle: KanbanProjectColor.rose.displayName)?.state, .on)
         let autoItem = try XCTUnwrap(updatedColorSubmenu.item(withTitle: "Automatique"))
         let autoAction = try XCTUnwrap(autoItem.action)
@@ -2643,19 +2534,8 @@ final class KanbanTests: XCTestCase {
     }
 
     @MainActor
-    func testKanbanControllerRefusesCollapsingLastExpandedColumnAndRemoteStatusExpandsWidth() {
+    func testCompactButtonGrowsWithItsTitle() {
         _ = NSApplication.shared
-        let kanban = KanbanController()
-        _ = kanban.view
-
-        // Collapse every column except .todo; attempting to collapse the last remaining one must be rejected.
-        for status in KanbanStatus.allCases where status != .todo {
-            kanban.setColumn(status, collapsed: true)
-        }
-        XCTAssertFalse(kanban.collapsedColumns.contains(.todo))
-        kanban.setColumn(.todo, collapsed: true)
-        XCTAssertFalse(kanban.collapsedColumns.contains(.todo))
-
         // Compact WorkspaceButton with symbol must expand width when status title grows.
         let button = WorkspaceButton(symbol: "arrow.triangle.2.circlepath", help: "Sync")
         let iconOnlyWidth = button.fittingSize.width
@@ -2664,7 +2544,7 @@ final class KanbanTests: XCTestCase {
     }
 
     @MainActor
-    func testKanbanTicketSheetPreservesConcurrentFieldsErrorAndFeedbackStatus() throws {
+    func testPanelPreservesConcurrentFieldsErrorAndFeedbackStatus() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -2695,9 +2575,9 @@ final class KanbanTests: XCTestCase {
         controller.loadProjects()
         defer { controller.stopAll() }
 
-        // Open edit sheet while SF concurrently updates status/progress/branch on disk.
-        let sheet = KanbanTicketSheet(existing: initial, projects: [project], defaultStatus: initial.status, defaultProjectID: project.id)
-        _ = sheet.view
+        // Edit the task while SF concurrently updates status/progress/branch on disk.
+        let panel = KanbanTicketPanel(ticket: initial, projects: [project], resolvedProjectID: project.id)
+        panel.beginEditing()
 
         // Concurrent SF update on disk before user saves title edit.
         _ = try kanbanStore.mutate { doc in
@@ -2707,9 +2587,9 @@ final class KanbanTests: XCTestCase {
         }
 
         var draft: KanbanTicketDraft?
-        sheet.onSubmit = { draft = $0 }
-        sheet.requestView.string = "Updated title\nOriginal body"
-        sheet.submitAction()
+        panel.onSubmit = { draft = $0 }
+        panel.requestView.string = "Updated title\nOriginal body"
+        panel.saveEditing()
 
         let submitted = try XCTUnwrap(draft)
         XCTAssertEqual(submitted.error, "Non-urgent diagnostic")
@@ -2725,15 +2605,16 @@ final class KanbanTests: XCTestCase {
         XCTAssertEqual(saved.branch, "sf-task/1/updated")
         XCTAssertEqual(saved.error, "Non-urgent diagnostic")
 
-        // Sending feedback after explicitly picking Done should keep status == .done, not force .todo.
-        let feedbackSheet = KanbanTicketSheet(existing: initial, projects: [project], defaultStatus: initial.status, defaultProjectID: project.id)
-        _ = feedbackSheet.view
+        // Replying to a finished task never restarts its agent, even with a leftover error.
+        var finished = initial
+        finished.status = .done
+        let donePanel = KanbanTicketPanel(ticket: finished, projects: [project])
         var feedbackDraft: KanbanTicketDraft?
-        feedbackSheet.onSubmit = { feedbackDraft = $0 }
-        let doneIndex = try XCTUnwrap(KanbanStatus.allCases.firstIndex(of: .done))
-        feedbackSheet.statusPicker.buttons[doneIndex].performClick(nil)
-        feedbackSheet.feedbackView.string = "Looks good, closing."
-        feedbackSheet.sendFeedbackAction()
+        donePanel.onSubmit = { feedbackDraft = $0 }
+        donePanel.replyView.string = "Looks good, closing."
+        donePanel.sendReply()
         XCTAssertEqual(feedbackDraft?.status, .done)
+        XCTAssertNil(feedbackDraft?.reviewFeedback)
+        XCTAssertEqual(feedbackDraft?.changedFields, [])
     }
 }

@@ -33,126 +33,23 @@ public enum KanbanProjectColor: String, Codable, CaseIterable, Equatable, Sendab
         }
     }
 
-    private struct Spec {
-        let nightAccent: UInt32
-        let dayAccent: UInt32
-        let nightFill: UInt32
-        let dayFill: UInt32
-        let nightPausedFill: UInt32
-        let dayPausedFill: UInt32
-        let nightBorder: UInt32
-        let dayBorder: UInt32
-        let nightLabel: UInt32
-        let dayLabel: UInt32
-    }
-
-    private var spec: Spec {
+    private var accents: (night: UInt32, day: UInt32) {
         switch self {
-        case .cobalt:
-            return Spec(
-                nightAccent: 0x6ba6ff, dayAccent: 0x265cb0,
-                nightFill: 0x152544, dayFill: 0xdce4ee,
-                nightPausedFill: 0x121f38, dayPausedFill: 0xe3e6e4,
-                nightBorder: 0x2b4b7a, dayBorder: 0xaabed9,
-                nightLabel: 0x99c2ff, dayLabel: 0x214e94
-            )
-        case .teal:
-            return Spec(
-                nightAccent: 0x4fd1c5, dayAccent: 0x15736e,
-                nightFill: 0x102a38, dayFill: 0xd7eae2,
-                nightPausedFill: 0x0f2230, dayPausedFill: 0xdfe9de,
-                nightBorder: 0x235566, dayBorder: 0x9bc7bd,
-                nightLabel: 0x86e0d7, dayLabel: 0x13615d
-            )
-        case .emerald:
-            return Spec(
-                nightAccent: 0x5ecf8a, dayAccent: 0x1f7844,
-                nightFill: 0x132b34, dayFill: 0xdbe9d5,
-                nightPausedFill: 0x10232e, dayPausedFill: 0xe2e8d4,
-                nightBorder: 0x28594c, dayBorder: 0xa3c9a4,
-                nightLabel: 0x8be0aa, dayLabel: 0x1c653a
-            )
-        case .violet:
-            return Spec(
-                nightAccent: 0xb695ff, dayAccent: 0x623eb0,
-                nightFill: 0x211e42, dayFill: 0xe5def0,
-                nightPausedFill: 0x191a38, dayPausedFill: 0xe8e2e6,
-                nightBorder: 0x453b7a, dayBorder: 0xbcb0dc,
-                nightLabel: 0xcbb4ff, dayLabel: 0x523394
-            )
-        case .rose:
-            return Spec(
-                nightAccent: 0xf08ab0, dayAccent: 0xa83264,
-                nightFill: 0x2c1b37, dayFill: 0xf1dce0,
-                nightPausedFill: 0x201931, dayPausedFill: 0xefe1db,
-                nightBorder: 0x633556, dayBorder: 0xd9aebc,
-                nightLabel: 0xf6b0cb, dayLabel: 0x8f2955
-            )
-        case .amber:
-            return Spec(
-                nightAccent: 0xe6be5c, dayAccent: 0x946812,
-                nightFill: 0x262632, dayFill: 0xf2e6c4,
-                nightPausedFill: 0x1c202e, dayPausedFill: 0xeee6cb,
-                nightBorder: 0x595136, dayBorder: 0xd6bf86,
-                nightLabel: 0xf0d284, dayLabel: 0x7c560e
-            )
-        case .sky:
-            return Spec(
-                nightAccent: 0x5ec6f0, dayAccent: 0x176b94,
-                nightFill: 0x122840, dayFill: 0xd7e8ee,
-                nightPausedFill: 0x102136, dayPausedFill: 0xdfe8e4,
-                nightBorder: 0x275478, dayBorder: 0x9ec4d8,
-                nightLabel: 0x91d9f7, dayLabel: 0x145a7d
-            )
-        case .coral:
-            return Spec(
-                nightAccent: 0xeb8d73, dayAccent: 0xab442b,
-                nightFill: 0x2b1f33, dayFill: 0xf2ded2,
-                nightPausedFill: 0x1f1c2f, dayPausedFill: 0xefe2d3,
-                nightBorder: 0x643e40, dayBorder: 0xdbafa0,
-                nightLabel: 0xf4b29f, dayLabel: 0x913822
-            )
-        case .sage:
-            return Spec(
-                nightAccent: 0xa4c966, dayAccent: 0x54701d,
-                nightFill: 0x1c2a30, dayFill: 0xe4ebd0,
-                nightPausedFill: 0x16222c, dayPausedFill: 0xe7ead0,
-                nightBorder: 0x41593c, dayBorder: 0xb8c897,
-                nightLabel: 0xc0dc8e, dayLabel: 0x455d17
-            )
-        case .indigo:
-            return Spec(
-                nightAccent: 0x8b9cff, dayAccent: 0x3b4eb0,
-                nightFill: 0x1a2145, dayFill: 0xdfe2f2,
-                nightPausedFill: 0x151d3a, dayPausedFill: 0xe5e5e7,
-                nightBorder: 0x37427d, dayBorder: 0xb1b8dc,
-                nightLabel: 0xb1bdff, dayLabel: 0x314296
-            )
+        case .cobalt: return (0x6ba6ff, 0x265cb0)
+        case .teal: return (0x4fd1c5, 0x15736e)
+        case .emerald: return (0x5ecf8a, 0x1f7844)
+        case .violet: return (0xb695ff, 0x623eb0)
+        case .rose: return (0xf08ab0, 0xa83264)
+        case .amber: return (0xe6be5c, 0x946812)
+        case .sky: return (0x5ec6f0, 0x176b94)
+        case .coral: return (0xeb8d73, 0xab442b)
+        case .sage: return (0xa4c966, 0x54701d)
+        case .indigo: return (0x8b9cff, 0x3b4eb0)
         }
     }
 
     public var accent: NSColor {
-        Self.dynamic(night: spec.nightAccent, day: spec.dayAccent)
-    }
-
-    public var pausedAccent: NSColor {
-        Self.dynamic(night: spec.nightAccent, day: spec.dayAccent, alpha: 0.45)
-    }
-
-    public var cardFill: NSColor {
-        Self.dynamic(night: spec.nightFill, day: spec.dayFill)
-    }
-
-    public var pausedCardFill: NSColor {
-        Self.dynamic(night: spec.nightPausedFill, day: spec.dayPausedFill)
-    }
-
-    public var cardBorder: NSColor {
-        Self.dynamic(night: spec.nightBorder, day: spec.dayBorder)
-    }
-
-    public var label: NSColor {
-        Self.dynamic(night: spec.nightLabel, day: spec.dayLabel)
+        Self.dynamic(night: accents.night, day: accents.day)
     }
 
     public func swatchImage(size: CGFloat = 9) -> NSImage {
@@ -166,6 +63,17 @@ public enum KanbanProjectColor: String, Codable, CaseIterable, Equatable, Sendab
         }
         image.isTemplate = false
         return image
+    }
+
+    /// Rounded square used in front of project names on the board.
+    public func tileImage(size: CGFloat) -> NSImage { Self.tile(accent, size: size) }
+
+    static func tile(_ color: NSColor, size: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: size / 3, yRadius: size / 3).fill()
+            return true
+        }
     }
 
     public static func makeSelectionMenu(
