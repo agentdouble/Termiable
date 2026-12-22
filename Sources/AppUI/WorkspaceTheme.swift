@@ -277,18 +277,19 @@ public final class WorkspaceButton: NSButton {
         ]
         let label = title as NSString
         let size = label.size(withAttributes: attributes)
-        let horizontalInset: CGFloat = 10
+        // An icon alone is narrower than the margins a title needs: it only has to be centered.
+        let horizontalInset: CGFloat = compact ? 0 : 10
         let image = symbolName.flatMap { WorkspaceTheme.symbol($0, size: symbolSize, color: symbolForeground) }
         let gap: CGFloat = (image != nil && !title.isEmpty) ? 6 : 0
         let imageWidth = image?.size.width ?? 0
         let contentWidth = imageWidth + gap + size.width
         let availableWidth = max(0, bounds.width - horizontalInset * 2)
         let start = contentWidth <= availableWidth
-            ? ((bounds.width - contentWidth) / 2).rounded()
+            ? (bounds.width - contentWidth).rounded() / 2
             : horizontalInset
         var x = start
         if let image {
-            image.draw(in: NSRect(x: start, y: ((bounds.height - image.size.height) / 2).rounded(),
+            image.draw(in: NSRect(x: start, y: (bounds.height - image.size.height).rounded() / 2,
                                   width: image.size.width, height: image.size.height))
             x = start + image.size.width + gap
         }

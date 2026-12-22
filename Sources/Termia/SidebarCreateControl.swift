@@ -26,7 +26,7 @@ final class SidebarCreateControl: NSView {
             separator.widthAnchor.constraint(equalToConstant: 1),
             separator.trailingAnchor.constraint(equalTo: menuButton.leadingAnchor),
             menuButton.trailingAnchor.constraint(equalTo: trailingAnchor),
-            menuButton.widthAnchor.constraint(equalToConstant: 32),
+            menuButton.widthAnchor.constraint(equalToConstant: 28),
         ])
     }
 
@@ -102,7 +102,7 @@ final class SidebarCreateSegment: NSButton {
         let label = title as NSString
         let size = label.size(withAttributes: attributes)
         label.draw(in: NSRect(x: x, y: ((bounds.height - size.height) / 2).rounded(),
-                              width: max(0, bounds.width - x - 8), height: size.height), withAttributes: attributes)
+                              width: max(0, bounds.width - x - 4), height: size.height), withAttributes: attributes)
         let shortcut = shortcutLabel as NSString
         let muted: [NSAttributedString.Key: Any] = [.font: WorkspaceTheme.ui(12), .foregroundColor: WorkspaceTheme.muted]
         let shortcutSize = shortcut.size(withAttributes: muted)
