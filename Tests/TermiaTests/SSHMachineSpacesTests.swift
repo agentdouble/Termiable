@@ -147,10 +147,10 @@ final class SSHMachineSpacesTests: XCTestCase {
         let data = try XCTUnwrap(Data(base64Encoded: encoded))
         let script = try XCTUnwrap(String(data: data, encoding: .utf8))
         XCTAssertTrue(script.contains("set-option -t \"$name\" mouse on"))
-        XCTAssertTrue(script.contains("bind-key -T copy-mode WheelUpPane select-pane \\; send-keys -X -N 1 scroll-up"))
-        XCTAssertTrue(script.contains("bind-key -T copy-mode WheelDownPane select-pane \\; send-keys -X -N 1 scroll-down"))
-        XCTAssertTrue(script.contains("bind-key -T copy-mode-vi WheelUpPane select-pane \\; send-keys -X -N 1 scroll-up"))
-        XCTAssertTrue(script.contains("bind-key -T copy-mode-vi WheelDownPane select-pane \\; send-keys -X -N 1 scroll-down"))
+        XCTAssertTrue(script.contains("bind-key -T copy-mode WheelUpPane select-pane '\\;' send-keys -X -N 1 scroll-up"))
+        XCTAssertTrue(script.contains("bind-key -T copy-mode WheelDownPane select-pane '\\;' send-keys -X -N 1 scroll-down"))
+        XCTAssertTrue(script.contains("bind-key -T copy-mode-vi WheelUpPane select-pane '\\;' send-keys -X -N 1 scroll-up"))
+        XCTAssertTrue(script.contains("bind-key -T copy-mode-vi WheelDownPane select-pane '\\;' send-keys -X -N 1 scroll-down"))
     }
 
     func testWorkspaceMoveOrganizesSpacesAndProjectsWithinAndAcrossMachinesSafely() throws {

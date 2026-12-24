@@ -14,7 +14,7 @@ if ! tmux -L termish has-session -t "$name" 2>/dev/null; then
     export PATH="$root/bin:$PATH"
     export TERMISH_STATUS_PATH="$state/$pane.osc"
     tmux_directory=$(printf '%s.' "$directory" | sed 's/#/##/g')
-    tmux -L termish -f /dev/null new-session -d -s "$name" -c "${tmux_directory%.}" \
+    tmux -L termish -f /dev/null set-option -g history-limit 10000 \; new-session -d -s "$name" -c "${tmux_directory%.}" \
         -e "PATH=$PATH" -e "TERM_PROGRAM=Mimpli" -e "COLORTERM=truecolor" \
         -e "TERMISH_STATUS_PATH=$TERMISH_STATUS_PATH" 'exec /bin/sh "$HOME/.local/share/termish/ssh-v1/shell.sh"'
     tmux -L termish set-option -t "$name" status off
@@ -28,10 +28,10 @@ fi
 # and let the newest attached client drive dimensions even if an old pre-sleep sshd lingers.
 tmux -L termish set-option -t "$name" mouse on 2>/dev/null || true
 tmux -L termish set-option -t "$name" window-size latest 2>/dev/null || true
-tmux -L termish bind-key -T copy-mode WheelUpPane select-pane \; send-keys -X -N 1 scroll-up 2>/dev/null || true
-tmux -L termish bind-key -T copy-mode WheelDownPane select-pane \; send-keys -X -N 1 scroll-down 2>/dev/null || true
-tmux -L termish bind-key -T copy-mode-vi WheelUpPane select-pane \; send-keys -X -N 1 scroll-up 2>/dev/null || true
-tmux -L termish bind-key -T copy-mode-vi WheelDownPane select-pane \; send-keys -X -N 1 scroll-down 2>/dev/null || true
+tmux -L termish bind-key -T copy-mode WheelUpPane select-pane '\;' send-keys -X -N 1 scroll-up 2>/dev/null || true
+tmux -L termish bind-key -T copy-mode WheelDownPane select-pane '\;' send-keys -X -N 1 scroll-down 2>/dev/null || true
+tmux -L termish bind-key -T copy-mode-vi WheelUpPane select-pane '\;' send-keys -X -N 1 scroll-up 2>/dev/null || true
+tmux -L termish bind-key -T copy-mode-vi WheelDownPane select-pane '\;' send-keys -X -N 1 scroll-down 2>/dev/null || true
 printf '\033]0;Mimpli remote ready\007'
 # Replay after the readiness title so an active agent keeps its conversation title.
 if [ -f "$state/$pane.osc" ]; then cat "$state/$pane.osc"; fi
