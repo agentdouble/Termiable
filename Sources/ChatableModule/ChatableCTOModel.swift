@@ -945,19 +945,19 @@ public enum CTOPromptBuilder {
         case .viewOnly:
             return """
             [Accès écran macOS — Peekaboo (LECTURE SEULE)]
-            Tu es autorisé à observer l’écran et les fenêtres macOS de l’utilisateur via `\(cmd)` uniquement en lecture :
-            - Lister apps/fenêtres/écrans : `\(cmd) app list --json`, `\(cmd) window list --json`, `\(cmd) screen --json`
-            - Capturer et cartographier l’UI : `\(cmd) see --mode screen --json` ou `\(cmd) see --app "<App>" --json` (retourne capture + éléments d’accessibilité)
-            - Vérifier un état sans agir : `\(cmd) verify`
+            Tu es autorisé à observer l’écran et les fenêtres macOS de l’utilisateur via `\(cmd)` uniquement en lecture (ajoute toujours `--no-remote` pour hériter des permissions macOS de Termiable) :
+            - Lister apps/fenêtres/écrans : `\(cmd) app list --no-remote --json`, `\(cmd) window list --no-remote --json`, `\(cmd) screen --no-remote --json`
+            - Capturer et cartographier l’UI : `\(cmd) see --mode screen --no-remote --json` ou `\(cmd) see --app "<App>" --no-remote --json` (retourne capture + éléments d’accessibilité)
+            - Vérifier un état sans agir : `\(cmd) verify --no-remote`
             INTERDIT en mode lecture seule : ne lance aucun `click`, `type`, `press`, `drag`, `scroll`, `menu`, ni modification de fenêtre ou d’app.
             """
         case .control:
             return """
             [Accès écran macOS — Peekaboo (VOIR + CONTRÔLER)]
-            Tu es autorisé à observer et piloter l’interface macOS de l’utilisateur via `\(cmd)` :
-            - Observer : `\(cmd) app list --json`, `\(cmd) window list --json`, `\(cmd) see --mode screen --json` ou `\(cmd) see --app "<App>" --json` (retourne les IDs d’éléments UI)
-            - Agir : `\(cmd) click`, `\(cmd) type`, `\(cmd) press`, `\(cmd) drag`, `\(cmd) scroll`, `\(cmd) menu`, `\(cmd) window`, `\(cmd) app`, `\(cmd) dialog`
-            Inspecte toujours l’écran avec `see` avant d’agir, vérifie le résultat après, et demande confirmation avant toute action destructive ou irréversible.
+            Tu es autorisé à observer et piloter l’interface macOS de l’utilisateur via `\(cmd)` (ajoute toujours `--no-remote` pour hériter des permissions macOS de Termiable) :
+            - Observer : `\(cmd) app list --no-remote --json`, `\(cmd) window list --no-remote --json`, `\(cmd) see --mode screen --no-remote --json` ou `\(cmd) see --app "<App>" --no-remote --json` (retourne les IDs d’éléments UI)
+            - Agir : `\(cmd) click --no-remote`, `\(cmd) type --no-remote`, `\(cmd) press --no-remote`, `\(cmd) drag --no-remote`, `\(cmd) scroll --no-remote`, `\(cmd) menu --no-remote`, `\(cmd) window --no-remote`, `\(cmd) app --no-remote`, `\(cmd) dialog --no-remote`
+            Inspecte toujours l’écran avec `see --no-remote` avant d’agir, vérifie le résultat après, et demande confirmation avant toute action destructive ou irréversible.
             """
         }
     }

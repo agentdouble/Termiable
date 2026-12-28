@@ -90,7 +90,7 @@ def main():
         info = plistlib.loads(info_path.read_bytes())
         info.update(CFBundleIdentifier=identifier, CFBundleName="Mimpli Passwords Fixture", CFBundleExecutable="MimpliPasswordsFixture")
         info_path.write_bytes(plistlib.dumps(info))
-        (app / "Contents/MacOS/Mimpli").unlink()
+        (app / "Contents/MacOS/Termiable").unlink()
         shutil.copy2(repo / ".build/debug/MimpliPasswordsFixture", app / "Contents/MacOS/MimpliPasswordsFixture")
         for bundle in ["Mimpli_ChromiumBrowser.bundle", "Mimpli_AgentBrowserCore.bundle"]:
             destination = app / "Contents/Resources" / bundle

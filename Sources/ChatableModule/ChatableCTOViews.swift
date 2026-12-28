@@ -1493,7 +1493,7 @@ final class CTOScreenAccessPopoverController: NSViewController {
 
         screenPermLabel.stringValue = status.screenRecordingGranted
             ? "● Enregistrement d’écran : autorisé"
-            : "○ Enregistrement d’écran : requis"
+            : "○ Enregistrement d’écran : requis (relancer après activation)"
         screenPermLabel.textColor = status.screenRecordingGranted ? WorkspaceTheme.text : WorkspaceTheme.attention
         screenPermButton.isHidden = status.screenRecordingGranted
 
@@ -1532,6 +1532,8 @@ final class CTOScreenAccessPopoverController: NSViewController {
     }
 
     @objc private func openAccessibilitySettings() {
+        let promptKey = "AXTrustedCheckOptionPrompt" as CFString
+        _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }

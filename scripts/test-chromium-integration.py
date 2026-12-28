@@ -101,7 +101,7 @@ def main():
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = "http://127.0.0.1:" + str(server.server_port)
-        executable = app / "Contents/MacOS/Mimpli"
+        executable = app / "Contents/MacOS/Termiable"
         control = app / "Contents/MacOS/MimpliControl"
         browser = app / "Contents/MacOS/MimpliBrowser"
 

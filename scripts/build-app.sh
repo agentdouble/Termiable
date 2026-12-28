@@ -31,9 +31,20 @@ else
     name='Termiable Dev'
     identifier=com.agentdouble.termish.dev
 fi
-# A configured stable identity keeps Keychain access valid across rebuilds.
-# Local development retains the project's existing ad-hoc signing by default.
-sign_identity="${MIMPLI_CODE_SIGN_IDENTITY:--}"
+# A configured stable identity keeps Keychain & macOS TCC permissions (Screen Recording,
+# Accessibility, Microphone) valid across rebuilds. Auto-detect a local Apple certificate
+# when available, falling back to ad-hoc signing only if none is installed.
+if [[ -n "${MIMPLI_CODE_SIGN_IDENTITY+x}" ]]; then
+    sign_identity="$MIMPLI_CODE_SIGN_IDENTITY"
+else
+    detected_identity="$(security find-identity -v -p codesigning 2>/dev/null \
+        | awk -F'"' '/"Apple Development:/{print $2; exit}')"
+    if [[ -z "$detected_identity" ]]; then
+        detected_identity="$(security find-identity -v -p codesigning 2>/dev/null \
+            | awk -F'"' '/"Developer ID Application:/{print $2; exit}')"
+    fi
+    sign_identity="${detected_identity:--}"
+fi
 sign_code() { codesign --force --sign "$sign_identity" --timestamp=none "$@"; }
 
 revision="$(git rev-parse HEAD)"
@@ -99,7 +110,7 @@ cp scripts/make-icon.swift "$staging/icon/main.swift"
 swiftc -O "$staging/icon/main.swift" -o "$staging/icon/make-icon" >&2
 "$staging/icon/make-icon" "$channel" "$staging/AppIcon.iconset"
 iconutil -c icns "$staging/AppIcon.iconset" -o "$resources/AppIcon.icns"
-install -m 755 "$binary_dir/Mimpli" "$candidate/Contents/MacOS/Mimpli"
+install -m 755 "$binary_dir/Mimpli" "$candidate/Contents/MacOS/Termiable"
 install -m 755 "$binary_dir/MimpliBrowser" "$candidate/Contents/MacOS/MimpliBrowser"
 install -m 755 "$binary_dir/MimpliControl" "$candidate/Contents/MacOS/MimpliControl"
 ditto "$binary_dir/Mimpli_AgentBrowserCore.bundle" "$resources/Mimpli_AgentBrowserCore.bundle"
@@ -127,11 +138,11 @@ plist="$candidate/Contents/Info.plist"
 install -m 644 scripts/Info.plist "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $name" -c "Set :CFBundleDisplayName $name" -c "Set :CFBundleIdentifier $identifier" \
     -c "Add :TermishChannel string $channel" -c "Add :TermishCommit string $revision" "$plist"
-strip -x "$candidate/Contents/MacOS/Mimpli"
+strip -x "$candidate/Contents/MacOS/Termiable"
 strip -x "$candidate/Contents/MacOS/MimpliBrowser"
 strip -x "$candidate/Contents/MacOS/MimpliControl"
 if $universal; then
-    for product in Mimpli MimpliBrowser MimpliControl; do
+    for product in Termiable MimpliBrowser MimpliControl; do
         for architecture in arm64 x86_64; do
             lipo "$candidate/Contents/MacOS/$product" -verify_arch "$architecture"
         done
