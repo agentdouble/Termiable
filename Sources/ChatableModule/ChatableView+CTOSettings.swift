@@ -11,7 +11,8 @@ extension ChatableView {
             requestedAgent: agent,
             requestedModel: model,
             requestedEffort: effort,
-            orchestrator: state.agent
+            orchestrator: state.agent,
+            snapshots: configSnapshots
         )
     }
 
@@ -19,7 +20,7 @@ extension ChatableView {
         CTOPromptBuilder.workerSettingsDirective(
             state.ctoWorkerSettings,
             orchestrator: state.agent,
-            models: configSnapshots.mapValues(\.availableModels)
+            snapshots: configSnapshots
         )
     }
 
@@ -31,12 +32,12 @@ extension ChatableView {
     }
 
     /// The dynamic grid only offers models the machine really has, so their lists are loaded ahead of the first prompt.
-    func loadCTOWorkerConfigs() {
+    func loadCTOWorkerConfigs(reloading: Bool = false) {
         let settings = state.ctoWorkerSettings
         if let agent = settings.agent {
-            refreshAgentConfig(for: agent)
+            refreshAgentConfig(for: agent, reloading: reloading)
         } else if settings.isDynamic {
-            CTOWorkerSettings.selectableAgents.forEach(refreshAgentConfig(for:))
+            CTOWorkerSettings.selectableAgents.forEach { refreshAgentConfig(for: $0, reloading: reloading) }
         }
     }
 
@@ -96,6 +97,8 @@ extension ChatableView {
     func presentCTOSettings() {
         guard state.mode == .cto else { return }
         activeSettingsPopover?.close()
+        // Models come and go with the account: the grid is edited against the current lists.
+        loadCTOWorkerConfigs(reloading: true)
         let popover = NSPopover()
         popover.contentViewController = makeCTOSettingsController()
         popover.behavior = .transient

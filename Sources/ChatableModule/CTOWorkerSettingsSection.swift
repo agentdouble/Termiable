@@ -17,6 +17,8 @@ final class CTOWorkerSettingsController: NSViewController {
     private lazy var modelRow = CTOSettingsRow.make("Modèle", modelPopup)
     private lazy var effortRow = CTOSettingsRow.make("Effort", effortPopup)
     let profileGrid = NSStackView()
+    /// Agent whose grid is shown when CTO chooses the agent.
+    private var gridAgent = CTOWorkerSettings.selectableAgents[0]
     private let stack = NSStackView()
 
     init(settings: CTOWorkerSettings, snapshots: [SessionAgent: ChatableAgentConfigSnapshot]) {
@@ -89,29 +91,55 @@ final class CTOWorkerSettingsController: NSViewController {
         profileGrid.isHidden = !settings.isDynamic
         profileGrid.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if settings.isDynamic {
-            for agent in settings.agent.map({ [$0] }) ?? CTOWorkerSettings.selectableAgents {
-                addProfiles(for: agent, showsAgent: settings.agent == nil)
-            }
+            if settings.agent == nil { addAgentTabs() }
+            addProfiles(for: settings.agent ?? gridAgent)
         }
         onLayoutChange?()
     }
 
-    private func addProfiles(for agent: SessionAgent, showsAgent: Bool) {
-        let models = snapshots[agent]?.availableModels ?? []
-        if showsAgent {
-            profileGrid.addArrangedSubview(WorkspaceTheme.label(agent.title, size: 11.5, color: WorkspaceTheme.text, weight: .semibold))
+    private func addAgentTabs() {
+        let agents = CTOWorkerSettings.selectableAgents
+        let tabs = SegmentedPill(
+            agents.map { agent in
+                let incomplete = settings.profiles(for: agent, snapshot: snapshots[agent]).contains { $0.unavailableModel != nil }
+                return (agent.title, incomplete ? "exclamationmark.triangle" : nil)
+            },
+            selected: agents.firstIndex(of: gridAgent) ?? 0,
+            label: "Agent de la grille"
+        )
+        tabs.onChange = { [weak self] index in
+            self?.gridAgent = agents[index]
+            self?.render()
         }
-        for profile in CTOWorkerProfile.available(for: agent, models: models) {
-            let model = profile.model.map { id in models.first { $0.id == id }?.label ?? id } ?? "Modèle par défaut"
-            let value = WorkspaceTheme.label(
-                "\(model) · \(ChatableAgentSelectors.displayEffort(profile.effort))",
-                size: 11.5, color: WorkspaceTheme.text, weight: .regular
-            )
-            value.lineBreakMode = .byTruncatingMiddle
-            let line = CTOSettingsRow.make(profile.complexity.title, value)
-            profileGrid.addArrangedSubview(line)
-            line.widthAnchor.constraint(equalTo: profileGrid.widthAnchor).isActive = true
+        addToGrid(CTOSettingsRow.line([tabs, NSView()]))
+    }
+
+    private func addProfiles(for agent: SessionAgent) {
+        let snapshot = snapshots[agent]
+        for profile in settings.profiles(for: agent, snapshot: snapshot) {
+            let row = CTOWorkerProfileRow(profile: profile, agent: agent, snapshot: snapshot)
+            row.onChange = { [weak self] model, effort in
+                self?.commit { $0.setProfile(model: model, effort: effort, for: profile.complexity, agent: agent, snapshot: snapshot) }
+            }
+            addToGrid(row)
         }
+        if settings.hasCustomProfiles(for: agent) {
+            let reset = WorkspaceButton("Rétablir les valeurs par défaut")
+            reset.setAccessibilityIdentifier("chatable.cto.workers.resetProfiles")
+            reset.target = self
+            reset.action = #selector(resetProfiles)
+            addToGrid(CTOSettingsRow.line([NSView(), reset]))
+        }
+    }
+
+    private func addToGrid(_ row: NSView) {
+        profileGrid.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: profileGrid.widthAnchor).isActive = true
+    }
+
+    @objc private func resetProfiles() {
+        let agent = settings.agent ?? gridAgent
+        commit { $0.resetProfiles(for: agent) }
     }
 
     private func configure(_ control: NSControl, label: String, id: String, action: Selector) {

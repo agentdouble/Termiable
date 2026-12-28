@@ -376,13 +376,14 @@ public final class ChatableView: NSView {
         refreshSettingsPopover()
     }
 
-    func refreshAgentConfig(for agent: SessionAgent) {
-        if let cached = configSnapshots[agent], !cached.isFallback {
+    /// `reloading` reads the model list again, keeping the known one on screen meanwhile.
+    func refreshAgentConfig(for agent: SessionAgent, reloading: Bool = false) {
+        if !reloading, let cached = configSnapshots[agent], !cached.isFallback {
             syncModelAndEffortSelectors()
             return
         }
         // Populate immediately from local config files (no subprocess wait) when local, then enrich asynchronously.
-        if connection == nil {
+        if connection == nil, !(reloading && agent == .agy && configSnapshots[agent] != nil) {
             let quick = ChatableAgentConfigResolver.loadLocal(for: agent, includeCLIDiscovery: false)
             configSnapshots[agent] = quick
             syncModelAndEffortSelectors()
@@ -405,7 +406,10 @@ public final class ChatableView: NSView {
                 guard let self else { return }
                 self.loadingConfigAgents.remove(agent)
                 // Keep fallback snapshots displayable without preventing retries once SSH recovers.
-                self.configSnapshots[agent] = full
+                // A failed discovery never hides a list already known.
+                if full.hasModelCatalog || self.configSnapshots[agent]?.hasModelCatalog != true {
+                    self.configSnapshots[agent] = full
+                }
                 if self.state.agent == agent {
                     self.syncModelAndEffortSelectors()
                 }

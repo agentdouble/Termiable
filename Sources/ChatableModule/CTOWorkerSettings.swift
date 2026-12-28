@@ -12,20 +12,25 @@ public struct CTOWorkerSettings: Codable, Equatable, Sendable {
     /// Per-agent fixed efforts, used when `isDynamic` is off (missing = agent's own default).
     public var efforts: [String: String]
 
+    /// Changed levels of the dynamic grid, by agent then complexity (missing = `CTOWorkerProfile.preferred`).
+    public var profiles: [String: [String: CTOWorkerProfileChoice]]
+
     public init(
         agent: SessionAgent? = nil,
         isDynamic: Bool = false,
         models: [String: String] = [:],
-        efforts: [String: String] = [:]
+        efforts: [String: String] = [:],
+        profiles: [String: [String: CTOWorkerProfileChoice]] = [:]
     ) {
         self.agent = agent
         self.isDynamic = isDynamic
         self.models = models
         self.efforts = efforts
+        self.profiles = profiles
     }
 
     private enum CodingKeys: String, CodingKey {
-        case agent, isDynamic, models, efforts
+        case agent, isDynamic, models, efforts, profiles
     }
 
     public init(from decoder: Decoder) throws {
@@ -34,6 +39,7 @@ public struct CTOWorkerSettings: Codable, Equatable, Sendable {
         isDynamic = try container.decodeIfPresent(Bool.self, forKey: .isDynamic) ?? false
         models = try container.decodeIfPresent([String: String].self, forKey: .models) ?? [:]
         efforts = try container.decodeIfPresent([String: String].self, forKey: .efforts) ?? [:]
+        profiles = try container.decodeIfPresent([String: [String: CTOWorkerProfileChoice]].self, forKey: .profiles) ?? [:]
     }
 
     public func model(for agent: SessionAgent) -> String? { Self.cleaned(models[agent.rawValue]) }
@@ -56,19 +62,19 @@ public struct CTOWorkerSettings: Codable, Equatable, Sendable {
         requestedAgent: SessionAgent?,
         requestedModel: String?,
         requestedEffort: String?,
-        orchestrator: SessionAgent
+        orchestrator: SessionAgent,
+        snapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [:]
     ) -> CTOWorkerLaunch {
         let model = Self.cleaned(requestedModel)
         let effort = Self.cleaned(requestedEffort)
         if isDynamic {
             let agent = requestedAgent ?? self.agent ?? orchestrator
+            let usable = model.flatMap { belongsToAnotherAgent($0, than: agent, snapshots: snapshots) ? nil : $0 }
+            let allowed = CTOWorkerProfile.efforts(of: usable, agent: agent, snapshot: snapshots[agent])
             return CTOWorkerLaunch(
                 agent: agent,
-                model: model.flatMap { CTOWorkerProfile.belongsToAnotherAgent($0, than: agent) ? nil : $0 },
-                effort: effort.flatMap { requested in
-                    ChatableAgentConfigResolver.defaultEfforts(for: agent)
-                        .first { $0.caseInsensitiveCompare(requested) == .orderedSame }
-                }
+                model: usable,
+                effort: effort.flatMap { requested in allowed.first { $0.caseInsensitiveCompare(requested) == .orderedSame } }
             )
         }
         if let agent {
@@ -109,14 +115,29 @@ public enum CTOTaskComplexity: String, CaseIterable, Sendable {
     }
 }
 
+/// Model and effort chosen by the user for one complexity level.
+public struct CTOWorkerProfileChoice: Codable, Equatable, Sendable {
+    public var model: String
+    /// `nil` when the model accepts no effort.
+    public var effort: String?
+
+    public init(model: String, effort: String?) {
+        self.model = model
+        self.effort = effort
+    }
+}
+
 /// Model and effort recommended for one complexity level.
 public struct CTOWorkerProfile: Equatable, Sendable {
     public let complexity: CTOTaskComplexity
     /// `nil` = the agent's own default model.
     public let model: String?
-    public let effort: String
+    /// `nil` = the model accepts no effort.
+    public let effort: String?
+    /// The expected model the agent no longer offers, replaced here by `model`.
+    public var unavailableModel: String?
 
-    /// Preferred profiles, before checking what the machine offers.
+    /// Default profiles, before checking what the machine offers.
     public static func preferred(for agent: SessionAgent) -> [CTOWorkerProfile] {
         switch agent {
         case .claude:
@@ -140,19 +161,91 @@ public struct CTOWorkerProfile: Equatable, Sendable {
         }
     }
 
-    /// Profiles limited to the models the agent really offers; a missing one leaves the agent's default model.
-    public static func available(for agent: SessionAgent, models: [ChatableModelOption]) -> [CTOWorkerProfile] {
-        preferred(for: agent).map { profile in
-            let match = models.first { $0.id.caseInsensitiveCompare(profile.model ?? "") == .orderedSame }
-            return .init(complexity: profile.complexity, model: match?.id, effort: profile.effort)
+    static func preferred(for agent: SessionAgent, _ complexity: CTOTaskComplexity) -> CTOWorkerProfile {
+        preferred(for: agent).first { $0.complexity == complexity }!
+    }
+
+    /// Efforts that can go with `model`; a model the agent does not list is only bound by the agent's own efforts.
+    static func efforts(of model: String?, agent: SessionAgent, snapshot: ChatableAgentConfigSnapshot?) -> [String] {
+        model.flatMap { snapshot?.option($0)?.efforts }
+            ?? snapshot?.availableEfforts
+            ?? ChatableAgentConfigResolver.defaultEfforts(for: agent)
+    }
+
+    /// Keeps `effort` when `model` accepts it, otherwise the level's default one, otherwise the strongest offered.
+    static func compatibleEffort(
+        _ effort: String?, model: String?, complexity: CTOTaskComplexity,
+        agent: SessionAgent, snapshot: ChatableAgentConfigSnapshot?
+    ) -> String? {
+        let allowed = efforts(of: model, agent: agent, snapshot: snapshot)
+        let candidates = [effort, preferred(for: agent, complexity).effort].compactMap { $0 }
+        return candidates.lazy
+            .compactMap { wanted in allowed.first { $0.caseInsensitiveCompare(wanted) == .orderedSame } }
+            .first ?? allowed.last
+    }
+}
+
+extension ChatableAgentConfigSnapshot {
+    func option(_ model: String) -> ChatableModelOption? {
+        availableModels.first { $0.id.caseInsensitiveCompare(model) == .orderedSame }
+    }
+}
+
+// MARK: - Dynamic grid
+
+extension CTOWorkerSettings {
+    /// The grid really in use: the user's choices, else the defaults, limited to what the agent offers.
+    public func profiles(for agent: SessionAgent, snapshot: ChatableAgentConfigSnapshot?) -> [CTOWorkerProfile] {
+        CTOWorkerProfile.preferred(for: agent).map { standard in
+            let level = standard.complexity
+            func profile(model: String?, effort: String?, unavailable: String? = nil) -> CTOWorkerProfile {
+                .init(
+                    complexity: level, model: model,
+                    effort: CTOWorkerProfile.compatibleEffort(effort, model: model, complexity: level, agent: agent, snapshot: snapshot),
+                    unavailableModel: unavailable
+                )
+            }
+            let knowsModels = snapshot?.hasModelCatalog == true
+            let choice = profiles[agent.rawValue]?[level.rawValue]
+            if let choice {
+                if let option = snapshot?.option(choice.model) { return profile(model: option.id, effort: choice.effort) }
+                // Until the list is known, the model picked from it earlier is trusted.
+                if !knowsModels {
+                    return .init(complexity: level, model: choice.model, effort: choice.effort)
+                }
+            }
+            let fallback = standard.model.flatMap { snapshot?.option($0)?.id }
+            let missing = choice?.model ?? (fallback == nil ? standard.model : nil)
+            return profile(model: fallback, effort: standard.effort, unavailable: knowsModels ? missing : nil)
         }
     }
 
-    static func belongsToAnotherAgent(_ model: String, than agent: SessionAgent) -> Bool {
-        func offers(_ candidate: SessionAgent) -> Bool {
-            preferred(for: candidate).contains { $0.model?.caseInsensitiveCompare(model) == .orderedSame }
+    /// Records a level; choosing its default values again leaves nothing recorded.
+    public mutating func setProfile(
+        model: String, effort: String?, for complexity: CTOTaskComplexity,
+        agent: SessionAgent, snapshot: ChatableAgentConfigSnapshot?
+    ) {
+        let effort = CTOWorkerProfile.compatibleEffort(effort, model: model, complexity: complexity, agent: agent, snapshot: snapshot)
+        let standard = CTOWorkerProfile.preferred(for: agent, complexity)
+        var levels = profiles[agent.rawValue] ?? [:]
+        levels[complexity.rawValue] = standard.model == model && standard.effort == effort ? nil : .init(model: model, effort: effort)
+        profiles[agent.rawValue] = levels.isEmpty ? nil : levels
+    }
+
+    public func hasCustomProfiles(for agent: SessionAgent) -> Bool { profiles[agent.rawValue]?.isEmpty == false }
+
+    public mutating func resetProfiles(for agent: SessionAgent) { profiles[agent.rawValue] = nil }
+
+    private func belongsToAnotherAgent(
+        _ model: String, than agent: SessionAgent, snapshots: [SessionAgent: ChatableAgentConfigSnapshot]
+    ) -> Bool {
+        func knows(_ candidate: SessionAgent) -> Bool {
+            let grid = CTOWorkerProfile.preferred(for: candidate).compactMap(\.model)
+                + (profiles[candidate.rawValue]?.values.map(\.model) ?? [])
+            return snapshots[candidate]?.option(model) != nil
+                || grid.contains { $0.caseInsensitiveCompare(model) == .orderedSame }
         }
-        return !offers(agent) && SessionAgent.allCases.contains { $0 != agent && offers($0) }
+        return !knows(agent) && SessionAgent.allCases.contains { $0 != agent && knows($0) }
     }
 }
 
@@ -161,7 +254,7 @@ extension CTOPromptBuilder {
     public static func workerSettingsDirective(
         _ settings: CTOWorkerSettings,
         orchestrator: SessionAgent,
-        models: [SessionAgent: [ChatableModelOption]]
+        snapshots: [SessionAgent: ChatableAgentConfigSnapshot]
     ) -> String? {
         if settings.isDynamic {
             let agentLine = settings.agent.map {
@@ -169,9 +262,10 @@ extension CTOPromptBuilder {
             } ?? "Agent worker : à ton choix pour chaque tâche (`\(orchestrator.rawValue)` si tu ne passes pas `agent`)."
             let agents = settings.agent.map { [$0] } ?? CTOWorkerSettings.selectableAgents
             let grids = agents.map { agent in
-                let lines = CTOWorkerProfile.available(for: agent, models: models[agent] ?? []).map { profile in
+                let lines = settings.profiles(for: agent, snapshot: snapshots[agent]).map { profile in
                     let model = profile.model.map { "`\"model\":\"\($0)\"`" } ?? "modèle par défaut (ne passe pas `model`)"
-                    return "- \(profile.complexity.title) (\(profile.complexity.guidance)) : \(model), `\"effort\":\"\(profile.effort)\"`"
+                    let effort = profile.effort.map { "`\"effort\":\"\($0)\"`" } ?? "sans `effort`"
+                    return "- \(profile.complexity.title) (\(profile.complexity.guidance)) : \(model), \(effort)"
                 }
                 return "Grille `\(agent.rawValue)` :\n" + lines.joined(separator: "\n")
             }

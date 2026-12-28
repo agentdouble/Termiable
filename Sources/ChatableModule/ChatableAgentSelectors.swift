@@ -46,6 +46,12 @@ enum ChatableAgentSelectors {
         select(selected, in: popup)
     }
 
+    static func populate(_ popup: NSPopUpButton, choices: [(title: String, value: String)], selected: String?) {
+        popup.removeAllItems()
+        for choice in choices { add(choice.title, value: choice.value, to: popup) }
+        select(selected, in: popup)
+    }
+
     static func displayEffort(_ raw: String) -> String {
         switch raw.lowercased() {
         case "none": return "Aucun"
@@ -55,6 +61,8 @@ enum ChatableAgentSelectors {
         case "high": return "High"
         case "xhigh": return "XHigh"
         case "max": return "Max"
+        case "ultra": return "Ultra"
+        case "persistent": return "Persistent"
         default: return raw
         }
     }

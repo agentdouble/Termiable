@@ -449,7 +449,19 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             try write(view, "onglet-etroit", size: NSSize(width: 460, height: 420))
             let (idle, _, _) = try makeView(workers: Array(workers.prefix(2)))
             try write(idle, "repos", size: NSSize(width: 980, height: 420))
+            let codex = ChatableAgentConfigSnapshot(agent: .codex, configuredModel: nil, configuredEffort: nil, availableModels: [
+                .init(id: "gpt-6-astra", label: "GPT-6-Astra", efforts: ["low", "high", "ultra"]), .init(id: "gpt-6-luna", label: "GPT-6-Luna", efforts: ["low", "high"]),
+            ], availableEfforts: ["low", "high"])
+            let agy = ChatableAgentConfigSnapshot(agent: .agy, configuredModel: nil, configuredEffort: nil, availableModels: ChatableAgentConfigResolver.parseAgyModelsOutput(
+                "gemini-4-neon-low\tGemini Neon (Low)\ngemini-4-neon-medium\tGemini Neon (Medium)\ngemini-4-neon-high\tGemini Neon (High)"
+            ), availableEfforts: [])
+            let grid = ["codex": ["complex": CTOWorkerProfileChoice(model: "gpt-6-astra", effort: "ultra")]]
+            [codex, agy].forEach(view.applyConfigSnapshot)
+            view.setCTOWorkerSettings(.init(agent: .codex, isDynamic: true, profiles: grid))
             try write(view.makeCTOSettingsController().view, "reglages")
+            view.setCTOWorkerSettings(.init(isDynamic: true, profiles: grid))
+            [codex, agy].forEach(view.applyConfigSnapshot)
+            try write(view.makeCTOSettingsController().view, "reglages-libre")
             try write(CTOClosedWorkersController(workers: view.ctoListWorkers() + [record("Export", .cancelled, closedAt: Date(timeIntervalSinceNow: -90_000))]).view, "termines")
             try write(CTOWorkerInspectorController(worker: record("Migration", .error)).view, "detail", size: CTOWorkerInspectorController.size)
             try write(CTOWorkerInspectorController(worker: running).view, "detail-en-cours", size: CTOWorkerInspectorController.size)

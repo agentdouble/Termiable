@@ -6,6 +6,14 @@ import Foundation
 public struct ChatableModelOption: Equatable, Sendable {
     public let id: String
     public let label: String
+    /// Efforts this model accepts: `nil` = any effort of the agent, empty = none can be passed.
+    public let efforts: [String]?
+
+    public init(id: String, label: String, efforts: [String]? = nil) {
+        self.id = id
+        self.label = label
+        self.efforts = efforts
+    }
 }
 
 public struct ChatableAgentConfigSnapshot: Equatable, Sendable {
@@ -15,6 +23,8 @@ public struct ChatableAgentConfigSnapshot: Equatable, Sendable {
     public let availableModels: [ChatableModelOption]
     public let availableEfforts: [String]
     public let isFallback: Bool
+    /// `false` while the agent's model list is unknown: a model missing from it may still exist.
+    public let hasModelCatalog: Bool
 
     public init(
         agent: SessionAgent,
@@ -22,7 +32,8 @@ public struct ChatableAgentConfigSnapshot: Equatable, Sendable {
         configuredEffort: String?,
         availableModels: [ChatableModelOption],
         availableEfforts: [String],
-        isFallback: Bool = false
+        isFallback: Bool = false,
+        hasModelCatalog: Bool = true
     ) {
         self.agent = agent
         self.configuredModel = configuredModel
@@ -30,6 +41,7 @@ public struct ChatableAgentConfigSnapshot: Equatable, Sendable {
         self.availableModels = availableModels
         self.availableEfforts = availableEfforts
         self.isFallback = isFallback
+        self.hasModelCatalog = hasModelCatalog
     }
 }
 
@@ -54,16 +66,18 @@ public enum ChatableAgentConfigResolver {
             let data = try? Data(contentsOf: settingsURL)
             let parsed = parseAgySettings(data)
             var models = includeCLIDiscovery ? fetchLocalAgyModels() : []
-            if let current = parsed.model,
+            let hasCatalog = !models.isEmpty
+            if !hasCatalog, let current = parsed.model,
                !models.contains(where: { $0.id == current || $0.label.caseInsensitiveCompare(current) == .orderedSame }) {
-                models.insert(ChatableModelOption(id: current, label: current), at: 0)
+                models.insert(ChatableModelOption(id: current, label: current, efforts: agyEfforts(forModel: current)), at: 0)
             }
             return ChatableAgentConfigSnapshot(
                 agent: .agy,
                 configuredModel: parsed.model,
                 configuredEffort: parsed.effort,
                 availableModels: models,
-                availableEfforts: defaultEfforts(for: .agy)
+                availableEfforts: defaultEfforts(for: .agy),
+                hasModelCatalog: hasCatalog
             )
 
         case .claude:
@@ -92,13 +106,15 @@ public enum ChatableAgentConfigResolver {
             let text = (try? String(contentsOf: configURL, encoding: .utf8)) ?? ""
             let parsed = parseCodexConfig(text)
             let cache = try? Data(contentsOf: home.appendingPathComponent(".codex/models_cache.json"))
-            let models = codexModels(configured: parsed.model, cache: parseCodexModelsCache(cache))
+            let catalog = parseCodexModelsCache(cache)
+            let models = codexModels(configured: parsed.model, cache: catalog)
             return ChatableAgentConfigSnapshot(
                 agent: .codex,
                 configuredModel: parsed.model,
                 configuredEffort: parsed.effort,
                 availableModels: models,
-                availableEfforts: defaultEfforts(for: .codex)
+                availableEfforts: defaultEfforts(for: .codex),
+                hasModelCatalog: !catalog.isEmpty
             )
         }
     }
@@ -146,7 +162,7 @@ public enum ChatableAgentConfigResolver {
                     pass
             try:
                 cache = json.load(open(os.path.expanduser("~/.codex/models_cache.json"), "r", encoding="utf-8"))
-                out["codex_models"] = [{k: m.get(k) for k in ("slug", "display_name", "visibility")} for m in cache["models"]]
+                out["codex_models"] = [{k: m.get(k) for k in ("slug", "display_name", "visibility", "supported_reasoning_levels")} for m in cache["models"]]
             except Exception:
                 pass
         print(json.dumps(out))
@@ -173,7 +189,8 @@ public enum ChatableAgentConfigResolver {
                 configuredEffort: nil,
                 availableModels: fallbackModels,
                 availableEfforts: defaultEfforts(for: agent),
-                isFallback: true
+                isFallback: true,
+                hasModelCatalog: agent == .claude
             )
         }
 
@@ -182,16 +199,18 @@ public enum ChatableAgentConfigResolver {
             let model = cleaned(dict["model"] as? String)
             let effort = cleaned(dict["effort"] as? String) ?? inferredEffort(fromAgyModelLabel: model)
             var models = parseAgyModelsOutput((dict["models_raw"] as? String) ?? "")
-            if let model,
+            let hasCatalog = !models.isEmpty
+            if !hasCatalog, let model,
                !models.contains(where: { $0.id == model || $0.label.caseInsensitiveCompare(model) == .orderedSame }) {
-                models.insert(ChatableModelOption(id: model, label: model), at: 0)
+                models.insert(ChatableModelOption(id: model, label: model, efforts: agyEfforts(forModel: model)), at: 0)
             }
             return ChatableAgentConfigSnapshot(
                 agent: .agy,
                 configuredModel: model,
                 configuredEffort: effort,
                 availableModels: models,
-                availableEfforts: defaultEfforts(for: .agy)
+                availableEfforts: defaultEfforts(for: .agy),
+                hasModelCatalog: hasCatalog
             )
 
         case .claude:
@@ -219,13 +238,15 @@ public enum ChatableAgentConfigResolver {
             let parsed = parseCodexConfig(toml)
             let cache = (dict["codex_models"] as? [[String: Any]])
                 .flatMap { try? JSONSerialization.data(withJSONObject: ["models": $0]) }
-            let models = codexModels(configured: parsed.model, cache: parseCodexModelsCache(cache))
+            let catalog = parseCodexModelsCache(cache)
+            let models = codexModels(configured: parsed.model, cache: catalog)
             return ChatableAgentConfigSnapshot(
                 agent: .codex,
                 configuredModel: parsed.model,
                 configuredEffort: parsed.effort,
                 availableModels: models,
-                availableEfforts: defaultEfforts(for: .codex)
+                availableEfforts: defaultEfforts(for: .codex),
+                hasModelCatalog: !catalog.isEmpty
             )
         }
     }
@@ -253,6 +274,13 @@ public enum ChatableAgentConfigResolver {
         return nil
     }
 
+    /// An AGY model carries its effort in its identifier (`…-high`) and the CLI refuses any other;
+    /// models without one, and display names, accept none.
+    static func agyEfforts(forModel id: String) -> [String] {
+        guard !id.contains("("), let effort = inferredEffort(fromAgyModelLabel: id) else { return [] }
+        return [effort]
+    }
+
     public static func parseAgyModelsOutput(_ output: String) -> [ChatableModelOption] {
         var result: [ChatableModelOption] = []
         var seen = Set<String>()
@@ -265,7 +293,7 @@ public enum ChatableAgentConfigResolver {
             guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty, seen.insert(parts[0]).inserted else {
                 continue
             }
-            result.append(ChatableModelOption(id: parts[0], label: parts[1]))
+            result.append(ChatableModelOption(id: parts[0], label: parts[1], efforts: agyEfforts(forModel: parts[0])))
         }
         return result
     }
@@ -318,13 +346,15 @@ public enum ChatableAgentConfigResolver {
               let entries = json["models"] as? [[String: Any]] else { return [] }
         return entries.compactMap { entry in
             guard let slug = cleaned(entry["slug"] as? String), entry["visibility"] as? String == "list" else { return nil }
-            return ChatableModelOption(id: slug, label: cleaned(entry["display_name"] as? String) ?? slug)
+            let efforts = (entry["supported_reasoning_levels"] as? [[String: Any]])?.compactMap { cleaned($0["effort"] as? String) }
+            return ChatableModelOption(id: slug, label: cleaned(entry["display_name"] as? String) ?? slug, efforts: efforts)
         }
     }
 
+    /// The configured model stands in for an unknown list; a known one decides alone what can be chosen.
     private static func codexModels(configured: String?, cache: [ChatableModelOption]) -> [ChatableModelOption] {
-        guard let configured, !cache.contains(where: { $0.id == configured }) else { return cache }
-        return [ChatableModelOption(id: configured, label: configured)] + cache
+        guard cache.isEmpty, let configured else { return cache }
+        return [ChatableModelOption(id: configured, label: configured)]
     }
 
     private static func fetchLocalAgyModels() -> [ChatableModelOption] {
