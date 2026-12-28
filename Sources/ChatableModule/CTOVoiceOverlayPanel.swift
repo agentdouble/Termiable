@@ -1,30 +1,9 @@
 import AppKit
 import AppUI
 
-// MARK: - Non-Activating Always-On-Top Floating Panel
-
-private final class CTOVoiceFloatingPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-}
-
-private final class CTOOverlayDraftField: NSTextField {
-    var onFocusForEdit: (() -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        onFocusForEdit?()
-        super.mouseDown(with: event)
-    }
-
-    override func becomeFirstResponder() -> Bool {
-        onFocusForEdit?()
-        return super.becomeFirstResponder()
-    }
-}
-
-/// Always-on-top floating HUD overlay showing live voice transcription (editable before send)
-/// and CTO's live response across every macOS Space and application window.
-public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
+/// Discreet always-on-top overlay of the voice mode, on every Space and above every application:
+/// one state icon, and the text being dictated, reviewed or answered.
+public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     public var onSendDraft: ((String) -> Void)?
     public var onCancelDraft: (() -> Void)?
     public var onInterruptSpeech: (() -> Void)?
@@ -35,44 +14,44 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
     public private(set) var hasPendingDraft = false
     public private(set) var isUserEditingDraft = false
 
-    private let panel: CTOVoiceFloatingPanel
-    private let card = NSView()
-    private let levelMeter = CTOVoiceLevelMeterView()
-    private let phaseLabel = WorkspaceTheme.label("Mode vocal CTO", size: 12, color: WorkspaceTheme.text, weight: .semibold)
-    private let workersBadge = WorkspaceTheme.label("", size: 10.5, color: WorkspaceTheme.accent, weight: .medium)
+    let panel: CTOVoiceFloatingPanel
+    let icon = CTOVoicePhaseIconView(
+        frame: NSRect(x: 0, y: 0, width: CTOVoiceOverlayLayout.iconSize, height: CTOVoiceOverlayLayout.iconSize)
+    )
+    let textArea = CTOVoiceOverlayTextArea(frame: .zero)
+    private let backdrop = CTOVoiceOverlayBackdrop(frame: .zero)
+    private let countdownLine = NSView()
+
+    private let workersLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", symbolSize: 11)
-    private let openCTOButton = WorkspaceButton(symbol: "arrow.up.forward.square", help: "Ouvrir l’onglet CTO", symbolSize: 11.5)
+    private let openCTOButton = WorkspaceButton(symbol: "arrow.up.forward.square", help: "Ouvrir l’onglet CTO", symbolSize: 11)
     private let hideButton = WorkspaceButton(symbol: "xmark", help: "Masquer l’overlay flottant", symbolSize: 10)
+    private let cancelDraftButton = WorkspaceButton(symbol: "xmark", help: "Annuler (Échap)", symbolSize: 10)
+    private let sendDraftButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", emphasized: true, symbolSize: 11)
 
-    private let draftContainer = NSView()
-    private let draftField = CTOOverlayDraftField()
-    private let draftHintLabel = WorkspaceTheme.label("", size: 10.5, color: WorkspaceTheme.muted, weight: .regular)
-    private let countdownTrack = NSView()
-    private let countdownFill = NSView()
-    private var countdownWidthConstraint: NSLayoutConstraint?
-    private let cancelDraftButton = WorkspaceButton("Annuler", emphasized: false)
-    private let sendDraftButton = WorkspaceButton("Envoyer", emphasized: true)
-    private let draftActionsRow = NSStackView()
+    private(set) var content: CTOVoiceOverlayContent = .none
+    private var layout = CTOVoiceOverlayLayout()
+    private var phase: CTOVoicePhase = .off
+    private var transcript = ""
+    private var response = ""
+    private var isHovered = false
 
-    private let responseDivider = NSView()
-    private let responseContainer = NSView()
-    private let responseHeader = WorkspaceTheme.label("CTO", size: 10, color: WorkspaceTheme.muted, weight: .semibold)
-    private let responseScroll = NSScrollView()
-    private let responseTextView = NSTextView()
+    private var anchor = NSPoint.zero
+    private var appliedOrigin = NSPoint.zero
+    private var isApplyingFrame = false
+    private var moveObserver: NSObjectProtocol?
 
-    private let mainStack = NSStackView()
-    private var currentPhase: CTOVoicePhase = .off
     private var graceTimer: Timer?
     private var graceDeadline: Date?
     private var graceTotalDuration: TimeInterval = 2.5
-    private var panelWidth: CGFloat = 520
 
-    private static let originDefaultsKey = "termia.cto.voice.overlayOrigin"
+    private static let anchorDefaultsKey = "termia.cto.voice.overlayAnchor"
+    /// Bottom-left corner of the former 520 pt wide overlay.
+    private static let legacyOriginDefaultsKey = "termia.cto.voice.overlayOrigin"
 
     public override init() {
-        let initialRect = NSRect(x: 0, y: 0, width: 520, height: 84)
         panel = CTOVoiceFloatingPanel(
-            contentRect: initialRect,
+            contentRect: NSRect(origin: .zero, size: CTOVoiceOverlayLayout().size),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -80,150 +59,86 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
         super.init()
         configurePanel()
         buildUI()
-        positionInitialFrame()
+        restoreAnchor()
+        relayout()
     }
 
     deinit {
         cancelGraceTimer()
+        if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
         panel.orderOut(nil)
     }
 
     public var isVisible: Bool { panel.isVisible }
 
     public func show() {
-        if !panel.isVisible {
-            panel.orderFrontRegardless()
-        }
-        relayoutHeight()
+        relayout()
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
     public func hide() {
         cancelGraceTimer()
         clearPendingDraftState()
+        isHovered = false
         panel.orderOut(nil)
     }
 
     public func update(phase: CTOVoicePhase, isMuted: Bool) {
-        currentPhase = phase
-        if !hasPendingDraft {
-            phaseLabel.stringValue = phase.displayLabel
-        }
-        switch phase {
-        case .error:
-            phaseLabel.textColor = WorkspaceTheme.attention
-        case .userSpeaking, .dictationLocked, .assistantSpeaking:
-            phaseLabel.textColor = WorkspaceTheme.accent
-        default:
-            phaseLabel.textColor = WorkspaceTheme.text
-        }
-        interruptButton.isHidden = phase != .assistantSpeaking
+        self.phase = phase
         if phase == .userSpeaking {
             // Starting a fresh dictation clears any unconfirmed previous draft
             cancelGraceTimer()
             clearPendingDraftState()
         }
-        if !phase.isActive {
-            hide()
-            return
-        }
-        updateLevel(0)
-        relayoutHeight()
+        guard phase.isActive else { return hide() }
+        relayout()
     }
 
-    public func updateLevel(_ level: Float) {
-        let color: NSColor
-        switch currentPhase {
-        case .userSpeaking, .dictationLocked: color = WorkspaceTheme.accent
-        case .assistantSpeaking: color = NSColor.systemGreen
-        case .muted, .error: color = WorkspaceTheme.muted
-        default: color = WorkspaceTheme.muted.withAlphaComponent(0.75)
-        }
-        levelMeter.update(level: level, activeColor: color)
-    }
+    public func updateLevel(_ level: Float) { icon.updateLevel(level) }
 
     public func updateLiveTranscript(_ text: String) {
         guard !hasPendingDraft else { return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            draftContainer.isHidden = true
-            draftField.stringValue = ""
-        } else {
-            draftContainer.isHidden = false
-            draftField.isEditable = false
-            draftField.isSelectable = false
-            draftField.stringValue = trimmed
-            draftActionsRow.isHidden = true
-            countdownTrack.isHidden = true
-        }
-        relayoutHeight()
+        transcript = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A new request makes the previous reply obsolete.
+        if !transcript.isEmpty { response = "" }
+        relayout()
     }
 
     public func presentEditableDraft(_ text: String, mode: CTOVoiceReviewMode, graceDuration: TimeInterval = 2.5) {
         cancelGraceTimer()
         // Two sentences dictated in a row before any review: keep both.
-        let text = hasPendingDraft && mode == .manual ? "\(draftField.stringValue) \(text)" : text
+        let text = hasPendingDraft && mode == .manual ? "\(textArea.text) \(text)" : text
         hasPendingDraft = true
         isUserEditingDraft = false
         onDraftEditingChanged?(false)
-
-        draftContainer.isHidden = false
-        draftField.isEditable = true
-        draftField.isSelectable = true
-        draftField.stringValue = text
-        draftActionsRow.isHidden = false
+        transcript = ""
+        textArea.text = text
 
         if mode == .autoGrace {
             graceTotalDuration = max(0.8, graceDuration)
             graceDeadline = Date().addingTimeInterval(graceTotalDuration)
-            countdownTrack.isHidden = false
-            updateCountdownVisual(fraction: 1.0)
-            phaseLabel.stringValue = "Cliquer pour corriger · envoi auto"
-            draftHintLabel.stringValue = "Modifie au clavier si besoin, puis ↩"
             graceTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 self?.tickGraceCountdown()
             }
-        } else {
-            countdownTrack.isHidden = true
-            phaseLabel.stringValue = "Relis ou modifie avant envoi"
-            draftHintLabel.stringValue = "↩ Envoyer · Échap Annuler"
         }
-        if !panel.isVisible {
-            panel.orderFrontRegardless()
-        }
-        relayoutHeight()
+        relayout()
+        textArea.scrollToEnd()
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
     public func updateAssistantResponse(_ text: String, isStreaming: Bool) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            responseDivider.isHidden = true
-            responseContainer.isHidden = true
-            responseTextView.string = ""
-        } else {
-            responseDivider.isHidden = false
-            responseContainer.isHidden = false
-            responseHeader.stringValue = isStreaming ? "CTO · RÉPONSE EN COURS" : "CTO"
-            if responseTextView.string != trimmed {
-                responseTextView.string = trimmed
-                responseTextView.scrollToEndOfDocument(nil)
-            }
-        }
-        relayoutHeight()
+        response = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        relayout()
     }
 
     public func updateActiveWorkersCount(_ count: Int) {
-        if count > 0 {
-            workersBadge.stringValue = count == 1 ? "1 agent actif" : "\(count) agents actifs"
-            workersBadge.isHidden = false
-        } else {
-            workersBadge.stringValue = ""
-            workersBadge.isHidden = true
-        }
+        workersLabel.stringValue = count > 0 ? (count == 1 ? "1 agent" : "\(count) agents") : ""
+        relayout()
     }
 
     public func confirmCurrentDraft() {
         guard hasPendingDraft else { return }
-        let finalText = draftField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalText = textArea.text.trimmingCharacters(in: .whitespacesAndNewlines)
         cancelGraceTimer()
         clearPendingDraftState()
         panel.resignKey()
@@ -243,41 +158,28 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
     }
 
     public func refreshThemeColors() {
-        WorkspaceTheme.fill(card, color: WorkspaceTheme.canvas.withAlphaComponent(0.96))
-        WorkspaceTheme.setBorder(card, color: WorkspaceTheme.border)
-        WorkspaceTheme.fill(draftContainer, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(draftContainer, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
-        WorkspaceTheme.fill(responseDivider, color: WorkspaceTheme.border)
-        WorkspaceTheme.fill(countdownTrack, color: WorkspaceTheme.border)
-        WorkspaceTheme.fill(countdownFill, color: WorkspaceTheme.accent)
-        draftField.textColor = WorkspaceTheme.text
-        responseTextView.textColor = WorkspaceTheme.text
+        backdrop.refreshTransparency()
+        WorkspaceTheme.fill(countdownLine, color: WorkspaceTheme.accent)
     }
 
-    // MARK: - NSTextFieldDelegate (Keyboard Edit & Return/Escape)
+    // MARK: - NSTextViewDelegate (keyboard edit, Return and Escape)
 
-    public func controlTextDidBeginEditing(_ obj: Notification) {
+    public func textDidChange(_ notification: Notification) {
         pauseGraceForManualEdit()
+        relayout()
+        textArea.textView.scrollRangeToVisible(textArea.textView.selectedRange())
     }
 
-    public func controlTextDidChange(_ obj: Notification) {
-        pauseGraceForManualEdit()
-        relayoutHeight()
-    }
-
-    public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-            confirmCurrentDraft()
-            return true
+    public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.insertNewline(_:)): confirmCurrentDraft()
+        case #selector(NSResponder.cancelOperation(_:)): cancelCurrentDraft()
+        default: return false
         }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            cancelCurrentDraft()
-            return true
-        }
-        return false
+        return true
     }
 
-    // MARK: - Private Setup & Layout
+    // MARK: - Setup
 
     private func configurePanel() {
         panel.level = .floating
@@ -285,255 +187,168 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
         panel.isMovableByWindowBackground = true
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = true
+        panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification,
-            object: panel,
-            queue: .main
+        panel.allowsToolTipsWhenApplicationIsInactive = true
+        moveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: panel, queue: .main
         ) { [weak self] _ in
-            guard let self, self.panel.isVisible else { return }
-            let origin = self.panel.frame.origin
-            UserDefaults.standard.set([Double(origin.x), Double(origin.y)], forKey: Self.originDefaultsKey)
+            guard let self, self.panel.isVisible, !self.isApplyingFrame else { return }
+            self.adoptDraggedPosition()
+            UserDefaults.standard.set([Double(self.anchor.x), Double(self.anchor.y)], forKey: Self.anchorDefaultsKey)
         }
     }
 
     private func buildUI() {
-        let content = NSView()
-        content.wantsLayer = true
-        panel.contentView = content
-
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 14
-        card.layer?.borderWidth = 1
-        card.layer?.masksToBounds = true
-        content.addSubview(card)
-
-        phaseLabel.lineBreakMode = .byTruncatingTail
-        phaseLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        workersBadge.isHidden = true
-        workersBadge.setContentHuggingPriority(.required, for: .horizontal)
-
-        interruptButton.target = self
-        interruptButton.action = #selector(interruptTapped)
-        interruptButton.isHidden = true
-
-        openCTOButton.target = self
-        openCTOButton.action = #selector(openCTOTapped)
-
-        hideButton.target = self
-        hideButton.action = #selector(hideTapped)
-
-        let leftHeader = NSStackView(views: [levelMeter, phaseLabel, workersBadge])
-        leftHeader.orientation = .horizontal
-        leftHeader.alignment = .centerY
-        leftHeader.spacing = 8
-        leftHeader.detachesHiddenViews = true
-
-        let rightHeader = NSStackView(views: [interruptButton, openCTOButton, hideButton])
-        rightHeader.orientation = .horizontal
-        rightHeader.alignment = .centerY
-        rightHeader.spacing = 4
-        rightHeader.detachesHiddenViews = true
-
-        let headerRow = NSStackView(views: [leftHeader, NSView(), rightHeader])
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
-        headerRow.spacing = 8
-
-        // Editable draft / live transcript box
-        draftContainer.translatesAutoresizingMaskIntoConstraints = false
-        draftContainer.wantsLayer = true
-        draftContainer.layer?.cornerRadius = 9
-        draftContainer.layer?.borderWidth = 1
-        draftContainer.isHidden = true
-
-        draftField.isBordered = false
-        draftField.drawsBackground = false
-        draftField.focusRingType = .none
-        draftField.font = WorkspaceTheme.ui(13)
-        draftField.textColor = WorkspaceTheme.text
-        draftField.usesSingleLineMode = false
-        draftField.lineBreakMode = .byWordWrapping
-        draftField.maximumNumberOfLines = 4
-        draftField.placeholderString = "Transcription vocale…"
-        draftField.delegate = self
-        draftField.onFocusForEdit = { [weak self] in
-            guard let self, self.hasPendingDraft else { return }
-            self.pauseGraceForManualEdit()
-            NSApp.activate(ignoringOtherApps: true)
-            self.panel.makeKeyAndOrderFront(nil)
-            self.panel.makeFirstResponder(self.draftField)
+        panel.contentView = backdrop
+        backdrop.onHoverChanged = { [weak self] hovered in
+            self?.isHovered = hovered
+            self?.relayout()
         }
-        draftField.translatesAutoresizingMaskIntoConstraints = false
+        icon.setFrameOrigin(NSPoint(
+            x: CTOVoiceOverlayLayout.padding, y: (CTOVoiceOverlayLayout().size.height - CTOVoiceOverlayLayout.iconSize) / 2
+        ))
+        backdrop.addSubview(icon)
 
-        countdownTrack.translatesAutoresizingMaskIntoConstraints = false
-        countdownTrack.wantsLayer = true
-        countdownTrack.layer?.cornerRadius = 1.5
-        countdownTrack.isHidden = true
-        countdownFill.translatesAutoresizingMaskIntoConstraints = false
-        countdownFill.wantsLayer = true
-        countdownFill.layer?.cornerRadius = 1.5
-        countdownTrack.addSubview(countdownFill)
-        let fillW = countdownFill.widthAnchor.constraint(equalToConstant: 0)
-        countdownWidthConstraint = fillW
-        NSLayoutConstraint.activate([
-            countdownTrack.heightAnchor.constraint(equalToConstant: 3),
-            countdownFill.leadingAnchor.constraint(equalTo: countdownTrack.leadingAnchor),
-            countdownFill.topAnchor.constraint(equalTo: countdownTrack.topAnchor),
-            countdownFill.bottomAnchor.constraint(equalTo: countdownTrack.bottomAnchor),
-            fillW,
-        ])
+        textArea.textView.delegate = self
+        textArea.textView.setAccessibilityLabel("Transcription vocale")
+        textArea.textView.onClickToEdit = { [weak self] in self?.beginKeyboardEdit() }
+        backdrop.addSubview(textArea)
 
-        cancelDraftButton.target = self
-        cancelDraftButton.action = #selector(cancelDraftTapped)
-        sendDraftButton.target = self
-        sendDraftButton.action = #selector(sendDraftTapped)
+        countdownLine.wantsLayer = true
+        countdownLine.layer?.cornerRadius = 1
+        countdownLine.isHidden = true
+        backdrop.addSubview(countdownLine)
 
-        draftActionsRow.orientation = .horizontal
-        draftActionsRow.alignment = .centerY
-        draftActionsRow.spacing = 6
-        draftActionsRow.addArrangedSubview(draftHintLabel)
-        draftActionsRow.addArrangedSubview(NSView())
-        draftActionsRow.addArrangedSubview(cancelDraftButton)
-        draftActionsRow.addArrangedSubview(sendDraftButton)
-        draftActionsRow.isHidden = true
-
-        let draftStack = NSStackView(views: [draftField, countdownTrack, draftActionsRow])
-        draftStack.orientation = .vertical
-        draftStack.alignment = .leading
-        draftStack.spacing = 6
-        draftStack.detachesHiddenViews = true
-        draftStack.translatesAutoresizingMaskIntoConstraints = false
-        draftContainer.addSubview(draftStack)
-        NSLayoutConstraint.activate([
-            draftStack.leadingAnchor.constraint(equalTo: draftContainer.leadingAnchor, constant: 10),
-            draftStack.trailingAnchor.constraint(equalTo: draftContainer.trailingAnchor, constant: -10),
-            draftStack.topAnchor.constraint(equalTo: draftContainer.topAnchor, constant: 8),
-            draftStack.bottomAnchor.constraint(equalTo: draftContainer.bottomAnchor, constant: -8),
-            draftField.widthAnchor.constraint(equalTo: draftStack.widthAnchor),
-            countdownTrack.widthAnchor.constraint(equalTo: draftStack.widthAnchor),
-            draftActionsRow.widthAnchor.constraint(equalTo: draftStack.widthAnchor),
-        ])
-
-        // CTO live response view
-        responseDivider.translatesAutoresizingMaskIntoConstraints = false
-        responseDivider.isHidden = true
-
-        responseContainer.translatesAutoresizingMaskIntoConstraints = false
-        responseContainer.isHidden = true
-
-        responseTextView.isEditable = false
-        responseTextView.isSelectable = true
-        responseTextView.drawsBackground = false
-        responseTextView.font = WorkspaceTheme.ui(12.5)
-        responseTextView.textColor = WorkspaceTheme.text
-        responseTextView.textContainerInset = NSSize(width: 0, height: 2)
-        responseTextView.textContainer?.lineFragmentPadding = 0
-        responseTextView.isHorizontallyResizable = false
-        responseTextView.isVerticallyResizable = true
-        responseTextView.autoresizingMask = [.width]
-
-        responseScroll.drawsBackground = false
-        responseScroll.borderType = .noBorder
-        responseScroll.hasVerticalScroller = true
-        responseScroll.hasHorizontalScroller = false
-        responseScroll.autohidesScrollers = true
-        responseScroll.documentView = responseTextView
-        responseScroll.translatesAutoresizingMaskIntoConstraints = false
-
-        let respStack = NSStackView(views: [responseHeader, responseScroll])
-        respStack.orientation = .vertical
-        respStack.alignment = .leading
-        respStack.spacing = 4
-        respStack.translatesAutoresizingMaskIntoConstraints = false
-        responseContainer.addSubview(respStack)
-        NSLayoutConstraint.activate([
-            respStack.leadingAnchor.constraint(equalTo: responseContainer.leadingAnchor),
-            respStack.trailingAnchor.constraint(equalTo: responseContainer.trailingAnchor),
-            respStack.topAnchor.constraint(equalTo: responseContainer.topAnchor),
-            respStack.bottomAnchor.constraint(equalTo: responseContainer.bottomAnchor),
-            responseScroll.widthAnchor.constraint(equalTo: respStack.widthAnchor),
-            responseScroll.heightAnchor.constraint(equalToConstant: 86),
-        ])
-
-        mainStack.orientation = .vertical
-        mainStack.alignment = .leading
-        mainStack.spacing = 8
-        mainStack.detachesHiddenViews = true
-        mainStack.translatesAutoresizingMaskIntoConstraints = false
-        mainStack.addArrangedSubview(headerRow)
-        mainStack.addArrangedSubview(draftContainer)
-        mainStack.addArrangedSubview(responseDivider)
-        mainStack.addArrangedSubview(responseContainer)
-        card.addSubview(mainStack)
-
-        NSLayoutConstraint.activate([
-            card.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            card.topAnchor.constraint(equalTo: content.topAnchor),
-            card.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-
-            mainStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
-            mainStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-            mainStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
-            mainStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
-
-            headerRow.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            draftContainer.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            responseDivider.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-            responseDivider.heightAnchor.constraint(equalToConstant: 1),
-            responseContainer.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
-
-            interruptButton.widthAnchor.constraint(equalToConstant: 24),
-            interruptButton.heightAnchor.constraint(equalToConstant: 24),
-            openCTOButton.widthAnchor.constraint(equalToConstant: 24),
-            openCTOButton.heightAnchor.constraint(equalToConstant: 24),
-            hideButton.widthAnchor.constraint(equalToConstant: 22),
-            hideButton.heightAnchor.constraint(equalToConstant: 22),
-        ])
-
+        let actions: [(WorkspaceButton, Selector)] = [
+            (interruptButton, #selector(interruptTapped)), (openCTOButton, #selector(openCTOTapped)),
+            (hideButton, #selector(hideTapped)), (cancelDraftButton, #selector(cancelDraftTapped)),
+            (sendDraftButton, #selector(sendDraftTapped)),
+        ]
+        for (button, action) in actions {
+            button.target = self
+            button.action = action
+            backdrop.addSubview(button)
+        }
+        backdrop.addSubview(workersLabel)
         refreshThemeColors()
     }
 
-    private func positionInitialFrame() {
-        let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        if let saved = UserDefaults.standard.array(forKey: Self.originDefaultsKey) as? [Double],
-           saved.count == 2 {
-            let x = max(screenFrame.minX + 12, min(screenFrame.maxX - panelWidth - 12, CGFloat(saved[0])))
-            let y = max(screenFrame.minY + 12, min(screenFrame.maxY - 120, CGFloat(saved[1])))
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
+    // MARK: - Layout
+
+    private func relayout() {
+        let previous = content
+        content = .resolve(phase: phase, hasDraft: hasPendingDraft, transcript: transcript, response: response)
+        icon.update(phase: phase, isReviewing: hasPendingDraft)
+
+        var followsEnd = true
+        switch content {
+        case .none: textArea.text = ""
+        case .draft: followsEnd = false
+        case .transcript(let text), .status(let text): textArea.text = text
+        case .response(let text):
+            // Leave the reader where they scrolled in a long reply.
+            if case .response = previous { followsEnd = textArea.isAtEnd }
+            textArea.text = text
+        }
+        let isResponse: Bool
+        if case .response = content { isResponse = true } else { isResponse = false }
+        textArea.textView.isEditable = hasPendingDraft
+        textArea.textView.isSelectable = hasPendingDraft || isResponse
+        textArea.isHidden = content == .none
+
+        adoptDraggedPosition()
+        layout.textHeight = content == .none ? 0 : CTOVoiceOverlayLayout.visibleTextHeight(
+            fullHeight: textArea.fullTextHeight, maximumLines: content.maximumLines
+        )
+        layout.controlsWidth = placeControls(startingAt: layout.baseWidth)
+        applyFrame()
+
+        textArea.frame = NSRect(
+            x: CTOVoiceOverlayLayout.textX, y: CTOVoiceOverlayLayout.padding,
+            width: CTOVoiceOverlayLayout.textWidth, height: layout.textHeight
+        )
+        if followsEnd { textArea.scrollToEnd() }
+        textArea.updateFade(enabled: !textArea.textView.isSelectable)
+        updateCountdown()
+    }
+
+    /// Buttons only appear on hover, except those the current state calls for. Returns the width they need.
+    private func placeControls(startingAt start: CGFloat) -> CGFloat {
+        let shown: [NSView]
+        if hasPendingDraft {
+            shown = [cancelDraftButton, sendDraftButton]
         } else {
-            let x = screenFrame.midX - panelWidth / 2
-            let y = screenFrame.minY + 28
-            panel.setFrameOrigin(NSPoint(x: x, y: y))
+            shown = (isHovered && !workersLabel.stringValue.isEmpty ? [workersLabel] : [])
+                + (phase == .assistantSpeaking ? [interruptButton] : [])
+                + (isHovered ? [openCTOButton, hideButton] : [])
+        }
+        for view in [workersLabel, interruptButton, openCTOButton, hideButton, cancelDraftButton, sendDraftButton] {
+            view.isHidden = !shown.contains(view)
+        }
+        guard !shown.isEmpty else { return 0 }
+        let rowHeight = CTOVoiceOverlayLayout().size.height
+        var x = start
+        for view in shown {
+            let size = view === workersLabel ? view.fittingSize : NSSize(width: 24, height: 22)
+            view.frame = NSRect(x: x, y: (rowHeight - size.height) / 2, width: size.width, height: size.height)
+            x += size.width + 2
+        }
+        return x - start + 4
+    }
+
+    private var screenFrame: NSRect {
+        let screen = NSScreen.screens.first { $0.frame.contains(anchor) } ?? NSScreen.main ?? NSScreen.screens.first
+        return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    private func applyFrame() {
+        let frame = layout.frame(anchor: anchor, in: screenFrame)
+        if frame != panel.frame {
+            isApplyingFrame = true
+            panel.setFrame(frame, display: true)
+            isApplyingFrame = false
+        }
+        appliedOrigin = panel.frame.origin
+    }
+
+    /// The user may drag the panel while it is being updated: follow the panel, do not pull it back.
+    private func adoptDraggedPosition() {
+        guard panel.isVisible, panel.frame.origin != appliedOrigin else { return }
+        let screen = panel.screen?.visibleFrame ?? screenFrame
+        anchor = layout.anchor(for: panel.frame, in: screen)
+        appliedOrigin = panel.frame.origin
+    }
+
+    private func restoreAnchor() {
+        let defaults = UserDefaults.standard
+        if let saved = defaults.array(forKey: Self.anchorDefaultsKey) as? [Double], saved.count == 2 {
+            anchor = NSPoint(x: saved[0], y: saved[1])
+        } else if let old = defaults.array(forKey: Self.legacyOriginDefaultsKey) as? [Double], old.count == 2 {
+            anchor = NSPoint(x: old[0] + 260, y: old[1])
+        } else {
+            let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? screenFrame
+            anchor = NSPoint(x: screen.midX, y: screen.minY + 28)
         }
     }
 
-    private func relayoutHeight() {
-        guard let content = panel.contentView else { return }
-        content.layoutSubtreeIfNeeded()
-        let fitting = content.fittingSize.height
-        let targetHeight = max(46, min(320, ceil(fitting)))
-        var frame = panel.frame
-        if abs(frame.height - targetHeight) > 1 || abs(frame.width - panelWidth) > 1 {
-            frame.size = NSSize(width: panelWidth, height: targetHeight)
-            panel.setFrame(frame, display: true)
-        }
+    // MARK: - Draft review
+
+    private func beginKeyboardEdit() {
+        guard hasPendingDraft else { return }
+        pauseGraceForManualEdit()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(textArea.textView)
     }
 
     private func pauseGraceForManualEdit() {
         guard hasPendingDraft, !isUserEditingDraft else { return }
         isUserEditingDraft = true
         cancelGraceTimer()
-        countdownTrack.isHidden = true
-        phaseLabel.stringValue = "Édition au clavier — ↩ pour envoyer"
-        draftHintLabel.stringValue = "↩ Envoyer · Échap Annuler"
+        updateCountdown()
         onDraftEditingChanged?(true)
-        relayoutHeight()
     }
 
     private func tickGraceCountdown() {
@@ -541,20 +356,25 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
             cancelGraceTimer()
             return
         }
-        let remaining = deadline.timeIntervalSinceNow
-        if remaining <= 0 {
+        if deadline.timeIntervalSinceNow <= 0 {
             confirmCurrentDraft()
-            return
+        } else {
+            updateCountdown()
         }
-        let fraction = max(0, min(1, remaining / graceTotalDuration))
-        updateCountdownVisual(fraction: fraction)
-        let sec = Int(ceil(remaining))
-        phaseLabel.stringValue = "Envoi dans \(sec) s · cliquer pour corriger"
     }
 
-    private func updateCountdownVisual(fraction: Double) {
-        let trackWidth = max(1, countdownTrack.bounds.width > 0 ? countdownTrack.bounds.width : (panelWidth - 48))
-        countdownWidthConstraint?.constant = trackWidth * CGFloat(fraction)
+    /// Thin line under the text, shrinking until the draft is sent.
+    private func updateCountdown() {
+        guard hasPendingDraft, let deadline = graceDeadline else {
+            countdownLine.isHidden = true
+            return
+        }
+        let fraction = max(0, min(1, deadline.timeIntervalSinceNow / graceTotalDuration))
+        countdownLine.isHidden = false
+        countdownLine.frame = NSRect(
+            x: CTOVoiceOverlayLayout.textX, y: layout.size.height - 5,
+            width: CTOVoiceOverlayLayout.textWidth * CGFloat(fraction), height: 2
+        )
     }
 
     private func cancelGraceTimer() {
@@ -566,14 +386,10 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
     private func clearPendingDraftState() {
         hasPendingDraft = false
         isUserEditingDraft = false
+        transcript = ""
         onDraftEditingChanged?(false)
-        draftContainer.isHidden = true
-        draftActionsRow.isHidden = true
-        countdownTrack.isHidden = true
-        draftField.stringValue = ""
-        draftField.isEditable = false
-        phaseLabel.stringValue = currentPhase.displayLabel
-        relayoutHeight()
+        if panel.firstResponder === textArea.textView { panel.makeFirstResponder(nil) }
+        relayout()
     }
 
     @objc private func sendDraftTapped() { confirmCurrentDraft() }

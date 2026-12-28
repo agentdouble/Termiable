@@ -1018,4 +1018,112 @@ final class ChatableCTOTests: XCTestCase {
         overlay.updateAssistantResponse("J'ai lancé Claude sur Termiable.", isStreaming: false)
         overlay.updateActiveWorkersCount(2)
     }
+
+    func testVoiceOverlayShowsOneTextAtATime() {
+        func resolve(_ phase: CTOVoicePhase, draft: Bool = false, _ transcript: String = "", _ response: String = "") -> CTOVoiceOverlayContent {
+            .resolve(phase: phase, hasDraft: draft, transcript: transcript, response: response)
+        }
+        XCTAssertEqual(resolve(.listening), .none)
+        XCTAssertEqual(resolve(.readyToHold("⌥")), .none)
+        XCTAssertEqual(resolve(.userSpeaking, "", "Ancienne réponse"), .none)
+        XCTAssertEqual(resolve(.dictationLocked, "", "Ancienne réponse"), .none)
+        XCTAssertEqual(resolve(.userSpeaking, "Bonjour", "Ancienne réponse"), .transcript("Bonjour"))
+        XCTAssertEqual(resolve(.transcribing, "Bonjour"), .transcript("Bonjour"))
+        XCTAssertEqual(resolve(.listening, draft: true, "", "Réponse"), .draft)
+        XCTAssertEqual(resolve(.assistantSpeaking, "", "Réponse"), .response("Réponse"))
+        XCTAssertEqual(resolve(.error("Micro absent"), "Bonjour"), .status("Micro absent"))
+    }
+
+    func testVoiceOverlayStaysAnchoredWhileItsTextGrows() {
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let icon = CTOVoiceOverlayLayout()
+        let text = CTOVoiceOverlayLayout(textHeight: 64)
+        let hovered = CTOVoiceOverlayLayout(textHeight: 64, controlsWidth: 56)
+
+        let bottom = NSPoint(x: 720, y: 28)
+        XCTAssertEqual(icon.frame(anchor: bottom, in: screen).minY, 28)
+        XCTAssertEqual(text.frame(anchor: bottom, in: screen).minY, 28)
+        XCTAssertEqual(text.frame(anchor: bottom, in: screen).midX, 720)
+        XCTAssertEqual(hovered.frame(anchor: bottom, in: screen).minX, text.frame(anchor: bottom, in: screen).minX)
+
+        let top = NSPoint(x: 720, y: 880)
+        XCTAssertEqual(text.frame(anchor: top, in: screen).maxY, 880)
+        for layout in [icon, text, hovered] {
+            XCTAssertEqual(layout.anchor(for: layout.frame(anchor: bottom, in: screen), in: screen), bottom)
+            XCTAssertEqual(layout.anchor(for: layout.frame(anchor: top, in: screen), in: screen), top)
+            let corner = layout.frame(anchor: NSPoint(x: 5000, y: -400), in: screen)
+            XCTAssertTrue(screen.contains(corner))
+        }
+    }
+
+    @MainActor func testVoiceOverlayFollowsTheEndOfALongDictation() {
+        _ = NSApplication.shared
+        let overlay = CTOVoiceOverlayController()
+        defer { overlay.hide() }
+        overlay.update(phase: .userSpeaking, isMuted: false)
+        overlay.show()
+        XCTAssertEqual(overlay.icon.symbolName, "mic.fill")
+        XCTAssertTrue(overlay.textArea.isHidden)
+        XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 36, height: 32))
+
+        overlay.updateLiveTranscript("Lance les tests")
+        XCTAssertEqual(overlay.panel.frame.height, 32)
+        let width = overlay.panel.frame.width
+        XCTAssertLessThan(width, 340)
+
+        let sentence = "Lance les tests puis corrige la dictée avant de publier. "
+        var heights: [CGFloat] = []
+        for count in 1...12 {
+            overlay.updateLiveTranscript(String(repeating: sentence, count: count))
+            heights.append(overlay.panel.frame.height)
+            XCTAssertEqual(overlay.panel.frame.width, width)
+            XCTAssertTrue(overlay.textArea.isAtEnd)
+        }
+        XCTAssertEqual(heights, heights.sorted())
+        XCTAssertEqual(heights.last, 4 * 16 + 16)
+        XCTAssertGreaterThan(overlay.textArea.contentView.bounds.minY, 0)
+
+        overlay.update(phase: .dictationLocked, isMuted: false)
+        XCTAssertEqual(overlay.icon.symbolName, "mic.fill")
+        XCTAssertFalse(overlay.textArea.isHidden)
+
+        overlay.update(phase: .transcribing, isMuted: false)
+        XCTAssertEqual(overlay.icon.symbolName, "ellipsis")
+        XCTAssertFalse(overlay.textArea.isHidden)
+
+        overlay.presentEditableDraft(String(repeating: sentence, count: 12), mode: .manual)
+        XCTAssertTrue(overlay.textArea.textView.isEditable)
+        XCTAssertTrue(overlay.textArea.isAtEnd)
+        XCTAssertEqual(overlay.panel.frame.height, 6 * 16 + 16)
+
+        overlay.confirmCurrentDraft()
+        overlay.update(phase: .thinking, isMuted: false)
+        XCTAssertFalse(overlay.textArea.textView.isEditable)
+        XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 36, height: 32))
+
+        overlay.updateAssistantResponse("C’est lancé.", isStreaming: true)
+        XCTAssertEqual(overlay.content, .response("C’est lancé."))
+        overlay.update(phase: .userSpeaking, isMuted: false)
+        XCTAssertEqual(overlay.content, .none)
+    }
+
+    @MainActor func testVoiceOverlayKeyboardEditPausesAutomaticSending() {
+        _ = NSApplication.shared
+        let overlay = CTOVoiceOverlayController()
+        defer { overlay.hide() }
+        var sent: String?
+        overlay.onSendDraft = { sent = $0 }
+        overlay.presentEditableDraft("Lance clode", mode: .autoGrace, graceDuration: 0.8)
+        let editor = overlay.textArea.textView
+        editor.insertText("Claude", replacementRange: NSRange(location: 6, length: 5))
+        XCTAssertTrue(overlay.isUserEditingDraft)
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertNil(sent)
+        XCTAssertTrue(overlay.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        XCTAssertEqual(sent, "Lance Claude")
+
+        overlay.presentEditableDraft("Publie", mode: .autoGrace, graceDuration: 0.8)
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(sent, "Publie")
+    }
 }
