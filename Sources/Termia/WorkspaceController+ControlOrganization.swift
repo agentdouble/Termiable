@@ -19,26 +19,29 @@ extension WorkspaceController {
             }
         }
         let creating = tool == "mimpli_project_create"
-        let folder: URL
+        let folderPath: String
+        let localFolder: URL?
         if let connection {
-            let path = try await controlBackground {
+            folderPath = try await controlBackground {
                 try creating ? RemoteExecution.createFolder(connection, name: args["name"] as! String)
                     : RemoteExecution.folders(connection, at: args["path"] as! String).path
             }
-            folder = URL(fileURLWithPath: path)
+            localFolder = nil
         } else {
-            folder = try creating ? ProjectDirectories.create(named: args["name"] as! String, under: settings.projectsRoot)
+            let folder = try creating ? ProjectDirectories.create(named: args["name"] as! String, under: settings.projectsRoot)
                 : ProjectDirectories.existing(args["path"] as! String)
+            folderPath = folder.path
+            localFolder = folder
         }
         do {
             try controlCheckWritable()
             if let space { _ = try controlObject("space", id: space.id) }
             if let connection, !document.connections.contains(where: { $0 == connection }) { throw ControlFailure("The SSH connection changed. Refresh mimpli_state.") }
-            let project = try registerProject(folder, in: space, connection: connection)
+            let project = try registerProject(path: folderPath, in: space, connection: connection)
             return ["id": project.id.uuidString, "name": project.name, "path": project.path]
         } catch {
-            if creating, connection == nil { _ = rmdir(folder.path) }
-            if creating, connection != nil { throw ControlFailure("\(error.localizedDescription) The remote folder is retained at \(folder.path).") }
+            if creating, let localFolder { _ = rmdir(localFolder.path) }
+            if creating, connection != nil { throw ControlFailure("\(error.localizedDescription) The remote folder is retained at \(folderPath).") }
             throw error
         }
     }

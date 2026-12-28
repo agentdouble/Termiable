@@ -123,6 +123,9 @@ public struct FileExplorerFileSystem {
 
     private func remote(_ action: String, _ path: String, extra: String = "", input: Data? = nil) throws -> Data {
         guard let connection else { throw RemoteFailure("Aucune connexion SSH.") }
+        if RemoteExecution.isWindows(connection) {
+            throw RemoteFailure(WindowsRemoteShell.unsupportedFeatureMessage(for: "L’explorateur de fichiers distant"))
+        }
         return try RemoteExecution.run(connection, command: ShellQuote.command(["python3", "-c", Self.script, action, path, extra]), input: input)
     }
 

@@ -17,6 +17,7 @@ enum CTOWorkerModelReader {
             let store = AgentSessionModelStore()
             return conversations.reduce(into: [:]) { $0[$1] = store.lastUse(agent: $1.agent, conversationID: $1.id) }
         }
+        if RemoteExecution.isWindows(connection) { return [:] }
         let known = conversations.filter { UUID(uuidString: $0.id) != nil }
         let arguments = known.map { "\($0.agent.rawValue):\($0.id.lowercased())" }
         guard !arguments.isEmpty, let output = try? RemoteExecution.run(

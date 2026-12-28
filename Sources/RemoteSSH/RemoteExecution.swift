@@ -1,18 +1,170 @@
 import AppUI
 import Foundation
 
-public struct RemoteFolder: Decodable {
-    public struct Entry: Decodable {
+public struct RemoteFolder: Decodable, Equatable {
+    public struct Entry: Decodable, Equatable {
         public let name: String
         public let path: String
+
+        public init(name: String, path: String) {
+            self.name = name
+            self.path = path
+        }
     }
     public let path: String
     public let directories: [Entry]
+
+    public init(path: String, directories: [Entry]) {
+        self.path = path
+        self.directories = directories
+    }
 }
 
 /// Blocking operations run on a worker queue; the interactive terminal uses its own PTY.
 public enum RemoteExecution {
     public static let pathSetup = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
+    /// Polyglot shell command that exits 0 on sh/bash/zsh, cmd.exe, and PowerShell,
+    /// expanding `%OS%` or `$env:OS` to `Windows_NT` only on Windows shells.
+    public static let platformDetectionCommand = "echo %OS% $env:OS"
+
+    private static let platformCacheLock = NSLock()
+    private static var platformCache: [String: ResolvedRemotePlatform] = [:]
+
+    public static func cachedPlatform(for connection: SSHConnection) -> ResolvedRemotePlatform? {
+        platformCacheLock.lock()
+        defer { platformCacheLock.unlock() }
+        return platformCache[connection.endpointCacheKey]
+    }
+
+    public static func cachePlatform(_ platform: ResolvedRemotePlatform, for connection: SSHConnection) {
+        platformCacheLock.lock()
+        platformCache[connection.endpointCacheKey] = platform
+        platformCacheLock.unlock()
+    }
+
+    public static func clearCachedPlatform(for connection: SSHConnection? = nil) {
+        platformCacheLock.lock()
+        if let connection {
+            platformCache.removeValue(forKey: connection.endpointCacheKey)
+        } else {
+            platformCache.removeAll()
+        }
+        platformCacheLock.unlock()
+    }
+
+    /// Parses the output of `platformDetectionCommand` (`echo %OS% $env:OS`).
+    public static func parseDetectedPlatform(from output: String) -> ResolvedRemotePlatform {
+        let tokens = output
+            .components(separatedBy: CharacterSet.whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+        if tokens.contains(where: { $0.caseInsensitiveCompare("Windows_NT") == .orderedSame }) {
+            return .windows
+        }
+        return .posix
+    }
+
+    /// Synchronous platform lookup using explicit config, detection cache, or Windows path hints.
+    public static func effectivePlatform(
+        for connection: SSHConnection,
+        directory: String? = nil
+    ) -> ResolvedRemotePlatform {
+        switch connection.platform {
+        case .windows:
+            return .windows
+        case .posix:
+            return .posix
+        case .auto:
+            if let cached = cachedPlatform(for: connection) {
+                return cached
+            }
+            if let directory, RemotePath.isWindowsPath(directory) {
+                return .windows
+            }
+            if RemotePath.isWindowsPath(connection.projectsRoot) {
+                return .windows
+            }
+            return .posix
+        }
+    }
+
+    /// Resolves the remote platform, probing over SSH once if `connection.platform == .auto`
+    /// and no cached result exists yet.
+    public static func resolvePlatform(
+        _ connection: SSHConnection,
+        timeout: TimeInterval = 15,
+        cancellation: SubprocessCancellation? = nil
+    ) throws -> ResolvedRemotePlatform {
+        let valid = try connection.validated()
+        switch valid.platform {
+        case .windows:
+            return .windows
+        case .posix:
+            return .posix
+        case .auto:
+            if let cached = cachedPlatform(for: valid) {
+                return cached
+            }
+            let data = try runRaw(
+                valid,
+                command: platformDetectionCommand,
+                timeout: timeout,
+                cancellation: cancellation
+            )
+            let output = String(decoding: data, as: UTF8.self)
+            let detected = parseDetectedPlatform(from: output)
+            cachePlatform(detected, for: valid)
+            return detected
+        }
+    }
+
+    /// Returns whether `connection` targets a Windows host.
+    /// Set `detectIfNeeded: true` only when a network probe is acceptable.
+    public static func isWindows(
+        _ connection: SSHConnection,
+        detectIfNeeded: Bool = false,
+        cancellation: SubprocessCancellation? = nil
+    ) -> Bool {
+        if !detectIfNeeded {
+            return effectivePlatform(for: connection) == .windows
+        }
+        return (try? resolvePlatform(connection, cancellation: cancellation)) == .windows
+    }
+
+    /// Executes a command over SSH without prepending POSIX `export PATH=...`.
+    public static func runRaw(
+        _ connection: SSHConnection,
+        command: String,
+        timeout: TimeInterval = 25,
+        input: Data? = nil,
+        cancellation: SubprocessCancellation? = nil
+    ) throws -> Data {
+        let connection = try connection.validated()
+        return try runProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/ssh"),
+            arguments: connection.arguments(interactive: false) + [command],
+            timeout: timeout,
+            input: input,
+            cancellation: cancellation,
+            classifySSHErrors: true
+        )
+    }
+
+    /// Executes a PowerShell script over SSH using `-EncodedCommand` and UTF-8 I/O.
+    public static func runPowerShell(
+        _ connection: SSHConnection,
+        script: String,
+        timeout: TimeInterval = 25,
+        input: Data? = nil,
+        cancellation: SubprocessCancellation? = nil
+    ) throws -> Data {
+        try runRaw(
+            connection,
+            command: WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false),
+            timeout: timeout,
+            input: input,
+            cancellation: cancellation
+        )
+    }
 
     public static func run(
         _ connection: SSHConnection,
@@ -86,7 +238,8 @@ public enum RemoteExecution {
         }
 
         guard result.terminationStatus == 0 else {
-            let message = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawMessage = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = WindowsRemoteShell.cleanStderr(rawMessage)
             if classifySSHErrors {
                 throw RemoteFailure(describeSSHFailure(stderr: message, status: result.terminationStatus))
             }
@@ -139,56 +292,124 @@ public enum RemoteExecution {
         return trimmed.isEmpty ? "La commande distante a échoué (\(status))." : trimmed
     }
 
+    /// Decodes UTF-8 JSON returned by either POSIX `python3` or Windows PowerShell folder listing,
+    /// gracefully stripping any leading UTF-8 BOM or surrounding CRLF whitespace.
+    public static func decodeRemoteFolder(from data: Data) throws -> RemoteFolder {
+        var text = String(decoding: data, as: UTF8.self)
+        if text.hasPrefix("\u{FEFF}") {
+            text.removeFirst()
+        }
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try JSONDecoder().decode(RemoteFolder.self, from: Data(cleaned.utf8))
+    }
+
+    public static func foldersCommand(at path: String, platform: ResolvedRemotePlatform) throws -> String {
+        let validated = try SSHConnection.folderPath(path)
+        switch platform {
+        case .windows:
+            return WindowsRemoteShell.listFoldersCommand(at: validated)
+        case .posix:
+            let script = """
+            import json, os, sys
+            path = os.path.realpath(os.path.expanduser(sys.argv[1]))
+            if not os.path.isdir(path): raise SystemExit('The remote folder does not exist.')
+            def safe_is_dir(entry):
+                try: return entry.is_dir()
+                except OSError: return False
+            entries = sorted(({'name': e.name, 'path': e.path} for e in os.scandir(path) if safe_is_dir(e)), key=lambda e: e['name'].casefold())
+            print(json.dumps({'path': path, 'directories': entries}))
+            """
+            return ShellQuote.command(["python3", "-c", script, validated])
+        }
+    }
+
     public static func folders(
         _ connection: SSHConnection,
         at path: String,
         cancellation: SubprocessCancellation? = nil
     ) throws -> RemoteFolder {
-        let script = """
-        import json, os, sys
-        path = os.path.realpath(os.path.expanduser(sys.argv[1]))
-        if not os.path.isdir(path): raise SystemExit('The remote folder does not exist.')
-        def safe_is_dir(entry):
-            try: return entry.is_dir()
-            except OSError: return False
-        entries = sorted(({'name': e.name, 'path': e.path} for e in os.scandir(path) if safe_is_dir(e)), key=lambda e: e['name'].casefold())
-        print(json.dumps({'path': path, 'directories': entries}))
-        """
-        return try JSONDecoder().decode(RemoteFolder.self, from: run(connection, command:
-            ShellQuote.command(["python3", "-c", script, try SSHConnection.folderPath(path)]),
-            cancellation: cancellation))
+        let validatedPath = try SSHConnection.folderPath(path)
+        let platform = try resolvePlatform(connection, cancellation: cancellation)
+        let command = try foldersCommand(at: validatedPath, platform: platform)
+        let data: Data
+        switch platform {
+        case .windows:
+            data = try runRaw(connection, command: command, cancellation: cancellation)
+        case .posix:
+            data = try run(connection, command: command, cancellation: cancellation)
+        }
+        return try decodeRemoteFolder(from: data)
+    }
+
+    public static func createFolderCommand(
+        root: String,
+        name: String,
+        platform: ResolvedRemotePlatform
+    ) throws -> String {
+        try RemotePath.validateFolderName(name, windows: platform == .windows)
+        switch platform {
+        case .windows:
+            return WindowsRemoteShell.createFolderCommand(root: root, name: name)
+        case .posix:
+            let script = """
+            import os, sys
+            root = os.path.realpath(os.path.expanduser(sys.argv[1]))
+            os.makedirs(root, exist_ok=True)
+            path = os.path.join(root, sys.argv[2])
+            os.mkdir(path)
+            print(path)
+            """
+            return ShellQuote.command(["python3", "-c", script, root, name])
+        }
     }
 
     public static func createFolder(_ connection: SSHConnection, name: String) throws -> String {
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
-              !name.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
-            throw ProjectDirectories.Failure.invalidName
+        try RemotePath.validateFolderName(name, windows: false)
+        let platform = try resolvePlatform(connection)
+        let command = try createFolderCommand(root: connection.projectsRoot, name: name, platform: platform)
+        let data: Data
+        switch platform {
+        case .windows:
+            data = try runRaw(connection, command: command)
+        case .posix:
+            data = try run(connection, command: command)
         }
-        let script = """
-        import os, sys
-        root = os.path.realpath(os.path.expanduser(sys.argv[1]))
-        os.makedirs(root, exist_ok=True)
-        path = os.path.join(root, sys.argv[2])
-        os.mkdir(path)
-        print(path)
-        """
-        return String(decoding: try run(connection, command: ShellQuote.command([
-            "python3", "-c", script, connection.projectsRoot, name])), as: UTF8.self).trimmingCharacters(in: .newlines)
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func probeCommand(platform: ResolvedRemotePlatform) -> String {
+        switch platform {
+        case .windows:
+            return WindowsRemoteShell.probeCommand()
+        case .posix:
+            return "printf '%s\\n' \"$(hostname)\"; command -v tmux >/dev/null && command -v python3 >/dev/null || { printf '%s\\n' 'Les sessions distantes nécessitent tmux et Python 3 sur cette machine.' >&2; exit 1; }"
+        }
     }
 
     public static func probe(
         _ connection: SSHConnection,
         cancellation: SubprocessCancellation? = nil
     ) throws -> String {
-        let data = try run(
-            connection,
-            command: "printf '%s\\n' \"$(hostname)\"; command -v tmux >/dev/null && command -v python3 >/dev/null || { printf '%s\\n' 'Les sessions distantes nécessitent tmux et Python 3 sur cette machine.' >&2; exit 1; }",
-            cancellation: cancellation
-        )
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let platform = try resolvePlatform(connection, cancellation: cancellation)
+        let command = probeCommand(platform: platform)
+        let data: Data
+        switch platform {
+        case .windows:
+            data = try runRaw(connection, command: command, cancellation: cancellation)
+            let hostname = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return hostname.isEmpty ? "Windows" : "\(hostname) · Windows"
+        case .posix:
+            data = try run(connection, command: command, cancellation: cancellation)
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
 
     public static func prepare(_ connection: SSHConnection, timeout: TimeInterval = 25) throws {
+        let platform = try resolvePlatform(connection, timeout: timeout)
+        if platform == .windows {
+            _ = try runRaw(connection, command: WindowsRemoteShell.prepareCommand(), timeout: timeout)
+            return
+        }
         let files = try RemoteSessionResources.files()
         let payload = try JSONSerialization.data(withJSONObject: files).base64EncodedString()
         let script = """
@@ -209,11 +430,36 @@ public enum RemoteExecution {
     }
 
     public static func terminalCommand(directory: String, paneID: UUID) -> String {
-        pathSetup + "exec /bin/sh \"$HOME/.local/share/termish/ssh-v1/session.sh\" " +
-            ShellQuote.command([paneID.uuidString.lowercased(), directory])
+        terminalCommand(directory: directory, paneID: paneID, platform: .posix)
+    }
+
+    public static func terminalCommand(
+        directory: String,
+        paneID: UUID,
+        platform: ResolvedRemotePlatform
+    ) -> String {
+        switch platform {
+        case .windows:
+            return WindowsRemoteShell.interactiveTerminalCommand(directory: directory)
+        case .posix:
+            return pathSetup + "exec /bin/sh \"$HOME/.local/share/termish/ssh-v1/session.sh\" " +
+                ShellQuote.command([paneID.uuidString.lowercased(), directory])
+        }
+    }
+
+    public static func terminalCommand(
+        for connection: SSHConnection,
+        directory: String,
+        paneID: UUID
+    ) -> String {
+        let platform = effectivePlatform(for: connection, directory: directory)
+        return terminalCommand(directory: directory, paneID: paneID, platform: platform)
     }
 
     public static func terminalDirectory(_ connection: SSHConnection, paneID: UUID) throws -> String {
+        if effectivePlatform(for: connection) == .windows {
+            throw ProjectDirectories.Failure.terminalDirectoryUnavailable
+        }
         let target = "=termish-" + paneID.uuidString.lowercased() + ":"
         let data = try run(connection, command: ShellQuote.command([
             "tmux", "-L", "termish", "display-message", "-p", "-t", target, "#{pane_current_path}",
@@ -227,30 +473,66 @@ public enum RemoteExecution {
 
     public static func terminate(_ connection: SSHConnection, panes: [UUID]) throws {
         guard !panes.isEmpty else { return }
+        if effectivePlatform(for: connection) == .windows {
+            return
+        }
         let commands = panes.map { "tmux -L termish kill-session -t " + ShellQuote.quote("termish-" + $0.uuidString.lowercased()) + " 2>/dev/null || true; rm -f \"$HOME/.local/state/termish/" + $0.uuidString.lowercased() + ".osc\"" }
         _ = try run(connection, command: commands.joined(separator: "; "))
     }
 
+    public static func createWorktreeCommand(
+        projectPath: String,
+        projectID: UUID,
+        sessionID: UUID,
+        platform: ResolvedRemotePlatform
+    ) -> String {
+        switch platform {
+        case .windows:
+            return WindowsRemoteShell.createWorktreeCommand(
+                projectPath: projectPath,
+                projectID: projectID,
+                sessionID: sessionID
+            )
+        case .posix:
+            let script = """
+            import json, os, subprocess, sys
+            path, project, session = sys.argv[1:]
+            def git(*args):
+                return subprocess.check_output(['git', '-C', path, *args], text=True).rstrip('\\n')
+            repository = git('rev-parse', '--show-toplevel')
+            commit = git('rev-parse', '--verify', 'HEAD^{commit}')
+            prefix = git('rev-parse', '--show-prefix')
+            if prefix: git('cat-file', '-e', commit + ':' + prefix.rstrip('/'))
+            dirty = bool(git('status', '--porcelain'))
+            root = os.path.expanduser('~/.local/share/termish/worktrees/' + project + '/' + session)
+            os.makedirs(root, exist_ok=True)
+            destination = os.path.join(root, os.path.basename(repository))
+            branch = 'termish/' + session
+            subprocess.check_call(['git', '-C', repository, 'worktree', 'add', '-b', branch, '--', destination, commit], stdout=sys.stderr)
+            print(json.dumps({'workspace': {'path': os.path.join(destination, prefix), 'rootPath': destination, 'branch': branch, 'baseCommit': commit}, 'sourceHasChanges': dirty}))
+            """
+            return ShellQuote.command(["python3", "-c", script, projectPath, projectID.uuidString.lowercased(), sessionID.uuidString.lowercased()])
+        }
+    }
+
     public static func createWorktree(_ connection: SSHConnection, projectPath: String, projectID: UUID, sessionID: UUID) throws -> GitWorktree.Creation {
-        let script = """
-        import json, os, subprocess, sys
-        path, project, session = sys.argv[1:]
-        def git(*args):
-            return subprocess.check_output(['git', '-C', path, *args], text=True).rstrip('\\n')
-        repository = git('rev-parse', '--show-toplevel')
-        commit = git('rev-parse', '--verify', 'HEAD^{commit}')
-        prefix = git('rev-parse', '--show-prefix')
-        if prefix: git('cat-file', '-e', commit + ':' + prefix.rstrip('/'))
-        dirty = bool(git('status', '--porcelain'))
-        root = os.path.expanduser('~/.local/share/termish/worktrees/' + project + '/' + session)
-        os.makedirs(root, exist_ok=True)
-        destination = os.path.join(root, os.path.basename(repository))
-        branch = 'termish/' + session
-        subprocess.check_call(['git', '-C', repository, 'worktree', 'add', '-b', branch, '--', destination, commit], stdout=sys.stderr)
-        print(json.dumps({'workspace': {'path': os.path.join(destination, prefix), 'rootPath': destination, 'branch': branch, 'baseCommit': commit}, 'sourceHasChanges': dirty}))
-        """
-        return try JSONDecoder().decode(GitWorktree.Creation.self, from: run(connection, command:
-            ShellQuote.command(["python3", "-c", script, projectPath, projectID.uuidString.lowercased(), sessionID.uuidString.lowercased()]), timeout: 60))
+        let platform = try resolvePlatform(connection)
+        let command = createWorktreeCommand(
+            projectPath: projectPath,
+            projectID: projectID,
+            sessionID: sessionID,
+            platform: platform
+        )
+        let data: Data
+        switch platform {
+        case .windows:
+            data = try runRaw(connection, command: command, timeout: 60)
+        case .posix:
+            data = try run(connection, command: command, timeout: 60)
+        }
+        var text = String(decoding: data, as: UTF8.self)
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        return try JSONDecoder().decode(GitWorktree.Creation.self, from: Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
     }
 }
 

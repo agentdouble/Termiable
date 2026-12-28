@@ -437,6 +437,9 @@ public struct GitDiffService {
 
     private func runRemote(action: String, repoRoot: String, extra: String = "", input: Data? = nil) throws -> Data {
         guard let connection else { throw Failure(message: "Aucune connexion SSH.") }
+        if RemoteExecution.isWindows(connection) {
+            throw Failure(message: WindowsRemoteShell.unsupportedFeatureMessage(for: "Le panneau Git Diff distant"))
+        }
         return try RemoteExecution.run(connection, command: ShellQuote.command(["python3", "-c", Self.remoteScript, action, repoRoot, extra]), input: input)
     }
 

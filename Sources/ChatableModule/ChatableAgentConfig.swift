@@ -169,7 +169,8 @@ public enum ChatableAgentConfigResolver {
                 pass
         print(json.dumps(out))
         """
-        guard let raw = try? RemoteExecution.run(
+        guard !RemoteExecution.isWindows(connection),
+              let raw = try? RemoteExecution.run(
             connection,
             command: ShellQuote.command(["python3", "-c", script, agent.rawValue]),
             timeout: 10

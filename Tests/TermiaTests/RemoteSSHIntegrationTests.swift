@@ -141,4 +141,80 @@ final class RemoteSSHIntegrationTests: XCTestCase {
         try RemoteExecution.terminate(connection, panes: [paneID])
         XCTAssertTrue(try RemoteSessionCatalog.sessions(otherInstallation, projectPath: project.path).isEmpty)
     }
+
+    /// Opt-in strictly read-only verification against a real Windows OpenSSH host.
+    /// Set `TERMISH_TEST_WINDOWS_SSH_HOST=windows` to run; never creates or modifies remote files.
+    func testLiveWindowsRemoteProbeFoldersAndInteractiveTerminalReadOnly() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let host = env["TERMISH_TEST_WINDOWS_SSH_HOST"], !host.isEmpty else {
+            throw XCTSkip("Set TERMISH_TEST_WINDOWS_SSH_HOST for the live read-only Windows SSH test.")
+        }
+        RemoteExecution.clearCachedPlatform()
+        defer { RemoteExecution.clearCachedPlatform() }
+
+        let connection = try SSHConnection(
+            name: "Windows ReadOnly",
+            host: host,
+            user: env["TERMISH_TEST_WINDOWS_SSH_USER"] ?? "",
+            identityFile: env["TERMISH_TEST_WINDOWS_SSH_KEY"] ?? "",
+            projectsRoot: "~",
+            platform: .auto
+        ).validated()
+
+        let detected = try RemoteExecution.resolvePlatform(connection)
+        XCTAssertEqual(detected, .windows)
+        XCTAssertEqual(RemoteExecution.cachedPlatform(for: connection), .windows)
+
+        let probed = try RemoteExecution.probe(connection)
+        XCTAssertTrue(probed.contains("Windows"), "Unexpected probe output: \(probed)")
+        XCTAssertNoThrow(try RemoteExecution.prepare(connection))
+
+        let homeFolder = try RemoteExecution.folders(connection, at: "~")
+        XCTAssertTrue(RemotePath.isWindowsDrivePath(homeFolder.path), "Expected Windows drive path: \(homeFolder.path)")
+        XCTAssertFalse(homeFolder.directories.isEmpty)
+
+        let envFolder = try RemoteExecution.folders(connection, at: "%USERPROFILE%")
+        XCTAssertEqual(envFolder.path, homeFolder.path)
+
+        let forwardSlashPath = homeFolder.path.replacingOccurrences(of: "\\", with: "/")
+        let slashFolder = try RemoteExecution.folders(connection, at: forwardSlashPath)
+        XCTAssertEqual(slashFolder.path, homeFolder.path)
+
+        // Interactive PowerShell terminal opens in target directory, emits readiness title, and exits cleanly.
+        let paneID = UUID()
+        let command = RemoteExecution.terminalCommand(for: connection, directory: homeFolder.path, paneID: paneID)
+        let session = try PTYSession(
+            shell: "/usr/bin/ssh",
+            directory: NSHomeDirectory(),
+            columns: 100,
+            rows: 30,
+            arguments: connection.arguments(interactive: true) + [command]
+        )
+        defer { session.onExit = nil; session.stop() }
+
+        let ready = expectation(description: "Windows interactive terminal ready and echoes pwd")
+        let exited = expectation(description: "Windows interactive terminal exited cleanly")
+        let terminal = Terminal(columns: 100, rows: 30)
+        var raw = Data()
+        var sentProbe = false
+        var sawPwd = false
+
+        session.onExit = { _ in exited.fulfill() }
+        session.onOutput = { [weak session] data in
+            raw.append(data)
+            let replies = terminal.feed(data)
+            if !replies.isEmpty { session?.send(Data(replies)) }
+            let text = String(decoding: raw, as: UTF8.self)
+            if !sentProbe, terminal.title == "Mimpli remote ready" || text.contains("PS ") {
+                sentProbe = true
+                session?.send(Data("Write-Output ('TERMIA_PWD:' + (Get-Location).Path); exit 0\r".utf8))
+            }
+            if !sawPwd, text.contains("TERMIA_PWD:\(homeFolder.path)") {
+                sawPwd = true
+                ready.fulfill()
+            }
+        }
+
+        wait(for: [ready, exited], timeout: 25)
+    }
 }

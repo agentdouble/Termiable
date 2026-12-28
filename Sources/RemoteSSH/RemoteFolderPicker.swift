@@ -125,7 +125,7 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
 
     @objc private func goToPath() { load(path.stringValue) }
     @objc private func goUp() {
-        if let folder { load(URL(fileURLWithPath: folder.path).deletingLastPathComponent().path) }
+        if let folder { load(RemotePath.parent(of: folder.path)) }
     }
     @objc private func openFolder() {
         if table.clickedRow >= 0, let entry = folder?.directories[table.clickedRow] { load(entry.path) }

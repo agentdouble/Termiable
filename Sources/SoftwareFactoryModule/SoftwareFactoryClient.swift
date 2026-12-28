@@ -1089,6 +1089,9 @@ public final class SoftwareFactoryClient: @unchecked Sendable {
                 maxStdoutBytes: 8 * 1024 * 1024
             )
         case .remote(let connection):
+            if RemoteExecution.isWindows(connection) {
+                throw RemoteFailure(WindowsRemoteShell.unsupportedFeatureMessage(for: "SoftwareFactory distant"))
+            }
             let cmd = ShellQuote.command(["sf", "rpc", method, "--stdin"])
             return try RemoteExecution.run(connection, command: cmd, timeout: timeout, input: payload)
         }
@@ -1548,6 +1551,9 @@ public final class SoftwareFactoryClient: @unchecked Sendable {
             except sqlite3.OperationalError:
                 print('[]')
             """
+            if RemoteExecution.isWindows(connection) {
+                return []
+            }
             let cmd = ShellQuote.command(["python3", "-c", script, sfHome])
             let data = try RemoteExecution.run(connection, command: cmd, timeout: 20)
             return decodeRemoteUsageRows(data)

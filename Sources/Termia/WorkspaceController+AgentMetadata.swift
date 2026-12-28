@@ -187,19 +187,23 @@ extension WorkspaceController {
         codexTitleQueue.async { [weak self, weak pane, weak run] in
             let title: String?
             if let connection = run?.connection {
-                let script = """
-                import json, os, sys
-                path = os.path.join(os.environ.get('CODEX_HOME', os.path.expanduser('~/.codex')), 'session_index.jsonl')
-                title = ''
-                if os.path.isfile(path):
-                    for line in open(path):
-                        try: row = json.loads(line)
-                        except ValueError: continue
-                        if row.get('id') == sys.argv[1]: title = row.get('thread_name', '')
-                print(title)
-                """
-                title = (try? RemoteExecution.run(connection, command: ShellQuote.command(["python3", "-c", script, id.uuidString.lowercased()])))
-                    .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+                if RemoteExecution.isWindows(connection) {
+                    title = nil
+                } else {
+                    let script = """
+                    import json, os, sys
+                    path = os.path.join(os.environ.get('CODEX_HOME', os.path.expanduser('~/.codex')), 'session_index.jsonl')
+                    title = ''
+                    if os.path.isfile(path):
+                        for line in open(path):
+                            try: row = json.loads(line)
+                            except ValueError: continue
+                            if row.get('id') == sys.argv[1]: title = row.get('thread_name', '')
+                    print(title)
+                    """
+                    title = (try? RemoteExecution.run(connection, command: ShellQuote.command(["python3", "-c", script, id.uuidString.lowercased()])))
+                        .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
             } else { title = store.title(for: id) }
             guard let title, !title.isEmpty else { return }
             DispatchQueue.main.async { [weak self, weak pane, weak run] in

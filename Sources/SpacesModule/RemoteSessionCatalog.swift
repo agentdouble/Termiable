@@ -22,6 +22,7 @@ public enum RemoteSessionCatalog {
     }
 
     public static func publish(_ connection: SSHConnection, id: UUID, data: Data) throws {
+        if RemoteExecution.isWindows(connection) { return }
         let script = """
         import base64, os, sys
         root = os.path.expanduser('~/.local/share/termish/catalog')
@@ -37,6 +38,7 @@ public enum RemoteSessionCatalog {
     }
 
     public static func sessions(_ connection: SSHConnection, projectPath: String) throws -> [SessionRecord] {
+        if try RemoteExecution.resolvePlatform(connection) == .windows { return [] }
         let script = """
         import glob, json, os, subprocess, sys, uuid
         found = []
@@ -55,6 +57,7 @@ public enum RemoteSessionCatalog {
     }
 
     public static func remove(_ connection: SSHConnection, id: UUID) throws {
+        if RemoteExecution.isWindows(connection) { return }
         _ = try RemoteExecution.run(connection, command: "rm -f \"$HOME/.local/share/termish/catalog/" + id.uuidString.lowercased() + ".json\"")
     }
 }

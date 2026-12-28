@@ -62,6 +62,9 @@ extension WorkspaceController {
                 renamedFrom = previous.name
                 renameRollback = updated.renameConnectionReferences(id: connection.id, to: connection.name)
             }
+            if previous.host != connection.host || previous.user != connection.user || previous.port != connection.port || previous.identityFile != connection.identityFile {
+                RemoteExecution.clearCachedPlatform(for: previous)
+            }
             updated.connections[index] = connection
         } else {
             updated.connections.append(connection)

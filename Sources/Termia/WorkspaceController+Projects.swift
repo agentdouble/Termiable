@@ -165,7 +165,7 @@ extension WorkspaceController {
                     guard let self, canSave, !isShuttingDown, view.window?.attachedSheet == nil,
                           document.connections.contains(connection) else { return }
                     let validSpace = spaceID.flatMap { self.document.space(withID: $0) }
-                    do { try registerProject(URL(fileURLWithPath: result.get()), in: validSpace, connection: connection) }
+                    do { try registerProject(path: result.get(), in: validSpace, connection: connection) }
                     catch { showError("Le projet n’a pas pu être créé", error) }
                 }
             }
@@ -216,7 +216,7 @@ extension WorkspaceController {
             let picker = RemoteFolderPicker(connection: connection)
             remoteFolderPicker = picker
             picker.onChoose = { [weak self] path in
-                do { try self?.registerProject(URL(fileURLWithPath: path), in: space, connection: connection) }
+                do { try self?.registerProject(path: path, in: space, connection: connection) }
                 catch { self?.showError("Le projet n’a pas pu être ajouté", error) }
             }
             picker.onClose = { [weak self] in self?.remoteFolderPicker = nil }
@@ -244,7 +244,7 @@ extension WorkspaceController {
                     guard let self, canSave, !isShuttingDown, view.window?.attachedSheet == nil,
                           document.connections.contains(connection) else { return }
                     let validSpace = spaceID.flatMap { self.document.space(withID: $0) }
-                    do { try registerProject(URL(fileURLWithPath: result.get()), in: validSpace, connection: connection) }
+                    do { try registerProject(path: result.get(), in: validSpace, connection: connection) }
                     catch { showError("Le projet n’a pas pu être ajouté", error) }
                 }
             }
@@ -269,7 +269,7 @@ extension WorkspaceController {
                 guard let self, canSave, !isShuttingDown, view.window?.attachedSheet == nil,
                       document.connections.contains(connection) else { return }
                 do {
-                    try registerProject(URL(fileURLWithPath: result.get(), isDirectory: true),
+                    try registerProject(path: result.get(),
                                         in: document.space(withID: spaceID), connection: connection, moveExisting: false)
                 } catch { showError("Le projet n’a pas pu être créé", error) }
             }
@@ -351,10 +351,18 @@ extension WorkspaceController {
     @discardableResult
     func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
                          moveExisting: Bool = true) throws -> WorkspaceProject {
-        guard !archiveIsMoving(url.path, connectionID: connection?.id) else {
+        try registerProject(path: url.path, in: space, connection: connection, moveExisting: moveExisting)
+    }
+
+    @discardableResult
+    func registerProject(path rawPath: String, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
+                         moveExisting: Bool = true) throws -> WorkspaceProject {
+        guard !archiveIsMoving(rawPath, connectionID: connection?.id) else {
             throw RemoteFailure("Attendez la fin de l’archivage de ce worktree.")
         }
-        let path = connection == nil ? url.resolvingSymlinksInPath().standardizedFileURL.path : url.path
+        let path = connection == nil
+            ? URL(fileURLWithPath: rawPath).resolvingSymlinksInPath().standardizedFileURL.path
+            : rawPath
         let project: WorkspaceProject
         if let existing = document.projects.first(where: { $0.path == path && $0.connectionID == connection?.id }) {
             project = existing

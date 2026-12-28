@@ -47,6 +47,9 @@ public extension RemoteExecution {
         timeout: TimeInterval = 25,
         input: Data? = nil
     ) throws -> Data {
+        if isWindows(connection) {
+            throw RemoteFailure(WindowsRemoteShell.unsupportedFeatureMessage(for: "L’exécution du script distant \(filename)"))
+        }
         let script = RemotePythonScripts.source(named: filename)
         return try run(
             connection,

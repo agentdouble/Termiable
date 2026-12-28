@@ -175,7 +175,7 @@ public final class WorkspaceSession {
 
     private func projectNames() -> Set<String> {
         if connection != nil {
-            return Set([workingDirectory, project?.path].compactMap { $0 }.map { URL(fileURLWithPath: $0).lastPathComponent })
+            return Set([workingDirectory, project?.path].compactMap { $0 }.map { RemotePath.lastComponent(of: $0) })
         }
         return CodexTerminalTitle.projectNames(for: workingDirectory)
             .union(project.map { CodexTerminalTitle.projectNames(for: $0.path) } ?? [])

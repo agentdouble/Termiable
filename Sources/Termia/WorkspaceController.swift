@@ -53,7 +53,7 @@ final class WorkspaceController: NSSplitViewController {
             shell: "/usr/bin/ssh",
             directory: NSHomeDirectory(),
             arguments: connection.arguments(interactive: true)
-                + [RemoteExecution.terminalCommand(directory: directory, paneID: pane.id)]
+                + [RemoteExecution.terminalCommand(for: connection, directory: directory, paneID: pane.id)]
         )
     }
     var publishRemoteSessionHandler: (SSHConnection, UUID, Data) throws -> Void = { connection, id, data in

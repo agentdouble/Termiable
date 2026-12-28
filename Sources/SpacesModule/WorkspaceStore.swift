@@ -69,7 +69,7 @@ public final class WorkspaceProject: Codable {
     public var displayName: String?
     public var archivedAt: Date?
 
-    public var name: String { displayName ?? URL(fileURLWithPath: path).lastPathComponent }
+    public var name: String { displayName ?? RemotePath.lastComponent(of: path) }
 
     public init(path: String, spaceID: UUID? = nil, connectionID: UUID? = nil) {
         id = UUID()

@@ -23,6 +23,9 @@ public enum RemoteWorktreeArchive {
 
     private static func run(_ entry: ArchivedWorktree, destination: String, references: [ArchiveReference],
                             connection: SSHConnection, action: String) throws -> Data {
+        if RemoteExecution.isWindows(connection) {
+            throw RemoteFailure(WindowsRemoteShell.unsupportedFeatureMessage(for: "L’archivage automatique des worktrees distants"))
+        }
         let paths = references.filter { $0.connectionID == entry.connectionID }.map(\.path)
         let payload: [String: Any] = ["source": entry.workspace.rootPath, "destination": destination,
                                    "branch": entry.workspace.branch, "id": entry.id.uuidString,

@@ -60,7 +60,8 @@ Ces tests sont ignorés par défaut. Les lancer quand la zone concernée change 
 
 | Zone | Commande |
 | --- | --- |
-| SSH réel | définir `TERMISH_TEST_SSH_HOST` (et au besoin `TERMISH_TEST_SSH_USER`, `TERMISH_TEST_SSH_KEY`), puis `swift test --filter SSH` |
+| SSH réel (POSIX) | définir `TERMISH_TEST_SSH_HOST` (et au besoin `TERMISH_TEST_SSH_USER`, `TERMISH_TEST_SSH_KEY`), puis `swift test --filter SSH` |
+| SSH réel Windows (lecture seule) | définir `TERMISH_TEST_WINDOWS_SSH_HOST` (ex. `windows`), puis `swift test --filter RemoteSSHIntegrationTests/testLiveWindowsRemoteProbeFoldersAndInteractiveTerminalReadOnly` |
 | Sessions distantes (`scripts/remote-session/`) | `python3 scripts/remote-session/test_agent.py` puis `python3 scripts/remote-session/test_rpc.py` (avec `tmux` installé, sinon un test est ignoré) |
 | Chrome avec profil jetable | `TERMISH_BROWSER_INTEGRATION_TESTS=1 TERMISH_BROWSER_TEST_HEADLESS=1 swift test --filter AgentBrowserCoreTests` (Chrome installé ; ne pas changer d’application pendant le test, qui contrôle le premier plan) |
 | Chromium embarqué | `./scripts/build-app.sh --universal`, puis `python3 scripts/test-chromium-integration.py` (ouvre une app jetable à l’écran) |
@@ -85,7 +86,7 @@ Ne jamais inscrire d’hôte, de clé ou de jeton dans le dépôt.
 
 | Fonctionnalité | Couverture | Tests automatiques | Contrôle manuel / limites |
 | --- | --- | --- | --- |
-| Machines distantes : ajout, modification, validation, doublons, test et annulation | Automatique + manuel | `ConnectionsSettingsTests`, `SSHConnectionTests`, `RemoteConnectionLifecycleTests`, `SubprocessRunnerTests` | Connexion SSH réelle opt-in (`TERMISH_TEST_SSH_HOST`) ; ne jamais tester sur les serveurs ou `~/.ssh` de l’utilisateur |
+| Machines distantes : ajout, modification, validation, doublons, test, compatibilité Windows OpenSSH (PowerShell) et annulation | Automatique + manuel | `ConnectionsSettingsTests`, `WindowsRemoteSSHTests`, `SSHConnectionTests`, `RemoteConnectionLifecycleTests`, `SubprocessRunnerTests` | Connexion SSH réelle opt-in (`TERMISH_TEST_SSH_HOST`, `TERMISH_TEST_WINDOWS_SSH_HOST`) ; ne jamais modifier l’hôte distant ou `~/.ssh` de l’utilisateur |
 | Machines distantes : suppression (rail, Réglages → Connexions, éditeur), hors ligne, nettoyage complet et détachement sans interrompre le travail distant | Automatique | `RemoteConnectionLifecycleTests`, `ConnectionsSettingsTests` | Vérifie la confirmation, le rollback sur échec disque, l’absence d’orphelins et la préservation des fichiers distants/SSH |
 | Machines distantes : erreurs SSH (clé d’hôte modifiée/inconnue, auth refusée, hôte injoignable) et reconnexion | Automatique + manuel | `ConnectionsSettingsTests`, `RemoteReconnectTests`, `RemoteSSHIntegrationTests` (opt-in) | Classification et `StrictHostKeyChecking=yes` vérifiés par doublures ; mise en veille réelle macOS à confirmer à la main |
 | Machines : distinction Ce Mac / distantes (rail, en-tête, sections CTO) et en-tête sans chevauchement, barre latérale ouverte ou repliée | Automatique + manuel | `MachinePresentationTests`, `WorkspaceWindowTests`, `WindowPreviewTests` (opt-in, scènes `remote` et `cto`) | Plein écran natif macOS à vérifier à la main |

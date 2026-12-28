@@ -319,6 +319,7 @@ public enum ChatableFileIndex {
                     raise SystemExit(0)
         print('\\n'.join(out))
         """
+        guard !RemoteExecution.isWindows(connection) else { return [] }
         let cmd = ShellQuote.command(["python3", "-c", script, directory, String(maxFiles)])
         guard let raw = try? RemoteExecution.run(connection, command: cmd, timeout: 6) else {
             return []

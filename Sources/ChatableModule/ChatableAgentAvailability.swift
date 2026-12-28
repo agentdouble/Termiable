@@ -26,6 +26,7 @@ enum ChatableAgentAvailability {
     }
 
     private static func remote(_ connection: SSHConnection) -> Set<SessionAgent> {
+        if RemoteExecution.isWindows(connection) { return [] }
         let script = """
         import json, shutil, subprocess, sys
         out = {}

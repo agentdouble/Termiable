@@ -511,6 +511,9 @@ public enum CTOScopeResolver {
         rel = "." if target == root else os.path.relpath(target, root)
         print(json.dumps({"directory": target, "relative_path": rel}))
         """
+        if RemoteExecution.isWindows(connection) {
+            throw RemoteFailure(WindowsRemoteShell.unsupportedFeatureMessage(for: "La résolution distante CTO"))
+        }
         let raw = try RemoteExecution.run(
             connection,
             command: ShellQuote.command(["python3", "-c", script, rootDirectory, trimmed]),
@@ -591,7 +594,8 @@ public enum CTOScopeResolver {
                 entries.append({"name": name, "relativePath": name, "isGitRepo": is_git, "gitBranch": branch})
         print(json.dumps(entries))
         """
-        guard let raw = try? RemoteExecution.run(
+        guard !RemoteExecution.isWindows(connection),
+              let raw = try? RemoteExecution.run(
             connection,
             command: ShellQuote.command(["python3", "-c", script, rootDirectory, String(maxEntries)]),
             timeout: 12
@@ -706,6 +710,11 @@ public enum CTOScopeResolver {
         except Exception as exc:
             print(json.dumps({"error": str(exc)}))
         """
+        if RemoteExecution.isWindows(connection) {
+            throw CTOScopeError.worktreeCreationFailed(
+                WindowsRemoteShell.unsupportedFeatureMessage(for: "Les worktrees CTO distants")
+            )
+        }
         let raw = try RemoteExecution.run(
             connection,
             command: ShellQuote.command(["python3", "-c", script, targetDirectory, tabID.uuidString.lowercased(), workerID.uuidString.lowercased(), branch]),
@@ -779,7 +788,8 @@ public enum CTOScopeResolver {
                     pass
         print(json.dumps({}))
         """
-        guard let raw = try? RemoteExecution.run(
+        guard !RemoteExecution.isWindows(connection),
+              let raw = try? RemoteExecution.run(
             connection,
             command: ShellQuote.command(["python3", "-c", script, rootDirectory, String(maxChars)]),
             timeout: 8

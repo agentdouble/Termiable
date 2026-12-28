@@ -16,6 +16,7 @@ public final class SSHConnectionEditor: NSObject {
     private let testQueue = DispatchQueue(label: "Mimpli.SSH.EditorTest", qos: .userInitiated)
     private var testCancellation: SubprocessCancellation?
     private var testToken: UUID?
+    private var detectedPlatformByEndpoint: (endpoint: String, platform: RemotePlatform)?
 
     public init(
         connection: SSHConnection,
@@ -107,6 +108,18 @@ public final class SSHConnectionEditor: NSObject {
         updated.port = Int(fields[3].stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
         updated.identityFile = fields[4].stringValue
         updated.projectsRoot = fields[5].stringValue
+        let endpointChanged = updated.host != connection.host
+            || updated.user != connection.user
+            || updated.port != connection.port
+            || updated.identityFile != connection.identityFile
+        if endpointChanged {
+            updated.platform = .auto
+        }
+        if let detected = detectedPlatformByEndpoint,
+           let validated = try? updated.validated(),
+           validated.endpointCacheKey == detected.endpoint {
+            updated.platform = detected.platform
+        }
         return updated
     }
 
@@ -160,6 +173,9 @@ public final class SSHConnectionEditor: NSObject {
                 self.testButton.setAccessibilityLabel("Tester la connexion")
                 switch result {
                 case .success(let host):
+                    if let cached = RemoteExecution.cachedPlatform(for: candidate) {
+                        self.detectedPlatformByEndpoint = (candidate.endpointCacheKey, cached.remotePlatform)
+                    }
                     let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
                     self.testStatus.stringValue = trimmed.isEmpty ? "Connecté." : "Connecté (\(trimmed))."
                     self.testStatus.textColor = WorkspaceTheme.muted

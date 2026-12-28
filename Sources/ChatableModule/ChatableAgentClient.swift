@@ -1368,6 +1368,11 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             return
         }
 
+        if RemoteExecution.isWindows(valid) {
+            onComplete(.failure(WindowsRemoteShell.unsupportedFeatureMessage(for: "Les agents Chatable distants")))
+            return
+        }
+
         let requestedRunID = request.runID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let isResumingExisting = (requestedRunID?.isEmpty == false)
         let runID = isResumingExisting ? requestedRunID! : UUID().uuidString.lowercased()

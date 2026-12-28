@@ -94,7 +94,7 @@ extension WorkspaceController {
     func newSession(at directory: String, on connection: SSHConnection) {
         guard canSave, view.window?.attachedSheet == nil else { return }
         leaveTab()
-        let record = SessionRecord(title: URL(fileURLWithPath: directory).lastPathComponent)
+        let record = SessionRecord(title: RemotePath.lastComponent(of: directory))
         record.connectionID = connection.id
         record.directory = directory
         record.remoteProjectPath = directory

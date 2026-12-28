@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+@testable import CodeToolsModule
 @testable import Termia
 
 final class SSHConnectionTests: XCTestCase {
@@ -84,5 +85,43 @@ final class SSHConnectionTests: XCTestCase {
         _ = try WorkspaceMove.apply(localDrop, to: &document)
         XCTAssertNil(localRecord.connectionID)
         XCTAssertEqual(localRecord.directory, local.path)
+    }
+
+    func testWindowsRemoteProjectPreservesExactPathNameAndGracefulFallbacks() throws {
+        let winConnection = SSHConnection(
+            name: "Windows PC",
+            host: "windows.invalid",
+            projectsRoot: "C:\\Users\\rekta\\Projects",
+            platform: .windows
+        )
+        let project = WorkspaceProject(path: "C:\\Users\\rekta\\Projects\\Termiable", connectionID: winConnection.id)
+        XCTAssertEqual(project.name, "Termiable")
+        XCTAssertEqual(project.path, "C:\\Users\\rekta\\Projects\\Termiable")
+
+        // Remote session catalog is a clean no-op on Windows (no tmux / python3).
+        let record = SessionRecord(title: "PowerShell")
+        record.connectionID = winConnection.id
+        record.directory = project.path
+        let encoded = try RemoteSessionCatalog.encode(record, projectPath: project.path)
+        XCTAssertNoThrow(try RemoteSessionCatalog.publish(winConnection, id: record.id, data: encoded))
+        XCTAssertEqual(try RemoteSessionCatalog.sessions(winConnection, projectPath: project.path).count, 0)
+        XCTAssertNoThrow(try RemoteSessionCatalog.remove(winConnection, id: record.id))
+
+        // POSIX-only remote features fail gracefully with a clear non-blocking message.
+        let fs = FileExplorerFileSystem(connection: winConnection)
+        XCTAssertThrowsError(try fs.list(project.path)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Linux ou macOS"))
+        }
+        let gitDiff = GitDiffService(connection: winConnection)
+        XCTAssertThrowsError(try gitDiff.snapshot(directories: [project.path], scope: .all)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Linux ou macOS"))
+        }
+        let kanban = RemoteKanbanBridge()
+        XCTAssertThrowsError(try kanban.loadBoard(winConnection)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("Linux ou macOS"))
+        }
+        let sfResult = kanban.runSFCommand(winConnection, arguments: ["status"])
+        XCTAssertNotEqual(sfResult.exitCode, 0)
+        XCTAssertTrue(sfResult.stderr.contains("Linux ou macOS"))
     }
 }

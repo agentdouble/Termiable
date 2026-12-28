@@ -499,6 +499,13 @@ public struct RemoteKanbanBridge: Sendable {
         arguments: [String],
         timeout: TimeInterval = 60
     ) -> SFCommandResult {
+        if RemoteExecution.isWindows(connection) {
+            return SFCommandResult(
+                exitCode: 1,
+                stdout: "",
+                stderr: WindowsRemoteShell.unsupportedFeatureMessage(for: "SoftwareFactory distant")
+            )
+        }
         let extraPath = "export PATH=\"$HOME/.local/bin:$HOME/.gemini/antigravity-cli/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
         let cmd = extraPath + ShellQuote.command(["sf"] + arguments)
         do {
@@ -525,6 +532,9 @@ public struct RemoteKanbanBridge: Sendable {
         payload: [String: Any],
         timeout: TimeInterval
     ) throws -> Data {
+        if RemoteExecution.isWindows(connection) {
+            throw RemoteFailure(WindowsRemoteShell.unsupportedFeatureMessage(for: "Le Kanban distant"))
+        }
         let input = try JSONSerialization.data(withJSONObject: payload, options: [])
         return try executor(
             connection,
