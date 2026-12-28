@@ -1,0 +1,798 @@
+import AgentsCore
+import AppUI
+import Foundation
+import RemoteSSH
+
+// MARK: - CTO Headless Worker Models
+
+public enum CTOWorkerStatus: String, Codable, Equatable, Sendable {
+    case running
+    case done
+    case error
+    case cancelled
+}
+
+public struct CTOWorkerTurn: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var prompt: String
+    public var response: String
+    public var activities: [String]
+    public var error: String?
+    public let startedAt: Date
+    public var finishedAt: Date?
+
+    public init(
+        id: UUID = UUID(),
+        prompt: String,
+        response: String = "",
+        activities: [String] = [],
+        error: String? = nil,
+        startedAt: Date = Date(),
+        finishedAt: Date? = nil
+    ) {
+        self.id = id
+        self.prompt = prompt
+        self.response = response
+        self.activities = activities
+        self.error = error
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+    }
+}
+
+public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var agent: SessionAgent
+    public var model: String?
+    public var effort: String?
+    public var relativePath: String
+    public var directory: String
+    public var worktreePath: String?
+    public var worktreeBranch: String?
+    public var conversationID: String?
+    public var status: CTOWorkerStatus
+    public var liveActivity: String?
+    public var liveOutputPreview: String?
+    public var lastSummary: String
+    public var lastError: String?
+    public var usage: ChatableUsageSummary?
+    public var turns: [CTOWorkerTurn]
+    public let createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        agent: SessionAgent,
+        model: String? = nil,
+        effort: String? = nil,
+        relativePath: String,
+        directory: String,
+        worktreePath: String? = nil,
+        worktreeBranch: String? = nil,
+        conversationID: String? = nil,
+        status: CTOWorkerStatus = .running,
+        liveActivity: String? = nil,
+        liveOutputPreview: String? = nil,
+        lastSummary: String = "",
+        lastError: String? = nil,
+        usage: ChatableUsageSummary? = nil,
+        turns: [CTOWorkerTurn] = [],
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.agent = agent
+        self.model = model
+        self.effort = effort
+        self.relativePath = relativePath
+        self.directory = directory
+        self.worktreePath = worktreePath
+        self.worktreeBranch = worktreeBranch
+        self.conversationID = conversationID
+        self.status = status
+        self.liveActivity = liveActivity
+        self.liveOutputPreview = liveOutputPreview
+        self.lastSummary = lastSummary
+        self.lastError = lastError
+        self.usage = usage
+        self.turns = turns
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    public var effectiveDirectory: String {
+        worktreePath ?? directory
+    }
+
+    public var isResumable: Bool {
+        guard let cid = conversationID?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return !cid.isEmpty
+    }
+
+    public func toControlDictionary(includeTranscript: Bool = false, maxChars: Int = 8000) -> [String: Any] {
+        var dict: [String: Any] = [
+            "worker_id": id.uuidString,
+            "name": name,
+            "agent": agent.rawValue,
+            "relative_path": relativePath,
+            "directory": effectiveDirectory,
+            "status": status.rawValue,
+            "resumable": isResumable,
+            "turn_count": turns.count,
+        ]
+        if let model { dict["model"] = model }
+        if let effort { dict["effort"] = effort }
+        if let worktreePath { dict["worktree_path"] = worktreePath }
+        if let worktreeBranch { dict["worktree_branch"] = worktreeBranch }
+        if let conversationID { dict["conversation_id"] = conversationID }
+        if let liveActivity, status == .running { dict["live_activity"] = liveActivity }
+        if let lastError, !lastError.isEmpty { dict["error"] = lastError }
+        let summaryPreview = Self.truncated(lastSummary, limit: includeTranscript ? maxChars : 600)
+        if !summaryPreview.isEmpty {
+            dict["last_summary"] = summaryPreview
+        }
+        if includeTranscript {
+            let clampedLimit = max(500, min(60_000, maxChars))
+            let formattedTurns: [[String: Any]] = turns.map { turn in
+                var entry: [String: Any] = [
+                    "prompt": Self.truncated(turn.prompt, limit: 2000),
+                    "response": Self.truncated(turn.response, limit: clampedLimit),
+                    "activities": Array(turn.activities.suffix(30)),
+                ]
+                if let error = turn.error, !error.isEmpty {
+                    entry["error"] = error
+                }
+                return entry
+            }
+            dict["turns"] = formattedTurns
+        }
+        return dict
+    }
+
+    private static func truncated(_ text: String, limit: Int) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > limit else { return trimmed }
+        return String(trimmed.prefix(limit)) + "\n… [tronqué]"
+    }
+}
+
+public struct CTOProjectEntry: Codable, Equatable, Sendable {
+    public let name: String
+    public let relativePath: String
+    public let isGitRepo: Bool
+    public let gitBranch: String?
+
+    public init(name: String, relativePath: String, isGitRepo: Bool, gitBranch: String? = nil) {
+        self.name = name
+        self.relativePath = relativePath
+        self.isGitRepo = isGitRepo
+        self.gitBranch = gitBranch
+    }
+}
+
+public struct CTOWorktreeInfo: Equatable, Sendable {
+    public let path: String
+    public let branch: String
+    public let sourceHasChanges: Bool
+
+    public init(path: String, branch: String, sourceHasChanges: Bool) {
+        self.path = path
+        self.branch = branch
+        self.sourceHasChanges = sourceHasChanges
+    }
+}
+
+public enum CTOScopeError: LocalizedError, Equatable {
+    case rootNotFound(String)
+    case outsideRoot(String)
+    case targetNotFound(String)
+    case notAGitRepository(String)
+    case worktreeCreationFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .rootNotFound(let path):
+            return "Dossier racine CTO introuvable : \(path)"
+        case .outsideRoot(let path):
+            return "Chemin hors du dossier CTO autorisé : \(path)"
+        case .targetNotFound(let path):
+            return "Sous-dossier introuvable dans le périmètre CTO : \(path)"
+        case .notAGitRepository(let path):
+            return "Impossible de créer un worktree isolé : \(path) n’est pas un dépôt Git."
+        case .worktreeCreationFailed(let detail):
+            return "Création du worktree isolé impossible : \(detail)"
+        }
+    }
+}
+
+// MARK: - Strict Folder Scoping & Project Discovery
+
+public enum CTOScopeResolver {
+    private static let ignoredDirectories: Set<String> = [
+        ".git", ".svn", ".hg", "node_modules", ".build", "dist", "build",
+        "DerivedData", "__pycache__", ".venv", "venv", ".next", ".nuxt", ".turbo",
+    ]
+
+    /// Resolves `requestedPath` strictly inside `rootDirectory` on the local filesystem.
+    /// Rejects `..` traversals and symlink escapes outside the canonical root directory.
+    public static func resolveLocal(
+        requestedPath: String?,
+        rootDirectory: String
+    ) throws -> (directory: String, relativePath: String) {
+        let expandedRoot = (rootDirectory as NSString).expandingTildeInPath
+        let canonicalRoot = URL(fileURLWithPath: expandedRoot).resolvingSymlinksInPath().standardizedFileURL
+        var rootIsDir = ObjCBool(false)
+        guard FileManager.default.fileExists(atPath: canonicalRoot.path, isDirectory: &rootIsDir), rootIsDir.boolValue else {
+            throw CTOScopeError.rootNotFound(rootDirectory)
+        }
+
+        let trimmed = (requestedPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidateURL: URL
+        if trimmed.isEmpty || trimmed == "." {
+            candidateURL = canonicalRoot
+        } else if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            candidateURL = URL(fileURLWithPath: expanded)
+        } else {
+            candidateURL = canonicalRoot.appendingPathComponent(trimmed)
+        }
+
+        let canonicalTarget = candidateURL.resolvingSymlinksInPath().standardizedFileURL
+        let rootPath = canonicalRoot.path
+        let targetPath = canonicalTarget.path
+        let rootPrefix = rootPath == "/" ? "/" : rootPath + "/"
+        guard targetPath == rootPath || targetPath.hasPrefix(rootPrefix) else {
+            throw CTOScopeError.outsideRoot(requestedPath ?? targetPath)
+        }
+
+        var targetIsDir = ObjCBool(false)
+        guard FileManager.default.fileExists(atPath: targetPath, isDirectory: &targetIsDir), targetIsDir.boolValue else {
+            throw CTOScopeError.targetNotFound(trimmed.isEmpty ? "." : trimmed)
+        }
+
+        let rel: String
+        if targetPath == rootPath {
+            rel = "."
+        } else {
+            rel = String(targetPath.dropFirst(rootPrefix.count))
+        }
+        return (targetPath, rel)
+    }
+
+    /// Resolves `requestedPath` strictly inside `rootDirectory` on a remote SSH machine.
+    public static func resolveRemote(
+        requestedPath: String?,
+        rootDirectory: String,
+        connection: SSHConnection
+    ) throws -> (directory: String, relativePath: String) {
+        let trimmed = (requestedPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let script = """
+        import json, os, sys
+        root_raw, req = sys.argv[1], sys.argv[2]
+        root = os.path.realpath(os.path.expanduser(root_raw))
+        if not os.path.isdir(root):
+            print(json.dumps({"error": "root_not_found", "path": root_raw}))
+            raise SystemExit(0)
+        if not req or req == ".":
+            candidate = root
+        elif req.startswith("/") or req.startswith("~"):
+            candidate = os.path.expanduser(req)
+        else:
+            candidate = os.path.join(root, req)
+        target = os.path.realpath(candidate)
+        if target != root and not target.startswith(root.rstrip("/") + "/"):
+            print(json.dumps({"error": "outside_root", "path": req or target}))
+            raise SystemExit(0)
+        if not os.path.isdir(target):
+            print(json.dumps({"error": "target_not_found", "path": req or "."}))
+            raise SystemExit(0)
+        rel = "." if target == root else os.path.relpath(target, root)
+        print(json.dumps({"directory": target, "relative_path": rel}))
+        """
+        let raw = try RemoteExecution.run(
+            connection,
+            command: ShellQuote.command(["python3", "-c", script, rootDirectory, trimmed]),
+            timeout: 15
+        )
+        guard let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+            throw CTOScopeError.targetNotFound(trimmed.isEmpty ? "." : trimmed)
+        }
+        if let err = dict["error"] as? String {
+            let p = (dict["path"] as? String) ?? trimmed
+            switch err {
+            case "root_not_found": throw CTOScopeError.rootNotFound(p)
+            case "outside_root": throw CTOScopeError.outsideRoot(p)
+            default: throw CTOScopeError.targetNotFound(p)
+            }
+        }
+        guard let dir = dict["directory"] as? String, let rel = dict["relative_path"] as? String else {
+            throw CTOScopeError.targetNotFound(trimmed.isEmpty ? "." : trimmed)
+        }
+        return (dir, rel)
+    }
+
+    /// Discovers immediate project folders under `rootDirectory` (plus whether root itself is a Git repo).
+    public static func discoverLocalProjects(in rootDirectory: String, maxEntries: Int = 40) -> [CTOProjectEntry] {
+        let expandedRoot = (rootDirectory as NSString).expandingTildeInPath
+        let rootURL = URL(fileURLWithPath: expandedRoot).resolvingSymlinksInPath().standardizedFileURL
+        guard let contents = try? FileManager.default.contentsOfDirectory(
+            at: rootURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .isHiddenKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        var entries: [CTOProjectEntry] = []
+        for url in contents.sorted(by: { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }) {
+            guard entries.count < maxEntries else { break }
+            let name = url.lastPathComponent
+            guard !name.hasPrefix("."), !ignoredDirectories.contains(name) else { continue }
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
+            guard values?.isDirectory == true else { continue }
+            let gitInfo = localGitInfo(at: url.path)
+            entries.append(CTOProjectEntry(
+                name: name,
+                relativePath: name,
+                isGitRepo: gitInfo.isRepo,
+                gitBranch: gitInfo.branch
+            ))
+        }
+        return entries
+    }
+
+    public static func discoverRemoteProjects(in rootDirectory: String, connection: SSHConnection, maxEntries: Int = 40) -> [CTOProjectEntry] {
+        let script = """
+        import json, os, subprocess, sys
+        root = os.path.realpath(os.path.expanduser(sys.argv[1]))
+        limit = int(sys.argv[2])
+        ignored = {".git",".svn",".hg","node_modules",".build","dist","build","DerivedData","__pycache__",".venv","venv",".next",".nuxt",".turbo"}
+        entries = []
+        if os.path.isdir(root):
+            for name in sorted(os.listdir(root), key=str.lower):
+                if len(entries) >= limit:
+                    break
+                if name.startswith(".") or name in ignored:
+                    continue
+                full = os.path.join(root, name)
+                if not os.path.isdir(full):
+                    continue
+                is_git = os.path.exists(os.path.join(full, ".git"))
+                branch = None
+                if is_git:
+                    try:
+                        proc = subprocess.run(["git", "-C", full, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=2)
+                        if proc.returncode == 0:
+                            branch = proc.stdout.strip() or None
+                    except Exception:
+                        pass
+                entries.append({"name": name, "relativePath": name, "isGitRepo": is_git, "gitBranch": branch})
+        print(json.dumps(entries))
+        """
+        guard let raw = try? RemoteExecution.run(
+            connection,
+            command: ShellQuote.command(["python3", "-c", script, rootDirectory, String(maxEntries)]),
+            timeout: 12
+        ),
+              let decoded = try? JSONDecoder().decode([CTOProjectEntry].self, from: raw) else {
+            return []
+        }
+        return decoded
+    }
+
+    /// Creates an isolated Git worktree for `targetDirectory` (which must already be inside `rootDirectory`).
+    public static func createLocalWorktree(
+        targetDirectory: String,
+        tabID: UUID,
+        workerID: UUID,
+        slug: String
+    ) throws -> CTOWorktreeInfo {
+        let topResult = try? SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["-C", targetDirectory, "rev-parse", "--show-toplevel"],
+            timeout: 10
+        )
+        guard let topResult, topResult.terminationStatus == 0 else {
+            throw CTOScopeError.notAGitRepository(targetDirectory)
+        }
+        let repoRoot = String(decoding: topResult.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !repoRoot.isEmpty else {
+            throw CTOScopeError.notAGitRepository(targetDirectory)
+        }
+
+        let headResult = try? SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["-C", repoRoot, "rev-parse", "--verify", "HEAD"],
+            timeout: 10
+        )
+        guard let headResult, headResult.terminationStatus == 0 else {
+            throw CTOScopeError.worktreeCreationFailed("Le dépôt ne contient aucun commit HEAD.")
+        }
+        let commit = String(decoding: headResult.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let prefixResult = try? SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["-C", targetDirectory, "rev-parse", "--show-prefix"],
+            timeout: 10
+        )
+        let prefix = prefixResult.map {
+            String(decoding: $0.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        } ?? ""
+
+        let statusResult = try? SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["-C", repoRoot, "status", "--porcelain"],
+            timeout: 10
+        )
+        let dirty = !(statusResult.map { String(decoding: $0.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "").isEmpty
+
+        let baseDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/share/termish/cto-worktrees", isDirectory: true)
+            .appendingPathComponent(tabID.uuidString.lowercased(), isDirectory: true)
+            .appendingPathComponent(workerID.uuidString.lowercased(), isDirectory: true)
+        try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+
+        let repoName = URL(fileURLWithPath: repoRoot).lastPathComponent
+        let destination = baseDir.appendingPathComponent(repoName)
+        let safeSlug = sanitizedBranchSlug(slug)
+        let shortID = String(workerID.uuidString.lowercased().prefix(8))
+        let branch = safeSlug.isEmpty ? "cto/\(shortID)" : "cto/\(safeSlug)-\(shortID)"
+
+        let addResult = try SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["-C", repoRoot, "worktree", "add", "-b", branch, "--", destination.path, commit],
+            timeout: 30
+        )
+        guard addResult.terminationStatus == 0 else {
+            let err = String(decoding: addResult.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw CTOScopeError.worktreeCreationFailed(err.isEmpty ? "git worktree add a échoué." : err)
+        }
+
+        let effectivePath = prefix.isEmpty ? destination.path : destination.appendingPathComponent(prefix).path
+        return CTOWorktreeInfo(path: effectivePath, branch: branch, sourceHasChanges: dirty)
+    }
+
+    public static func createRemoteWorktree(
+        targetDirectory: String,
+        tabID: UUID,
+        workerID: UUID,
+        slug: String,
+        connection: SSHConnection
+    ) throws -> CTOWorktreeInfo {
+        let safeSlug = sanitizedBranchSlug(slug)
+        let shortID = String(workerID.uuidString.lowercased().prefix(8))
+        let branch = safeSlug.isEmpty ? "cto/\(shortID)" : "cto/\(safeSlug)-\(shortID)"
+        let script = """
+        import json, os, subprocess, sys
+        target, tab_id, worker_id, branch = sys.argv[1:5]
+        def git(*args, cwd=target):
+            proc = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise RuntimeError((proc.stderr or proc.stdout).strip() or "git error")
+            return proc.stdout.strip()
+        try:
+            repo = git("rev-parse", "--show-toplevel")
+            commit = git("rev-parse", "--verify", "HEAD", cwd=repo)
+            prefix = git("rev-parse", "--show-prefix")
+            dirty = bool(git("status", "--porcelain", cwd=repo))
+            root = os.path.expanduser(f"~/.local/share/termish/cto-worktrees/{tab_id}/{worker_id}")
+            os.makedirs(root, exist_ok=True)
+            dest = os.path.join(root, os.path.basename(repo))
+            git("worktree", "add", "-b", branch, "--", dest, commit, cwd=repo)
+            eff = os.path.join(dest, prefix) if prefix else dest
+            print(json.dumps({"path": eff, "branch": branch, "source_has_changes": dirty}))
+        except Exception as exc:
+            print(json.dumps({"error": str(exc)}))
+        """
+        let raw = try RemoteExecution.run(
+            connection,
+            command: ShellQuote.command(["python3", "-c", script, targetDirectory, tabID.uuidString.lowercased(), workerID.uuidString.lowercased(), branch]),
+            timeout: 45
+        )
+        guard let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+            throw CTOScopeError.worktreeCreationFailed("Réponse distante invalide.")
+        }
+        if let err = dict["error"] as? String {
+            throw CTOScopeError.worktreeCreationFailed(err)
+        }
+        guard let path = dict["path"] as? String, let createdBranch = dict["branch"] as? String else {
+            throw CTOScopeError.worktreeCreationFailed("Worktree distant introuvable.")
+        }
+        return CTOWorktreeInfo(
+            path: path,
+            branch: createdBranch,
+            sourceHasChanges: (dict["source_has_changes"] as? Bool) ?? false
+        )
+    }
+
+    private static func localGitInfo(at path: String) -> (isRepo: Bool, branch: String?) {
+        let dotGit = URL(fileURLWithPath: path).appendingPathComponent(".git").path
+        guard FileManager.default.fileExists(atPath: dotGit) else { return (false, nil) }
+        guard let result = try? SubprocessRunner.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["-C", path, "rev-parse", "--abbrev-ref", "HEAD"],
+            timeout: 2
+        ), result.terminationStatus == 0 else {
+            return (true, nil)
+        }
+        let branch = String(decoding: result.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (true, branch.isEmpty ? nil : branch)
+    }
+
+    public static func sanitizedBranchSlug(_ raw: String) -> String {
+        let lowered = raw.lowercased()
+        var out = ""
+        var lastWasDash = false
+        for scalar in lowered.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+                lastWasDash = false
+            } else if !lastWasDash && !out.isEmpty {
+                out.append("-")
+                lastWasDash = true
+            }
+            if out.count >= 28 { break }
+        }
+        return out.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+}
+
+// MARK: - CTO Orchestrator Prompt Builder & SSH Action Parser
+
+public enum CTOActionDirective: Equatable, Sendable {
+    case spawn(name: String, path: String, prompt: String, agent: SessionAgent?, model: String?, effort: String?, isolated: Bool)
+    case send(workerID: UUID, prompt: String)
+    case stop(workerID: UUID)
+}
+
+public enum CTOActionBlockParser {
+    /// Extracts fenced ```cto-action ... ``` JSON directives (used on remote SSH where local MimpliControl socket is unavailable).
+    public static func parse(from markdown: String) -> [CTOActionDirective] {
+        let pattern = #"```cto-action\s*\n([\s\S]*?)```"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return [] }
+        let ns = markdown as NSString
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+        var directives: [CTOActionDirective] = []
+
+        for match in matches where match.numberOfRanges >= 2 {
+            let body = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let data = body.data(using: .utf8),
+                  let raw = try? JSONSerialization.jsonObject(with: data) else { continue }
+            let objects: [[String: Any]]
+            if let dict = raw as? [String: Any] {
+                objects = [dict]
+            } else if let array = raw as? [[String: Any]] {
+                objects = array
+            } else {
+                continue
+            }
+            for obj in objects {
+                guard let action = (obj["action"] as? String)?.lowercased() else { continue }
+                switch action {
+                case "spawn":
+                    guard let prompt = (obj["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !prompt.isEmpty else { continue }
+                    let path = ((obj["path"] as? String) ?? ".").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let name = ((obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? (path == "." ? "Worker" : URL(fileURLWithPath: path).lastPathComponent)
+                    let agent = (obj["agent"] as? String).flatMap { SessionAgent(rawValue: $0.lowercased()) }
+                    let model = (obj["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let effort = (obj["effort"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let isolated = (obj["isolated"] as? Bool) ?? false
+                    directives.append(.spawn(
+                        name: name,
+                        path: path.isEmpty ? "." : path,
+                        prompt: prompt,
+                        agent: agent,
+                        model: model?.isEmpty == true ? nil : model,
+                        effort: effort?.isEmpty == true ? nil : effort,
+                        isolated: isolated
+                    ))
+                case "send":
+                    guard let idRaw = obj["worker_id"] as? String,
+                          let workerID = UUID(uuidString: idRaw),
+                          let prompt = (obj["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !prompt.isEmpty else { continue }
+                    directives.append(.send(workerID: workerID, prompt: prompt))
+                case "stop":
+                    guard let idRaw = obj["worker_id"] as? String,
+                          let workerID = UUID(uuidString: idRaw) else { continue }
+                    directives.append(.stop(workerID: workerID))
+                default:
+                    continue
+                }
+            }
+        }
+        return directives
+    }
+}
+
+public enum CTOPromptBuilder {
+    public static func wrapUserPrompt(
+        _ userPrompt: String,
+        tabID: UUID,
+        rootDirectory: String,
+        projects: [CTOProjectEntry],
+        workers: [CTOWorkerRecord],
+        isRemoteSSH: Bool,
+        includeFullSystemInstructions: Bool
+    ) -> String {
+        if includeFullSystemInstructions {
+            let instructions = systemInstructions(
+                tabID: tabID,
+                rootDirectory: rootDirectory,
+                projects: projects,
+                workers: workers,
+                isRemoteSSH: isRemoteSSH
+            )
+            return """
+            \(instructions)
+
+            [Message utilisateur]
+            \(userPrompt)
+            """
+        }
+
+        // On follow-up turns, only attach a lightweight worker roster reminder if workers exist so CTO always has exact IDs.
+        guard !workers.isEmpty else { return userPrompt }
+        let roster = formatWorkerRoster(workers)
+        return """
+        [État actuel des agents CTO (tab_id=\(tabID.uuidString))]
+        \(roster)
+
+        [Message utilisateur]
+        \(userPrompt)
+        """
+    }
+
+    public static func systemInstructions(
+        tabID: UUID,
+        rootDirectory: String,
+        projects: [CTOProjectEntry],
+        workers: [CTOWorkerRecord],
+        isRemoteSSH: Bool
+    ) -> String {
+        let projectLines: String
+        if projects.isEmpty {
+            projectLines = "- (aucun sous-dossier détecté ; utilise `path: \".\"` pour le dossier courant)"
+        } else {
+            projectLines = projects.map { p in
+                if p.isGitRepo, let branch = p.gitBranch {
+                    return "- `\(p.relativePath)` (Git · \(branch))"
+                } else if p.isGitRepo {
+                    return "- `\(p.relativePath)` (Git)"
+                } else {
+                    return "- `\(p.relativePath)`"
+                }
+            }.joined(separator: "\n")
+        }
+
+        let workerSection = workers.isEmpty
+            ? "Aucun agent worker lancé pour l’instant."
+            : formatWorkerRoster(workers)
+
+        let toolingSection: String
+        if isRemoteSSH {
+            toolingSection = """
+            Pour piloter tes agents headless sur cette machine distante, ajoute à la fin de ta réponse un ou plusieurs blocs JSON ```cto-action``` :
+            - Lancer un nouvel agent headless :
+              ```cto-action
+              {"action":"spawn","name":"test1 · titre court","path":"test1","agent":"claude","isolated":false,"prompt":"Instructions complètes..."}
+              ```
+            - Reprendre un agent existant (conserve tout son historique et contexte) :
+              ```cto-action
+              {"action":"send","worker_id":"<UUID>","prompt":"Ajustement demandé..."}
+              ```
+            - Arrêter un agent en cours :
+              ```cto-action
+              {"action":"stop","worker_id":"<UUID>"}
+              ```
+            Agents possibles : `agy`, `claude`, `codex`. `isolated: true` crée un worktree Git isolé (utile si plusieurs agents travaillent en parallèle sur le même dépôt Git).
+            Termiable exécute tes blocs dès la fin de ta réponse et te réveillera automatiquement dès que chaque agent aura terminé.
+            """
+        } else {
+            toolingSection = """
+            Tu disposes de la commande locale `mimpli` (déjà configurée dans ton environnement) pour piloter tes agents headless dans Termiable (tab_id exact : `\(tabID.uuidString)`) :
+            - Lancer un agent headless (non bloquant, retourne immédiatement le `worker_id`) :
+              `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche","path":"test1","agent":"claude","prompt":"Instructions complètes..."}'`
+              Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle).
+            - Reprendre un agent existant pour un changement ou une suite (réutilise sa conversation exacte) :
+              `mimpli call cto_worker_send '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>","prompt":"Ajustement demandé..."}'`
+            - Lister tes agents et leurs statuts :
+              `mimpli call cto_worker_list '{"tab_id":"\(tabID.uuidString)"}'`
+            - Lire la sortie complète d’un agent :
+              `mimpli call cto_worker_read '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>"}'`
+            - Arrêter un agent en cours :
+              `mimpli call cto_worker_stop '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>"}'`
+
+            IMPORTANT : `cto_worker_spawn` et `cto_worker_send` lancent les agents en arrière-plan et reviennent tout de suite. N’attends pas dans une boucle `sleep` : réponds brièvement à l’utilisateur pour lui dire ce que tu as lancé. Termiable te réveillera automatiquement avec le résultat dès qu’un agent termine.
+            """
+        }
+
+        return """
+        [Contexte CTO — Orchestrateur Termiable]
+        Tu es **CTO**, l’agent orchestrateur unique auquel parle l’utilisateur.
+        Périmètre strict autorisé : `\(rootDirectory)` et ses sous-dossiers uniquement. Ne sors jamais de ce dossier.
+
+        Projets / sous-dossiers détectés :
+        \(projectLines)
+
+        Agents workers existants :
+        \(workerSection)
+
+        Règles d’orchestration :
+        1. L’utilisateur ne parle qu’à toi. Délègue les modifications de code, analyses longues et tâches par projet à des agents headless plutôt que tout modifier toi-même.
+        2. Si l’utilisateur demande un ajustement sur un travail déjà effectué par un worker, **reprends ce worker existant** avec son `worker_id` (`cto_worker_send` / `send`) au lieu d’en créer un nouveau.
+        3. Quand plusieurs tâches doivent modifier le même dépôt Git en parallèle, passe `isolated: true` pour créer un worktree Git isolé par worker.
+        4. Quand des agents tournent sur des sous-projets distincts, lance-les en parallèle.
+        5. Quand Termiable te transmet un événement de fin d’agent, synthétise clairement le résultat à l’utilisateur (ce qui a été fait, vérifications, éventuelles erreurs ou actions restantes).
+        6. Réponds en français, de façon concise et directe.
+
+        \(toolingSection)
+        """
+    }
+
+    public static func workerCompletionPrompt(
+        completedWorkers: [CTOWorkerRecord],
+        allWorkers: [CTOWorkerRecord],
+        tabID: UUID
+    ) -> String {
+        let running = allWorkers.filter { $0.status == .running }
+        let runningSummary = running.isEmpty
+            ? "Aucun autre agent en cours."
+            : "\(running.count) autre(s) agent(s) encore en cours : " + running.map { "\($0.name) (\($0.id.uuidString))" }.joined(separator: ", ")
+
+        let reports = completedWorkers.map { worker -> String in
+            var lines: [String] = [
+                "### \(worker.name)",
+                "- worker_id: `\(worker.id.uuidString)`",
+                "- agent: `\(worker.agent.rawValue)` | dossier: `\(worker.relativePath)` | statut: `\(worker.status.rawValue)`",
+            ]
+            if let branch = worker.worktreeBranch {
+                lines.append("- worktree Git: `\(branch)` (`\(worker.effectiveDirectory)`)")
+            }
+            if let err = worker.lastError, !err.isEmpty {
+                lines.append("- erreur: \(err)")
+            }
+            let body = worker.lastSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty {
+                let preview = body.count > 4000 ? String(body.prefix(4000)) + "\n… [utilise `cto_worker_read` pour la suite]" : body
+                lines.append("Résultat :\n\(preview)")
+            } else if worker.lastError == nil {
+                lines.append("Résultat : (aucune sortie texte)")
+            }
+            return lines.joined(separator: "\n")
+        }.joined(separator: "\n\n")
+
+        return """
+        [Événement CTO — Fin d’exécution d’agent(s) (tab_id=\(tabID.uuidString))]
+        \(runningSummary)
+
+        \(reports)
+
+        Transmets un compte-rendu clair et concis à l’utilisateur. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours.
+        """
+    }
+
+    public static func formatWorkerRoster(_ workers: [CTOWorkerRecord]) -> String {
+        workers.map { w in
+            var parts = [
+                "`\(w.id.uuidString)`",
+                "**\(w.name)**",
+                "agent=\(w.agent.rawValue)",
+                "path=`\(w.relativePath)`",
+                "status=\(w.status.rawValue)",
+            ]
+            if let branch = w.worktreeBranch {
+                parts.append("branch=`\(branch)`")
+            }
+            if w.isResumable {
+                parts.append("reprise=oui")
+            }
+            return "- " + parts.joined(separator: " · ")
+        }.joined(separator: "\n")
+    }
+}

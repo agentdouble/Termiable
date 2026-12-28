@@ -221,6 +221,7 @@ final class WorkspaceController: NSSplitViewController {
         }
         detail.terminalTabs.onNewTerminal = { [weak self] in self?.newTerminalTab() }
         detail.terminalTabs.onNewChatable = { [weak self] in self?.newChatableTab() }
+        detail.terminalTabs.onNewCTO = { [weak self] in self?.newChatableTab(mode: .cto) }
         detail.terminalTabs.onNewChrome = { [weak self] in self?.newChromeTab() }
         detail.terminalTabs.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
         detail.terminalTabs.onClose = { [weak self] id in self?.closeTerminalTab(id) }

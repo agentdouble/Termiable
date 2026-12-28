@@ -40,6 +40,8 @@ final class ChatableMessageRowView: NSView {
                 interactivePrompts: interactivePrompts,
                 canRetry: canRetry
             )
+        case .system:
+            buildSystemEventLayout(message: message)
         }
     }
 
@@ -60,6 +62,44 @@ final class ChatableMessageRowView: NSView {
             activityLabel.isHidden = true
         }
         updateLiveOutput(liveOutput, isStreaming: true)
+    }
+
+    private func buildSystemEventLayout(message: ChatableMessage) {
+        let leftLine = NSView()
+        let rightLine = NSView()
+        for line in [leftLine, rightLine] {
+            line.translatesAutoresizingMaskIntoConstraints = false
+            WorkspaceTheme.fill(line, color: WorkspaceTheme.border)
+            addSubview(line)
+        }
+
+        let label = WorkspaceTheme.label(
+            message.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            size: 11,
+            color: WorkspaceTheme.muted,
+            weight: .medium
+        )
+        label.lineBreakMode = .byTruncatingMiddle
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 18),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+
+            leftLine.leadingAnchor.constraint(equalTo: leadingAnchor),
+            leftLine.trailingAnchor.constraint(equalTo: label.leadingAnchor, constant: -10),
+            leftLine.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+            leftLine.heightAnchor.constraint(equalToConstant: 1),
+
+            rightLine.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
+            rightLine.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rightLine.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+            rightLine.heightAnchor.constraint(equalToConstant: 1),
+        ])
     }
 
     private func buildUserLayout(message: ChatableMessage) {

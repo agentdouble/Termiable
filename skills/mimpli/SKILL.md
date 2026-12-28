@@ -53,6 +53,12 @@ web actions; the CLI controls which tab is shown.
 `center` to merge) to arrange tabs in the same open session. Moving preserves
 running processes, browser ownership and the saved layout.
 
+Chatable and CTO tabs can be opened with `chatable_open` (`mode: "direct"` or `"cto"`).
+In a CTO orchestrator tab (launched with `cto` or `mode: "cto"`), use
+`cto_worker_spawn`, `cto_worker_send`, `cto_worker_list`, `cto_worker_read`,
+`cto_worker_stop`, and `cto_worker_remove` to manage resumable headless worker agents
+strictly scoped inside the CTO tab's folder (with optional `isolated:true` Git worktrees).
+
 For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send
 only confirms input delivery; read the pane afterwards to verify execution.

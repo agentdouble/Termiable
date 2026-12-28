@@ -22,6 +22,8 @@ public struct ChatableTurnRequest: Sendable {
     public let resumeOffset: Int64
     /// Assistant response text already accumulated prior to re-attaching after an app restart.
     public let initialResponseText: String
+    /// Optional additional environment variables injected into local CLI runs (e.g. MimpliControl config, CTO tab ID).
+    public let extraEnvironment: [String: String]
 
     public init(
         agent: SessionAgent,
@@ -34,7 +36,8 @@ public struct ChatableTurnRequest: Sendable {
         effort: String? = nil,
         runID: String? = nil,
         resumeOffset: Int64 = 0,
-        initialResponseText: String = ""
+        initialResponseText: String = "",
+        extraEnvironment: [String: String] = [:]
     ) {
         self.agent = agent
         self.prompt = prompt
@@ -47,6 +50,7 @@ public struct ChatableTurnRequest: Sendable {
         self.runID = runID
         self.resumeOffset = max(0, resumeOffset)
         self.initialResponseText = initialResponseText
+        self.extraEnvironment = extraEnvironment
     }
 }
 
@@ -1232,7 +1236,16 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         process.executableURL = executable
         process.arguments = built.arguments
         process.currentDirectoryURL = URL(fileURLWithPath: expandedDir)
-        process.environment = Self.enrichedEnvironment(from: envProvider())
+        var mergedEnv = Self.enrichedEnvironment(from: envProvider())
+        for (key, value) in request.extraEnvironment {
+            if key == "PATH" {
+                let current = mergedEnv["PATH"] ?? ""
+                mergedEnv["PATH"] = current.isEmpty ? value : "\(value):\(current)"
+            } else {
+                mergedEnv[key] = value
+            }
+        }
+        process.environment = mergedEnv
         let stdinDataToWrite = built.stdinPrompt.map { Data($0.utf8) }
 
         let stdinPipe: Pipe?

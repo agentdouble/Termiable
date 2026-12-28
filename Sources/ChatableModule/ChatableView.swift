@@ -12,9 +12,19 @@ public final class ChatableView: NSView {
     public var onStateChanged: ((ChatableTabState) -> Void)?
     public var onStatusChanged: ((TerminalProgramStatus?) -> Void)?
     public var onOpenInTerminal: ((ChatableTabState) -> Void)?
+    public var onOpenWorkerInChatable: ((CTOWorkerRecord) -> Void)?
+    public var onOpenWorkerInTerminal: ((CTOWorkerRecord) -> Void)?
     public var onOpenURL: ((URL) -> Void)?
+    /// Optional provider supplying MimpliControl environment variables (`MIMPLI_CONTROL_CONFIG`, `PATH`, etc.) for local CTO runs.
+    public var controlEnvironmentProvider: (() -> [String: String])?
+    /// Debounce interval before waking CTO when one or more headless workers finish.
+    public var ctoCompletionDebounceInterval: TimeInterval = 0.35
 
-    public var agentClient: ChatableAgentRunning = ChatableCLIClient()
+    public var agentClient: ChatableAgentRunning = ChatableCLIClient() {
+        didSet {
+            ctoManager?.agentClient = agentClient
+        }
+    }
 
     public private(set) var state: ChatableTabState
     private let connection: SSHConnection?
@@ -26,17 +36,27 @@ public final class ChatableView: NSView {
     public private(set) var pendingAttachments: [ChatableImageAttachment] = []
     public private(set) var queuedPrompts: [ChatableQueuedPrompt] = []
     public private(set) var isPinnedToBottom = true
+    public private(set) var ctoManager: CTOWorkerManager?
+    public private(set) var ctoProjects: [CTOProjectEntry] = []
 
     public var programStatus: TerminalProgramStatus? {
-        guard agentState != .idle else { return nil }
-        return TerminalProgramStatus(application: state.agent.programApplication, state: agentState)
+        if agentState != .idle {
+            return TerminalProgramStatus(application: state.agent.programApplication, state: agentState)
+        }
+        if (ctoManager?.runningCount ?? 0) > 0 {
+            return TerminalProgramStatus(application: state.agent.programApplication, state: .working)
+        }
+        return nil
     }
 
     public var needsAttention: Bool {
         agentState == .done || agentState == .error
     }
 
+    private let topHeaderStack = NSStackView()
     private let topBar = NSView()
+    private let ctoModeBadge = NSView()
+    private let ctoWorkersStrip = CTOWorkersStripView()
     public let agentSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     public let modelSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     public let effortSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
@@ -58,6 +78,7 @@ public final class ChatableView: NSView {
     private let emptyStateView = NSStackView()
     private let emptyTitle = WorkspaceTheme.label("Chatable", size: 18, color: WorkspaceTheme.text, weight: .medium)
     private let emptyFolderLabel = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted, weight: .regular)
+    private let emptyProjectsRow = NSStackView()
     private let emptyAgentChips = NSStackView()
 
     private let composerOuter = NSView()
@@ -98,6 +119,12 @@ public final class ChatableView: NSView {
     private var isPopulatingPopup = false
     private var scrollBoundsObserver: NSObjectProtocol?
     private var appearanceObservation: NSKeyValueObservation?
+    private var ctoSystemPromptSentForAgents: Set<SessionAgent> = []
+    private var pendingCTOWorkerCompletions: [CTOWorkerRecord] = []
+    private var ctoCompletionDebounceWork: DispatchWorkItem?
+    private var ctoLastRunningCount = 0
+    private var activeWorkerPopover: NSPopover?
+    private weak var activeWorkerInspector: CTOWorkerInspectorController?
 
     public init(
         state: ChatableTabState,
@@ -111,11 +138,12 @@ public final class ChatableView: NSView {
         self.agentClient = agentClient
         super.init(frame: .zero)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Chatable")
+        setAccessibilityLabel(state.mode == .cto ? "CTO" : "Chatable")
         setAccessibilityIdentifier("chatable.root.\(state.id.uuidString)")
         registerForDraggedTypes([.fileURL, .png, .tiff])
         buildLayout()
         loadTranscript()
+        configureCTOIfNeeded()
         syncHeader()
         refreshUsageIndicator()
         refreshAgentConfig(for: state.agent)
@@ -138,6 +166,8 @@ public final class ChatableView: NSView {
             NotificationCenter.default.removeObserver(scrollBoundsObserver)
         }
         appearanceObservation?.invalidate()
+        ctoCompletionDebounceWork?.cancel()
+        ctoManager?.detachAll()
         activeHandle?.detach()
     }
 
@@ -197,9 +227,23 @@ public final class ChatableView: NSView {
         }
     }
 
+    public func stopAllWorkers() {
+        ctoCompletionDebounceWork?.cancel()
+        ctoCompletionDebounceWork = nil
+        pendingCTOWorkerCompletions.removeAll()
+        ctoManager?.stopAll()
+    }
+
     /// Detaches from an in-flight remote SSH turn (e.g. when quitting Termiable) so the
     /// detached remote agent keeps running and automatically re-attaches on next launch.
     public func detachCurrentTurn() {
+        ctoCompletionDebounceWork?.cancel()
+        ctoCompletionDebounceWork = nil
+        if connection != nil {
+            ctoManager?.detachAll()
+        } else {
+            ctoManager?.stopAll(silent: true)
+        }
         guard connection != nil, isRunning else {
             stopCurrentTurn()
             return
@@ -398,7 +442,27 @@ public final class ChatableView: NSView {
             rebuildPendingAttachmentsStrip()
         }
 
-        let dispatchedPrompt = expandSlashPromptIfNeeded(trimmed)
+        let expandedPrompt = expandSlashPromptIfNeeded(trimmed)
+        let dispatchedPrompt: String
+        if state.mode == .cto {
+            if ctoProjects.isEmpty && connection == nil {
+                ctoProjects = CTOScopeResolver.discoverLocalProjects(in: state.directory)
+            }
+            let needsSystemPrompt = state.conversationID(for: state.agent) == nil
+                || !ctoSystemPromptSentForAgents.contains(state.agent)
+            ctoSystemPromptSentForAgents.insert(state.agent)
+            dispatchedPrompt = CTOPromptBuilder.wrapUserPrompt(
+                expandedPrompt,
+                tabID: state.id,
+                rootDirectory: state.directory,
+                projects: ctoProjects,
+                workers: ctoManager?.workers ?? [],
+                isRemoteSSH: connection != nil,
+                includeFullSystemInstructions: needsSystemPrompt
+            )
+        } else {
+            dispatchedPrompt = expandedPrompt
+        }
         lastSubmittedPrompt = trimmed
         lastSubmittedAttachments = attachmentsToSend
         promptHistoryIndex = nil
@@ -418,7 +482,7 @@ public final class ChatableView: NSView {
             let fallbackTitle = !firstLine.isEmpty ? firstLine : (attachmentsToSend.first?.filename ?? "")
             if !fallbackTitle.isEmpty {
                 let short = fallbackTitle.count > 24 ? String(fallbackTitle.prefix(24)) + "…" : fallbackTitle
-                state.title = short
+                state.title = state.mode == .cto ? "CTO · \(short)" : short
                 onStateChanged?(state)
             }
         }
@@ -447,7 +511,8 @@ public final class ChatableView: NSView {
             connection: connection,
             imagePaths: attachmentsToSend.map(\.localPath),
             model: state.modelOverride(for: state.agent),
-            effort: state.effortOverride(for: state.agent)
+            effort: state.effortOverride(for: state.agent),
+            extraEnvironment: buildExtraEnvironment()
         )
         let targetMessageID = assistantMessage.id
         let requestAgent = state.agent
@@ -561,15 +626,53 @@ public final class ChatableView: NSView {
     private func buildLayout() {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
 
+        // Top header stack (topBar 38pt + optional ctoWorkersStrip 36pt)
+        topHeaderStack.orientation = .vertical
+        topHeaderStack.alignment = .leading
+        topHeaderStack.spacing = 0
+        topHeaderStack.detachesHiddenViews = true
+        topHeaderStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(topHeaderStack)
+
         // Top bar (38pt)
         WorkspaceTheme.fill(topBar, color: WorkspaceTheme.canvas)
         topBar.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(topBar)
+        topHeaderStack.addArrangedSubview(topBar)
+
+        ctoWorkersStrip.isHidden = true
+        ctoWorkersStrip.onSelectWorker = { [weak self] worker, anchor in
+            self?.presentWorkerInspector(for: worker, relativeTo: anchor)
+        }
+        topHeaderStack.addArrangedSubview(ctoWorkersStrip)
 
         let topDivider = NSView()
         WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
         topDivider.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(topDivider)
+
+        ctoModeBadge.translatesAutoresizingMaskIntoConstraints = false
+        ctoModeBadge.wantsLayer = true
+        ctoModeBadge.layer?.cornerRadius = 5
+        ctoModeBadge.layer?.borderWidth = 1
+        WorkspaceTheme.fill(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.14))
+        WorkspaceTheme.setBorder(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
+        let ctoBadgeLabel = NSTextField(labelWithString: "CTO")
+        ctoBadgeLabel.attributedStringValue = NSAttributedString(string: "CTO", attributes: [
+            .font: WorkspaceTheme.mono(10, weight: .bold),
+            .foregroundColor: WorkspaceTheme.accent,
+            .kern: 0.8,
+        ])
+        ctoBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        ctoModeBadge.addSubview(ctoBadgeLabel)
+        NSLayoutConstraint.activate([
+            ctoBadgeLabel.leadingAnchor.constraint(equalTo: ctoModeBadge.leadingAnchor, constant: 6),
+            ctoBadgeLabel.trailingAnchor.constraint(equalTo: ctoModeBadge.trailingAnchor, constant: -6),
+            ctoBadgeLabel.topAnchor.constraint(equalTo: ctoModeBadge.topAnchor, constant: 2.5),
+            ctoBadgeLabel.bottomAnchor.constraint(equalTo: ctoModeBadge.bottomAnchor, constant: -2.5),
+        ])
+        ctoModeBadge.isHidden = state.mode != .cto
+        ctoModeBadge.toolTip = "Mode CTO — agent orchestrateur"
+        ctoModeBadge.setAccessibilityIdentifier("chatable.ctoBadge")
 
         agentSelector.toolTip = "Agent IA"
         agentSelector.setAccessibilityLabel("Agent IA")
@@ -635,7 +738,7 @@ public final class ChatableView: NSView {
         usageLabel.isHidden = true
         usageLabel.setAccessibilityIdentifier("chatable.usage")
 
-        let leftStack = NSStackView(views: [agentSelector, modelSelector, effortSelector, folderBadge, statusPill, usageLabel])
+        let leftStack = NSStackView(views: [ctoModeBadge, agentSelector, modelSelector, effortSelector, folderBadge, statusPill, usageLabel])
         leftStack.orientation = .horizontal
         leftStack.alignment = .centerY
         leftStack.spacing = 8
@@ -712,6 +815,12 @@ public final class ChatableView: NSView {
         emptyTitle.font = WorkspaceTheme.display(18)
         emptyFolderLabel.lineBreakMode = .byTruncatingMiddle
 
+        emptyProjectsRow.orientation = .horizontal
+        emptyProjectsRow.alignment = .centerY
+        emptyProjectsRow.spacing = 6
+        emptyProjectsRow.isHidden = true
+        emptyProjectsRow.translatesAutoresizingMaskIntoConstraints = false
+
         emptyAgentChips.orientation = .horizontal
         emptyAgentChips.alignment = .centerY
         emptyAgentChips.spacing = 8
@@ -720,9 +829,11 @@ public final class ChatableView: NSView {
         emptyStateView.orientation = .vertical
         emptyStateView.alignment = .centerX
         emptyStateView.spacing = 10
+        emptyStateView.detachesHiddenViews = true
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
         emptyStateView.addArrangedSubview(emptyTitle)
         emptyStateView.addArrangedSubview(emptyFolderLabel)
+        emptyStateView.addArrangedSubview(emptyProjectsRow)
         emptyStateView.addArrangedSubview(emptyAgentChips)
         addSubview(emptyStateView)
 
@@ -916,10 +1027,13 @@ public final class ChatableView: NSView {
         composerPreferredWidth.priority = .init(450)
 
         NSLayoutConstraint.activate([
-            topBar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topBar.trailingAnchor.constraint(equalTo: trailingAnchor),
-            topBar.topAnchor.constraint(equalTo: topAnchor),
+            topHeaderStack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topHeaderStack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            topHeaderStack.topAnchor.constraint(equalTo: topAnchor),
+
+            topBar.widthAnchor.constraint(equalTo: topHeaderStack.widthAnchor),
             topBar.heightAnchor.constraint(equalToConstant: 38),
+            ctoWorkersStrip.widthAnchor.constraint(equalTo: topHeaderStack.widthAnchor),
 
             topDivider.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
@@ -935,7 +1049,7 @@ public final class ChatableView: NSView {
 
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            scrollView.topAnchor.constraint(equalTo: topHeaderStack.bottomAnchor),
             scrollView.bottomAnchor.constraint(equalTo: composerOuter.topAnchor),
 
             documentView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
@@ -1023,6 +1137,7 @@ public final class ChatableView: NSView {
     }
 
     private func syncHeader() {
+        ctoModeBadge.isHidden = state.mode != .cto
         selectAgentInPopup(state.agent)
         syncModelAndEffortSelectors()
         if let connection {
@@ -1032,7 +1147,9 @@ public final class ChatableView: NSView {
             folderLabel.stringValue = state.folderName
             folderBadge.toolTip = state.directory
         }
-        inputView.placeholderText = "Demander à \(state.agent.title)…"
+        inputView.placeholderText = state.mode == .cto
+            ? "Confier une tâche à CTO (\(state.agent.title))…"
+            : "Demander à \(state.agent.title)…"
         updateComposerControls()
     }
 
@@ -1114,14 +1231,48 @@ public final class ChatableView: NSView {
         let isEmpty = transcript.messages.isEmpty
         emptyStateView.isHidden = !isEmpty
         scrollView.isHidden = isEmpty
-        resetButton.isEnabled = !isEmpty || isRunning
+        resetButton.isEnabled = !isEmpty || isRunning || !(ctoManager?.workers.isEmpty ?? true)
 
         guard isEmpty else { return }
-        emptyTitle.stringValue = state.folderName
+        emptyTitle.stringValue = state.mode == .cto ? "CTO · \(state.folderName)" : state.folderName
         if let connection {
             emptyFolderLabel.stringValue = "\(connection.name) · \(state.directory)"
         } else {
             emptyFolderLabel.stringValue = state.directory
+        }
+
+        for view in emptyProjectsRow.arrangedSubviews {
+            emptyProjectsRow.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        if state.mode == .cto && !ctoProjects.isEmpty {
+            emptyProjectsRow.isHidden = false
+            let shown = ctoProjects.prefix(6)
+            for project in shown {
+                let pill = NSView()
+                pill.translatesAutoresizingMaskIntoConstraints = false
+                pill.wantsLayer = true
+                pill.layer?.cornerRadius = 10
+                pill.layer?.borderWidth = 1
+                WorkspaceTheme.fill(pill, color: WorkspaceTheme.sidebar)
+                WorkspaceTheme.setBorder(pill, color: WorkspaceTheme.border)
+                let label = WorkspaceTheme.label(project.name, size: 11, color: WorkspaceTheme.muted, weight: .medium)
+                label.translatesAutoresizingMaskIntoConstraints = false
+                pill.addSubview(label)
+                NSLayoutConstraint.activate([
+                    label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
+                    label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
+                    label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 3),
+                    label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -3),
+                ])
+                emptyProjectsRow.addArrangedSubview(pill)
+            }
+            if ctoProjects.count > shown.count {
+                let more = WorkspaceTheme.label("+\(ctoProjects.count - shown.count)", size: 11, color: WorkspaceTheme.muted, weight: .medium)
+                emptyProjectsRow.addArrangedSubview(more)
+            }
+        } else {
+            emptyProjectsRow.isHidden = true
         }
 
         for view in emptyAgentChips.arrangedSubviews {
@@ -1143,6 +1294,9 @@ public final class ChatableView: NSView {
     private func refreshThemeColors() {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
         WorkspaceTheme.fill(topBar, color: WorkspaceTheme.canvas)
+        WorkspaceTheme.fill(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.14))
+        WorkspaceTheme.setBorder(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
+        ctoWorkersStrip.refreshThemeColors()
         WorkspaceTheme.fill(composerOuter, color: WorkspaceTheme.canvas)
         WorkspaceTheme.fill(composerFrame, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
@@ -1421,6 +1575,7 @@ public final class ChatableView: NSView {
         }
 
         var shouldDequeueNext = false
+        var completedResponseText: String?
         switch outcome {
         case .success(let result):
             if let cid = result.conversationID, state.conversationID(for: agent) != cid {
@@ -1433,13 +1588,15 @@ public final class ChatableView: NSView {
                     refreshUsageIndicator()
                 }
             }
+            completedResponseText = result.responseText
             transcript.messages[index].text = result.responseText
             transcript.messages[index].activities = streamingActivities
             transcript.messages[index].promptChoices = !result.promptChoices.isEmpty ? result.promptChoices : streamingPromptChoices
             transcript.messages[index].error = nil
             saveTranscript()
             archiveCurrentConversation()
-            setAgentState(isActivelyViewed() ? .idle : .done)
+            let hasRunningWorkers = (ctoManager?.runningCount ?? 0) > 0
+            setAgentState((isActivelyViewed() || hasRunningWorkers) ? .idle : .done)
             shouldDequeueNext = true
 
         case .failure(let errorMessage):
@@ -1470,10 +1627,16 @@ public final class ChatableView: NSView {
         rebuildTranscript(scrollToBottom: isPinnedToBottom)
         updateComposerControls()
 
+        if state.mode == .cto, let text = completedResponseText {
+            executeCTOActionDirectives(in: text)
+        }
+
         if shouldDequeueNext, !queuedPrompts.isEmpty {
             let next = queuedPrompts.removeFirst()
             rebuildQueueStrip()
             submit(prompt: next.text, attachments: next.attachments)
+        } else if shouldDequeueNext, state.mode == .cto, !pendingCTOWorkerCompletions.isEmpty {
+            dispatchPendingCTOWorkerCompletions()
         }
     }
 
@@ -1992,6 +2155,8 @@ public final class ChatableView: NSView {
 
     @objc private func resetTapped() {
         stopCurrentTurn()
+        stopAllWorkers()
+        activeWorkerPopover?.close()
         archiveCurrentConversation()
         let droppedQueuedAttachments = queuedPrompts.flatMap(\.attachments)
         queuedPrompts = []
@@ -2002,6 +2167,8 @@ public final class ChatableView: NSView {
         cleanupUnusedAttachments(droppedQueuedAttachments + droppedPending)
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
+        ctoSystemPromptSentForAgents.removeAll()
+        ctoManager?.replaceWorkers([])
         transcript = ChatableTranscriptDocument()
         saveTranscript()
         state.conversationIDs = [:]
@@ -2016,6 +2183,272 @@ public final class ChatableView: NSView {
 
     @objc private func openInTerminalTapped() {
         onOpenInTerminal?(state)
+    }
+
+    // MARK: - CTO Orchestrator Support
+
+    private func configureCTOIfNeeded() {
+        guard state.mode == .cto else { return }
+        let manager = CTOWorkerManager(
+            tabID: state.id,
+            rootDirectory: state.directory,
+            connection: connection,
+            agentClient: agentClient,
+            initialWorkers: transcript.ctoWorkers ?? []
+        )
+        manager.onWorkersChanged = { [weak self] workers, persist in
+            self?.handleCTOWorkersChanged(workers, persist: persist)
+        }
+        manager.onWorkerFinished = { [weak self] worker in
+            self?.handleCTOWorkerFinished(worker)
+        }
+        ctoManager = manager
+        ctoWorkersStrip.update(workers: manager.workers)
+        if !manager.workers.isEmpty {
+            transcript.ctoWorkers = manager.workers
+            saveTranscript()
+        }
+        discoverCTOProjectsAsync()
+    }
+
+    private func discoverCTOProjectsAsync() {
+        guard state.mode == .cto else { return }
+        let dir = state.directory
+        let conn = connection
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let discovered: [CTOProjectEntry]
+            if let conn {
+                discovered = CTOScopeResolver.discoverRemoteProjects(in: dir, connection: conn)
+            } else {
+                discovered = CTOScopeResolver.discoverLocalProjects(in: dir)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.ctoProjects = discovered
+                self.refreshEmptyState()
+            }
+        }
+    }
+
+    private func buildExtraEnvironment() -> [String: String] {
+        guard state.mode == .cto, connection == nil else { return [:] }
+        var env = controlEnvironmentProvider?() ?? [:]
+        env["MIMPLI_CTO_TAB_ID"] = state.id.uuidString
+        return env
+    }
+
+    private func handleCTOWorkersChanged(_ workers: [CTOWorkerRecord], persist: Bool) {
+        transcript.ctoWorkers = workers.isEmpty ? nil : workers
+        if persist {
+            saveTranscript()
+        }
+        ctoWorkersStrip.update(workers: workers)
+        resetButton.isEnabled = !transcript.messages.isEmpty || isRunning || !workers.isEmpty
+        if let inspector = activeWorkerInspector,
+           let latest = workers.first(where: { $0.id == inspector.worker.id }) {
+            inspector.update(worker: latest)
+        } else if activeWorkerInspector != nil {
+            activeWorkerPopover?.close()
+        }
+        let runningNow = workers.filter { $0.status == .running }.count
+        if (runningNow > 0) != (ctoLastRunningCount > 0) {
+            ctoLastRunningCount = runningNow
+            onStatusChanged?(programStatus)
+        } else {
+            ctoLastRunningCount = runningNow
+        }
+    }
+
+    private func handleCTOWorkerFinished(_ worker: CTOWorkerRecord) {
+        guard state.mode == .cto else { return }
+        pendingCTOWorkerCompletions.removeAll { $0.id == worker.id }
+        pendingCTOWorkerCompletions.append(worker)
+        ctoCompletionDebounceWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.ctoCompletionDebounceWork = nil
+            guard !self.isRunning, !self.pendingCTOWorkerCompletions.isEmpty else { return }
+            self.dispatchPendingCTOWorkerCompletions()
+        }
+        ctoCompletionDebounceWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, ctoCompletionDebounceInterval), execute: work)
+    }
+
+    private func dispatchPendingCTOWorkerCompletions() {
+        guard state.mode == .cto, !isRunning, !pendingCTOWorkerCompletions.isEmpty else { return }
+        let batch = pendingCTOWorkerCompletions
+        pendingCTOWorkerCompletions.removeAll()
+
+        let eventSummary: String
+        if batch.count == 1, let only = batch.first {
+            let verb = only.status == .error ? "en erreur" : "terminé"
+            eventSummary = "↳ \(only.name) (\(only.agent.title)) \(verb)"
+        } else {
+            let names = batch.map(\.name).joined(separator: ", ")
+            eventSummary = "↳ \(batch.count) agents terminés : \(names)"
+        }
+
+        let systemMessage = ChatableMessage(role: .system, agent: nil, text: eventSummary)
+        let assistantMessage = ChatableMessage(role: .assistant, agent: state.agent, text: "")
+        transcript.messages.append(systemMessage)
+        transcript.messages.append(assistantMessage)
+        saveTranscript()
+        archiveCurrentConversation()
+
+        let wakeupPrompt = CTOPromptBuilder.workerCompletionPrompt(
+            completedWorkers: batch,
+            allWorkers: ctoManager?.workers ?? batch,
+            tabID: state.id
+        )
+
+        activeAssistantMessageID = assistantMessage.id
+        streamingBuffer = ""
+        streamingActivity = "Synthèse du résultat…"
+        streamingLiveOutput = nil
+        streamingActivities = []
+        streamingPromptChoices = []
+        isRunning = true
+        isPinnedToBottom = true
+        updateScrollToBottomButtonVisibility()
+        setAgentState(.working)
+        rebuildTranscript(scrollToBottom: true)
+        updateComposerControls()
+
+        let request = ChatableTurnRequest(
+            agent: state.agent,
+            prompt: wakeupPrompt,
+            conversationID: state.conversationID(for: state.agent),
+            directory: state.directory,
+            connection: connection,
+            model: state.modelOverride(for: state.agent),
+            effort: state.effortOverride(for: state.agent),
+            extraEnvironment: buildExtraEnvironment()
+        )
+        let targetMessageID = assistantMessage.id
+        let requestAgent = state.agent
+
+        activeHandle = agentClient.runTurn(
+            request,
+            onUpdate: { [weak self] update in
+                DispatchQueue.main.async {
+                    self?.handleStreamUpdate(update, messageID: targetMessageID, agent: requestAgent)
+                }
+            },
+            onComplete: { [weak self] outcome in
+                DispatchQueue.main.async {
+                    self?.handleTurnOutcome(outcome, messageID: targetMessageID, agent: requestAgent)
+                }
+            }
+        )
+    }
+
+    private func executeCTOActionDirectives(in responseText: String) {
+        guard let manager = ctoManager else { return }
+        let directives = CTOActionBlockParser.parse(from: responseText)
+        guard !directives.isEmpty else { return }
+        var notes: [String] = []
+        for directive in directives {
+            do {
+                switch directive {
+                case .spawn(let name, let path, let prompt, let agent, let model, let effort, let isolated):
+                    let worker = try manager.spawnWorker(CTOWorkerSpawnOptions(
+                        name: name,
+                        path: path,
+                        prompt: prompt,
+                        agent: agent ?? state.agent,
+                        model: model,
+                        effort: effort,
+                        isolated: isolated
+                    ))
+                    notes.append("Agent lancé : \(worker.name) (\(worker.agent.title))")
+                case .send(let workerID, let prompt):
+                    let worker = try manager.sendToWorker(id: workerID, prompt: prompt)
+                    notes.append("Agent repris : \(worker.name)")
+                case .stop(let workerID):
+                    let worker = try manager.stopWorker(id: workerID)
+                    notes.append("Agent arrêté : \(worker.name)")
+                }
+            } catch {
+                notes.append("Action CTO refusée : \(error.localizedDescription)")
+            }
+        }
+        if !notes.isEmpty {
+            transcript.messages.append(ChatableMessage(role: .system, text: notes.joined(separator: " · ")))
+            saveTranscript()
+            rebuildTranscript(scrollToBottom: isPinnedToBottom)
+        }
+    }
+
+    private func presentWorkerInspector(for worker: CTOWorkerRecord, relativeTo anchor: NSView) {
+        activeWorkerPopover?.close()
+        let controller = CTOWorkerInspectorController(worker: worker)
+        controller.onStop = { [weak self] id in
+            _ = try? self?.ctoStopWorker(id: id)
+        }
+        controller.onOpenInChatable = { [weak self] latest in
+            self?.activeWorkerPopover?.close()
+            self?.onOpenWorkerInChatable?(latest)
+        }
+        controller.onOpenInTerminal = { [weak self] latest in
+            self?.activeWorkerPopover?.close()
+            self?.onOpenWorkerInTerminal?(latest)
+        }
+        controller.onRemove = { [weak self] id in
+            self?.activeWorkerPopover?.close()
+            try? self?.ctoRemoveWorker(id: id)
+        }
+        let popover = NSPopover()
+        popover.contentViewController = controller
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentSize = NSSize(width: 520, height: 420)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        activeWorkerPopover = popover
+        activeWorkerInspector = controller
+    }
+
+    // MARK: - CTO Control API (used by MimpliControl)
+
+    @discardableResult
+    public func ctoSpawnWorker(_ options: CTOWorkerSpawnOptions) throws -> CTOWorkerRecord {
+        guard let manager = ctoManager else {
+            throw CTOWorkerError.workerNotFound(state.id)
+        }
+        return try manager.spawnWorker(options)
+    }
+
+    @discardableResult
+    public func ctoSendToWorker(id: UUID, prompt: String) throws -> CTOWorkerRecord {
+        guard let manager = ctoManager else {
+            throw CTOWorkerError.workerNotFound(id)
+        }
+        return try manager.sendToWorker(id: id, prompt: prompt)
+    }
+
+    public func ctoListWorkers() -> [CTOWorkerRecord] {
+        ctoManager?.workers ?? []
+    }
+
+    public func ctoReadWorker(id: UUID) throws -> CTOWorkerRecord {
+        guard let worker = ctoManager?.worker(id: id) else {
+            throw CTOWorkerError.workerNotFound(id)
+        }
+        return worker
+    }
+
+    @discardableResult
+    public func ctoStopWorker(id: UUID) throws -> CTOWorkerRecord {
+        guard let manager = ctoManager else {
+            throw CTOWorkerError.workerNotFound(id)
+        }
+        return try manager.stopWorker(id: id)
+    }
+
+    public func ctoRemoveWorker(id: UUID) throws {
+        guard let manager = ctoManager else {
+            throw CTOWorkerError.workerNotFound(id)
+        }
+        try manager.removeWorker(id: id)
     }
 }
 

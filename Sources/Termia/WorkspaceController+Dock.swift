@@ -40,6 +40,10 @@ extension WorkspaceController {
             self?.activateDockGroup(group)
             self?.newChatableTab()
         }
+        detail.dock.onNewCTO = { [weak self] group in
+            self?.activateDockGroup(group)
+            self?.newChatableTab(mode: .cto)
+        }
         detail.dock.onNewChrome = { [weak self] group in
             self?.activateDockGroup(group)
             self?.newChromeTab()

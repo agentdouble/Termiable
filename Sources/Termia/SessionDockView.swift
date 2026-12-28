@@ -13,6 +13,7 @@ final class SessionDockView: NSView {
     var onOpenInFinder: ((UUID) -> Void)?
     var onNewTerminal: ((UUID) -> Void)?
     var onNewChatable: ((UUID) -> Void)?
+    var onNewCTO: ((UUID) -> Void)?
     var onNewChrome: ((UUID) -> Void)?
     var onFileExplorer: ((UUID) -> Void)?
     var onGitDiff: ((UUID) -> Void)?
@@ -73,6 +74,7 @@ final class SessionDockView: NSView {
             pane.bar.onOpenInFinder = { [weak self] in self?.onOpenInFinder?($0) }
             pane.bar.onNewTerminal = { [weak self] in self?.onNewTerminal?(group.id) }
             pane.bar.onNewChatable = { [weak self] in self?.onNewChatable?(group.id) }
+            pane.bar.onNewCTO = { [weak self] in self?.onNewCTO?(group.id) }
             pane.bar.onNewChrome = { [weak self] in self?.onNewChrome?(group.id) }
             pane.bar.onFileExplorer = { [weak self] in self?.onFileExplorer?(group.id) }
             pane.bar.onGitDiff = { [weak self] in self?.onGitDiff?(group.id) }

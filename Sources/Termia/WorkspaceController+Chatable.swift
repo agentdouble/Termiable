@@ -11,10 +11,11 @@ extension WorkspaceController {
     func chatableTabItems(_ run: WorkspaceSession) -> [SessionTabBar.Item] {
         (run.record.chatableTabs ?? []).map { tab in
             let needsAttention = chatableViews[tab.id]?.needsAttention ?? false
+            let symbol = tab.mode == .cto ? "point.3.connected.trianglepath.dotted" : "bubble.left.and.bubble.right"
             return SessionTabBar.Item(
                 id: tab.id,
                 title: tab.tabTitle,
-                symbol: "bubble.left.and.bubble.right",
+                symbol: symbol,
                 needsAttention: needsAttention
             )
         }
@@ -26,6 +27,13 @@ extension WorkspaceController {
             url: ChatableTranscriptStore.url(for: tab.id, workspaceStore: store)
         )
         let view = ChatableView(state: tab, connection: run.connection, transcriptStore: transcriptStore)
+        view.controlEnvironmentProvider = {
+            var env = MimpliControlCoordinator.shared.environment
+            if let commands = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands").path {
+                env["PATH"] = commands
+            }
+            return env
+        }
         view.onStateChanged = { [weak self, weak run, weak record = run.record] updated in
             guard let self, let record, !isShuttingDown,
                   let idx = record.chatableTabs?.firstIndex(where: { $0.id == updated.id }) else { return }
@@ -52,6 +60,14 @@ extension WorkspaceController {
             guard let self, let run else { return }
             openTerminalFromChatable(currentState, in: run)
         }
+        view.onOpenWorkerInChatable = { [weak self, weak run] worker in
+            guard let self, let run else { return }
+            openChatableFromCTOWorker(worker, in: run)
+        }
+        view.onOpenWorkerInTerminal = { [weak self, weak run] worker in
+            guard let self, let run else { return }
+            openTerminalFromCTOWorker(worker, in: run)
+        }
         view.onOpenURL = { [weak self] url in
             guard let self else { return }
             if TerminalLinks.webURL(url.absoluteString) != nil || url.isFileURL {
@@ -65,6 +81,7 @@ extension WorkspaceController {
     func newChatableTab(
         directory: String? = nil,
         agent: SessionAgent? = nil,
+        mode: ChatableMode = .direct,
         initialPrompt: String? = nil,
         split: Bool = false
     ) {
@@ -74,6 +91,7 @@ extension WorkspaceController {
             in: run,
             directory: resolvedDir,
             agent: agent ?? .agy,
+            mode: mode,
             initialPrompt: initialPrompt,
             sourcePaneID: run.focusedPane?.id,
             split: split
@@ -85,6 +103,7 @@ extension WorkspaceController {
         in run: WorkspaceSession,
         directory: String,
         agent: SessionAgent = .agy,
+        mode: ChatableMode = .direct,
         initialPrompt: String? = nil,
         sourcePaneID: UUID? = nil,
         split: Bool = false
@@ -92,7 +111,7 @@ extension WorkspaceController {
         leaveTab(restoreSelection: false)
         composer = nil
 
-        let tab = ChatableTabState(directory: directory, agent: agent)
+        let tab = ChatableTabState(directory: directory, agent: agent, mode: mode)
         run.record.chatableTabs = (run.record.chatableTabs ?? []) + [tab]
         run.record.selectedChatableTabID = tab.id
         run.record.selectedChromeTabID = nil
@@ -157,6 +176,7 @@ extension WorkspaceController {
         guard let record = chatableRecord(id), view.window?.attachedSheet == nil else { return false }
         if let view = chatableViews.removeValue(forKey: id) {
             view.stopCurrentTurn()
+            view.stopAllWorkers()
             view.removeFromSuperview()
         }
         chatableIdleSince.removeValue(forKey: id)
@@ -185,6 +205,7 @@ extension WorkspaceController {
             chatableIdleSince.removeValue(forKey: tab.id)
             if let view = chatableViews.removeValue(forKey: tab.id) {
                 view.stopCurrentTurn()
+                view.stopAllWorkers()
                 view.removeFromSuperview()
             }
         }
@@ -202,10 +223,12 @@ extension WorkspaceController {
         let directory = payload?.resolvedDirectory
             ?? (run.connection == nil ? (pane.terminal.workingDirectory ?? pane.savedDirectory ?? run.workingDirectory) : run.workingDirectory)
         let agent = payload?.resolvedAgent ?? .agy
+        let mode = payload?.resolvedMode ?? .direct
         _ = openChatable(
             in: run,
             directory: directory,
             agent: agent,
+            mode: mode,
             initialPrompt: payload?.resolvedPrompt,
             sourcePaneID: pane.id,
             split: payload?.split ?? false
@@ -244,6 +267,7 @@ extension WorkspaceController {
             ?? fallbackDirectory
             ?? run.workingDirectory
         let agent = (args["agent"] as? String).flatMap(SessionAgent.init(rawValue:)) ?? .agy
+        let mode = (args["mode"] as? String).flatMap(ChatableMode.init(rawValue:)) ?? .direct
         let prompt = args["prompt"] as? String
         let split = (args["split"] as? Bool) ?? false
 
@@ -251,6 +275,7 @@ extension WorkspaceController {
             in: run,
             directory: directory,
             agent: agent,
+            mode: mode,
             initialPrompt: prompt,
             sourcePaneID: sourcePaneID,
             split: split
@@ -260,8 +285,178 @@ extension WorkspaceController {
             "session_id": run.record.id.uuidString,
             "tab_id": tab.id.uuidString,
             "agent": tab.agent.rawValue,
+            "mode": tab.mode.rawValue,
             "directory": tab.directory,
         ]
+    }
+
+    func controlCTOWorker(_ tool: String, args: [String: Any]) throws -> [String: Any] {
+        guard let tabID = controlID(args, "tab_id") else {
+            throw ControlFailure("Missing tab_id.")
+        }
+        let chatView: ChatableView
+        if let existing = chatableViews[tabID] {
+            chatView = existing
+        } else if let record = chatableRecord(tabID),
+                  let run = runs[record.id],
+                  let tab = record.chatableTabs?.first(where: { $0.id == tabID }) {
+            chatView = chatableView(for: tab, in: run)
+        } else {
+            throw ControlFailure("Unknown or closed CTO tab ID. Refresh mimpli_state.")
+        }
+        guard chatView.state.mode == .cto else {
+            throw ControlFailure("Tab \(tabID.uuidString) is not a CTO orchestrator tab.")
+        }
+
+        switch tool {
+        case "mimpli_cto_worker_list":
+            let workers = chatView.ctoListWorkers()
+            return [
+                "tab_id": tabID.uuidString,
+                "directory": chatView.state.directory,
+                "running_count": workers.filter { $0.status == .running }.count,
+                "workers": workers.map { $0.toControlDictionary(includeTranscript: false) },
+            ]
+
+        case "mimpli_cto_worker_read":
+            guard let workerID = controlID(args, "worker_id") else {
+                throw ControlFailure("Missing worker_id.")
+            }
+            let maxChars = (args["max_chars"] as? Int) ?? 8000
+            let worker = try chatView.ctoReadWorker(id: workerID)
+            var result = worker.toControlDictionary(includeTranscript: true, maxChars: maxChars)
+            result["tab_id"] = tabID.uuidString
+            return result
+
+        case "mimpli_cto_worker_spawn":
+            let prompt = (args["prompt"] as? String) ?? ""
+            let agent = (args["agent"] as? String).flatMap(SessionAgent.init(rawValue:)) ?? chatView.state.agent
+            let options = CTOWorkerSpawnOptions(
+                name: args["name"] as? String,
+                path: args["path"] as? String,
+                prompt: prompt,
+                agent: agent,
+                model: args["model"] as? String,
+                effort: args["effort"] as? String,
+                isolated: (args["isolated"] as? Bool) ?? false
+            )
+            let worker = try chatView.ctoSpawnWorker(options)
+            var result = worker.toControlDictionary(includeTranscript: false)
+            result["tab_id"] = tabID.uuidString
+            return result
+
+        case "mimpli_cto_worker_send":
+            guard let workerID = controlID(args, "worker_id") else {
+                throw ControlFailure("Missing worker_id.")
+            }
+            let prompt = (args["prompt"] as? String) ?? ""
+            let worker = try chatView.ctoSendToWorker(id: workerID, prompt: prompt)
+            var result = worker.toControlDictionary(includeTranscript: false)
+            result["tab_id"] = tabID.uuidString
+            return result
+
+        case "mimpli_cto_worker_stop":
+            guard let workerID = controlID(args, "worker_id") else {
+                throw ControlFailure("Missing worker_id.")
+            }
+            let worker = try chatView.ctoStopWorker(id: workerID)
+            var result = worker.toControlDictionary(includeTranscript: false)
+            result["tab_id"] = tabID.uuidString
+            return result
+
+        case "mimpli_cto_worker_remove":
+            guard let workerID = controlID(args, "worker_id") else {
+                throw ControlFailure("Missing worker_id.")
+            }
+            try chatView.ctoRemoveWorker(id: workerID)
+            return [
+                "tab_id": tabID.uuidString,
+                "removed_worker_id": workerID.uuidString,
+            ]
+
+        default:
+            throw ControlFailure("Unsupported CTO control tool.")
+        }
+    }
+
+    private func openChatableFromCTOWorker(_ worker: CTOWorkerRecord, in run: WorkspaceSession) {
+        guard view.window?.attachedSheet == nil else { return }
+        leaveTab(restoreSelection: false)
+        composer = nil
+
+        var conversationIDs: [String: String] = [:]
+        if let cid = worker.conversationID, !cid.isEmpty {
+            conversationIDs[worker.agent.rawValue] = cid
+        }
+        var modelOverrides: [String: String] = [:]
+        if let model = worker.model, !model.isEmpty {
+            modelOverrides[worker.agent.rawValue] = model
+        }
+        var effortOverrides: [String: String] = [:]
+        if let effort = worker.effort, !effort.isEmpty {
+            effortOverrides[worker.agent.rawValue] = effort
+        }
+
+        let tab = ChatableTabState(
+            directory: worker.effectiveDirectory,
+            agent: worker.agent,
+            mode: .direct,
+            title: worker.name,
+            conversationIDs: conversationIDs,
+            modelOverrides: modelOverrides,
+            effortOverrides: effortOverrides
+        )
+
+        // Seed the new tab's transcript with the worker's turns so the conversation carries over seamlessly.
+        var seededMessages: [ChatableMessage] = []
+        for turn in worker.turns {
+            seededMessages.append(ChatableMessage(role: .user, agent: worker.agent, text: turn.prompt, createdAt: turn.startedAt))
+            if !turn.response.isEmpty || turn.error != nil {
+                seededMessages.append(ChatableMessage(
+                    role: .assistant,
+                    agent: worker.agent,
+                    text: turn.response,
+                    activities: turn.activities,
+                    error: turn.error,
+                    createdAt: turn.finishedAt ?? turn.startedAt
+                ))
+            }
+        }
+        let transcriptStore = ChatableTranscriptStore(url: ChatableTranscriptStore.url(for: tab.id, workspaceStore: store))
+        if !seededMessages.isEmpty {
+            var doc = ChatableTranscriptDocument(messages: seededMessages)
+            if let usage = worker.usage {
+                doc.mergeUsage(usage, for: worker.agent)
+            }
+            try? transcriptStore.save(doc)
+        }
+
+        run.record.chatableTabs = (run.record.chatableTabs ?? []) + [tab]
+        run.record.selectedChatableTabID = tab.id
+        run.record.selectedChromeTabID = nil
+        run.record.fileExplorerSelected = nil
+        run.record.gitDiffSelected = nil
+
+        if !isSelected(run.record) {
+            selectSessionRecord(run.record, expanding: run.project)
+            document.selectedSessionID = run.record.id
+        }
+        _ = run.refreshAgentMetadata()
+        sidebar.refresh(run.record)
+        refreshSidebarAgents()
+        saveChatableState()
+        render(focus: true)
+        let opened = chatableView(for: tab, in: run)
+        opened.acknowledgeStatus()
+        opened.focus()
+    }
+
+    private func openTerminalFromCTOWorker(_ worker: CTOWorkerRecord, in run: WorkspaceSession) {
+        var state = ChatableTabState(directory: worker.effectiveDirectory, agent: worker.agent)
+        if let cid = worker.conversationID {
+            state.setConversationID(cid, for: worker.agent)
+        }
+        openTerminalFromChatable(state, in: run)
     }
 
     private func openTerminalFromChatable(_ state: ChatableTabState, in run: WorkspaceSession) {

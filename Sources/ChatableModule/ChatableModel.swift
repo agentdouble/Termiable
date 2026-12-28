@@ -4,11 +4,18 @@ import AgentsCore
 import CryptoKit
 import Foundation
 
+/// Operating mode of a Chatable tab.
+public enum ChatableMode: String, Codable, Equatable, Sendable {
+    case direct
+    case cto
+}
+
 /// Persisted metadata for a Chatable tab inside a workspace session.
 public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public var directory: String
     public var agent: SessionAgent
+    public var mode: ChatableMode
     public var title: String?
     /// Per-agent CLI conversation/session/thread IDs so each agent can resume cleanly.
     public var conversationIDs: [String: String]
@@ -21,6 +28,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         id: UUID = UUID(),
         directory: String,
         agent: SessionAgent = .agy,
+        mode: ChatableMode = .direct,
         title: String? = nil,
         conversationIDs: [String: String] = [:],
         modelOverrides: [String: String] = [:],
@@ -29,6 +37,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         self.id = id
         self.directory = directory
         self.agent = agent
+        self.mode = mode
         self.title = title
         self.conversationIDs = conversationIDs
         self.modelOverrides = modelOverrides
@@ -36,7 +45,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, directory, agent, title, conversationIDs, modelOverrides, effortOverrides
+        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides
     }
 
     public init(from decoder: Decoder) throws {
@@ -44,6 +53,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         id = try container.decode(UUID.self, forKey: .id)
         directory = try container.decode(String.self, forKey: .directory)
         agent = try container.decodeIfPresent(SessionAgent.self, forKey: .agent) ?? .agy
+        mode = try container.decodeIfPresent(ChatableMode.self, forKey: .mode) ?? .direct
         title = try container.decodeIfPresent(String.self, forKey: .title)
         conversationIDs = try container.decodeIfPresent([String: String].self, forKey: .conversationIDs) ?? [:]
         modelOverrides = try container.decodeIfPresent([String: String].self, forKey: .modelOverrides) ?? [:]
@@ -88,6 +98,9 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var tabTitle: String {
         if let custom = title?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
             return custom
+        }
+        if mode == .cto {
+            return "CTO · \(folderName)"
         }
         return "\(agent.title) · \(folderName)"
     }
@@ -431,6 +444,7 @@ public struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
     public enum Role: String, Codable, Equatable, Sendable {
         case user
         case assistant
+        case system
     }
 
     public let id: UUID
@@ -506,6 +520,7 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
     public var usage: ChatableUsageSummary? = nil
     public var usageByAgent: [String: ChatableUsageSummary]? = nil
     public var activeRemoteRun: ChatableRemoteRunRef? = nil
+    public var ctoWorkers: [CTOWorkerRecord]? = nil
 
     public init(
         version: Int = 1,
@@ -513,7 +528,8 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         messages: [ChatableMessage] = [],
         usage: ChatableUsageSummary? = nil,
         usageByAgent: [String: ChatableUsageSummary]? = nil,
-        activeRemoteRun: ChatableRemoteRunRef? = nil
+        activeRemoteRun: ChatableRemoteRunRef? = nil,
+        ctoWorkers: [CTOWorkerRecord]? = nil
     ) {
         self.version = version
         self.threadID = threadID
@@ -521,6 +537,7 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         self.usage = usage
         self.usageByAgent = usageByAgent
         self.activeRemoteRun = activeRemoteRun
+        self.ctoWorkers = ctoWorkers
     }
 
     public func usage(for agent: SessionAgent) -> ChatableUsageSummary? {
@@ -542,7 +559,7 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, threadID, messages, usage, usageByAgent, activeRemoteRun
+        case version, threadID, messages, usage, usageByAgent, activeRemoteRun, ctoWorkers
     }
 
     public init(from decoder: Decoder) throws {
@@ -553,6 +570,7 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         usage = try container.decodeIfPresent(ChatableUsageSummary.self, forKey: .usage)
         usageByAgent = try container.decodeIfPresent([String: ChatableUsageSummary].self, forKey: .usageByAgent)
         activeRemoteRun = try container.decodeIfPresent(ChatableRemoteRunRef.self, forKey: .activeRemoteRun)
+        ctoWorkers = try container.decodeIfPresent([CTOWorkerRecord].self, forKey: .ctoWorkers)
     }
 }
 
@@ -661,11 +679,12 @@ public struct ChatableConversationArchive {
     }
 }
 
-/// JSON payload emitted by `cta` via OSC 7503 (for SSH and fallback local terminals).
+/// JSON payload emitted by `cta` / `cto` via OSC 7503 (for SSH and fallback local terminals).
 public struct ChatableCommandPayload: Codable, Equatable, Sendable {
     public let cwd: String?
     public let directory: String?
     public let agent: String?
+    public let mode: String?
     public let prompt: String?
     public let split: Bool?
 
@@ -683,6 +702,13 @@ public struct ChatableCommandPayload: Codable, Equatable, Sendable {
             return nil
         }
         return SessionAgent(rawValue: raw) ?? SessionAgent(application: raw)
+    }
+
+    public var resolvedMode: ChatableMode {
+        guard let raw = mode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else {
+            return .direct
+        }
+        return ChatableMode(rawValue: raw) ?? .direct
     }
 
     public var resolvedPrompt: String? {

@@ -19,6 +19,7 @@ extension WorkspaceController {
                 },
                 "chatable_tabs": (record.chatableTabs ?? []).map { tab in
                     ["id": tab.id.uuidString, "title": tab.tabTitle, "agent": tab.agent.rawValue,
+                     "mode": tab.mode.rawValue, "cto_workers_count": chatableViews[tab.id]?.ctoListWorkers().count ?? 0,
                      "directory": tab.directory, "selected": record.selectedChatableTabID == tab.id] as [String: Any]
                 },
                 "file_explorer": record.fileExplorer.flatMap { explorer in explorer.isOpen
