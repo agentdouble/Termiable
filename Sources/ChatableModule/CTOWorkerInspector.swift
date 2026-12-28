@@ -48,7 +48,7 @@ final class CTOWorkerInspectorController: NSViewController {
         dotView.layer?.cornerRadius = 4
 
         titleLabel.lineBreakMode = .byTruncatingTail
-        metaLabel.lineBreakMode = .byTruncatingMiddle
+        metaLabel.lineBreakMode = .byTruncatingTail
 
         let titleCol = NSStackView(views: [titleLabel, metaLabel])
         titleCol.orientation = .vertical

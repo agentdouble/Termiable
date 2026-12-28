@@ -12,7 +12,7 @@ extension ChatableView {
             requestedModel: model,
             requestedEffort: effort,
             orchestrator: state.agent,
-            snapshots: configSnapshots
+            snapshots: workerSnapshots
         )
     }
 
@@ -20,7 +20,7 @@ extension ChatableView {
         CTOPromptBuilder.workerSettingsDirective(
             state.ctoWorkerSettings,
             orchestrator: state.agent,
-            snapshots: configSnapshots
+            snapshots: workerSnapshots
         )
     }
 
@@ -34,10 +34,40 @@ extension ChatableView {
     /// The dynamic grid only offers models the machine really has, so their lists are loaded ahead of the first prompt.
     func loadCTOWorkerConfigs(reloading: Bool = false) {
         let settings = state.ctoWorkerSettings
-        if let agent = settings.agent {
-            refreshAgentConfig(for: agent, reloading: reloading)
-        } else if settings.isDynamic {
+        if settings.isDynamic {
             CTOWorkerSettings.selectableAgents.forEach { refreshAgentConfig(for: $0, reloading: reloading) }
+        } else if let agent = settings.agent {
+            refreshAgentConfig(for: agent, reloading: reloading)
+        }
+        if settings.isDynamic || settings.agent != nil { refreshAgentAvailability(reloading: reloading) }
+    }
+
+    /// What each agent offers on this machine, and whether it can run there.
+    var workerSnapshots: [SessionAgent: ChatableAgentConfigSnapshot] {
+        var snapshots = configSnapshots
+        for agent in unavailableAgents ?? [] {
+            var snapshot = snapshots[agent] ?? ChatableAgentConfigSnapshot(
+                agent: agent, configuredModel: nil, configuredEffort: nil, availableModels: [],
+                availableEfforts: ChatableAgentConfigResolver.defaultEfforts(for: agent), hasModelCatalog: false
+            )
+            snapshot.isAvailable = false
+            snapshots[agent] = snapshot
+        }
+        return snapshots
+    }
+
+    private func refreshAgentAvailability(reloading: Bool) {
+        guard reloading || unavailableAgents == nil, !isLoadingAgentAvailability else { return }
+        isLoadingAgentAvailability = true
+        let (machine, inspect) = (connection, inspectAgentAvailability)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let unavailable = inspect(machine)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                isLoadingAgentAvailability = false
+                unavailableAgents = unavailable
+                refreshSettingsPopover()
+            }
         }
     }
 
@@ -67,7 +97,7 @@ extension ChatableView {
         var marks: [ChatHeaderPill.Mark] = []
         var tips = [
             "Orchestrateur : \(state.agent.title)",
-            "Workers : \(workers.agent?.title ?? "au choix de CTO")\(workers.isDynamic ? ", mode dynamique" : "")",
+            "Workers : \(workers.isDynamic ? "mode dynamique" : workers.agent?.title ?? "au choix de CTO")",
         ]
         if workers.isDynamic { marks.append(.init(symbol: "sparkles", color: WorkspaceTheme.accent)) }
         if !isRemoteTab, state.screenAccessMode != .off {
@@ -81,7 +111,7 @@ extension ChatableView {
     }
 
     func makeCTOSettingsController() -> CTOSettingsPopoverController {
-        let workers = CTOWorkerSettingsController(settings: state.ctoWorkerSettings, snapshots: configSnapshots)
+        let workers = CTOWorkerSettingsController(settings: state.ctoWorkerSettings, orchestrator: state.agent, snapshots: workerSnapshots)
         workers.onChange = { [weak self] in self?.setCTOWorkerSettings($0) }
         var screen: CTOScreenAccessController?
         if !isRemoteTab {
@@ -108,7 +138,7 @@ extension ChatableView {
 
     func refreshSettingsPopover() {
         guard let controller = activeSettingsPopover?.contentViewController as? CTOSettingsPopoverController else { return }
-        controller.workers.update(snapshots: configSnapshots)
+        controller.workers.update(snapshots: workerSnapshots, orchestrator: state.agent)
         controller.refresh()
     }
 

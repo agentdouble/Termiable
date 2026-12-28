@@ -41,7 +41,7 @@ final class CTOActiveWorkersBar: NSView {
         addSubview(scrollView)
         addSubview(divider)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 58),
+            heightAnchor.constraint(equalToConstant: 74),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: topAnchor),
@@ -100,6 +100,7 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
     let closeButton = WorkspaceButton(symbol: "xmark", help: "Clôturer", symbolSize: 10)
     private let signView = ActivitySignView()
     private let nameLabel = WorkspaceTheme.label("", size: 12, weight: .semibold)
+    let modelLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let detailLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
 
     init(worker: CTOWorkerRecord) {
@@ -108,7 +109,7 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
         layer?.borderWidth = 1
         setAccessibilityIdentifier("chatable.cto.activeWorker.\(worker.id.uuidString)")
 
-        for label in [nameLabel, detailLabel] {
+        for label in [nameLabel, modelLabel, detailLabel] {
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -117,7 +118,7 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
             button.target = self
             button.action = action
         }
-        let text = NSStackView(views: [nameLabel, detailLabel])
+        let text = NSStackView(views: [nameLabel, modelLabel, detailLabel])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 1
@@ -132,7 +133,7 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
         NSLayoutConstraint.activate([
             // Fixed: the activity text changes constantly and must not move the neighbours.
             widthAnchor.constraint(equalToConstant: 256),
-            heightAnchor.constraint(equalToConstant: 42),
+            heightAnchor.constraint(equalToConstant: 58),
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -147,6 +148,7 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
         self.worker = worker
         signView.sign = worker.sign
         nameLabel.stringValue = worker.name
+        modelLabel.stringValue = worker.modelDisplay
         detailLabel.stringValue = worker.headline
         detailLabel.textColor = worker.status == .error ? WorkspaceTheme.attention : WorkspaceTheme.muted
         let running = worker.status == .running
@@ -155,7 +157,7 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
         closeButton.isHidden = running
         toolTip = ([worker.name, worker.metaParts.joined(separator: " · ")] + [worker.lastError].compactMap { running ? nil : $0 })
             .joined(separator: "\n")
-        setAccessibilityLabel("\(worker.name), \(worker.statusTitle)")
+        setAccessibilityLabel("\(worker.name), \(worker.statusTitle), \(worker.modelDisplay)")
         setAccessibilityChildren([running ? [stopButton] : [relaunchButton, closeButton]].flatMap { $0 })
         hoverChanged()
     }

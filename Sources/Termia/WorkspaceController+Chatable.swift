@@ -394,6 +394,7 @@ extension WorkspaceController {
                 agent: launch.agent,
                 model: launch.model,
                 effort: launch.effort,
+                notice: launch.notice,
                 isolated: (args["isolated"] as? Bool) ?? false,
                 targetID: controlID(args, "target_id"),
                 connectionID: controlID(args, "connection_id")

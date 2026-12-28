@@ -131,7 +131,8 @@ final class CTOClosedWorkerRow: CTOWorkerSurface {
         icon.setContentHuggingPriority(.required, for: .horizontal)
 
         let name = WorkspaceTheme.label(worker.name, size: 12, weight: .medium)
-        let detail = WorkspaceTheme.label(worker.headline, size: 11, color: WorkspaceTheme.muted)
+        // The model comes first: only the summary is cut when space runs out.
+        let detail = WorkspaceTheme.label("\(worker.modelDisplay) · \(worker.headline)", size: 11, color: WorkspaceTheme.muted)
         for label in [name, detail] {
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -171,7 +172,7 @@ final class CTOClosedWorkerRow: CTOWorkerSurface {
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         toolTip = worker.metaParts.joined(separator: " · ")
-        setAccessibilityLabel("\(worker.name), \(worker.statusTitle)")
+        setAccessibilityLabel("\(worker.name), \(worker.statusTitle), \(worker.modelDisplay)")
         setAccessibilityChildren([relaunchButton, removeButton])
     }
 

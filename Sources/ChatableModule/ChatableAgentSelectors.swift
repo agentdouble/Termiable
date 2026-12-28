@@ -52,6 +52,46 @@ enum ChatableAgentSelectors {
         select(selected, in: popup)
     }
 
+    /// Models of every usable agent, under the name of each; the closed menu keeps the agent's icon.
+    static func populateGridModels(
+        _ popup: NSPopUpButton, snapshots: [SessionAgent: ChatableAgentConfigSnapshot], selected: CTOWorkerProfile
+    ) {
+        popup.removeAllItems()
+        for agent in CTOWorkerSettings.selectableAgents where snapshots[agent]?.isAvailable != false || agent == selected.agent {
+            var models = (snapshots[agent]?.availableModels ?? []).map { (title: $0.label, id: $0.id) }
+            if agent == selected.agent {
+                if let model = selected.model {
+                    if snapshots[agent]?.option(model) == nil { models.insert((model, model), at: 0) }
+                } else {
+                    models.insert(("Modèle par défaut", ""), at: 0)
+                }
+            }
+            guard !models.isEmpty else { continue }
+            popup.menu?.addItem(sectionHeader(agent.title))
+            for model in models {
+                add(model.title, value: gridValue(agent, model.id), to: popup)
+                popup.lastItem?.image = icon(for: agent)
+            }
+        }
+        select(gridValue(selected.agent, selected.model ?? ""), in: popup)
+    }
+
+    /// The same model can be offered by two agents: an item of the grid names both.
+    static func gridValue(_ agent: SessionAgent, _ model: String) -> String { "\(agent.rawValue)/\(model)" }
+
+    static func gridChoice(_ value: String) -> (agent: SessionAgent, model: String)? {
+        let parts = value.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let agent = SessionAgent(rawValue: parts[0]) else { return nil }
+        return (agent, parts[1])
+    }
+
+    private static func sectionHeader(_ title: String) -> NSMenuItem {
+        if #available(macOS 14, *) { return .sectionHeader(title: title) }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
+
     static func displayEffort(_ raw: String) -> String {
         switch raw.lowercased() {
         case "none": return "Aucun"

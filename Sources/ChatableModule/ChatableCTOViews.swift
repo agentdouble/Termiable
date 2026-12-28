@@ -15,12 +15,14 @@ final class CTOWorkerCardRowView: NSView {
     private let card = NSView()
     private let dotView = NSView()
     private let titleLabel = WorkspaceTheme.label("", size: 12.5, color: WorkspaceTheme.text, weight: .semibold)
-    private let metaLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
+    let metaLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
     private let statusBadge = WorkspaceTheme.label("", size: 10.5, color: WorkspaceTheme.muted, weight: .medium)
     private let stopButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter l’agent", symbolSize: 9.5)
     private let openChatableButton = WorkspaceButton(symbol: "bubble.left.and.bubble.right", help: "Ouvrir dans un onglet Chatable", symbolSize: 11)
     private let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal", symbolSize: 11)
     private let bodyLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
+    /// Why the worker runs with something else than what was asked for.
+    let noticeLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.attention, weight: .regular)
     private let previewBox = NSView()
     private let previewLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
     private var isHovered = false { didSet { updateCardSurface() } }
@@ -49,7 +51,8 @@ final class CTOWorkerCardRowView: NSView {
         dotView.layer?.cornerRadius = 4
 
         titleLabel.lineBreakMode = .byTruncatingTail
-        metaLabel.lineBreakMode = .byTruncatingMiddle
+        metaLabel.lineBreakMode = .byTruncatingTail
+        for label in [titleLabel, metaLabel] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         statusBadge.setContentHuggingPriority(.required, for: .horizontal)
 
         stopButton.target = self
@@ -76,6 +79,8 @@ final class CTOWorkerCardRowView: NSView {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        noticeLabel.maximumNumberOfLines = 2
+        noticeLabel.lineBreakMode = .byTruncatingTail
         bodyLabel.maximumNumberOfLines = 2
         bodyLabel.lineBreakMode = .byTruncatingTail
 
@@ -95,7 +100,7 @@ final class CTOWorkerCardRowView: NSView {
             previewLabel.bottomAnchor.constraint(equalTo: previewBox.bottomAnchor, constant: -5),
         ])
 
-        let contentStack = NSStackView(views: [header, bodyLabel, previewBox])
+        let contentStack = NSStackView(views: [header, noticeLabel, bodyLabel, previewBox])
         contentStack.orientation = .vertical
         contentStack.alignment = .leading
         contentStack.spacing = 6
@@ -116,6 +121,7 @@ final class CTOWorkerCardRowView: NSView {
 
             header.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             bodyLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
+            noticeLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             previewBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
 
             dotView.leadingAnchor.constraint(equalTo: header.leadingAnchor),
@@ -157,6 +163,9 @@ final class CTOWorkerCardRowView: NSView {
 
         let turnCount = worker.turns.count > 1 ? ["\(worker.turns.count) tours"] : []
         metaLabel.stringValue = (worker.metaParts + turnCount).joined(separator: " · ")
+
+        noticeLabel.stringValue = worker.launchNotice ?? ""
+        noticeLabel.isHidden = worker.launchNotice == nil
 
         switch worker.status {
         case .running:

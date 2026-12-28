@@ -25,6 +25,8 @@ public struct ChatableAgentConfigSnapshot: Equatable, Sendable {
     public let isFallback: Bool
     /// `false` while the agent's model list is unknown: a model missing from it may still exist.
     public let hasModelCatalog: Bool
+    /// `false` once the agent is known to be missing from the machine, or signed out.
+    public var isAvailable = true
 
     public init(
         agent: SessionAgent,

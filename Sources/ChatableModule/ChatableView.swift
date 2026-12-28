@@ -33,7 +33,7 @@ public final class ChatableView: NSView {
     }
 
     public private(set) var state: ChatableTabState
-    private let connection: SSHConnection?
+    let connection: SSHConnection?
     private let transcriptStore: ChatableTranscriptStore
     public private(set) var transcript = ChatableTranscriptDocument()
     public private(set) var isRunning = false
@@ -123,6 +123,11 @@ public final class ChatableView: NSView {
     private var lastSubmittedAttachments: [ChatableImageAttachment] = []
     private(set) var configSnapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [:]
     private var loadingConfigAgents: Set<SessionAgent> = []
+    /// Agents that cannot run on this machine; `nil` until checked.
+    var unavailableAgents: Set<SessionAgent>?
+    var isLoadingAgentAvailability = false
+    /// Replaced in tests, which must not depend on the agents installed.
+    var inspectAgentAvailability: @Sendable (SSHConnection?) -> Set<SessionAgent> = { ChatableAgentAvailability.unavailableAgents(connection: $0) }
     private var indexedFiles: [String] = []
     private var lastFileScanDate: Date?
     private var isScanningFiles = false
@@ -1527,6 +1532,8 @@ public final class ChatableView: NSView {
             if state.agent == agent {
                 refreshUsageIndicator()
             }
+        case .model:
+            break
         case .questionPrompts(let prompts):
             streamingPromptChoices = prompts
         case .remoteRunStarted(let runID):
@@ -2244,7 +2251,10 @@ public final class ChatableView: NSView {
             saveTranscript()
         }
         // The SSH connections of the additional folders are only known once the tab is set up.
-        DispatchQueue.main.async { [weak manager] in manager?.reattachRemoteRuns() }
+        DispatchQueue.main.async { [weak manager] in
+            manager?.reattachRemoteRuns()
+            manager?.readMissingUsedModels()
+        }
         discoverCTOProjectsAsync()
         loadCTOWorkerConfigs()
     }
@@ -2415,6 +2425,7 @@ public final class ChatableView: NSView {
                         agent: launch.agent,
                         model: launch.model,
                         effort: launch.effort,
+                        notice: launch.notice,
                         isolated: isolated,
                         targetID: targetID
                     ))

@@ -2,31 +2,26 @@ import AgentsCore
 import AppKit
 import AppUI
 
-/// One complexity level of the dynamic grid: its model, and its effort when the model leaves a choice.
+/// One complexity level of the grid: its model among all agents, and its effort when the model leaves a choice.
 final class CTOWorkerProfileRow: NSStackView {
-    var onChange: ((_ model: String, _ effort: String?) -> Void)?
+    var onChange: ((_ agent: SessionAgent, _ model: String, _ effort: String?) -> Void)?
 
     let modelPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let effortPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
-    /// Shown when the expected model is no longer offered.
+    /// Shown when the expected model or agent cannot be used.
     let notice = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.attention, weight: .regular)
 
-    init(profile: CTOWorkerProfile, agent: SessionAgent, snapshot: ChatableAgentConfigSnapshot?) {
+    init(profile: CTOWorkerProfile, snapshots: [SessionAgent: ChatableAgentConfigSnapshot]) {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .trailing
         spacing = 4
 
-        var models = (snapshot?.availableModels ?? []).map { (title: $0.label, value: $0.id) }
-        if let model = profile.model {
-            if snapshot?.option(model) == nil { models.insert((model, model), at: 0) }
-        } else {
-            models.insert(("Modèle par défaut", ""), at: 0)
-        }
-        ChatableAgentSelectors.populate(modelPopup, choices: models, selected: profile.model ?? "")
-        configure(modelPopup, label: "Modèle, niveau \(profile.complexity.title)", id: "\(profile.complexity.rawValue).model")
+        ChatableAgentSelectors.populateGridModels(modelPopup, snapshots: snapshots, selected: profile)
+        modelPopup.menu?.autoenablesItems = false
+        configure(modelPopup, label: "Modèle, niveau \(profile.complexity.title), \(profile.agent.title)", id: "\(profile.complexity.rawValue).model")
 
-        let efforts = CTOWorkerProfile.efforts(of: profile.model, agent: agent, snapshot: snapshot)
+        let efforts = CTOWorkerProfile.efforts(of: profile.model, agent: profile.agent, snapshot: snapshots[profile.agent])
         ChatableAgentSelectors.populate(
             effortPopup,
             choices: efforts.map { (ChatableAgentSelectors.displayEffort($0), $0) },
@@ -44,8 +39,8 @@ final class CTOWorkerProfileRow: NSStackView {
         addArrangedSubview(line)
         line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
 
-        if let missing = profile.unavailableModel {
-            notice.stringValue = "Le modèle \(missing) n’est pas disponible."
+        if let text = profile.notice {
+            notice.stringValue = text
             notice.lineBreakMode = .byTruncatingMiddle
             notice.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             addArrangedSubview(notice)
@@ -62,7 +57,8 @@ final class CTOWorkerProfileRow: NSStackView {
     }
 
     @objc private func changed() {
-        guard let model = modelPopup.selectedItem?.representedObject as? String, !model.isEmpty else { return }
-        onChange?(model, effortPopup.selectedItem?.representedObject as? String)
+        guard let value = modelPopup.selectedItem?.representedObject as? String,
+              let choice = ChatableAgentSelectors.gridChoice(value) else { return }
+        onChange?(choice.agent, choice.model, effortPopup.selectedItem?.representedObject as? String)
     }
 }

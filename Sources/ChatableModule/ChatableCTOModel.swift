@@ -126,6 +126,11 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
     public var agent: SessionAgent
     public var model: String?
     public var effort: String?
+    /// What the agent really ran with, read from its output or its session. `nil` until known.
+    public var usedModel: String?
+    public var usedEffort: String?
+    /// Why the worker does not run with what it was asked for.
+    public var launchNotice: String?
     public var relativePath: String
     public var directory: String
     public var targetID: UUID?
@@ -154,6 +159,9 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         agent: SessionAgent,
         model: String? = nil,
         effort: String? = nil,
+        usedModel: String? = nil,
+        usedEffort: String? = nil,
+        launchNotice: String? = nil,
         relativePath: String,
         directory: String,
         targetID: UUID? = nil,
@@ -179,6 +187,9 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         self.agent = agent
         self.model = model
         self.effort = effort
+        self.usedModel = usedModel
+        self.usedEffort = usedEffort
+        self.launchNotice = launchNotice
         self.relativePath = relativePath
         self.directory = directory
         self.targetID = targetID
@@ -221,8 +232,9 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
             "resumable": isResumable,
             "turn_count": turns.count,
         ]
-        if let model { dict["model"] = model }
-        if let effort { dict["effort"] = effort }
+        if let model = usedModel ?? model { dict["model"] = model }
+        if let effort = usedEffort ?? effort { dict["effort"] = effort }
+        if let launchNotice { dict["notice"] = launchNotice }
         if let targetID { dict["target_id"] = targetID.uuidString }
         if let connectionID { dict["connection_id"] = connectionID.uuidString }
         if let connectionName { dict["machine"] = connectionName }

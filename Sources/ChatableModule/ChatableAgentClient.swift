@@ -88,6 +88,8 @@ public enum ChatableStreamUpdate: Equatable, Sendable {
     case activityLog(String)
     /// Token / context usage reported during or at the end of a turn.
     case usage(ChatableUsageSummary)
+    /// Model the agent says it is running.
+    case model(String)
     /// Interactive choices emitted by `ask_question` / `AskUserQuestion`.
     case questionPrompts([ChatableQuestionPrompt])
     /// Detached remote run started on an SSH machine so the tab can persist its recovery reference.
@@ -125,7 +127,7 @@ public protocol ChatableAgentRunning: AnyObject {
 /// Enriched NDJSON parser for `agy --output-format stream-json` that surfaces exact tool parameters
 /// and live tool output while the agent is working.
 public enum ChatableAgyStreamEvent: Equatable, Sendable {
-    case initialized(conversationID: String?)
+    case initialized(conversationID: String?, model: String? = nil)
     case textDelta(String, conversationID: String?)
     case toolActive(label: String, conversationID: String?)
     case toolDone(label: String?, output: String?, conversationID: String?)
@@ -144,7 +146,7 @@ public enum ChatableAgyStreamEvent: Equatable, Sendable {
         case "init":
             let cid = cleaned((json["conversation_id"] as? String)
                 ?? ((json["init"] as? [String: Any])?["conversation_id"] as? String))
-            return .initialized(conversationID: cid)
+            return .initialized(conversationID: cid, model: cleaned((json["init"] as? [String: Any])?["model"] as? String))
 
         case "step_update":
             guard let update = json["step_update"] as? [String: Any] else { return nil }
@@ -323,6 +325,7 @@ public enum ChatableAgyStreamEvent: Equatable, Sendable {
 /// Pure NDJSON parser for `claude -p --output-format stream-json --verbose --include-partial-messages`.
 public enum ClaudeStreamEvent: Equatable, Sendable {
     case session(String)
+    case model(String)
     case textDelta(String, sessionID: String?)
     case toolActivity(String?, log: String?, sessionID: String?)
     case toolOutput(String, sessionID: String?)
@@ -345,8 +348,8 @@ public enum ClaudeStreamEvent: Equatable, Sendable {
 
         switch type {
         case "system":
-            if let sid { return [.session(sid)] }
-            return []
+            let model = json["subtype"] as? String == "init" ? cleaned(json["model"] as? String) : nil
+            return [sid.map(ClaudeStreamEvent.session), model.map(ClaudeStreamEvent.model)].compactMap { $0 }
 
         case "stream_event":
             guard let event = json["event"] as? [String: Any],
@@ -377,6 +380,12 @@ public enum ClaudeStreamEvent: Equatable, Sendable {
 
             case "content_block_stop":
                 return [.toolActivity(nil, log: nil, sessionID: sid)]
+
+            case "message_start":
+                // A subagent may run another model than the worker itself.
+                guard json["parent_tool_use_id"] as? String == nil,
+                      let model = cleaned((event["message"] as? [String: Any])?["model"] as? String) else { return [] }
+                return [.model(model)]
 
             default:
                 return []
@@ -1546,6 +1555,7 @@ private final class ChatableStreamAccumulator {
     private var claudeStreamedAnyDelta = false
     private var sawToolSinceLastText = false
     private var lastLoggedActivity: String?
+    private var reportedModel: String?
 
     init(
         agent: SessionAgent,
@@ -1563,6 +1573,14 @@ private final class ChatableStreamAccumulator {
         guard let cid, !cid.isEmpty, capturedConversationID != cid else { return }
         capturedConversationID = cid
         onUpdate(.conversationID(cid))
+    }
+
+    private func recordModel(_ model: String?) {
+        guard let model, model != "<synthetic>", model != reportedModel else { return }
+        // Claude announces `claude-opus-5-6[1m]`, then answers as `claude-opus-5-6`.
+        if let reportedModel, reportedModel.hasPrefix("\(model)[") { return }
+        reportedModel = model
+        onUpdate(.model(model))
     }
 
     private func recordUsage(_ next: ChatableUsageSummary?) {
@@ -1596,8 +1614,9 @@ private final class ChatableStreamAccumulator {
         case .agy:
             guard let parsed = ChatableAgyStreamEvent.parse(line: lineData) else { return }
             switch parsed {
-            case .initialized(let cid):
+            case .initialized(let cid, let model):
                 updateConversationID(cid)
+                recordModel(model)
             case .textDelta(let delta, let cid):
                 updateConversationID(cid)
                 appendStreamedDelta(delta)
@@ -1635,6 +1654,8 @@ private final class ChatableStreamAccumulator {
                 switch parsed {
                 case .session(let sid):
                     updateConversationID(sid)
+                case .model(let model):
+                    recordModel(model)
                 case .textDelta(let delta, let sid):
                     updateConversationID(sid)
                     claudeStreamedAnyDelta = true

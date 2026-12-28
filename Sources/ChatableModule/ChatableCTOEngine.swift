@@ -47,6 +47,8 @@ public struct CTOWorkerSpawnOptions: Sendable {
     public let agent: SessionAgent
     public let model: String?
     public let effort: String?
+    /// Told to the user when the request could not be followed as is.
+    public let notice: String?
     public let isolated: Bool
     public let targetID: UUID?
     public let connectionID: UUID?
@@ -58,6 +60,7 @@ public struct CTOWorkerSpawnOptions: Sendable {
         agent: SessionAgent = .agy,
         model: String? = nil,
         effort: String? = nil,
+        notice: String? = nil,
         isolated: Bool = false,
         targetID: UUID? = nil,
         connectionID: UUID? = nil
@@ -68,6 +71,7 @@ public struct CTOWorkerSpawnOptions: Sendable {
         self.agent = agent
         self.model = model
         self.effort = effort
+        self.notice = notice
         self.isolated = isolated
         self.targetID = targetID
         self.connectionID = connectionID
@@ -89,6 +93,11 @@ public final class CTOWorkerManager: @unchecked Sendable {
     var resolveRemoteFolder: (String?, String, SSHConnection) throws -> (directory: String, relativePath: String) = {
         try CTOScopeResolver.resolveRemote(requestedPath: $0, rootDirectory: $1, connection: $2)
     }
+
+    /// Replaced in tests, which have no CLI session to read.
+    var usedModelReader: CTOWorkerModelReader.Read = CTOWorkerModelReader.live
+    /// When a running worker's session is read for what its output leaves out.
+    var usedModelDelays: [TimeInterval] = [2, 12]
 
     public private(set) var workers: [CTOWorkerRecord] = []
 
@@ -129,6 +138,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
         stopAll(silent: true)
         workers = restored.map { $0.restoredFromDisk() }
         notifyChanged(persist: false)
+        readMissingUsedModels()
     }
 
     /// Follows again the SSH runs that kept going while Termiable was closed. Their whole output is read back.
@@ -207,6 +217,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
             agent: options.agent,
             model: options.model?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             effort: options.effort?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            launchNotice: options.notice,
             relativePath: displayRelative,
             directory: resolved.directory,
             targetID: targetResolution.target?.id,
@@ -458,6 +469,47 @@ public final class CTOWorkerManager: @unchecked Sendable {
             }
         )
         activeHandles[workerID] = handle
+        for delay in usedModelDelays {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, activeTurnIDs[workerID] == turnID, self.worker(id: workerID)?.lacksUsedModel == true else { return }
+                readUsedModels(of: [workerID])
+            }
+        }
+    }
+
+    // MARK: - Models really used
+
+    /// Completes the workers launched before their model was recorded, or while Termiable was closed.
+    public func readMissingUsedModels() {
+        readUsedModels(of: workers.filter { $0.usedModel == nil }.map(\.id))
+    }
+
+    /// Reads the sessions in the background. A worker still running only gets what is missing: its session
+    /// may still describe the previous turn.
+    private func readUsedModels(of ids: [UUID]) {
+        let wanted = workers.filter { ids.contains($0.id) && $0.isResumable }
+        for (connectionID, group) in Dictionary(grouping: wanted, by: \.connectionID) {
+            let connection = group.first.flatMap(resolvedConnection)
+            guard connectionID == nil || connection != nil else { continue }
+            let read = usedModelReader
+            let asked = group.map { (id: $0.id, turnID: $0.turns.last?.id, conversation: $0.conversation) }
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let uses = read(asked.map(\.conversation), connection)
+                guard !uses.isEmpty else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    var changed = false
+                    for item in asked {
+                        guard let use = uses[item.conversation],
+                              let index = workers.firstIndex(where: { $0.id == item.id && $0.turns.last?.id == item.turnID }) else { continue }
+                        let before = workers[index]
+                        workers[index].record(use)
+                        changed = changed || workers[index] != before
+                    }
+                    if changed { notifyChanged(persist: true) }
+                }
+            }
+        }
     }
 
     private func handleUpdate(_ update: ChatableStreamUpdate, workerID: UUID, turnID: UUID) {
@@ -499,6 +551,12 @@ public final class CTOWorkerManager: @unchecked Sendable {
         case .usage(let usage):
             workers[index].usage = workers[index].usage?.merged(with: usage) ?? usage
             scheduleThrottledNotify()
+        case .model(let model):
+            if workers[index].usedModel != model {
+                workers[index].usedModel = model
+                workers[index].usedEffort = nil
+                notifyChanged(persist: true)
+            }
         case .remoteRunStarted(let runID):
             workers[index].remoteRunID = runID
             notifyChanged(persist: true)
@@ -571,6 +629,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
 
         let finishedWorker = workers[index]
         notifyChanged(persist: true)
+        readUsedModels(of: [workerID])
         if shouldNotifyCompletion {
             onWorkerFinished?(finishedWorker)
         }
@@ -599,6 +658,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
             }
             if !silent {
                 notifyChanged(persist: true)
+                readUsedModels(of: [workerID])
             }
         }
     }

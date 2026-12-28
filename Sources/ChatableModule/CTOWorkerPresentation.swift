@@ -50,10 +50,10 @@ extension CTOWorkerRecord {
         return [projectName, detail].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// Agent, machine, folder, branch and usage.
+    /// Agent, model, machine, folder, branch and usage.
     var metaParts: [String] {
-        [agent.title, connectionName?.nilIfBlank, relativePath, worktreeBranch,
-         usage?.compactDisplay(agent: agent, modelHint: model)].compactMap { $0 }
+        [agent.title, modelDisplay, connectionName?.nilIfBlank, relativePath, worktreeBranch,
+         usage?.compactDisplay(agent: agent, modelHint: usedModel ?? model)].compactMap { $0 }
     }
 }
 

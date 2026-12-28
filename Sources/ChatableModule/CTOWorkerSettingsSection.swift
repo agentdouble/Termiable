@@ -2,27 +2,28 @@ import AgentsCore
 import AppKit
 import AppUI
 
-/// Workers section of the CTO settings: agent, dynamic mode, then the fixed model/effort or the grid the dynamic mode follows.
+/// Workers section of the CTO settings: either the grid of the dynamic mode, or a fixed agent, model and effort.
 final class CTOWorkerSettingsController: NSViewController {
     var onChange: ((CTOWorkerSettings) -> Void)?
     var onLayoutChange: (() -> Void)?
 
     private(set) var settings: CTOWorkerSettings
     private var snapshots: [SessionAgent: ChatableAgentConfigSnapshot]
+    private var orchestrator: SessionAgent
 
     let agentPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let dynamicSwitch = NSSwitch()
     let modelPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let effortPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    private lazy var agentRow = CTOSettingsRow.make("Agent", agentPopup)
     private lazy var modelRow = CTOSettingsRow.make("Modèle", modelPopup)
     private lazy var effortRow = CTOSettingsRow.make("Effort", effortPopup)
     let profileGrid = NSStackView()
-    /// Agent whose grid is shown when CTO chooses the agent.
-    private var gridAgent = CTOWorkerSettings.selectableAgents[0]
     private let stack = NSStackView()
 
-    init(settings: CTOWorkerSettings, snapshots: [SessionAgent: ChatableAgentConfigSnapshot]) {
+    init(settings: CTOWorkerSettings, orchestrator: SessionAgent, snapshots: [SessionAgent: ChatableAgentConfigSnapshot]) {
         self.settings = settings
+        self.orchestrator = orchestrator
         self.snapshots = snapshots
         super.init(nibName: nil, bundle: nil)
     }
@@ -38,7 +39,7 @@ final class CTOWorkerSettingsController: NSViewController {
         configure(effortPopup, label: "Effort des workers", id: "effort", action: #selector(effortChanged))
         configure(dynamicSwitch, label: "Mode dynamique", id: "dynamic", action: #selector(dynamicChanged))
         dynamicSwitch.controlSize = .small
-        dynamicSwitch.toolTip = "CTO choisit le modèle et l’effort selon la complexité de la tâche"
+        dynamicSwitch.toolTip = "CTO choisit l’agent, le modèle et l’effort selon la complexité de la tâche"
 
         profileGrid.orientation = .vertical
         profileGrid.spacing = 8
@@ -51,7 +52,7 @@ final class CTOWorkerSettingsController: NSViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
         stack.addArrangedSubview(CTOSettingsRow.title("Agents workers"))
-        for section in [CTOSettingsRow.make("Agent", agentPopup), CTOSettingsRow.make("Mode dynamique", dynamicSwitch), modelRow, effortRow, profileGrid] {
+        for section in [CTOSettingsRow.make("Mode dynamique", dynamicSwitch), agentRow, modelRow, effortRow, profileGrid] {
             stack.addArrangedSubview(section)
             section.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
@@ -65,9 +66,10 @@ final class CTOWorkerSettingsController: NSViewController {
     }
 
     /// Model lists can arrive while the popover is open (CLI or SSH discovery).
-    func update(snapshots: [SessionAgent: ChatableAgentConfigSnapshot]) {
-        guard self.snapshots != snapshots else { return }
+    func update(snapshots: [SessionAgent: ChatableAgentConfigSnapshot], orchestrator: SessionAgent) {
+        guard self.snapshots != snapshots || self.orchestrator != orchestrator else { return }
         self.snapshots = snapshots
+        self.orchestrator = orchestrator
         if isViewLoaded { render() }
     }
 
@@ -80,6 +82,7 @@ final class CTOWorkerSettingsController: NSViewController {
         dynamicSwitch.state = settings.isDynamic ? .on : .off
 
         let fixedAgent = settings.isDynamic ? nil : settings.agent
+        agentRow.isHidden = settings.isDynamic
         modelRow.isHidden = fixedAgent == nil
         effortRow.isHidden = fixedAgent == nil
         if let fixedAgent {
@@ -90,40 +93,23 @@ final class CTOWorkerSettingsController: NSViewController {
 
         profileGrid.isHidden = !settings.isDynamic
         profileGrid.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if settings.isDynamic {
-            if settings.agent == nil { addAgentTabs() }
-            addProfiles(for: settings.agent ?? gridAgent)
-        }
+        if settings.isDynamic { addProfiles() }
         onLayoutChange?()
     }
 
-    private func addAgentTabs() {
-        let agents = CTOWorkerSettings.selectableAgents
-        let tabs = SegmentedPill(
-            agents.map { agent in
-                let incomplete = settings.profiles(for: agent, snapshot: snapshots[agent]).contains { $0.unavailableModel != nil }
-                return (agent.title, incomplete ? "exclamationmark.triangle" : nil)
-            },
-            selected: agents.firstIndex(of: gridAgent) ?? 0,
-            label: "Agent de la grille"
-        )
-        tabs.onChange = { [weak self] index in
-            self?.gridAgent = agents[index]
-            self?.render()
-        }
-        addToGrid(CTOSettingsRow.line([tabs, NSView()]))
-    }
-
-    private func addProfiles(for agent: SessionAgent) {
-        let snapshot = snapshots[agent]
-        for profile in settings.profiles(for: agent, snapshot: snapshot) {
-            let row = CTOWorkerProfileRow(profile: profile, agent: agent, snapshot: snapshot)
-            row.onChange = { [weak self] model, effort in
-                self?.commit { $0.setProfile(model: model, effort: effort, for: profile.complexity, agent: agent, snapshot: snapshot) }
+    private func addProfiles() {
+        let snapshots = snapshots
+        let orchestrator = orchestrator
+        for profile in settings.profiles(orchestrator: orchestrator, snapshots: snapshots) {
+            let row = CTOWorkerProfileRow(profile: profile, snapshots: snapshots)
+            row.onChange = { [weak self] agent, model, effort in
+                self?.commit {
+                    $0.setProfile(agent: agent, model: model, effort: effort, for: profile.complexity, orchestrator: orchestrator, snapshots: snapshots)
+                }
             }
             addToGrid(row)
         }
-        if settings.hasCustomProfiles(for: agent) {
+        if settings.hasCustomGrid(orchestrator: orchestrator) {
             let reset = WorkspaceButton("Rétablir les valeurs par défaut")
             reset.setAccessibilityIdentifier("chatable.cto.workers.resetProfiles")
             reset.target = self
@@ -138,8 +124,7 @@ final class CTOWorkerSettingsController: NSViewController {
     }
 
     @objc private func resetProfiles() {
-        let agent = settings.agent ?? gridAgent
-        commit { $0.resetProfiles(for: agent) }
+        commit { $0.resetGrid(orchestrator: orchestrator) }
     }
 
     private func configure(_ control: NSControl, label: String, id: String, action: Selector) {

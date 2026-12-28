@@ -56,6 +56,7 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             connection: nil, transcriptStore: store, agentClient: client
         )
         view.ctoCompletionDebounceInterval = 60
+        view.inspectAgentAvailability = { _ in [] }
         return (view, client, store)
     }
 
@@ -402,7 +403,7 @@ final class CTOWorkerLifecycleTests: XCTestCase {
         view.setCTOWorkerSettings(.init(agent: .codex, isDynamic: true))
         view.setCTOScreenAccessMode(.control)
         XCTAssertEqual(view.settingsPill.marks.map(\.symbol), ["sparkles", "display"])
-        XCTAssertEqual(view.settingsPill.toolTip, "Orchestrateur : Claude\nWorkers : Codex, mode dynamique\nÉcran : voir et contrôler")
+        XCTAssertEqual(view.settingsPill.toolTip, "Orchestrateur : Claude\nWorkers : mode dynamique\nÉcran : voir et contrôler")
 
         let settings = view.makeCTOSettingsController()
         _ = settings.view
@@ -421,7 +422,16 @@ final class CTOWorkerLifecycleTests: XCTestCase {
     func testRenderSnapshots() throws {
         guard let directory = ProcessInfo.processInfo.environment["CTO_SNAPSHOT_DIR"] else { throw XCTSkip("CTO_SNAPSHOT_DIR absent.") }
         var running = record("Refonte de l’en-tête", .done)
-        let workers = [record("Traduction", .done), record("Audit des dépendances", .error, closedAt: Date(timeIntervalSinceNow: -5400)), record("Migration", .error)]
+        func ran(_ worker: CTOWorkerRecord, _ agent: SessionAgent, _ model: String, _ effort: String?) -> CTOWorkerRecord {
+            var copy = worker
+            (copy.agent, copy.usedModel, copy.usedEffort) = (agent, model, effort)
+            return copy
+        }
+        let workers = [
+            ran(record("Traduction", .done), .agy, "gemini-4-neon-xhigh", nil),
+            ran(record("Audit des dépendances", .error, closedAt: Date(timeIntervalSinceNow: -5400)), .codex, "gpt-6.2-sol", "medium"),
+            ran(record("Migration", .error), .agy, "gemini-4-neon-xhigh", nil),
+        ]
         for (name, appearance) in [("clair", NSAppearance.Name.aqua), ("sombre", .darkAqua)] {
             NSApplication.shared.appearance = NSAppearance(named: appearance)
             func write(_ view: NSView, _ file: String, size: NSSize? = nil) throws {
@@ -440,8 +450,10 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             view.setCTOWorkerSettings(.init(agent: .codex, isDynamic: true))
             view.setCTOScreenAccessMode(.viewOnly)
             for task in ["Refonte de l’en-tête", "Tests du moteur vocal"] {
-                running = try view.ctoSpawnWorker(.init(name: task, path: "app", prompt: "Simplifie l’en-tête et garde les contrôles du quotidien.", agent: .claude))
+                running = try view.ctoSpawnWorker(.init(name: task, path: "app", prompt: "Simplifie l’en-tête et garde les contrôles du quotidien.", agent: .claude, effort: "high"))
             }
+            client.turns[0].onUpdate(.model("claude-opus-5-6"))
+            client.turns[1].onUpdate(.model("claude-sonnet-5-6"))
             client.turns[0].onUpdate(.activity("Modification de ChatableView.swift"))
             client.turns[1].onUpdate(.activity("swift test --filter CTOVoiceEngineTests"))
             settle(0.2)
@@ -455,13 +467,19 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             let agy = ChatableAgentConfigSnapshot(agent: .agy, configuredModel: nil, configuredEffort: nil, availableModels: ChatableAgentConfigResolver.parseAgyModelsOutput(
                 "gemini-4-neon-low\tGemini Neon (Low)\ngemini-4-neon-medium\tGemini Neon (Medium)\ngemini-4-neon-high\tGemini Neon (High)"
             ), availableEfforts: [])
-            let grid = ["codex": ["complex": CTOWorkerProfileChoice(model: "gpt-6-astra", effort: "ultra")]]
-            [codex, agy].forEach(view.applyConfigSnapshot)
-            view.setCTOWorkerSettings(.init(agent: .codex, isDynamic: true, profiles: grid))
-            try write(view.makeCTOSettingsController().view, "reglages")
-            view.setCTOWorkerSettings(.init(isDynamic: true, profiles: grid))
-            [codex, agy].forEach(view.applyConfigSnapshot)
-            try write(view.makeCTOSettingsController().view, "reglages-libre")
+            let claude = ChatableAgentConfigResolver.loadLocal(for: .claude, home: URL(fileURLWithPath: "/nonexistent"))
+            let catalog = [SessionAgent.codex: codex, .agy: agy, .claude: claude]
+            catalog.values.forEach(view.applyConfigSnapshot)
+            var mixed = CTOWorkerSettings(agent: .codex, isDynamic: true)
+            mixed.setProfile(agent: .agy, model: "gemini-4-neon-low", effort: nil, for: .simple, orchestrator: .claude, snapshots: catalog)
+            mixed.setProfile(agent: .claude, model: "opus", effort: "high", for: .complex, orchestrator: .claude, snapshots: catalog)
+            func settings(_ settings: CTOWorkerSettings) -> NSView {
+                view.setCTOWorkerSettings(settings)
+                catalog.values.forEach(view.applyConfigSnapshot)
+                return view.makeCTOSettingsController().view
+            }
+            try write(settings(mixed), "reglages")
+            try write(settings(.init(agent: .claude, models: ["claude": "opus"])), "reglages-fixe")
             try write(CTOClosedWorkersController(workers: view.ctoListWorkers() + [record("Export", .cancelled, closedAt: Date(timeIntervalSinceNow: -90_000))]).view, "termines")
             try write(CTOWorkerInspectorController(worker: record("Migration", .error)).view, "detail", size: CTOWorkerInspectorController.size)
             try write(CTOWorkerInspectorController(worker: running).view, "detail-en-cours", size: CTOWorkerInspectorController.size)
