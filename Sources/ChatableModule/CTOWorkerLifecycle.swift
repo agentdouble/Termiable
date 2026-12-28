@@ -28,19 +28,50 @@ extension CTOWorkerRecord {
             : "Reprends cette tâche là où elle s’est arrêtée et termine-la."
     }
 
-    mutating func markInterrupted() {
+    mutating func markInterrupted(at date: Date = Date()) {
         status = .cancelled
         remoteRunID = nil
         liveActivity = nil
         liveOutputPreview = nil
         lastError = lastError ?? "Interrompu lors de la fermeture précédente."
+        updatedAt = max(updatedAt, date)
+        if !turns.isEmpty, turns[turns.count - 1].finishedAt == nil {
+            turns[turns.count - 1].finishedAt = updatedAt
+            if turns[turns.count - 1].error == nil {
+                turns[turns.count - 1].error = lastError
+            }
+        }
     }
 
     /// A local process never survives Termiable; a detached SSH run does, and is picked up again.
-    func restoredFromDisk() -> CTOWorkerRecord {
+    public func restoredFromDisk() -> CTOWorkerRecord {
         guard status == .running, remoteRunID == nil || connectionID == nil else { return self }
         var copy = self
-        copy.markInterrupted()
+        copy.markInterrupted(at: copy.updatedAt)
+        return copy
+    }
+}
+
+public extension ChatableTranscriptDocument {
+    /// Normalizes persisted transcript and CTO workers after a restart:
+    /// - Local `.running` workers (or workers without a detached remote run ID) become `.cancelled` (interrupted),
+    ///   preserving their conversation ID, summary, turns, and metadata so they can be resumed.
+    /// - Removes any trailing empty local assistant placeholder left behind by a hard crash.
+    func normalizedForRelaunch(isRemoteTab: Bool = false) -> ChatableTranscriptDocument {
+        var copy = self
+        if let workers = copy.ctoWorkers {
+            copy.ctoWorkers = workers.map { $0.restoredFromDisk() }
+        }
+        if !isRemoteTab || copy.activeRemoteRun == nil {
+            while let last = copy.messages.last,
+                  last.role == .assistant,
+                  last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  last.activities.isEmpty,
+                  last.error == nil,
+                  last.promptChoices.isEmpty {
+                copy.messages.removeLast()
+            }
+        }
         return copy
     }
 }

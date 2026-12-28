@@ -18,6 +18,8 @@ final class WorkspaceController: NSSplitViewController {
     /// The width chosen by the user; the window may only borrow from it while it is too narrow.
     private(set) lazy var sidebarWidth = sidebar.view.widthAnchor.constraint(equalToConstant: SidebarLayout.defaultWidth)
     let store: WorkspaceStore
+    let ctoStore: CTOStateStore
+    var ctoLocalDirectoryExists: (String) -> Bool = CTOWorkspace.defaultLocalDirectoryExists
     let codexTitles = CodexConversationStore()
     let agyTitles = AgyConversationStore()
     let claudeIdentity = ClaudeProcessIdentity()
@@ -76,9 +78,10 @@ final class WorkspaceController: NSSplitViewController {
         try CTOPeekabooBridge.run(args: args, mode: mode, workingDirectory: directory)
     }
 
-    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), kanbanStore: KanbanStore? = nil) {
+    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), kanbanStore: KanbanStore? = nil, ctoStore: CTOStateStore? = nil) {
         self.settings = settings
         self.store = store
+        self.ctoStore = ctoStore ?? CTOStateStore(workspaceStore: store)
         self.kanbanFactoryState = KanbanFactoryWorkspaceState(
             kanbanStore: kanbanStore ?? KanbanStore(url: KanbanStore.defaultURL(for: store))
         )
@@ -271,11 +274,17 @@ final class WorkspaceController: NSSplitViewController {
             for record in document.sessions + document.projects.flatMap(\.sessions) {
                 if record.clearAgentMetadata() { clearedAgents = true }
             }
+            let ctoChanged = restorePersistedCTOState()
             if clearedAgents { try store.save(document) }
+            else if ctoChanged { try? store.save(document) }
             let records = document.activeSessions
             let initial = records.first { $0.id == document.selectedSessionID }.map { $0 as AnyObject }
                 ?? document.activeProjects.first.map { $0 as AnyObject } ?? document.sessions.first
             updateSidebar(selecting: initial)
+            if document.cto != nil {
+                _ = ctoChatView()
+                refreshSidebarAgents()
+            }
         } catch {
             canSave = false
             showError("Les projets n’ont pas pu être ouverts", error)
@@ -290,6 +299,7 @@ final class WorkspaceController: NSSplitViewController {
         stopRemoteReconnectMonitoring()
         stopKanban()
         stopAllChatableTurns()
+        flushCTOStateOnShutdown()
         stopSoftwareFactory()
         dockPanesState.flushAndStopMonitoring()
         document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id ?? document.selectedSessionID

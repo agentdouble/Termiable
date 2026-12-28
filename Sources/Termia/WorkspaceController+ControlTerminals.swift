@@ -93,12 +93,15 @@ extension WorkspaceController {
         }
         let projectSessions = document.projects.map { ($0, $0.sessions, $0.spaceID) }
         let looseSpaces = document.sessions.map { ($0, $0.spaceID) }
+        let removedProjectTarget = (item as? WorkspaceProject).map { document.ctoTarget(for: $0) }
         switch item {
         case let space as WorkspaceSpace:
             document.spaces.removeAll { $0 === space }
             for project in document.projects where project.spaceID == space.id { project.spaceID = nil }
             for session in document.sessions where session.spaceID == space.id { session.spaceID = nil }
-        case let project as WorkspaceProject: document.projects.removeAll { $0 === project }
+        case let project as WorkspaceProject:
+            document.projects.removeAll { $0 === project }
+            document.cto?.removeProject(project, connectionName: removedProjectTarget?.connectionName)
         case let record as SessionRecord:
             document.sessions.removeAll { $0 === record }
             for project in document.projects { project.sessions.removeAll { $0 === record } }
@@ -112,6 +115,12 @@ extension WorkspaceController {
             for (project, sessions, space) in projectSessions { project.sessions = sessions; project.spaceID = space }
             for (session, space) in looseSpaces { session.spaceID = space }
             throw error
+        }
+        if let project = item as? WorkspaceProject, let removedProjectTarget {
+            if let ctoID = document.cto?.conversation.id, let liveCTO = chatableViews[ctoID] {
+                liveCTO.removeCTOTargets { $0.id == project.id || $0.isSameFolder(as: removedProjectTarget) }
+            }
+            saveCTOState()
         }
         for record in records { discardSession(record) }
         controlRefresh(selecting: removesSelection ? nil : selected)

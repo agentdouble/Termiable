@@ -79,6 +79,7 @@ extension WorkspaceController {
             for view in chatableViews.values {
                 view.renameConnectionReferences(connection.id, newName: connection.name)
             }
+            saveCTOState()
         }
         for run in Array(runs.values) where run.connection?.id == connection.id {
             detachSessionForRemovedConnection(run.record)
@@ -121,6 +122,7 @@ extension WorkspaceController {
             view.removeConnectionReferences(id)
         }
         cleanPersistedCTOWorkers(forConnectionID: id, skippingTabIDs: cleanedTabIDs)
+        saveCTOState()
 
         let wasActiveMachine = (activeConnectionID == id)
         clearMachineMemory(for: id)

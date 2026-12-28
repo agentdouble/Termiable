@@ -474,8 +474,10 @@ extension WorkspaceController {
             self?.removeProject(project, remoteStopped: true, detachedOffline: offline)
         }) { return }
         guard let index = document.projects.firstIndex(where: { $0 === project }) else { return }
+        let removedTarget = document.ctoTarget(for: project)
         var updated = document
         updated.projects.remove(at: index)
+        updated.cto?.removeProject(project, connectionName: removedTarget.connectionName)
         if let selectedID = updated.selectedSessionID, project.sessions.contains(where: { $0.id == selectedID }) {
             updated.selectedSessionID = nil
         }
@@ -503,6 +505,10 @@ extension WorkspaceController {
         }
 
         document = updated
+        if let ctoID = document.cto?.conversation.id, let liveCTO = chatableViews[ctoID] {
+            liveCTO.removeCTOTargets { $0.id == project.id || $0.isSameFolder(as: removedTarget) }
+        }
+        saveCTOState()
         for record in project.sessions {
             if detachedOffline {
                 detachSessionForRemovedConnection(record)

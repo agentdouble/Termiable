@@ -58,6 +58,9 @@ extension WorkspaceController {
                 saveChatableState()
             }
         } else if document.cto?.conversation.toggleCTOTarget(target, primaryConnectionID: nil) == true {
+            let projectTargets = document.allCTOProjectTargets
+            document.cto?.rememberFolders(besides: projectTargets)
+            saveCTOState()
             saveChatableState()
         }
         sidebar.refreshCTOMembership()

@@ -29,6 +29,19 @@ public struct CTOWorkspace: Codable, Equatable {
         folders.removeAll { $0.isSameFolder(as: target) }
     }
 
+    /// Removes references to a project that was deleted from Termiable.
+    public mutating func removeProject(_ project: WorkspaceProject, connectionName: String? = nil) {
+        let target = CTOScopeTarget(
+            id: project.id,
+            projectName: project.name,
+            path: project.path,
+            connectionID: project.connectionID,
+            connectionName: connectionName
+        )
+        folders.removeAll { $0.id == project.id || $0.isSameFolder(as: target) }
+        _ = conversation.removeCTOTargets { $0.id == project.id || $0.isSameFolder(as: target) }
+    }
+
     public mutating func removeReferences(toConnectionID id: UUID) {
         folders.removeAll { $0.connectionID == id }
         _ = conversation.removeCTOTargets { $0.connectionID == id }
@@ -47,6 +60,83 @@ public struct CTOWorkspace: Codable, Equatable {
             update(&ctoTargets)
             conversation.ctoTargets = ctoTargets
         }
+    }
+
+    public static func defaultLocalDirectoryExists(_ path: String) -> Bool {
+        let expanded = (path as NSString).expandingTildeInPath
+        var isDir = ObjCBool(false)
+        return FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// Reconciles enabled projects and extra folders against the current workspace:
+    /// - Ignores deleted Termiable projects (not in `document.projects` and not an explicit extra folder).
+    /// - Ignores targets referencing deleted SSH machines or local folders removed from disk.
+    /// - Refreshes labels and connection names when projects or machines were renamed.
+    @discardableResult
+    public mutating func reconcile(
+        against document: WorkspaceDocument,
+        localDirectoryExists: (String) -> Bool = CTOWorkspace.defaultLocalDirectoryExists
+    ) -> Bool {
+        let before = self
+        let allProjectTargets = document.allCTOProjectTargets
+
+        func matchingProject(for target: CTOScopeTarget) -> CTOScopeTarget? {
+            if let exactID = allProjectTargets.first(where: { $0.id == target.id && $0.connectionID == target.connectionID }) {
+                return exactID
+            }
+            return allProjectTargets.first(where: { $0.isSameFolder(as: target) })
+        }
+
+        func isValidLocation(_ target: CTOScopeTarget) -> Bool {
+            if let connID = target.connectionID {
+                return document.connection(withID: connID) != nil
+            }
+            return localDirectoryExists(target.directory)
+        }
+
+        func refreshedExtraFolder(_ target: CTOScopeTarget) -> CTOScopeTarget {
+            guard let connID = target.connectionID, let conn = document.connection(withID: connID) else {
+                return target
+            }
+            var copy = target
+            if copy.connectionName != conn.name || copy.label != "\(conn.name):\(copy.nameWithoutMachine)" {
+                let suffix = copy.nameWithoutMachine
+                copy.connectionName = conn.name
+                copy.label = "\(conn.name):\(suffix)"
+            }
+            return copy
+        }
+
+        var cleanedFolders: [CTOScopeTarget] = []
+        for folder in folders {
+            guard isValidLocation(folder) else { continue }
+            guard matchingProject(for: folder) == nil else { continue }
+            let refreshed = refreshedExtraFolder(folder)
+            guard !cleanedFolders.contains(where: { $0.isSameFolder(as: refreshed) }) else { continue }
+            cleanedFolders.append(refreshed)
+        }
+        folders = cleanedFolders
+
+        if let existingTargets = conversation.ctoTargets {
+            var keptTargets: [CTOScopeTarget] = []
+            for target in existingTargets {
+                let resolved: CTOScopeTarget
+                if let projectTarget = matchingProject(for: target) {
+                    guard isValidLocation(projectTarget) else { continue }
+                    resolved = projectTarget
+                } else if let extra = cleanedFolders.first(where: { $0.isSameFolder(as: target) }) {
+                    resolved = extra
+                } else {
+                    // Deleted project (no longer in workspace projects and not an explicit extra folder).
+                    continue
+                }
+                guard !keptTargets.contains(where: { $0.isSameFolder(as: resolved) }) else { continue }
+                keptTargets.append(resolved)
+            }
+            conversation.ctoTargets = keptTargets.isEmpty ? nil : keptTargets
+        }
+
+        return self != before
     }
 }
 
@@ -73,6 +163,7 @@ public extension WorkspaceDocument {
     }
 
     var ctoProjectTargets: [CTOScopeTarget] { activeProjects.map(ctoTarget(for:)) }
+    var allCTOProjectTargets: [CTOScopeTarget] { projects.map(ctoTarget(for:)) }
 
     /// Everything CTO can reach is listed, including folders whose project was archived or whose machine is gone.
     var ctoSections: [CTOProjectSection] {

@@ -431,7 +431,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
     /// Before Termiable quits: local processes are stopped, SSH runs keep going and are reattached next time.
     public func suspendAll() {
         for id in Array(activeHandles.keys) where worker(id: id)?.connectionID == nil {
-            cancelHandle(for: id, silent: true)
+            cancelHandle(for: id, silent: true, interruptedByShutdown: true)
         }
         detachAll()
     }
@@ -652,7 +652,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
         }
     }
 
-    private func cancelHandle(for workerID: UUID, silent: Bool) {
+    private func cancelHandle(for workerID: UUID, silent: Bool, interruptedByShutdown: Bool = false) {
         let activeTurn = activeTurnIDs.removeValue(forKey: workerID)
         let handle = activeHandles.removeValue(forKey: workerID)
         let buffered = streamingBuffers.removeValue(forKey: workerID) ?? ""
@@ -660,18 +660,25 @@ public final class CTOWorkerManager: @unchecked Sendable {
         handle?.cancel()
 
         if let index = workers.firstIndex(where: { $0.id == workerID }), workers[index].status == .running {
+            let now = Date()
             workers[index].status = .cancelled
             workers[index].liveActivity = nil
             workers[index].liveOutputPreview = nil
             workers[index].remoteRunID = nil
-            workers[index].updatedAt = Date()
+            workers[index].updatedAt = now
+            if interruptedByShutdown {
+                workers[index].lastError = workers[index].lastError ?? "Interrompu lors de la fermeture précédente."
+            }
             if !buffered.isEmpty {
                 workers[index].lastSummary = buffered
             }
             if let activeTurn, let turnIdx = workers[index].turns.lastIndex(where: { $0.id == activeTurn }) {
                 workers[index].turns[turnIdx].response = buffered
                 workers[index].turns[turnIdx].activities = logs
-                workers[index].turns[turnIdx].finishedAt = Date()
+                workers[index].turns[turnIdx].finishedAt = now
+                if interruptedByShutdown, workers[index].turns[turnIdx].error == nil {
+                    workers[index].turns[turnIdx].error = workers[index].lastError
+                }
             }
             if !silent {
                 notifyChanged(persist: true)

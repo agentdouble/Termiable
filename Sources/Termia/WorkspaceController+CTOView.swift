@@ -25,27 +25,143 @@ extension WorkspaceController {
         chat.focus()
     }
 
-    /// Restores the conversation, or starts it with no project enabled.
+    /// Neutral directory where the singleton CTO agent runs, independent of enabled projects.
+    func ctoDirectoryURL() -> URL {
+        store.url.deletingLastPathComponent().appendingPathComponent("CTO", isDirectory: true)
+    }
+
+    /// Restores the unique per-machine CTO from `cto.json` (or migrates legacy `document.cto`),
+    /// reconciles enabled projects against the current workspace, and normalizes persisted workers.
+    @discardableResult
+    func restorePersistedCTOState() -> Bool {
+        let previousDocumentCTO = document.cto
+        let persisted = try? ctoStore.load()
+        guard var cto = persisted?.workspace ?? document.cto else { return false }
+
+        let folder = ctoDirectoryURL()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        cto.conversation.directory = folder.path
+        let reconciled = cto.reconcile(against: document, localDirectoryExists: ctoLocalDirectoryExists)
+        let normalizedTranscript = hydrateAndNormalizeCTOTranscript(
+            for: cto.conversation.id,
+            persistedTranscript: persisted?.transcript
+        )
+
+        document.cto = cto
+        let needsCTOSave = persisted == nil
+            || reconciled
+            || persisted?.workspace != cto
+            || persisted?.transcript != normalizedTranscript
+        if needsCTOSave, canSave {
+            try? ctoStore.save(CTOPersistedState(workspace: cto, transcript: normalizedTranscript))
+        }
+        return document.cto != previousDocumentCTO
+    }
+
+    /// Persists the unique per-machine CTO state atomically to `cto.json`.
+    func saveCTOState(transcript explicitTranscript: ChatableTranscriptDocument? = nil, force: Bool = false) {
+        guard force || (canSave && !isShuttingDown), let cto = document.cto else { return }
+        let resolvedTranscript: ChatableTranscriptDocument?
+        if let explicitTranscript {
+            resolvedTranscript = explicitTranscript
+        } else if let liveView = chatableViews[cto.conversation.id] {
+            resolvedTranscript = liveView.transcript
+        } else {
+            let url = ChatableTranscriptStore.url(for: cto.conversation.id, workspaceStore: store)
+            resolvedTranscript = FileManager.default.fileExists(atPath: url.path)
+                ? ChatableTranscriptStore(url: url).load()
+                : nil
+        }
+        try? ctoStore.save(CTOPersistedState(workspace: cto, transcript: resolvedTranscript))
+    }
+
+    /// Synchronizes live CTO state & normalized workers before quitting Termiable.
+    func flushCTOStateOnShutdown() {
+        guard canSave, var cto = document.cto else { return }
+        if let liveView = chatableViews[cto.conversation.id] {
+            cto.conversation = liveView.state
+            cto.rememberFolders(besides: document.allCTOProjectTargets)
+            document.cto = cto
+            saveCTOState(transcript: liveView.transcript, force: true)
+        } else {
+            saveCTOState(force: true)
+        }
+    }
+
+    private func hydrateAndNormalizeCTOTranscript(
+        for tabID: UUID,
+        persistedTranscript: ChatableTranscriptDocument?
+    ) -> ChatableTranscriptDocument? {
+        let url = ChatableTranscriptStore.url(for: tabID, workspaceStore: store)
+        let transcriptStore = ChatableTranscriptStore(url: url)
+        let diskExists = FileManager.default.fileExists(atPath: url.path)
+        let diskTranscript = diskExists ? transcriptStore.load() : nil
+
+        let chosen: ChatableTranscriptDocument?
+        if let diskTranscript {
+            let diskHasContent = !diskTranscript.messages.isEmpty || !(diskTranscript.ctoWorkers ?? []).isEmpty
+            if diskHasContent {
+                chosen = diskTranscript
+            } else if let persistedTranscript,
+                      (!persistedTranscript.messages.isEmpty || !(persistedTranscript.ctoWorkers ?? []).isEmpty) {
+                chosen = persistedTranscript
+            } else {
+                chosen = diskTranscript
+            }
+        } else {
+            chosen = persistedTranscript
+        }
+
+        guard let chosen else { return nil }
+        let normalized = chosen.normalizedForRelaunch(isRemoteTab: false)
+        if !diskExists || diskTranscript != normalized {
+            try? transcriptStore.save(normalized)
+        }
+        return normalized
+    }
+
+    /// Restores the singleton CTO conversation, or starts it with no project enabled if none was ever saved.
     func ctoChatView() -> ChatableView {
         // A neutral folder: the agent's conversations stay found there whatever the enabled projects.
-        let folder = store.url.deletingLastPathComponent().appendingPathComponent("CTO", isDirectory: true)
+        let folder = ctoDirectoryURL()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var cto = document.cto ?? CTOWorkspace(directory: folder.path)
+        var cto: CTOWorkspace
+        var hydratedFromStore = false
+        if let existingCTO = document.cto {
+            cto = existingCTO
+        } else if let persisted = try? ctoStore.load() {
+            cto = persisted.workspace
+            _ = cto.reconcile(against: document, localDirectoryExists: ctoLocalDirectoryExists)
+            _ = hydrateAndNormalizeCTOTranscript(for: cto.conversation.id, persistedTranscript: persisted.transcript)
+            hydratedFromStore = true
+        } else {
+            cto = CTOWorkspace(directory: folder.path)
+        }
         if let existing = chatableViews[cto.conversation.id] { return existing }
+        let hadCTO = document.cto != nil
+        let previousDirectory = cto.conversation.directory
         cto.conversation.directory = folder.path
         document.cto = cto
-        saveChatableState()
+        if !hadCTO || hydratedFromStore || previousDirectory != folder.path {
+            saveCTOState()
+            saveChatableState()
+        }
 
         let id = cto.conversation.id
         let view = makeChatableView(for: cto.conversation, connection: nil)
-        view.onStateChanged = { [weak self] updated in
+        view.onStateChanged = { [weak self, weak view] updated in
             guard let self, !isShuttingDown, var cto = document.cto, cto.conversation.id == id else { return }
             cto.conversation = updated
-            cto.rememberFolders(besides: document.ctoProjectTargets)
+            cto.rememberFolders(besides: document.allCTOProjectTargets)
             document.cto = cto
             refreshCTOSidebar()
             refreshSidebarAgents()
+            saveCTOState(transcript: view?.transcript)
             saveChatableState()
+        }
+        view.onTranscriptSaved = { [weak self] savedTranscript in
+            guard let self, !isShuttingDown, let cto = document.cto, cto.conversation.id == id else { return }
+            saveCTOState(transcript: savedTranscript)
         }
         view.onStatusChanged = { [weak self] _ in
             guard let self, !isShuttingDown else { return }
@@ -74,6 +190,9 @@ extension WorkspaceController {
             openCTO()
         }
         chatableViews[id] = view
+        if !ctoStore.exists {
+            saveCTOState(transcript: view.transcript)
+        }
         return view
     }
 
@@ -206,6 +325,7 @@ extension WorkspaceController {
         guard canSave, let cto = document.cto else { return }
         if cto.isEnabled(target) { toggleCTOFolder(target) }
         document.cto?.forgetFolder(target)
+        saveCTOState()
         saveChatableState()
         refreshCTOSidebar()
     }

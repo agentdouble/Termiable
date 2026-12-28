@@ -10,6 +10,8 @@ public final class ChatableView: NSView {
     private static let maxColumnWidth: CGFloat = 820
 
     public var onStateChanged: ((ChatableTabState) -> Void)?
+    /// Fired whenever the tab transcript (messages, usage, CTO workers) is atomically saved to disk.
+    public var onTranscriptSaved: ((ChatableTranscriptDocument) -> Void)?
     public var onStatusChanged: ((TerminalProgramStatus?) -> Void)?
     /// Fired whenever the open CTO workers list or a worker's sidebar-relevant state changes.
     public var onWorkersChanged: (([CTOWorkerRecord]) -> Void)?
@@ -182,10 +184,11 @@ public final class ChatableView: NSView {
         setAccessibilityIdentifier("chatable.root.\(state.id.uuidString)")
         registerForDraggedTypes([.fileURL, .png, .tiff])
         buildLayout()
-        loadTranscript()
+        loadTranscriptData()
         configureCTOIfNeeded()
-        syncHeader()
         refreshUsageIndicator()
+        rebuildTranscript(scrollToBottom: true)
+        syncHeader()
         refreshAgentConfig(for: state.agent)
         loadSlashCatalogAsync()
         refreshEmptyState()
@@ -288,9 +291,17 @@ public final class ChatableView: NSView {
     public func detachCurrentTurn() {
         ctoCompletionDebounceWork?.cancel()
         ctoCompletionDebounceWork = nil
+        let hadCTO = ctoManager != nil
         ctoManager?.suspendAll()
+        if let manager = ctoManager {
+            transcript.ctoWorkers = manager.workers.isEmpty ? nil : manager.workers
+        }
         guard connection != nil, isRunning else {
+            let wasRunning = isRunning
             stopCurrentTurn()
+            if hadCTO, !wasRunning {
+                saveTranscript()
+            }
             return
         }
         streamRenderWork?.cancel()
@@ -303,6 +314,8 @@ public final class ChatableView: NSView {
             transcript.messages[index].activities = streamingActivities
             saveTranscript()
             archiveCurrentConversation()
+        } else if hadCTO {
+            saveTranscript()
         }
         activeAssistantMessageID = nil
         activeStreamRow = nil
@@ -1341,14 +1354,18 @@ public final class ChatableView: NSView {
 
     // MARK: - Transcript & Streaming
 
-    private func loadTranscript() {
-        transcript = transcriptStore.load()
-        refreshUsageIndicator()
-        rebuildTranscript(scrollToBottom: true)
+    private func loadTranscriptData() {
+        let loaded = transcriptStore.load()
+        let normalized = loaded.normalizedForRelaunch(isRemoteTab: connection != nil)
+        transcript = normalized
+        if normalized != loaded {
+            saveTranscript()
+        }
     }
 
     private func saveTranscript() {
         try? transcriptStore.save(transcript)
+        onTranscriptSaved?(transcript)
     }
 
     private func archiveCurrentConversation() {
@@ -2262,8 +2279,9 @@ public final class ChatableView: NSView {
         ctoManager = manager
         lastReportedWorkerSignature = WorkerSidebarSignature.open(from: manager.workers)
         syncWorkerViews(manager.workers)
-        if !manager.workers.isEmpty {
-            transcript.ctoWorkers = manager.workers
+        let normalizedWorkers = manager.workers.isEmpty ? nil : manager.workers
+        if transcript.ctoWorkers != normalizedWorkers {
+            transcript.ctoWorkers = normalizedWorkers
             saveTranscript()
         }
         // The SSH connections of the additional folders are only known once the tab is set up.
@@ -2549,6 +2567,11 @@ public final class ChatableView: NSView {
 
     public func removeCTOTarget(id: UUID) {
         updateCTOTargets { $0.removeCTOTargets { $0.id == id } }
+    }
+
+    @discardableResult
+    public func removeCTOTargets(where predicate: (CTOScopeTarget) -> Bool) -> Bool {
+        updateCTOTargets { $0.removeCTOTargets(where: predicate) }
     }
 
     /// Adds the folder to the CTO, or removes it when it is already attached.
