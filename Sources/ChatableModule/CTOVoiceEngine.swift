@@ -207,9 +207,9 @@ public enum CTOVoiceVocabulary {
     ) -> String {
         let terms = mergedTerms(dynamicTerms: dynamicTerms, customCSV: customCSV).prefix(45).joined(separator: ", ")
         if language.lowercased().hasPrefix("fr") {
-            return "Dictée technique en français uniquement (ne jamais traduire en anglais). Vocabulaire technique et projets : \(terms)."
+            return "Vocabulaire technique : \(terms)."
         }
-        return "Technical dictation. Vocabulary and project names: \(terms)."
+        return "Technical vocabulary: \(terms)."
     }
 }
 
@@ -277,6 +277,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     }
 
     private enum Keys {
+        static let prefsVersion = "termia.cto.voice.prefsVersion"
         static let triggerMode = "termia.cto.voice.triggerMode"
         static let pushToTalkKey = "termia.cto.voice.pushToTalkKey"
         static let reviewMode = "termia.cto.voice.reviewMode"
@@ -290,7 +291,10 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         static let locale = "termia.cto.voice.locale"
     }
 
+    private static let currentPrefsVersion = 2
+
     public static func load(from defaults: UserDefaults = .standard) -> CTOVoicePreferences {
+        let storedVersion = defaults.integer(forKey: Keys.prefsVersion)
         let trigger = defaults.string(forKey: Keys.triggerMode).flatMap(CTOVoiceTriggerMode.init(rawValue:)) ?? .pushToTalk
         let pttKey: CTOVoiceKeyBinding
         if let data = defaults.data(forKey: Keys.pushToTalkKey),
@@ -300,15 +304,35 @@ public struct CTOVoicePreferences: Equatable, Sendable {
             pttKey = .rightOption
         }
         let review = defaults.string(forKey: Keys.reviewMode).flatMap(CTOVoiceReviewMode.init(rawValue:)) ?? .autoGrace
-        let overlay = defaults.object(forKey: Keys.showFloatingOverlay) as? Bool ?? true
+        var overlay = defaults.object(forKey: Keys.showFloatingOverlay) as? Bool ?? true
         let customVocab = defaults.string(forKey: Keys.customVocabulary) ?? ""
-        let stt = defaults.string(forKey: Keys.sttMode).flatMap(CTOVoiceSTTMode.init(rawValue:)) ?? .whisperTurbo
+        var stt = defaults.string(forKey: Keys.sttMode).flatMap(CTOVoiceSTTMode.init(rawValue:)) ?? .whisperTurbo
         let tts = defaults.string(forKey: Keys.ttsMode).flatMap(CTOVoiceTTSMode.init(rawValue:)) ?? .kokoro
-        let voice = defaults.string(forKey: Keys.kokoroVoice) ?? "ff_siwis"
+        var voice = defaults.string(forKey: Keys.kokoroVoice) ?? "ff_siwis"
         let speed = defaults.object(forKey: Keys.speechSpeed) as? Double ?? 1.05
         let silence = defaults.object(forKey: Keys.silenceDuration) as? Double ?? 1.1
         let locale = defaults.string(forKey: Keys.locale) ?? "fr-FR"
-        return CTOVoicePreferences(
+        let effectiveLocale = locale.isEmpty ? "fr-FR" : locale
+
+        // One-time migration from v1 builds where `kokoro_voices[:12]` accidentally omitted `ff_siwis`
+        // (persisting English `af_alloy`) and defaulted to `appleSpeechAnalyzer`.
+        var migrated = false
+        if storedVersion < currentPrefsVersion {
+            if effectiveLocale.lowercased().hasPrefix("fr"), !voice.hasPrefix("ff_") {
+                voice = "ff_siwis"
+                migrated = true
+            }
+            if stt == .appleSpeechAnalyzer {
+                stt = .whisperTurbo
+                migrated = true
+            }
+            if !overlay {
+                overlay = true
+                migrated = true
+            }
+        }
+
+        let prefs = CTOVoicePreferences(
             triggerMode: trigger,
             pushToTalkKey: pttKey,
             reviewMode: review,
@@ -319,11 +343,20 @@ public struct CTOVoicePreferences: Equatable, Sendable {
             kokoroVoice: voice.isEmpty ? "ff_siwis" : voice,
             speechSpeed: min(1.5, max(0.75, speed)),
             silenceDuration: min(2.5, max(0.5, silence)),
-            localeIdentifier: locale.isEmpty ? "fr-FR" : locale
+            localeIdentifier: effectiveLocale
         )
+        if storedVersion < currentPrefsVersion {
+            if migrated {
+                prefs.save(to: defaults)
+            } else {
+                defaults.set(currentPrefsVersion, forKey: Keys.prefsVersion)
+            }
+        }
+        return prefs
     }
 
     public func save(to defaults: UserDefaults = .standard) {
+        defaults.set(Self.currentPrefsVersion, forKey: Keys.prefsVersion)
         defaults.set(triggerMode.rawValue, forKey: Keys.triggerMode)
         if let encoded = try? JSONEncoder().encode(pushToTalkKey) {
             defaults.set(encoded, forKey: Keys.pushToTalkKey)
@@ -1141,8 +1174,14 @@ private final class CTOSpeechOutputPlayer: NSObject, AVAudioPlayerDelegate, AVSp
         let sentences = CTOSpeechTextCleaner.sentences(from: markdown)
         guard !sentences.isEmpty else { return }
         let lang = preferences.localeIdentifier.lowercased().hasPrefix("fr") ? "fr-fr" : "en-us"
+        let effectiveVoice: String
+        if lang == "fr-fr" && !preferences.kokoroVoice.hasPrefix("ff_") && !preferences.kokoroVoice.hasPrefix("fm_") {
+            effectiveVoice = "ff_siwis"
+        } else {
+            effectiveVoice = preferences.kokoroVoice
+        }
         for sentence in sentences {
-            queue.append((sentence, preferences.ttsMode, preferences.kokoroVoice, preferences.speechSpeed, lang))
+            queue.append((sentence, preferences.ttsMode, effectiveVoice, preferences.speechSpeed, lang))
         }
         if !isSpeaking {
             playNext()

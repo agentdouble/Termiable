@@ -939,12 +939,14 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         ttsPopup.target = self
         ttsPopup.action = #selector(changed)
 
-        let voices = capabilities.kokoroVoices.isEmpty
-            ? ["ff_siwis", "af_heart", "am_michael", "bf_emma"]
+        var voices = capabilities.kokoroVoices.isEmpty
+            ? ["ff_siwis", "af_heart", "am_michael", "bf_emma", "bm_george"]
             : capabilities.kokoroVoices
+        if !voices.contains("ff_siwis") {
+            voices.insert("ff_siwis", at: 0)
+        }
         for v in voices {
-            let label = v == "ff_siwis" ? "Siwis (Français naturel)" : v
-            voicePopup.addItem(withTitle: label)
+            voicePopup.addItem(withTitle: Self.displayName(forKokoroVoice: v))
             voicePopup.lastItem?.representedObject = v
         }
         voicePopup.target = self
@@ -999,6 +1001,27 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         }
 
         syncControls()
+    }
+
+    private static func displayName(forKokoroVoice id: String) -> String {
+        switch id {
+        case "ff_siwis": return "Siwis (Français — recommandé)"
+        case "af_heart": return "Heart (Anglais US)"
+        case "am_michael": return "Michael (Anglais US)"
+        case "bf_emma": return "Emma (Anglais UK)"
+        case "bm_george": return "George (Anglais UK)"
+        default:
+            if id.hasPrefix("ff_") || id.hasPrefix("fm_") {
+                return "\(id) (Français)"
+            }
+            if id.hasPrefix("af_") || id.hasPrefix("am_") {
+                return "\(id) (Anglais US)"
+            }
+            if id.hasPrefix("bf_") || id.hasPrefix("bm_") {
+                return "\(id) (Anglais UK)"
+            }
+            return id
+        }
     }
 
     private func row(_ label: String, _ control: NSView) -> NSView {

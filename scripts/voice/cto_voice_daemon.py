@@ -114,21 +114,35 @@ class KokoroTTSEngine:
         except Exception as exc:
             self.error = str(exc)
 
+    def curated_voices(self) -> list[str]:
+        french = [v for v in self.voices if v.startswith(("ff_", "fm_"))]
+        preferred_en = ["af_heart", "am_michael", "bf_emma", "bm_george"]
+        english = [v for v in preferred_en if v in self.voices]
+        if not english:
+            english = [v for v in self.voices if v.startswith(("af_", "am_", "bf_", "bm_"))][:4]
+        return french + english
+
     def synthesize(self, text: str, voice: str = "ff_siwis", lang: str = "fr-fr", speed: float = 1.05) -> tuple[str, float]:
         if not self.available or self._kokoro is None:
             raise RuntimeError(self.error or "Kokoro indisponible")
         import soundfile as sf
 
+        requested_lang = (lang or "fr-fr").strip().lower()
         chosen_voice = voice if (not self.voices or voice in self.voices) else (
             "ff_siwis" if "ff_siwis" in self.voices else self.voices[0]
         )
-        # Infer Kokoro language code from voice prefix if mismatched
-        effective_lang = lang
-        if chosen_voice.startswith("ff_"):
+        # Never let an English voice pronounce French text: when French is requested,
+        # always use a native French Kokoro voice (ff_siwis) with the fr-fr phonemizer.
+        if requested_lang.startswith("fr") and not chosen_voice.startswith(("ff_", "fm_")):
+            if "ff_siwis" in self.voices:
+                chosen_voice = "ff_siwis"
+
+        effective_lang = requested_lang
+        if chosen_voice.startswith(("ff_", "fm_")):
             effective_lang = "fr-fr"
-        elif chosen_voice.startswith("af_") or chosen_voice.startswith("am_"):
+        elif chosen_voice.startswith(("af_", "am_")):
             effective_lang = "en-us"
-        elif chosen_voice.startswith("bf_") or chosen_voice.startswith("bm_"):
+        elif chosen_voice.startswith(("bf_", "bm_")):
             effective_lang = "en-gb"
 
         samples, sample_rate = self._kokoro.create(
@@ -159,31 +173,36 @@ class WhisperTurboEngine:
         import mlx_whisper
         import soundfile as sf
 
-        # Gently normalize quiet microphone captures so Whisper does not misclassify
-        # soft French speech as silence or English whispers.
+        # Skip pure silence so Whisper does not hallucinate English filler or the initial_prompt.
+        # Gently normalize quiet microphone captures so soft French speech transcribes cleanly.
         target_path = wav_path
         normalized_path = None
         try:
             audio, sr = sf.read(wav_path, dtype="float32")
-            if audio.size > 0:
-                peak = float(np.max(np.abs(audio)))
-                if 0.003 < peak < 0.35:
-                    gain = min(10.0, 0.7 / peak)
-                    audio = np.clip(audio * gain, -1.0, 1.0)
-                    normalized_path = wav_path + ".norm.wav"
-                    sf.write(normalized_path, audio, sr, subtype="PCM_16")
-                    target_path = normalized_path
+            if audio.size == 0:
+                return ""
+            peak = float(np.max(np.abs(audio)))
+            rms = float(np.sqrt(np.mean(audio * audio)))
+            if peak < 0.002 or rms < 0.0004:
+                return ""
+            if peak < 0.35:
+                gain = min(10.0, 0.7 / peak)
+                audio = np.clip(audio * gain, -1.0, 1.0)
+                normalized_path = wav_path + ".norm.wav"
+                sf.write(normalized_path, audio, sr, subtype="PCM_16")
+                target_path = normalized_path
         except Exception:
             pass
 
+        lang_code = (language or "fr").strip().replace("_", "-").split("-")[0].lower()
         kwargs = {
             "path_or_hf_repo": WHISPER_REPO,
             "task": "transcribe",
             "temperature": 0.0,
             "condition_on_previous_text": False,
         }
-        if language:
-            kwargs["language"] = language
+        if lang_code:
+            kwargs["language"] = lang_code
         cleaned_prompt = (initial_prompt or "").strip()
         if cleaned_prompt:
             kwargs["initial_prompt"] = cleaned_prompt
@@ -210,7 +229,7 @@ def main() -> int:
             "silero_error": vad.error,
             "kokoro": tts.available,
             "kokoro_error": tts.error,
-            "kokoro_voices": [v for v in tts.voices if v.startswith(("ff_", "af_", "am_", "bf_", "bm_"))][:12],
+            "kokoro_voices": tts.curated_voices(),
             "whisper_turbo": whisper.available,
             "whisper_error": whisper.error,
         }

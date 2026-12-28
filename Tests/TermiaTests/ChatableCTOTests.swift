@@ -616,12 +616,13 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertTrue(readyCaps.sileroVAD)
         XCTAssertTrue(readyCaps.kokoro)
         XCTAssertTrue(readyCaps.whisperTurbo)
+        XCTAssertEqual(readyCaps.kokoroVoices.first, "ff_siwis", "French voice ff_siwis must always be first in Kokoro voice list")
 
-        // 1. Synthesize natural French speech with Kokoro 82M
+        // 1. Synthesize natural French speech with Kokoro 82M (even if a stale English voice ID was sent with lang=fr-fr)
         let ttsExp = expectation(description: "kokoro tts")
         final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { value = v } }
         let generatedWav = Box<URL?>(nil)
-        daemon.synthesize(text: "Bonjour, les agents sont prêts.", voice: "ff_siwis", lang: "fr-fr", speed: 1.05) { result in
+        daemon.synthesize(text: "Bonjour, les agents sont prêts.", voice: "af_alloy", lang: "fr-fr", speed: 1.05) { result in
             if case .success(let pair) = result {
                 generatedWav.value = pair.0
                 XCTAssertGreaterThan(pair.1, 0.4)
@@ -811,10 +812,33 @@ final class ChatableCTOTests: XCTestCase {
             dynamicTerms: ["formable", "agentia"],
             customCSV: "Brefgo, Kipilote"
         )
-        XCTAssertTrue(prompt.contains("en français uniquement"))
+        XCTAssertTrue(prompt.contains("Vocabulaire technique"))
         XCTAssertTrue(prompt.contains("Brefgo"))
         XCTAssertTrue(prompt.contains("formable"))
         XCTAssertTrue(prompt.contains("Termiable"))
+
+        // Verify v1 -> v2 migration repairs polluted English af_alloy + appleSpeechAnalyzer defaults once
+        let migSuite = "Mimpli.CTOVoiceMig.\(UUID())"
+        let migDefaults = try XCTUnwrap(UserDefaults(suiteName: migSuite))
+        defer { migDefaults.removePersistentDomain(forName: migSuite) }
+        migDefaults.set("af_alloy", forKey: "termia.cto.voice.kokoroVoice")
+        migDefaults.set("appleSpeechAnalyzer", forKey: "termia.cto.voice.sttMode")
+        migDefaults.set(false, forKey: "termia.cto.voice.showFloatingOverlay")
+        migDefaults.set("fr-FR", forKey: "termia.cto.voice.locale")
+
+        let migrated = CTOVoicePreferences.load(from: migDefaults)
+        XCTAssertEqual(migrated.kokoroVoice, "ff_siwis")
+        XCTAssertEqual(migrated.sttMode, .whisperTurbo)
+        XCTAssertTrue(migrated.showFloatingOverlay)
+
+        // Subsequent explicit user choices in v2 are preserved without being overwritten
+        var manual = migrated
+        manual.sttMode = .appleSpeechAnalyzer
+        manual.showFloatingOverlay = false
+        manual.save(to: migDefaults)
+        let reloaded = CTOVoicePreferences.load(from: migDefaults)
+        XCTAssertEqual(reloaded.sttMode, .appleSpeechAnalyzer)
+        XCTAssertFalse(reloaded.showFloatingOverlay)
     }
 
     @MainActor func testFloatingVoiceOverlaySupportsEditableDraftAndAssistantResponse() {
