@@ -792,10 +792,54 @@ final class ChatableCTOTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let saved = CTOVoicePreferences(triggerMode: .pushToTalk, pushToTalkKey: ctrlSpace, sttMode: .whisperTurbo, ttsMode: .kokoro)
+        let saved = CTOVoicePreferences(
+            triggerMode: .pushToTalk,
+            pushToTalkKey: ctrlSpace,
+            reviewMode: .manual,
+            showFloatingOverlay: true,
+            customVocabulary: "Brefgo, Kipilote",
+            sttMode: .whisperTurbo,
+            ttsMode: .kokoro
+        )
         saved.save(to: defaults)
         let loaded = CTOVoicePreferences.load(from: defaults)
         XCTAssertEqual(loaded, saved)
         XCTAssertEqual(CTOVoicePhase.readyToHold(ctrlSpace.displayLabel).displayLabel, "Maintenir ⌃ Espace pour parler")
+
+        let prompt = CTOVoiceVocabulary.whisperInitialPrompt(
+            language: "fr",
+            dynamicTerms: ["formable", "agentia"],
+            customCSV: "Brefgo, Kipilote"
+        )
+        XCTAssertTrue(prompt.contains("en français uniquement"))
+        XCTAssertTrue(prompt.contains("Brefgo"))
+        XCTAssertTrue(prompt.contains("formable"))
+        XCTAssertTrue(prompt.contains("Termiable"))
+    }
+
+    @MainActor func testFloatingVoiceOverlaySupportsEditableDraftAndAssistantResponse() {
+        _ = NSApplication.shared
+        let overlay = CTOVoiceOverlayController()
+        defer { overlay.hide() }
+
+        var sentText: String?
+        var cancelled = false
+        overlay.onSendDraft = { sentText = $0 }
+        overlay.onCancelDraft = { cancelled = true }
+
+        overlay.presentEditableDraft("Lance claude sur termiable", mode: .manual)
+        XCTAssertTrue(overlay.hasPendingDraft)
+        overlay.confirmCurrentDraft()
+        XCTAssertEqual(sentText, "Lance claude sur termiable")
+        XCTAssertFalse(overlay.hasPendingDraft)
+
+        overlay.presentEditableDraft("Erreur à annuler", mode: .autoGrace, graceDuration: 5.0)
+        XCTAssertTrue(overlay.hasPendingDraft)
+        overlay.cancelCurrentDraft()
+        XCTAssertTrue(cancelled)
+        XCTAssertFalse(overlay.hasPendingDraft)
+
+        overlay.updateAssistantResponse("J'ai lancé Claude sur Termiable.", isStreaming: false)
+        overlay.updateActiveWorkersCount(2)
     }
 }

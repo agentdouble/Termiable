@@ -156,6 +156,63 @@ public struct CTOVoiceKeyBinding: Codable, Equatable, Sendable {
     }
 }
 
+public enum CTOVoiceReviewMode: String, Codable, Equatable, CaseIterable, Sendable {
+    case autoGrace
+    case manual
+    case immediate
+
+    public var title: String {
+        switch self {
+        case .autoGrace: return "Auto 2,5 s (éditable)"
+        case .manual: return "Relire avant envoi (↩)"
+        case .immediate: return "Envoi immédiat"
+        }
+    }
+}
+
+public enum CTOVoiceVocabulary {
+    public static let baseTechnicalTerms: [String] = [
+        "Termiable", "Chatable", "CTO", "CTA", "AGY", "Antigravity", "Claude", "Codex",
+        "Peekaboo", "MCP", "Silero", "Kokoro", "Whisper", "Kanban", "SoftwareFactory",
+        "Git", "worktree", "commit", "push", "pull request", "PR", "rebase", "merge",
+        "SSH", "agentia", "radis", "Caffeine", "ovh3", "Tailscale", "tmux", "Docker",
+        "Swift", "SwiftUI", "AppKit", "React", "Next.js", "TypeScript", "Python",
+        "Supabase", "PostgreSQL", "API", "endpoint", "frontend", "backend", "refactor",
+        "build", "deploy", "staging", "prod", "dev", "headless", "orchestrateur",
+    ]
+
+    public static func mergedTerms(
+        dynamicTerms: [String],
+        customCSV: String
+    ) -> [String] {
+        let custom = customCSV
+            .split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in custom + dynamicTerms + baseTechnicalTerms {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { continue }
+            result.append(trimmed)
+            if result.count >= 80 { break }
+        }
+        return result
+    }
+
+    public static func whisperInitialPrompt(
+        language: String,
+        dynamicTerms: [String],
+        customCSV: String
+    ) -> String {
+        let terms = mergedTerms(dynamicTerms: dynamicTerms, customCSV: customCSV).prefix(45).joined(separator: ", ")
+        if language.lowercased().hasPrefix("fr") {
+            return "Dictée technique en français uniquement (ne jamais traduire en anglais). Vocabulaire technique et projets : \(terms)."
+        }
+        return "Technical dictation. Vocabulary and project names: \(terms)."
+    }
+}
+
 public enum CTOVoiceSTTMode: String, Codable, Equatable, CaseIterable, Sendable {
     case appleSpeechAnalyzer
     case whisperTurbo
@@ -183,6 +240,9 @@ public enum CTOVoiceTTSMode: String, Codable, Equatable, CaseIterable, Sendable 
 public struct CTOVoicePreferences: Equatable, Sendable {
     public var triggerMode: CTOVoiceTriggerMode
     public var pushToTalkKey: CTOVoiceKeyBinding
+    public var reviewMode: CTOVoiceReviewMode
+    public var showFloatingOverlay: Bool
+    public var customVocabulary: String
     public var sttMode: CTOVoiceSTTMode
     public var ttsMode: CTOVoiceTTSMode
     public var kokoroVoice: String
@@ -193,7 +253,10 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     public init(
         triggerMode: CTOVoiceTriggerMode = .pushToTalk,
         pushToTalkKey: CTOVoiceKeyBinding = .rightOption,
-        sttMode: CTOVoiceSTTMode = .appleSpeechAnalyzer,
+        reviewMode: CTOVoiceReviewMode = .autoGrace,
+        showFloatingOverlay: Bool = true,
+        customVocabulary: String = "",
+        sttMode: CTOVoiceSTTMode = .whisperTurbo,
         ttsMode: CTOVoiceTTSMode = .kokoro,
         kokoroVoice: String = "ff_siwis",
         speechSpeed: Double = 1.05,
@@ -202,6 +265,9 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     ) {
         self.triggerMode = triggerMode
         self.pushToTalkKey = pushToTalkKey
+        self.reviewMode = reviewMode
+        self.showFloatingOverlay = showFloatingOverlay
+        self.customVocabulary = customVocabulary
         self.sttMode = sttMode
         self.ttsMode = ttsMode
         self.kokoroVoice = kokoroVoice
@@ -213,6 +279,9 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     private enum Keys {
         static let triggerMode = "termia.cto.voice.triggerMode"
         static let pushToTalkKey = "termia.cto.voice.pushToTalkKey"
+        static let reviewMode = "termia.cto.voice.reviewMode"
+        static let showFloatingOverlay = "termia.cto.voice.showFloatingOverlay"
+        static let customVocabulary = "termia.cto.voice.customVocabulary"
         static let sttMode = "termia.cto.voice.sttMode"
         static let ttsMode = "termia.cto.voice.ttsMode"
         static let kokoroVoice = "termia.cto.voice.kokoroVoice"
@@ -230,7 +299,10 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         } else {
             pttKey = .rightOption
         }
-        let stt = defaults.string(forKey: Keys.sttMode).flatMap(CTOVoiceSTTMode.init(rawValue:)) ?? .appleSpeechAnalyzer
+        let review = defaults.string(forKey: Keys.reviewMode).flatMap(CTOVoiceReviewMode.init(rawValue:)) ?? .autoGrace
+        let overlay = defaults.object(forKey: Keys.showFloatingOverlay) as? Bool ?? true
+        let customVocab = defaults.string(forKey: Keys.customVocabulary) ?? ""
+        let stt = defaults.string(forKey: Keys.sttMode).flatMap(CTOVoiceSTTMode.init(rawValue:)) ?? .whisperTurbo
         let tts = defaults.string(forKey: Keys.ttsMode).flatMap(CTOVoiceTTSMode.init(rawValue:)) ?? .kokoro
         let voice = defaults.string(forKey: Keys.kokoroVoice) ?? "ff_siwis"
         let speed = defaults.object(forKey: Keys.speechSpeed) as? Double ?? 1.05
@@ -239,6 +311,9 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         return CTOVoicePreferences(
             triggerMode: trigger,
             pushToTalkKey: pttKey,
+            reviewMode: review,
+            showFloatingOverlay: overlay,
+            customVocabulary: customVocab,
             sttMode: stt,
             ttsMode: tts,
             kokoroVoice: voice.isEmpty ? "ff_siwis" : voice,
@@ -253,6 +328,9 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         if let encoded = try? JSONEncoder().encode(pushToTalkKey) {
             defaults.set(encoded, forKey: Keys.pushToTalkKey)
         }
+        defaults.set(reviewMode.rawValue, forKey: Keys.reviewMode)
+        defaults.set(showFloatingOverlay, forKey: Keys.showFloatingOverlay)
+        defaults.set(customVocabulary, forKey: Keys.customVocabulary)
         defaults.set(sttMode.rawValue, forKey: Keys.sttMode)
         defaults.set(ttsMode.rawValue, forKey: Keys.ttsMode)
         defaults.set(kokoroVoice, forKey: Keys.kokoroVoice)
@@ -633,6 +711,7 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
     public func transcribe(
         wavURL: URL,
         language: String = "fr",
+        initialPrompt: String = "",
         completion: @escaping @Sendable (Result<String, Error>) -> Void
     ) {
         let id = UUID().uuidString
@@ -645,12 +724,16 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
         pendingTranscribe[id] = completion
         lock.unlock()
 
-        sendJSON([
+        var payload: [String: Any] = [
             "op": "transcribe",
             "id": id,
             "wav_path": wavURL.path,
             "language": language,
-        ])
+        ]
+        if !initialPrompt.isEmpty {
+            payload["initial_prompt"] = initialPrompt
+        }
+        sendJSON(payload)
     }
 
     private func sendJSON(_ object: [String: Any]) {
@@ -782,10 +865,10 @@ private final class AppleSpeechAnalyzerLiveSession: @unchecked Sendable {
     private var finalizedPrefix = ""
     private var volatileTail = ""
 
-    func start(localeIdentifier: String, naturalInputFormat: AVAudioFormat?) async throws {
+    func start(localeIdentifier: String, naturalInputFormat: AVAudioFormat?, contextualTerms: [String] = []) async throws {
         let requestedLocale = Locale(identifier: localeIdentifier)
         let resolvedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale)
-            ?? Locale(identifier: "fr-FR")
+            ?? Locale(identifier: "fr_FR")
 
         let transcriber = SpeechTranscriber(
             locale: resolvedLocale,
@@ -808,6 +891,11 @@ private final class AppleSpeechAnalyzerLiveSession: @unchecked Sendable {
             considering: naturalInputFormat
         )
         let analyzer = SpeechAnalyzer(modules: [transcriber])
+        if !contextualTerms.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = contextualTerms
+            try? await analyzer.setContext(context)
+        }
         try await analyzer.prepareToAnalyze(in: format)
 
         var continuationRef: AsyncStream<AnalyzerInput>.Continuation?
@@ -1220,6 +1308,10 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     public var onAudioLevelChanged: ((Float) -> Void)?
     public var onCapabilitiesChanged: ((CTOVoiceCapabilities) -> Void)?
     public var onUtteranceReady: ((String) -> Void)?
+    /// Fired when a finalized utterance is ready for optional user editing (in `.autoGrace` or `.manual` review mode).
+    public var onDraftReadyForReview: ((String, CTOVoiceReviewMode) -> Void)?
+    /// Dynamic contextual vocabulary terms (project names, worker names, SSH machines) to improve French + tech recognition.
+    public var dynamicVocabularyTerms: [String] = []
 
     public private(set) var preferences: CTOVoicePreferences
     public private(set) var phase: CTOVoicePhase = .off {
@@ -1560,16 +1652,13 @@ public final class CTOVoiceEngine: @unchecked Sendable {
                     self.phase = .error("Accès au microphone refusé dans Réglages Système.")
                     return
                 }
-                if self.preferences.sttMode == .appleSpeechAnalyzer {
-                    SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
-                        DispatchQueue.main.async {
-                            guard let self, self.phase.isActive else { return }
-                            let appleOK = (authStatus == .authorized)
-                            self.beginAudioPipeline(enableAppleSTT: appleOK)
-                        }
+                SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
+                    DispatchQueue.main.async {
+                        guard let self, self.phase.isActive else { return }
+                        // Enable Apple live preview in BOTH modes (instant captions even when Whisper Turbo refines on release!)
+                        let appleOK = (authStatus == .authorized)
+                        self.beginAudioPipeline(enableAppleSTT: appleOK)
                     }
-                } else {
-                    self.beginAudioPipeline(enableAppleSTT: false)
                 }
             }
         }
@@ -1618,7 +1707,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     private func restartLiveRecognizerIfNeeded() {
         stopLiveRecognizer()
-        if preferences.sttMode == .appleSpeechAnalyzer, let engine = audioEngine {
+        if let engine = audioEngine {
             startLiveRecognizer(naturalFormat: engine.inputNode.outputFormat(forBus: 0))
         } else {
             activeAppleSTT = false
@@ -1643,10 +1732,14 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             liveSpeechSession = session
             activeAppleSTT = true
             let locale = preferences.localeIdentifier
+            let terms = CTOVoiceVocabulary.mergedTerms(
+                dynamicTerms: dynamicVocabularyTerms,
+                customCSV: preferences.customVocabulary
+            )
             let engineRef = self
             Task {
                 do {
-                    try await session.start(localeIdentifier: locale, naturalInputFormat: naturalFormat)
+                    try await session.start(localeIdentifier: locale, naturalInputFormat: naturalFormat, contextualTerms: terms)
                 } catch {
                     DispatchQueue.main.async {
                         engineRef.activeAppleSTT = false
@@ -1802,23 +1895,29 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private func finalizeUtterance(pcmSamples: [Int16]) {
         guard phase.isActive, !isMuted else { return }
 
-        // 1. If Apple SpeechAnalyzer mode is chosen and active, grab its live transcript first!
-        if preferences.sttMode == .appleSpeechAnalyzer && activeAppleSTT {
-            var appleText = ""
+        // Always drain Apple SpeechAnalyzer buffer so next utterance starts clean, and keep its text as fallback.
+        var appleText = ""
+        if activeAppleSTT {
             if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
                 appleText = session.consumeUtteranceTranscript()
             } else if let legacy = legacySpeechSession {
                 appleText = legacy.consumeUtteranceTranscript(restartLocale: preferences.localeIdentifier)
             }
-            let cleaned = appleText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleaned.isEmpty {
-                commitUtteranceText(cleaned)
-                return
-            }
+        }
+        let cleanedApple = appleText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. If Apple SpeechAnalyzer is the chosen final STT and produced text, use it immediately.
+        if preferences.sttMode == .appleSpeechAnalyzer, !cleanedApple.isEmpty {
+            commitUtteranceText(cleanedApple)
+            return
         }
 
-        // 2. Whisper Turbo segment transcription (either primary choice or fallback when Apple STT returned empty)
+        // 2. Whisper Turbo (primary in `.whisperTurbo` mode with French technical prompt, or fallback if Apple STT returned empty)
         guard daemon.capabilities.whisperTurbo, pcmSamples.count >= 3_200 else {
+            if !cleanedApple.isEmpty {
+                commitUtteranceText(cleanedApple)
+                return
+            }
             onLiveTranscriptChanged?("")
             refreshIdleListeningPhase()
             return
@@ -1830,12 +1929,21 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         do {
             try CTOVoiceWAVWriter.writePCM16Mono(pcmSamples, sampleRate: 16_000, to: wavURL)
         } catch {
-            refreshIdleListeningPhase()
+            if !cleanedApple.isEmpty {
+                commitUtteranceText(cleanedApple)
+            } else {
+                refreshIdleListeningPhase()
+            }
             return
         }
 
         let lang = preferences.localeIdentifier.lowercased().hasPrefix("fr") ? "fr" : "en"
-        daemon.transcribe(wavURL: wavURL, language: lang) { [weak self] result in
+        let initialPrompt = CTOVoiceVocabulary.whisperInitialPrompt(
+            language: lang,
+            dynamicTerms: dynamicVocabularyTerms,
+            customCSV: preferences.customVocabulary
+        )
+        daemon.transcribe(wavURL: wavURL, language: lang, initialPrompt: initialPrompt) { [weak self] result in
             try? FileManager.default.removeItem(at: wavURL)
             DispatchQueue.main.async {
                 guard let self, self.phase.isActive else { return }
@@ -1844,19 +1952,31 @@ public final class CTOVoiceEngine: @unchecked Sendable {
                     let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !cleaned.isEmpty {
                         self.commitUtteranceText(cleaned)
+                    } else if !cleanedApple.isEmpty {
+                        self.commitUtteranceText(cleanedApple)
                     } else {
                         self.onLiveTranscriptChanged?("")
                         self.refreshIdleListeningPhase()
                     }
                 case .failure:
-                    self.onLiveTranscriptChanged?("")
-                    self.refreshIdleListeningPhase()
+                    if !cleanedApple.isEmpty {
+                        self.commitUtteranceText(cleanedApple)
+                    } else {
+                        self.onLiveTranscriptChanged?("")
+                        self.refreshIdleListeningPhase()
+                    }
                 }
             }
         }
     }
 
     private func commitUtteranceText(_ text: String) {
+        if preferences.reviewMode != .immediate, let onDraft = onDraftReadyForReview {
+            onLiveTranscriptChanged?(text)
+            refreshIdleListeningPhase()
+            onDraft(text, preferences.reviewMode)
+            return
+        }
         onLiveTranscriptChanged?("")
         phase = .thinking
         onUtteranceReady?(text)

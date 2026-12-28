@@ -726,6 +726,7 @@ final class CTOVoiceLevelMeterView: NSView {
 final class CTOVoiceBarView: NSView {
     var onToggleMute: (() -> Void)?
     var onInterruptSpeech: (() -> Void)?
+    var onToggleOverlay: (() -> Void)?
     var onOpenSettings: ((NSView) -> Void)?
     var onClose: (() -> Void)?
 
@@ -733,6 +734,7 @@ final class CTOVoiceBarView: NSView {
     private let phaseLabel = WorkspaceTheme.label("À l’écoute…", size: 12, color: WorkspaceTheme.text, weight: .medium)
     private let transcriptLabel = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted, weight: .regular)
     private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", title: "Couper", symbolSize: 11)
+    private let overlayButton = WorkspaceButton(symbol: "macwindow.on.rectangle", help: "Afficher ou masquer l’overlay flottant", symbolSize: 12)
     private let muteButton = WorkspaceButton(symbol: "mic.fill", help: "Mettre le micro en pause", symbolSize: 12)
     private let settingsButton = WorkspaceButton(symbol: "slider.horizontal.3", help: "Réglages vocaux locaux", symbolSize: 12)
     private let closeButton = WorkspaceButton(symbol: "xmark", help: "Quitter le mode vocal", symbolSize: 10.5)
@@ -754,6 +756,10 @@ final class CTOVoiceBarView: NSView {
         interruptButton.action = #selector(interruptTapped)
         interruptButton.isHidden = true
 
+        overlayButton.target = self
+        overlayButton.action = #selector(overlayTapped)
+        overlayButton.setAccessibilityIdentifier("chatable.voice.overlay")
+
         muteButton.target = self
         muteButton.action = #selector(muteTapped)
         muteButton.setAccessibilityIdentifier("chatable.voice.mute")
@@ -772,7 +778,7 @@ final class CTOVoiceBarView: NSView {
         leftStack.spacing = 8
         leftStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let rightStack = NSStackView(views: [interruptButton, muteButton, settingsButton, closeButton])
+        let rightStack = NSStackView(views: [interruptButton, overlayButton, muteButton, settingsButton, closeButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 4
@@ -789,6 +795,8 @@ final class CTOVoiceBarView: NSView {
             leftStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -10),
             rightStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             rightStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            overlayButton.widthAnchor.constraint(equalToConstant: 26),
+            overlayButton.heightAnchor.constraint(equalToConstant: 26),
             muteButton.widthAnchor.constraint(equalToConstant: 26),
             muteButton.heightAnchor.constraint(equalToConstant: 26),
             settingsButton.widthAnchor.constraint(equalToConstant: 26),
@@ -838,13 +846,18 @@ final class CTOVoiceBarView: NSView {
         WorkspaceTheme.setBorder(self, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
     }
 
+    func updateOverlayActive(_ active: Bool) {
+        overlayButton.contentTintColor = active ? WorkspaceTheme.accent : WorkspaceTheme.muted
+    }
+
     @objc private func muteTapped() { onToggleMute?() }
     @objc private func interruptTapped() { onInterruptSpeech?() }
+    @objc private func overlayTapped() { onToggleOverlay?() }
     @objc private func settingsTapped() { onOpenSettings?(settingsButton) }
     @objc private func closeTapped() { onClose?() }
 }
 
-final class CTOVoiceSettingsController: NSViewController {
+final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     var onPreferencesChanged: ((CTOVoicePreferences) -> Void)?
     var onKeyCaptureActiveChanged: ((Bool) -> Void)?
     var onInstallRuntime: ((@escaping @Sendable (String) -> Void, @escaping @Sendable (Bool, String) -> Void) -> Void)?
@@ -854,10 +867,13 @@ final class CTOVoiceSettingsController: NSViewController {
 
     private let triggerPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let keyBindButton = WorkspaceButton("", emphasized: false)
+    private let reviewPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    private let overlayCheckbox = NSButton(checkboxWithTitle: "Afficher l’overlay flottant sur tout l’écran", target: nil, action: nil)
     private let sttPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let ttsPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let voicePopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let silencePopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    private let vocabField = NSTextField()
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
     private let installButton = WorkspaceButton("Installer le moteur local", emphasized: false)
     private var isCapturingKey = false
@@ -881,7 +897,7 @@ final class CTOVoiceSettingsController: NSViewController {
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 370, height: 315))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 390, height: 405))
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
         view = root
 
@@ -897,6 +913,17 @@ final class CTOVoiceSettingsController: NSViewController {
         keyBindButton.target = self
         keyBindButton.action = #selector(toggleKeyCaptureTapped)
         keyBindButton.toolTip = "Cliquez puis appuyez sur la touche à maintenir pour parler (ex. Option droite, Fn, F5…)"
+
+        for mode in CTOVoiceReviewMode.allCases {
+            reviewPopup.addItem(withTitle: mode.title)
+            reviewPopup.lastItem?.representedObject = mode.rawValue
+        }
+        reviewPopup.target = self
+        reviewPopup.action = #selector(changed)
+
+        overlayCheckbox.target = self
+        overlayCheckbox.action = #selector(changed)
+        overlayCheckbox.font = WorkspaceTheme.ui(12)
 
         for mode in CTOVoiceSTTMode.allCases {
             sttPopup.addItem(withTitle: mode.title)
@@ -930,6 +957,10 @@ final class CTOVoiceSettingsController: NSViewController {
         silencePopup.target = self
         silencePopup.action = #selector(changed)
 
+        vocabField.placeholderString = "Ex: Termiable, Peekaboo, Brefgo, Kipilote…"
+        vocabField.font = WorkspaceTheme.ui(11.5)
+        vocabField.delegate = self
+
         statusLabel.maximumNumberOfLines = 2
         statusLabel.lineBreakMode = .byWordWrapping
 
@@ -940,16 +971,19 @@ final class CTOVoiceSettingsController: NSViewController {
             title,
             row("Déclenchement", triggerPopup),
             row("Touche PTT", keyBindButton),
+            row("Envoi dictée", reviewPopup),
+            overlayCheckbox,
             row("Transcription", sttPopup),
             row("Synthèse vocale", ttsPopup),
             row("Voix Kokoro", voicePopup),
             row("Envoi silence", silencePopup),
+            row("Mots techniques", vocabField),
             statusLabel,
             installButton,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 9
+        stack.spacing = 8
         stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
@@ -981,6 +1015,10 @@ final class CTOVoiceSettingsController: NSViewController {
         if let idx = triggerPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.triggerMode.rawValue }) {
             triggerPopup.selectItem(at: idx)
         }
+        if let idx = reviewPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.reviewMode.rawValue }) {
+            reviewPopup.selectItem(at: idx)
+        }
+        overlayCheckbox.state = preferences.showFloatingOverlay ? .on : .off
         if let idx = sttPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.sttMode.rawValue }) {
             sttPopup.selectItem(at: idx)
         }
@@ -992,6 +1030,9 @@ final class CTOVoiceSettingsController: NSViewController {
         }
         if let idx = silencePopup.itemArray.firstIndex(where: { abs((($0.representedObject as? Double) ?? 0) - preferences.silenceDuration) < 0.15 }) {
             silencePopup.selectItem(at: idx)
+        }
+        if vocabField.stringValue != preferences.customVocabulary {
+            vocabField.stringValue = preferences.customVocabulary
         }
 
         let isPTT = preferences.triggerMode == .pushToTalk
@@ -1006,6 +1047,11 @@ final class CTOVoiceSettingsController: NSViewController {
         parts.append(capabilities.whisperTurbo ? "Whisper Turbo prêt" : "Whisper non installé")
         statusLabel.stringValue = parts.joined(separator: " · ")
         installButton.isHidden = capabilities.sileroVAD && capabilities.kokoro && capabilities.whisperTurbo
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        preferences.customVocabulary = vocabField.stringValue
+        onPreferencesChanged?(preferences)
     }
 
     @objc private func toggleKeyCaptureTapped() {
@@ -1050,6 +1096,10 @@ final class CTOVoiceSettingsController: NSViewController {
         if let raw = triggerPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceTriggerMode(rawValue: raw) {
             preferences.triggerMode = mode
         }
+        if let raw = reviewPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceReviewMode(rawValue: raw) {
+            preferences.reviewMode = mode
+        }
+        preferences.showFloatingOverlay = (overlayCheckbox.state == .on)
         if let raw = sttPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceSTTMode(rawValue: raw) {
             preferences.sttMode = mode
         }
@@ -1062,6 +1112,7 @@ final class CTOVoiceSettingsController: NSViewController {
         if let sec = silencePopup.selectedItem?.representedObject as? Double {
             preferences.silenceDuration = sec
         }
+        preferences.customVocabulary = vocabField.stringValue
         syncControls()
         onPreferencesChanged?(preferences)
     }

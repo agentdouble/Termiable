@@ -15,6 +15,8 @@ public final class ChatableView: NSView {
     public var onOpenWorkerInChatable: ((CTOWorkerRecord) -> Void)?
     public var onOpenWorkerInTerminal: ((CTOWorkerRecord) -> Void)?
     public var onOpenURL: ((URL) -> Void)?
+    /// Called when the user clicks "Ouvrir CTO" on the floating voice overlay to bring this tab to front.
+    public var onFocusTabWindow: (() -> Void)?
     /// Optional provider supplying MimpliControl environment variables (`MIMPLI_CONTROL_CONFIG`, `PATH`, etc.) for local CTO runs.
     public var controlEnvironmentProvider: (() -> [String: String])?
     /// Providers for CTO folder/remote SSH scope management.
@@ -44,6 +46,7 @@ public final class ChatableView: NSView {
     public private(set) var ctoProjects: [CTOProjectEntry] = []
     public private(set) var ctoOrchestrationGuide: (filename: String, content: String)?
     public private(set) var voiceEngine: CTOVoiceEngine?
+    public private(set) var voiceOverlay: CTOVoiceOverlayController?
     public var isVoiceModeActive: Bool { voiceEngine?.phase.isActive == true }
 
     public var programStatus: TerminalProgramStatus? {
@@ -182,6 +185,7 @@ public final class ChatableView: NSView {
         }
         appearanceObservation?.invalidate()
         ctoCompletionDebounceWork?.cancel()
+        voiceOverlay?.hide()
         voiceEngine?.stop()
         ctoManager?.detachAll()
         activeHandle?.detach()
@@ -247,6 +251,7 @@ public final class ChatableView: NSView {
         ctoCompletionDebounceWork?.cancel()
         ctoCompletionDebounceWork = nil
         pendingCTOWorkerCompletions.removeAll()
+        voiceOverlay?.hide()
         voiceEngine?.stop()
         ctoManager?.stopAll()
     }
@@ -900,6 +905,7 @@ public final class ChatableView: NSView {
         ctoVoiceBar.isHidden = true
         ctoVoiceBar.onToggleMute = { [weak self] in self?.voiceEngine?.toggleMute() }
         ctoVoiceBar.onInterruptSpeech = { [weak self] in self?.voiceEngine?.interruptAssistantSpeech() }
+        ctoVoiceBar.onToggleOverlay = { [weak self] in self?.toggleVoiceOverlayVisibility() }
         ctoVoiceBar.onOpenSettings = { [weak self] anchor in self?.presentVoiceSettings(relativeTo: anchor) }
         ctoVoiceBar.onClose = { [weak self] in self?.setVoiceModeEnabled(false) }
 
@@ -1373,6 +1379,7 @@ public final class ChatableView: NSView {
         WorkspaceTheme.setBorder(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
         ctoWorkersStrip.refreshThemeColors()
         ctoVoiceBar.refreshThemeColors()
+        voiceOverlay?.refreshThemeColors()
         WorkspaceTheme.fill(composerOuter, color: WorkspaceTheme.canvas)
         WorkspaceTheme.fill(composerFrame, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
@@ -1648,6 +1655,9 @@ public final class ChatableView: NSView {
                 liveActivity: self.streamingActivity,
                 liveOutput: self.streamingLiveOutput
             )
+            if self.state.mode == .cto, self.isVoiceModeActive {
+                self.voiceOverlay?.updateAssistantResponse(self.streamingBuffer, isStreaming: true)
+            }
             if self.isPinnedToBottom {
                 self.scrollToBottom()
             } else {
@@ -1732,6 +1742,7 @@ public final class ChatableView: NSView {
 
         voiceEngine?.setCTOThinking(false)
         if state.mode == .cto, isVoiceModeActive, let text = completedResponseText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            voiceOverlay?.updateAssistantResponse(text, isStreaming: false)
             voiceEngine?.speakAssistantResponse(text)
         }
 
@@ -2337,6 +2348,7 @@ public final class ChatableView: NSView {
                 guard let self else { return }
                 self.ctoProjects = discovered
                 self.ctoOrchestrationGuide = guide
+                self.syncVoiceVocabulary()
                 self.refreshEmptyState()
             }
         }
@@ -2370,6 +2382,8 @@ public final class ChatableView: NSView {
             activeWorkerPopover?.close()
         }
         let runningNow = workers.filter { $0.status == .running }.count
+        voiceOverlay?.updateActiveWorkersCount(runningNow)
+        syncVoiceVocabulary()
         if (runningNow > 0) != (ctoLastRunningCount > 0) {
             ctoLastRunningCount = runningNow
             onStatusChanged?(programStatus)
@@ -2653,16 +2667,98 @@ public final class ChatableView: NSView {
         if enabled {
             let engine = voiceEngine ?? makeVoiceEngine()
             voiceEngine = engine
+            syncVoiceVocabulary()
             ctoVoiceBar.isHidden = false
             engine.start()
             engine.setCTOThinking(isRunning)
+            if engine.preferences.showFloatingOverlay {
+                let overlay = voiceOverlay ?? makeVoiceOverlay()
+                voiceOverlay = overlay
+                overlay.updateActiveWorkersCount(ctoManager?.runningCount ?? 0)
+                overlay.show()
+                ctoVoiceBar.updateOverlayActive(true)
+            } else {
+                ctoVoiceBar.updateOverlayActive(false)
+            }
             updateVoiceButtonAppearance()
         } else {
             activeVoiceSettingsPopover?.close()
+            voiceOverlay?.hide()
             voiceEngine?.stop()
             ctoVoiceBar.isHidden = true
+            ctoVoiceBar.updateOverlayActive(false)
             updateVoiceButtonAppearance()
         }
+    }
+
+    private func toggleVoiceOverlayVisibility() {
+        guard let engine = voiceEngine, isVoiceModeActive else { return }
+        let overlay = voiceOverlay ?? makeVoiceOverlay()
+        voiceOverlay = overlay
+        let nextVisible = !overlay.isVisible
+        var prefs = engine.preferences
+        prefs.showFloatingOverlay = nextVisible
+        engine.updatePreferences(prefs)
+        if nextVisible {
+            overlay.update(phase: engine.phase, isMuted: engine.isMuted)
+            overlay.updateActiveWorkersCount(ctoManager?.runningCount ?? 0)
+            overlay.show()
+        } else {
+            overlay.hide()
+        }
+        ctoVoiceBar.updateOverlayActive(nextVisible)
+    }
+
+    private func syncVoiceVocabulary() {
+        guard let engine = voiceEngine else { return }
+        var terms: [String] = [state.folderName]
+        terms.append(contentsOf: ctoProjects.map(\.name))
+        if let targets = state.ctoTargets {
+            for t in targets {
+                terms.append(t.label)
+                if let conn = t.connectionName { terms.append(conn) }
+            }
+        }
+        if let workers = ctoManager?.workers {
+            terms.append(contentsOf: workers.map(\.name))
+        }
+        if let conns = availableConnectionsProvider?() {
+            terms.append(contentsOf: conns.map(\.name))
+        }
+        engine.dynamicVocabularyTerms = terms
+    }
+
+    private func makeVoiceOverlay() -> CTOVoiceOverlayController {
+        let overlay = CTOVoiceOverlayController()
+        overlay.onSendDraft = { [weak self] editedText in
+            guard let self else { return }
+            self.voiceEngine?.isSuspendingHotkeys = false
+            self.ctoVoiceBar.updateTranscript("")
+            self.submit(prompt: editedText)
+        }
+        overlay.onCancelDraft = { [weak self] in
+            self?.voiceEngine?.isSuspendingHotkeys = false
+            self?.ctoVoiceBar.updateTranscript("")
+        }
+        overlay.onDraftEditingChanged = { [weak self] editing in
+            self?.voiceEngine?.isSuspendingHotkeys = editing
+        }
+        overlay.onInterruptSpeech = { [weak self] in
+            self?.voiceEngine?.interruptAssistantSpeech()
+        }
+        overlay.onFocusCTO = { [weak self] in
+            self?.onFocusTabWindow?()
+        }
+        overlay.onHideOverlay = { [weak self] in
+            guard let self else { return }
+            self.ctoVoiceBar.updateOverlayActive(false)
+            if let engine = self.voiceEngine {
+                var prefs = engine.preferences
+                prefs.showFloatingOverlay = false
+                engine.updatePreferences(prefs)
+            }
+        }
+        return overlay
     }
 
     private func makeVoiceEngine() -> CTOVoiceEngine {
@@ -2670,20 +2766,38 @@ public final class ChatableView: NSView {
         engine.onPhaseChanged = { [weak self, weak engine] phase in
             guard let self, let engine else { return }
             self.ctoVoiceBar.update(phase: phase, isMuted: engine.isMuted)
+            self.voiceOverlay?.update(phase: phase, isMuted: engine.isMuted)
             if !phase.isActive {
                 self.ctoVoiceBar.isHidden = true
+                self.voiceOverlay?.hide()
             }
             self.updateVoiceButtonAppearance()
         }
         engine.onLiveTranscriptChanged = { [weak self] text in
             self?.ctoVoiceBar.updateTranscript(text)
+            self?.voiceOverlay?.updateLiveTranscript(text)
         }
         engine.onAudioLevelChanged = { [weak self] level in
             self?.ctoVoiceBar.updateLevel(level)
+            self?.voiceOverlay?.updateLevel(level)
         }
         engine.onUtteranceReady = { [weak self] spokenText in
             guard let self else { return }
             self.submit(prompt: spokenText)
+        }
+        engine.onDraftReadyForReview = { [weak self] draftText, mode in
+            guard let self else { return }
+            if self.voiceEngine?.preferences.showFloatingOverlay != false {
+                let overlay = self.voiceOverlay ?? self.makeVoiceOverlay()
+                self.voiceOverlay = overlay
+                overlay.presentEditableDraft(draftText, mode: mode)
+                self.ctoVoiceBar.updateOverlayActive(true)
+            } else if mode == .manual {
+                self.setInputTextProgrammatically(draftText)
+                self.focus()
+            } else {
+                self.submit(prompt: draftText)
+            }
         }
         return engine
     }
@@ -2705,8 +2819,21 @@ public final class ChatableView: NSView {
         let engine = voiceEngine ?? makeVoiceEngine()
         voiceEngine = engine
         let controller = CTOVoiceSettingsController(preferences: engine.preferences, capabilities: engine.capabilities)
-        controller.onPreferencesChanged = { [weak engine] updated in
-            engine?.updatePreferences(updated)
+        controller.onPreferencesChanged = { [weak self, weak engine] updated in
+            guard let self, let engine else { return }
+            engine.updatePreferences(updated)
+            if self.isVoiceModeActive {
+                if updated.showFloatingOverlay {
+                    let overlay = self.voiceOverlay ?? self.makeVoiceOverlay()
+                    self.voiceOverlay = overlay
+                    overlay.update(phase: engine.phase, isMuted: engine.isMuted)
+                    overlay.updateActiveWorkersCount(self.ctoManager?.runningCount ?? 0)
+                    overlay.show()
+                } else {
+                    self.voiceOverlay?.hide()
+                }
+                self.ctoVoiceBar.updateOverlayActive(updated.showFloatingOverlay)
+            }
         }
         controller.onKeyCaptureActiveChanged = { [weak engine] capturing in
             engine?.isSuspendingHotkeys = capturing
@@ -2718,7 +2845,7 @@ public final class ChatableView: NSView {
         popover.contentViewController = controller
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 370, height: 315)
+        popover.contentSize = NSSize(width: 390, height: 405)
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         activeVoiceSettingsPopover = popover
     }

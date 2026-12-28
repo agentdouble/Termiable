@@ -104,6 +104,12 @@ extension WorkspaceController {
                 _ = openExternalURL(url)
             }
         }
+        view.onFocusTabWindow = { [weak self] in
+            guard let self else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.view.window?.makeKeyAndOrderFront(nil)
+            _ = self.selectChatableTab(tab.id)
+        }
         chatableViews[tab.id] = view
         return view
     }

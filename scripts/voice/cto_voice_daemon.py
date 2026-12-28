@@ -151,16 +151,51 @@ class WhisperTurboEngine:
         except Exception as exc:
             self.error = str(exc)
 
-    def transcribe(self, wav_path: str, language: str = "fr") -> str:
+    def transcribe(
+        self, wav_path: str, language: str = "fr", initial_prompt: str = ""
+    ) -> str:
         if not self.available:
             raise RuntimeError(self.error or "mlx-whisper indisponible")
         import mlx_whisper
+        import soundfile as sf
 
-        kwargs = {"path_or_hf_repo": WHISPER_REPO}
+        # Gently normalize quiet microphone captures so Whisper does not misclassify
+        # soft French speech as silence or English whispers.
+        target_path = wav_path
+        normalized_path = None
+        try:
+            audio, sr = sf.read(wav_path, dtype="float32")
+            if audio.size > 0:
+                peak = float(np.max(np.abs(audio)))
+                if 0.003 < peak < 0.35:
+                    gain = min(10.0, 0.7 / peak)
+                    audio = np.clip(audio * gain, -1.0, 1.0)
+                    normalized_path = wav_path + ".norm.wav"
+                    sf.write(normalized_path, audio, sr, subtype="PCM_16")
+                    target_path = normalized_path
+        except Exception:
+            pass
+
+        kwargs = {
+            "path_or_hf_repo": WHISPER_REPO,
+            "task": "transcribe",
+            "temperature": 0.0,
+            "condition_on_previous_text": False,
+        }
         if language:
             kwargs["language"] = language
-        result = mlx_whisper.transcribe(wav_path, **kwargs)
-        return (result.get("text") or "").strip()
+        cleaned_prompt = (initial_prompt or "").strip()
+        if cleaned_prompt:
+            kwargs["initial_prompt"] = cleaned_prompt
+        try:
+            result = mlx_whisper.transcribe(target_path, **kwargs)
+            return (result.get("text") or "").strip()
+        finally:
+            if normalized_path and os.path.exists(normalized_path):
+                try:
+                    os.remove(normalized_path)
+                except OSError:
+                    pass
 
 
 def main() -> int:
@@ -249,7 +284,10 @@ def main() -> int:
             try:
                 wav_path = msg.get("wav_path") or ""
                 language = msg.get("language") or "fr"
-                text = whisper.transcribe(wav_path, language=language)
+                initial_prompt = msg.get("initial_prompt") or ""
+                text = whisper.transcribe(
+                    wav_path, language=language, initial_prompt=initial_prompt
+                )
                 emit({"event": "transcript", "id": req_id, "text": text})
             except Exception as exc:
                 emit({"event": "transcript_error", "id": req_id, "error": str(exc)})
