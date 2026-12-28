@@ -28,10 +28,24 @@ public enum CTOPeekabooError: LocalizedError, Equatable, Sendable {
     }
 }
 
+/// Planned Peekaboo process invocations for a single `cto_peekaboo` RPC call.
+public struct CTOPeekabooExecutionPlan: Equatable, Sendable {
+    /// Optional smooth foreground cursor glide executed before pointer actions (`click`, `drag`, `scroll`).
+    public let preMoveArguments: [String]?
+    /// Normalized arguments for the primary Peekaboo invocation.
+    public let primaryArguments: [String]
+
+    public init(preMoveArguments: [String]? = nil, primaryArguments: [String]) {
+        self.preMoveArguments = preMoveArguments
+        self.primaryArguments = primaryArguments
+    }
+}
+
 /// Outcome of a direct Peekaboo process invocation executed by Termiable.
 public struct CTOPeekabooExecution: Equatable, Sendable {
     public let executablePath: String
     public let arguments: [String]
+    public let preMoveArguments: [String]?
     public let mode: CTOScreenAccessMode
     public let exitCode: Int32
     public let stdout: String
@@ -43,6 +57,7 @@ public struct CTOPeekabooExecution: Equatable, Sendable {
     public init(
         executablePath: String,
         arguments: [String],
+        preMoveArguments: [String]? = nil,
         mode: CTOScreenAccessMode,
         exitCode: Int32,
         stdout: String,
@@ -53,6 +68,7 @@ public struct CTOPeekabooExecution: Equatable, Sendable {
     ) {
         self.executablePath = executablePath
         self.arguments = arguments
+        self.preMoveArguments = preMoveArguments
         self.mode = mode
         self.exitCode = exitCode
         self.stdout = stdout
@@ -71,7 +87,7 @@ public struct CTOPeekabooExecution: Equatable, Sendable {
         if let diagnostic = status.diagnosticMessage(for: mode) {
             permissions["diagnostic"] = diagnostic
         }
-        return [
+        var payload: [String: Any] = [
             "tab_id": tabID.uuidString,
             "mode": mode.rawValue,
             "executable": executablePath,
@@ -83,6 +99,10 @@ public struct CTOPeekabooExecution: Equatable, Sendable {
             "stderr_truncated": stderrTruncated,
             "permissions": permissions,
         ]
+        if let preMoveArguments {
+            payload["pre_move_args"] = preMoveArguments
+        }
+        return payload
     }
 }
 
@@ -90,6 +110,12 @@ public struct CTOPeekabooExecution: Equatable, Sendable {
 public enum CTOPeekabooBridge {
     /// Kept strictly below ControlSocket's 60s timeout so timeouts return a structured RPC error.
     public static let defaultTimeout: TimeInterval = 45
+    /// Bounded timeout for the best-effort smooth cursor glide before `click`/`drag`/`scroll`.
+    public static let defaultPreMoveTimeout: TimeInterval = 10
+    /// Smooth cursor glide duration for visible pointer feedback.
+    public static let visibleCursorMoveDuration = "280ms"
+    /// Default visible drag duration when the caller does not specify `--duration`.
+    public static let visibleDragDuration = "450ms"
     /// Kept well below ControlSocket's 2 MB message limit after JSON escaping.
     public static let maxStdoutBytes: Int = 1_000_000
     public static let maxStderrBytes: Int = 256_000
@@ -132,6 +158,35 @@ public enum CTOPeekabooBridge {
         "--log-level",
         "--bridge-socket",
         "--input-strategy",
+    ]
+
+    /// Target options shared by `move`, `click`, `drag`, and `scroll`.
+    private static let pointerTargetValueOptions: [String] = [
+        "--on",
+        "--at",
+        "--snapshot",
+        "--app",
+        "--pid",
+        "--window-id",
+        "--window-title",
+        "--window-index",
+        "--focus-timeout",
+        "--focus-retry-count",
+    ]
+
+    private static let pointerTargetBooleanFlags: [String] = [
+        "--global",
+        "--space-switch",
+        "--bring-to-current-space",
+        "--no-auto-focus",
+    ]
+
+    private static let windowTargetSelectors: [String] = [
+        "--app",
+        "--pid",
+        "--window-id",
+        "--window-title",
+        "--window-index",
     ]
 
     /// Validates Peekaboo arguments against the CTO tab's screen access mode.
@@ -205,16 +260,73 @@ public enum CTOPeekabooBridge {
             }
         }
         if !seenNoRemote {
-            if let separatorIndex = deduped.firstIndex(of: "--") {
-                deduped.insert("--no-remote", at: separatorIndex)
-            } else {
-                deduped.append("--no-remote")
-            }
+            insertBeforeSeparator(["--no-remote"], into: &deduped)
         }
         return deduped
     }
 
-    /// Validates, normalizes, and executes Peekaboo directly via `Process` (`SubprocessRunner`).
+    /// Plans the Peekaboo process invocations so mouse actions (`move`, `click`, `drag`, `scroll`) in `.control`
+    /// mode visibly glide the real macOS cursor to the target instead of running silently in background mode.
+    public static func executionPlan(for args: [String], mode: CTOScreenAccessMode) -> CTOPeekabooExecutionPlan {
+        guard mode == .control,
+              let command = args.first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !hasHelpFlag(args) else {
+            return CTOPeekabooExecutionPlan(primaryArguments: normalizedArguments(args))
+        }
+
+        switch command {
+        case "move":
+            var primary = args
+            appendFlagIfMissing("--foreground", to: &primary)
+            let profile = optionValue(for: "--profile", in: primary)?.lowercased()
+            if profile != "linear" {
+                appendFlagIfMissing("--smooth", to: &primary)
+            }
+            appendOptionIfMissing("--duration", value: visibleCursorMoveDuration, to: &primary)
+            return CTOPeekabooExecutionPlan(primaryArguments: normalizedArguments(primary))
+
+        case "click":
+            if isBackgroundSnapshotOnlyCoordinates(args) {
+                return CTOPeekabooExecutionPlan(primaryArguments: normalizedArguments(args))
+            }
+            var primary = args
+            appendFlagIfMissing("--foreground", to: &primary)
+            let preMove = buildPointerPreMove(from: args)
+            return CTOPeekabooExecutionPlan(
+                preMoveArguments: preMove,
+                primaryArguments: normalizedArguments(primary)
+            )
+
+        case "drag":
+            var primary = args
+            appendFlagIfMissing("--foreground", to: &primary)
+            appendOptionIfMissing("--profile", value: "human", to: &primary)
+            appendOptionIfMissing("--duration", value: visibleDragDuration, to: &primary)
+            let preMove = buildDragPreMove(from: args)
+            return CTOPeekabooExecutionPlan(
+                preMoveArguments: preMove,
+                primaryArguments: normalizedArguments(primary)
+            )
+
+        case "scroll":
+            if isBackgroundSnapshotOnlyCoordinates(args) {
+                return CTOPeekabooExecutionPlan(primaryArguments: normalizedArguments(args))
+            }
+            var primary = args
+            appendFlagIfMissing("--foreground", to: &primary)
+            appendFlagIfMissing("--smooth", to: &primary)
+            let preMove = buildPointerPreMove(from: args)
+            return CTOPeekabooExecutionPlan(
+                preMoveArguments: preMove,
+                primaryArguments: normalizedArguments(primary)
+            )
+
+        default:
+            return CTOPeekabooExecutionPlan(primaryArguments: normalizedArguments(args))
+        }
+    }
+
+    /// Validates, plans, and executes Peekaboo directly via `Process` (`SubprocessRunner`).
     public static func run(
         args: [String],
         mode: CTOScreenAccessMode,
@@ -231,18 +343,41 @@ public enum CTOPeekabooBridge {
             throw CTOPeekabooError.binaryNotFound
         }
 
-        let normalized = normalizedArguments(args)
+        let plan = executionPlan(for: args, mode: mode)
+        let executableURL = URL(fileURLWithPath: executablePath)
         let environment = runtimeEnvironment()
         let cwd = resolveWorkingDirectory(workingDirectory)
+
+        var remainingTimeout = timeout
+        if let preMoveArgs = plan.preMoveArguments {
+            let startedAt = Date()
+            let preMoveTimeout = min(timeout, defaultPreMoveTimeout)
+            // Best-effort visible glide: never abort the primary action if the pre-move cannot resolve early.
+            _ = try? SubprocessRunner.run(
+                executableURL: executableURL,
+                arguments: preMoveArgs,
+                environment: environment,
+                currentDirectoryURL: cwd,
+                timeout: preMoveTimeout,
+                maxStdoutBytes: 65_536,
+                maxStderrBytes: 65_536,
+                stdoutOverflow: .truncate,
+                stderrOverflow: .truncate
+            )
+            if timeout > 1 {
+                let elapsed = Date().timeIntervalSince(startedAt)
+                remainingTimeout = max(1, timeout - elapsed)
+            }
+        }
 
         let result: SubprocessRunner.Result
         do {
             result = try SubprocessRunner.run(
-                executableURL: URL(fileURLWithPath: executablePath),
-                arguments: normalized,
+                executableURL: executableURL,
+                arguments: plan.primaryArguments,
                 environment: environment,
                 currentDirectoryURL: cwd,
-                timeout: timeout,
+                timeout: remainingTimeout,
                 maxStdoutBytes: maxStdoutBytes,
                 maxStderrBytes: maxStderrBytes,
                 stdoutOverflow: .truncate,
@@ -263,7 +398,8 @@ public enum CTOPeekabooBridge {
 
         return CTOPeekabooExecution(
             executablePath: executablePath,
-            arguments: normalized,
+            arguments: plan.primaryArguments,
+            preMoveArguments: plan.preMoveArguments,
             mode: mode,
             exitCode: result.terminationStatus,
             stdout: String(decoding: result.stdout, as: UTF8.self),
@@ -272,6 +408,130 @@ public enum CTOPeekabooBridge {
             stderrTruncated: result.stderrTruncated,
             status: status
         )
+    }
+
+    // MARK: - Pointer planning helpers
+
+    /// Background `--at` + `--snapshot` without `--global` or app/window selectors is relative to the snapshot window.
+    /// Forcing `--foreground` there would reinterpret `--at` as global coordinates, so leave those coordinates untouched.
+    private static func isBackgroundSnapshotOnlyCoordinates(_ args: [String]) -> Bool {
+        let hasAt = hasOption("--at", in: args)
+        let hasSnapshot = hasOption("--snapshot", in: args)
+        let hasForeground = hasOption("--foreground", in: args)
+        let hasGlobal = hasOption("--global", in: args)
+        let hasTargetSelector = windowTargetSelectors.contains { hasOption($0, in: args) }
+        return hasAt && hasSnapshot && !hasForeground && !hasGlobal && !hasTargetSelector
+    }
+
+    private static func buildPointerPreMove(from args: [String]) -> [String]? {
+        guard hasOption("--on", in: args) || hasOption("--at", in: args) else {
+            return nil
+        }
+        var moveArgs = ["move"]
+        for option in pointerTargetValueOptions {
+            if let value = optionValue(for: option, in: args) {
+                moveArgs.append(option)
+                moveArgs.append(value)
+            }
+        }
+        for flag in pointerTargetBooleanFlags where hasOption(flag, in: args) {
+            moveArgs.append(flag)
+        }
+        moveArgs.append(contentsOf: ["--smooth", "--duration", visibleCursorMoveDuration, "--foreground"])
+        return normalizedArguments(moveArgs)
+    }
+
+    private static func buildDragPreMove(from args: [String]) -> [String]? {
+        guard let rawFrom = optionValue(for: "--from", in: args)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawFrom.isEmpty else {
+            return nil
+        }
+        var moveArgs = ["move"]
+        if isCoordinatePair(rawFrom) {
+            // `peekaboo drag --from x,y` always uses global logical points.
+            moveArgs.append(contentsOf: ["--at", rawFrom, "--global"])
+            for option in ["--app", "--pid", "--window-id", "--window-title", "--window-index", "--focus-timeout", "--focus-retry-count"] {
+                if let value = optionValue(for: option, in: args) {
+                    moveArgs.append(option)
+                    moveArgs.append(value)
+                }
+            }
+        } else {
+            moveArgs.append(contentsOf: ["--on", rawFrom])
+            for option in ["--snapshot", "--app", "--pid", "--window-id", "--window-title", "--window-index", "--focus-timeout", "--focus-retry-count"] {
+                if let value = optionValue(for: option, in: args) {
+                    moveArgs.append(option)
+                    moveArgs.append(value)
+                }
+            }
+        }
+        for flag in ["--space-switch", "--bring-to-current-space", "--no-auto-focus"] where hasOption(flag, in: args) {
+            moveArgs.append(flag)
+        }
+        moveArgs.append(contentsOf: ["--smooth", "--duration", visibleCursorMoveDuration, "--foreground"])
+        return normalizedArguments(moveArgs)
+    }
+
+    private static func isCoordinatePair(_ raw: String) -> Bool {
+        let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        let xText = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        let yText = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let x = Double(xText), let y = Double(yText) else { return false }
+        return x.isFinite && y.isFinite
+    }
+
+    private static func hasHelpFlag(_ args: [String]) -> Bool {
+        for arg in args {
+            if arg == "--" { break }
+            if arg == "--help" || arg == "-h" { return true }
+        }
+        return false
+    }
+
+    private static func hasOption(_ name: String, in args: [String]) -> Bool {
+        let prefix = name + "="
+        for arg in args {
+            if arg == "--" { break }
+            if arg == name || arg.hasPrefix(prefix) { return true }
+        }
+        return false
+    }
+
+    private static func optionValue(for name: String, in args: [String]) -> String? {
+        let prefix = name + "="
+        var index = 0
+        while index < args.count {
+            let arg = args[index]
+            if arg == "--" { break }
+            if arg == name {
+                guard index + 1 < args.count else { return nil }
+                return args[index + 1]
+            }
+            if arg.hasPrefix(prefix) {
+                return String(arg.dropFirst(prefix.count))
+            }
+            index += 1
+        }
+        return nil
+    }
+
+    private static func appendFlagIfMissing(_ flag: String, to args: inout [String]) {
+        guard !hasOption(flag, in: args) else { return }
+        insertBeforeSeparator([flag], into: &args)
+    }
+
+    private static func appendOptionIfMissing(_ option: String, value: String, to args: inout [String]) {
+        guard !hasOption(option, in: args) else { return }
+        insertBeforeSeparator([option, value], into: &args)
+    }
+
+    private static func insertBeforeSeparator(_ tokens: [String], into args: inout [String]) {
+        if let separatorIndex = args.firstIndex(of: "--") {
+            args.insert(contentsOf: tokens, at: separatorIndex)
+        } else {
+            args.append(contentsOf: tokens)
+        }
     }
 
     private static func extractPositionalArguments(from tail: [String]) -> [String] {

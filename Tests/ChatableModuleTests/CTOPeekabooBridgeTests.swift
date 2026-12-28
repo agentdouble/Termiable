@@ -302,6 +302,7 @@ final class CTOPeekabooBridgeTests: XCTestCase {
         XCTAssertTrue(control.contains("mimpli call cto_peekaboo"))
         XCTAssertTrue(control.contains(tabID.uuidString))
         XCTAssertTrue(control.contains(#""args":["click","--on","<element_id>","--json"]"#))
+        XCTAssertTrue(control.contains("déplace automatiquement le curseur"))
         XCTAssertFalse(control.contains("diagnostic Termiable"))
 
         let missingPerms = CTOPeekabooStatus(
@@ -346,5 +347,221 @@ final class CTOPeekabooBridgeTests: XCTestCase {
         XCTAssertTrue(readyController.installRow.isHidden)
         XCTAssertTrue(readyController.screenRow.isHidden)
         XCTAssertTrue(readyController.accessibilityRow.isHidden)
+    }
+
+    // MARK: - Visible foreground cursor movement
+
+    func testExecutionPlanAnimatesMoveVisiblyInForeground() {
+        let basic = CTOPeekabooBridge.executionPlan(for: ["move", "--at", "400,300"], mode: .control)
+        XCTAssertNil(basic.preMoveArguments)
+        XCTAssertEqual(
+            basic.primaryArguments,
+            ["move", "--at", "400,300", "--foreground", "--smooth", "--duration", "280ms", "--no-remote"]
+        )
+
+        let customDuration = CTOPeekabooBridge.executionPlan(
+            for: ["move", "--on", "B1", "--duration=600ms", "--foreground"],
+            mode: .control
+        )
+        XCTAssertEqual(
+            customDuration.primaryArguments,
+            ["move", "--on", "B1", "--duration=600ms", "--foreground", "--smooth", "--no-remote"]
+        )
+
+        let linear = CTOPeekabooBridge.executionPlan(
+            for: ["move", "--at", "100,200", "--profile", "linear"],
+            mode: .control
+        )
+        XCTAssertFalse(linear.primaryArguments.contains("--smooth"))
+        XCTAssertEqual(
+            linear.primaryArguments,
+            ["move", "--at", "100,200", "--profile", "linear", "--foreground", "--duration", "280ms", "--no-remote"]
+        )
+    }
+
+    func testExecutionPlanPreMovesSmoothlyBeforeClickAndPreservesTargeting() {
+        let byElement = CTOPeekabooBridge.executionPlan(
+            for: ["click", "--on", "B1", "--app", "Safari", "--json"],
+            mode: .control
+        )
+        XCTAssertEqual(
+            byElement.preMoveArguments,
+            ["move", "--on", "B1", "--app", "Safari", "--smooth", "--duration", "280ms", "--foreground", "--no-remote"]
+        )
+        XCTAssertEqual(
+            byElement.primaryArguments,
+            ["click", "--on", "B1", "--app", "Safari", "--json", "--foreground", "--no-remote"]
+        )
+
+        let byWindowAt = CTOPeekabooBridge.executionPlan(
+            for: ["click", "--window-id", "42", "--at", "120,240", "--double"],
+            mode: .control
+        )
+        XCTAssertEqual(
+            byWindowAt.preMoveArguments,
+            ["move", "--at", "120,240", "--window-id", "42", "--smooth", "--duration", "280ms", "--foreground", "--no-remote"]
+        )
+        XCTAssertEqual(
+            byWindowAt.primaryArguments,
+            ["click", "--window-id", "42", "--at", "120,240", "--double", "--foreground", "--no-remote"]
+        )
+
+        let byQuery = CTOPeekabooBridge.executionPlan(
+            for: ["click", "Valider", "--app", "Safari"],
+            mode: .control
+        )
+        XCTAssertNil(byQuery.preMoveArguments)
+        XCTAssertEqual(
+            byQuery.primaryArguments,
+            ["click", "Valider", "--app", "Safari", "--foreground", "--no-remote"]
+        )
+
+        // Background snapshot-window coordinates without target selector or --global are kept untouched.
+        let snapshotRelative = CTOPeekabooBridge.executionPlan(
+            for: ["click", "--at", "20,40", "--snapshot", "SNAP1"],
+            mode: .control
+        )
+        XCTAssertNil(snapshotRelative.preMoveArguments)
+        XCTAssertEqual(
+            snapshotRelative.primaryArguments,
+            ["click", "--at", "20,40", "--snapshot", "SNAP1", "--no-remote"]
+        )
+
+        let help = CTOPeekabooBridge.executionPlan(for: ["click", "--help"], mode: .control)
+        XCTAssertNil(help.preMoveArguments)
+        XCTAssertEqual(help.primaryArguments, ["click", "--help", "--no-remote"])
+    }
+
+    func testExecutionPlanPreMovesAndSmoothesDragAndScroll() {
+        let dragByID = CTOPeekabooBridge.executionPlan(
+            for: ["drag", "--from", "B1", "--to", "B2", "--snapshot", "SNAP1", "--json"],
+            mode: .control
+        )
+        XCTAssertEqual(
+            dragByID.preMoveArguments,
+            ["move", "--on", "B1", "--snapshot", "SNAP1", "--smooth", "--duration", "280ms", "--foreground", "--no-remote"]
+        )
+        XCTAssertEqual(
+            dragByID.primaryArguments,
+            ["drag", "--from", "B1", "--to", "B2", "--snapshot", "SNAP1", "--json", "--foreground", "--profile", "human", "--duration", "450ms", "--no-remote"]
+        )
+
+        let dragByCoords = CTOPeekabooBridge.executionPlan(
+            for: ["drag", "--from=100,200", "--to=400,300", "--profile", "linear", "--duration", "1s"],
+            mode: .control
+        )
+        XCTAssertEqual(
+            dragByCoords.preMoveArguments,
+            ["move", "--at", "100,200", "--global", "--smooth", "--duration", "280ms", "--foreground", "--no-remote"]
+        )
+        XCTAssertEqual(
+            dragByCoords.primaryArguments,
+            ["drag", "--from=100,200", "--to=400,300", "--profile", "linear", "--duration", "1s", "--foreground", "--no-remote"]
+        )
+
+        let scrollTargeted = CTOPeekabooBridge.executionPlan(
+            for: ["scroll", "--direction", "down", "--amount", "5", "--on", "B9", "--json"],
+            mode: .control
+        )
+        XCTAssertEqual(
+            scrollTargeted.preMoveArguments,
+            ["move", "--on", "B9", "--smooth", "--duration", "280ms", "--foreground", "--no-remote"]
+        )
+        XCTAssertEqual(
+            scrollTargeted.primaryArguments,
+            ["scroll", "--direction", "down", "--amount", "5", "--on", "B9", "--json", "--foreground", "--smooth", "--no-remote"]
+        )
+
+        let scrollUntargeted = CTOPeekabooBridge.executionPlan(
+            for: ["scroll", "--direction", "up", "--amount", "3"],
+            mode: .control
+        )
+        XCTAssertNil(scrollUntargeted.preMoveArguments)
+        XCTAssertEqual(
+            scrollUntargeted.primaryArguments,
+            ["scroll", "--direction", "up", "--amount", "3", "--foreground", "--smooth", "--no-remote"]
+        )
+
+        // Read-only commands and viewOnly mode are never altered with foreground cursor flags.
+        let viewOnlySee = CTOPeekabooBridge.executionPlan(
+            for: ["see", "--mode", "screen", "--json"],
+            mode: .viewOnly
+        )
+        XCTAssertNil(viewOnlySee.preMoveArguments)
+        XCTAssertEqual(viewOnlySee.primaryArguments, ["see", "--mode", "screen", "--json", "--no-remote"])
+    }
+
+    func testRunExecutesPreMoveBeforeClickAndSurvivesPreMoveFailure() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("termia-peekaboo-premove-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let logFile = dir.appendingPathComponent("invocations.log")
+        let script = dir.appendingPathComponent("fake-peekaboo")
+        let body = """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> "\(logFile.path)"
+        if [ "$1" = "move" ] && [ "$FAIL_PREMOVE" = "1" ]; then
+            echo "move failed" >&2
+            exit 1
+        fi
+        printf '{"ok":true,"cmd":"%s"}\\n' "$1"
+        exit 0
+        """
+        try body.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        let status = CTOPeekabooStatus(
+            executablePath: script.path,
+            screenRecordingGranted: true,
+            accessibilityGranted: true
+        )
+
+        let execution = try CTOPeekabooBridge.run(
+            args: ["click", "--on", "B1", "--json"],
+            mode: .control,
+            workingDirectory: dir.path,
+            statusProvider: { status }
+        )
+        XCTAssertEqual(execution.exitCode, 0)
+        XCTAssertEqual(execution.stdout, "{\"ok\":true,\"cmd\":\"click\"}\n")
+        XCTAssertEqual(
+            execution.preMoveArguments,
+            ["move", "--on", "B1", "--smooth", "--duration", "280ms", "--foreground", "--no-remote"]
+        )
+        let lines = try String(contentsOf: logFile, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        XCTAssertEqual(lines, [
+            "move --on B1 --smooth --duration 280ms --foreground --no-remote",
+            "click --on B1 --json --foreground --no-remote",
+        ])
+
+        let dict = execution.toControlDictionary(tabID: UUID())
+        XCTAssertEqual(
+            dict["pre_move_args"] as? [String],
+            ["move", "--on", "B1", "--smooth", "--duration", "280ms", "--foreground", "--no-remote"]
+        )
+
+        // Even if the best-effort pre-move fails, the primary click still executes and succeeds.
+        try "".write(to: logFile, atomically: true, encoding: .utf8)
+        setenv("FAIL_PREMOVE", "1", 1)
+        defer { unsetenv("FAIL_PREMOVE") }
+
+        let resilient = try CTOPeekabooBridge.run(
+            args: ["click", "--on", "B2", "--json"],
+            mode: .control,
+            workingDirectory: dir.path,
+            statusProvider: { status }
+        )
+        XCTAssertEqual(resilient.exitCode, 0)
+        XCTAssertEqual(resilient.stdout, "{\"ok\":true,\"cmd\":\"click\"}\n")
+        let resilientLines = try String(contentsOf: logFile, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        XCTAssertEqual(resilientLines.count, 2)
+        XCTAssertTrue(resilientLines[0].hasPrefix("move --on B2"))
+        XCTAssertTrue(resilientLines[1].hasPrefix("click --on B2"))
     }
 }
