@@ -809,6 +809,7 @@ public enum CTOPromptBuilder {
         if voiceMode {
             sections.append(voiceConversationalDirective)
         }
+        sections.append("[Consigne] \(workerDisclosureRule)")
         if !isRemoteSSH, let screenDirective = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
             sections.append(screenDirective)
         }
@@ -827,6 +828,9 @@ public enum CTOPromptBuilder {
         sections.append("[Message utilisateur]\n\(userPrompt)")
         return sections.joined(separator: "\n\n")
     }
+
+    /// Keeps the orchestrator from repeating worker settings in its replies: the worker card already shows them.
+    public static let workerDisclosureRule = "Ne précise pas à l’utilisateur quel agent, quel modèle ni quel niveau d’effort tu as utilisé pour lancer un worker : l’interface l’affiche déjà sur la carte du worker. Ne le mentionne que si l’utilisateur le demande explicitement."
 
     public static func systemInstructions(
         tabID: UUID,
@@ -946,6 +950,7 @@ public enum CTOPromptBuilder {
         7. Quand tu attends une décision, termine ton message par une seule question suivie de 2 à 4 options numérotées, une par ligne, la meilleure marquée « (recommandé) ». Termiable les affiche en boutons.
         8. Quand l’utilisateur demande de faire le point, vérifie l’état réel (`git status`, branches non fusionnées, derniers commits, agents en cours) avant de répondre, puis donne au plus trois priorités. Ne lance rien pour ce simple point.
         9. Réponds en français, de façon concise et directe.
+        10. \(workerDisclosureRule)
 
         \(toolingSection)\(workerSettingsSection)\(screenSection)\(voiceSection)
         """

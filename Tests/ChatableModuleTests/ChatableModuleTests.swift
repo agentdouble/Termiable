@@ -30,4 +30,25 @@ final class ChatableModuleTests: XCTestCase {
             .file(query: "Package.sw", range: NSRange(location: 8, length: 11))
         )
     }
+
+    func testOrchestratorIsToldNotToDiscloseWorkerAgentModelOrEffort() {
+        let rule = CTOPromptBuilder.workerDisclosureRule
+        XCTAssertTrue(rule.contains("quel agent, quel modèle ni quel niveau d’effort"))
+        XCTAssertTrue(rule.contains("l’interface l’affiche déjà sur la carte du worker"))
+        XCTAssertTrue(rule.contains("explicitement"))
+
+        for remote in [false, true] {
+            let full = CTOPromptBuilder.systemInstructions(
+                tabID: UUID(), rootDirectory: "/tmp", projects: [], workers: [], isRemoteSSH: remote
+            )
+            XCTAssertTrue(full.contains("10. \(rule)"), "Full CTO instructions must carry the disclosure rule (remote: \(remote))")
+
+            let wrapped = CTOPromptBuilder.wrapUserPrompt(
+                "Bonjour", tabID: UUID(), rootDirectory: "/tmp", projects: [], workers: [],
+                isRemoteSSH: remote, includeFullSystemInstructions: false
+            )
+            XCTAssertTrue(wrapped.contains(rule), "Follow-up turns must carry the disclosure rule (remote: \(remote))")
+            XCTAssertTrue(wrapped.hasSuffix("[Message utilisateur]\nBonjour"))
+        }
+    }
 }
