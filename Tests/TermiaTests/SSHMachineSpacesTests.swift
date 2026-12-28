@@ -319,11 +319,11 @@ final class SSHMachineSpacesTests: XCTestCase {
         // Switching back to Ce Mac hides remote projects and updates the top header badge without moving New.
         controller.selectMachine(nil)
         XCTAssertNil(controller.activeConnectionID)
-        XCTAssertEqual(controller.header.machineName, "Local")
+        XCTAssertEqual(controller.header.machine?.name, "Ce Mac")
         XCTAssertEqual(controller.sidebar.outline.row(forItem: remainingProject), -1)
         controller.selectMachine(radis.id)
         XCTAssertEqual(controller.activeConnectionID, radis.id)
-        XCTAssertEqual(controller.header.machineName, "radis")
+        XCTAssertEqual(controller.header.machine?.name, "radis")
         XCTAssertTrue(controller.sidebar.outline.row(forItem: remainingProject) >= 0)
 
         // Creating a space through the UI flow targeting radis persists connectionID.

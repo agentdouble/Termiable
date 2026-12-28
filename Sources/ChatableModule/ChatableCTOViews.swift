@@ -952,7 +952,7 @@ final class CTOScopePopoverController: NSViewController {
         WorkspaceTheme.setBorder(box, color: WorkspaceTheme.border)
 
         let icon = NSImageView()
-        icon.image = WorkspaceTheme.symbol(target.isRemote ? "network" : "folder", size: 11.5, weight: .medium, color: target.isRemote ? WorkspaceTheme.accent : WorkspaceTheme.muted)
+        icon.image = WorkspaceTheme.symbol(target.isRemote ? MachinePresentation.remoteSymbol : "folder", size: 11.5, weight: .medium, color: target.isRemote ? WorkspaceTheme.accent : WorkspaceTheme.muted)
         icon.setContentHuggingPriority(.required, for: .horizontal)
 
         let nameLabel = WorkspaceTheme.label(target.label, size: 12, color: WorkspaceTheme.text, weight: .medium)
@@ -1022,7 +1022,7 @@ final class CTOScopePopoverController: NSViewController {
             let item = NSMenuItem(title: conn.name, action: #selector(pickRemoteMachine(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = conn
-            item.image = NSImage(systemSymbolName: "network", accessibilityDescription: nil)
+            item.image = NSImage(systemSymbolName: MachinePresentation.remoteSymbol, accessibilityDescription: nil)
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: addSSHButton.bounds.height + 4), in: addSSHButton)
@@ -1046,7 +1046,7 @@ final class CTOScopePopoverController: NSViewController {
             let item = NSMenuItem(title: "\(proj.name)\(suffix)", action: #selector(selectExistingProject(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = proj
-            item.image = NSImage(systemSymbolName: proj.connectionID == nil ? "folder" : "network", accessibilityDescription: nil)
+            item.image = NSImage(systemSymbolName: proj.connectionID == nil ? "folder" : MachinePresentation.remoteSymbol, accessibilityDescription: nil)
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: addProjectButton.bounds.height + 4), in: addProjectButton)

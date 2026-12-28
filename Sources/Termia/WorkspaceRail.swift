@@ -17,7 +17,7 @@ final class WorkspaceRail: NSViewController {
     var onSoftwareFactory: (() -> Void)?
     var onSettings: (() -> Void)?
 
-    let projectsButton = RailButton(symbol: "terminal", help: "Ce Mac")
+    let projectsButton = RailButton(symbol: MachinePresentation.localSymbol, help: MachinePresentation.localName)
     let ctoButton = RailButton(symbol: "point.3.connected.trianglepath.dotted", help: "CTO")
     let kanbanButton = RailButton(symbol: "rectangle.split.3x1", help: "Kanban")
     let factoryButton = RailButton(symbol: "cpu", help: "SoftwareFactory")
@@ -234,7 +234,7 @@ final class WorkspaceRail: NSViewController {
             machineButtons.append(button)
         }
         machineDivider.isHidden = connections.isEmpty
-        projectsButton.toolTip = connections.isEmpty ? "Projets" : "Ce Mac"
+        projectsButton.toolTip = connections.isEmpty ? "Projets" : MachinePresentation.localName
     }
 
     private func refreshActiveHighlight() {
@@ -326,7 +326,7 @@ final class RailMachineButton: NSButton {
         isBordered = false
         setButtonType(.momentaryPushIn)
         toolTip = "\(connection.name) — \(connection.destination)"
-        setAccessibilityLabel(connection.name)
+        setAccessibilityLabel("\(connection.name), machine distante")
         setAccessibilityIdentifier("rail.machine.\(connection.id.uuidString)")
     }
 
@@ -408,14 +408,20 @@ final class RailMachineButton: NSButton {
         }
 
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: WorkspaceTheme.mono(11.5, weight: .bold),
+            .font: WorkspaceTheme.mono(10.5, weight: .bold),
             .foregroundColor: labelColor,
             .kern: 0.4,
         ]
         let text = monogram as NSString
         let size = text.size(withAttributes: attrs)
-        text.draw(at: NSPoint(x: ((bounds.width - size.width) / 2).rounded(),
-                              y: ((bounds.height - size.height) / 2).rounded()),
+        // The server above the initials tells a remote machine from this Mac and from the pages below.
+        let icon = WorkspaceTheme.symbol(MachinePresentation.remoteSymbol, size: 9, weight: .semibold, color: labelColor)
+        let iconSize = icon?.size ?? .zero
+        let top = ((bounds.height - iconSize.height - size.height) / 2).rounded()
+        icon?.draw(in: NSRect(x: ((bounds.width - iconSize.width) / 2).rounded(), y: top,
+                              width: iconSize.width, height: iconSize.height),
+                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        text.draw(at: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: top + iconSize.height),
                   withAttributes: attrs)
     }
 }

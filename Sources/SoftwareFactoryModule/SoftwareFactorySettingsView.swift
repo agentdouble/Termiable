@@ -470,13 +470,13 @@ public final class SoftwareFactorySettingsView: NSStackView {
         let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
         machinePopup.addItem(withTitle: "Ce Mac")
         machinePopup.lastItem?.representedObject = nil
-        machinePopup.lastItem?.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)?
+        machinePopup.lastItem?.image = NSImage(systemSymbolName: MachinePresentation.localSymbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(config)
 
         for conn in connections {
             machinePopup.addItem(withTitle: conn.name)
             machinePopup.lastItem?.representedObject = conn.id
-            machinePopup.lastItem?.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil)?
+            machinePopup.lastItem?.image = NSImage(systemSymbolName: MachinePresentation.remoteSymbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(config)
         }
         if let targetID = store.target.connectionID,

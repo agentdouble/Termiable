@@ -16,7 +16,7 @@ final class WindowPreviewTests: XCTestCase {
             WorkspaceTheme.refresh()
         }
         for mode in [InterfaceAppearance.night, .day] {
-            for scene in ["session", "collapsed", "project", "empty"]
+            for scene in ["session", "collapsed", "project", "remote", "empty"]
                 + ["kanban", "kanban-panel", "kanban-edit", "kanban-compose", "kanban-wide"]
                 + ["cto", "cto-empty", "cto-wide", "factory"]
                 + ["archives"] + SettingsPane.allCases.map({ "settings-\($0.rawValue)" }) {
@@ -126,10 +126,14 @@ final class WindowPreviewTests: XCTestCase {
         ])
         if ["collapsed", "kanban-wide", "cto-wide"].contains(scene) { sidebarItem.isCollapsed = true }
         window.layoutIfNeeded()
+        let radis = SSHConnection(name: "radis", host: "radis.example")
+        let codein = SSHConnection(name: "codein", host: "codein.example")
+        let hasOwnSidebar = ["cto", "kanban", "settings", "archives"].contains { scene.hasPrefix($0) }
+        header.update(machine: hasOwnSidebar ? nil : .init(scene == "remote" ? radis : nil, in: [codein, radis]))
         header.update(sidebarCollapsed: sidebarItem.isCollapsed)
         detail.setSidebarCollapsed(sidebarItem.isCollapsed)
         let detailOriginX = detail.view.convert(detail.view.bounds, to: split.view).minX
-        detail.setHeaderInset(sidebarItem.isCollapsed ? max(0, placement.leading + header.fittingSize.width + 10 - detailOriginX) : 0)
+        detail.setHeaderInset(sidebarItem.isCollapsed ? max(0, placement.leading + WorkspaceHeader.buttonHeight + 10 - detailOriginX) : 0)
 
         switch scene {
         case "session", "collapsed":
@@ -143,6 +147,14 @@ final class WindowPreviewTests: XCTestCase {
             detail.show(terminals: TerminalSplitView(id: UUID(), terminal: view))
         case "project":
             sidebar.update(document, selecting: brefgo)
+            detail.show(placeholder: "Aucune session", button: "Nouvelle session")
+        case "remote":
+            document.connections = [codein, radis]
+            let formable = WorkspaceProject(path: "/srv/formable", connectionID: radis.id)
+            formable.sessions = [SessionRecord(title: "Exports")]
+            document.projects += [formable, WorkspaceProject(path: "/srv/marcelina", connectionID: radis.id)]
+            rail.updateMachines(document.connections, activeConnectionID: radis.id)
+            sidebar.update(document, activeConnectionID: radis.id, selecting: formable.sessions[0])
             detail.show(placeholder: "Aucune session", button: "Nouvelle session")
         case let scene where scene.hasPrefix("kanban"):
             sidebar.update(document)
@@ -183,9 +195,8 @@ final class WindowPreviewTests: XCTestCase {
             default: break
             }
         case let scene where scene.hasPrefix("cto"):
-            let radis = SSHConnection(name: "radis", host: "radis.example")
             let formable = WorkspaceProject(path: "/srv/formable", connectionID: radis.id)
-            document.connections = [radis]
+            document.connections = [codein, radis]
             document.projects.append(formable)
             let data = FileManager.default.temporaryDirectory.appendingPathComponent("cto-preview-\(UUID())", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: data) }

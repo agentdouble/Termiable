@@ -16,6 +16,7 @@ final class CTOSidebarView: NSView {
     var onOpenConversation: ((UUID) -> Void)?
 
     private(set) var projectButtons: [CTOProjectButton] = []
+    private(set) var machineIcons: [NSImageView] = []
     private(set) var addButtons: [UUID?: WorkspaceButton] = [:]
     private(set) var conversationButtons: [SettingsNavigationButton] = []
     private let list = NSStackView()
@@ -78,6 +79,7 @@ final class CTOSidebarView: NSView {
     private func rebuild(accent: (UUID?) -> NSColor) {
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         projectButtons = []
+        machineIcons = []
         addButtons = [:]
         conversationButtons = []
         for section in sections ?? [] {
@@ -91,7 +93,8 @@ final class CTOSidebarView: NSView {
                 addButtons[section.connectionID] = button
                 add = button
             }
-            append(header(section.title, color: color, action: add))
+            append(header(section.title, color: color, action: add,
+                          machine: .init(name: section.title, isRemote: section.connectionID != nil, color: color)))
             for row in section.rows {
                 let button = CTOProjectButton(target: row.target)
                 button.target = self
@@ -120,9 +123,26 @@ final class CTOSidebarView: NSView {
         view.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
     }
 
-    private func header(_ title: String, color: NSColor, action: NSButton?) -> NSView {
+    private func header(_ title: String, color: NSColor, action: NSButton?,
+                        machine: MachinePresentation? = nil) -> NSView {
         let header = NSView()
+        if let machine {
+            // On the axis of the checkboxes, with the name above the folder names.
+            let icon = NSImageView()
+            icon.image = NSImage(systemSymbolName: machine.symbol, accessibilityDescription: nil)
+            icon.symbolConfiguration = .init(pointSize: 11.5, weight: .medium)
+            icon.contentTintColor = color
+            icon.setAccessibilityElement(false)
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(icon)
+            NSLayoutConstraint.activate([
+                icon.centerXAnchor.constraint(equalTo: header.leadingAnchor, constant: CTOProjectButton.checkboxCenter),
+                icon.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            ])
+            machineIcons.append(icon)
+        }
         let label = WorkspaceTheme.label(title, size: 11.5, color: color, weight: .semibold)
+        if let machine { label.setAccessibilityLabel(machine.accessibilityLabel) }
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for child in [label, action].compactMap({ $0 }) as [NSView] {
@@ -132,7 +152,8 @@ final class CTOSidebarView: NSView {
         }
         NSLayoutConstraint.activate([
             header.heightAnchor.constraint(equalToConstant: 26),
-            label.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 8),
+            label.leadingAnchor.constraint(equalTo: header.leadingAnchor,
+                                           constant: machine == nil ? 8 : CTOProjectButton.titleOrigin),
             label.trailingAnchor.constraint(lessThanOrEqualTo: action?.leadingAnchor ?? header.trailingAnchor, constant: -4),
         ])
         action?.trailingAnchor.constraint(equalTo: header.trailingAnchor).isActive = true
@@ -152,6 +173,8 @@ final class CTOSidebarView: NSView {
 
 /// A folder and whether CTO may use it; the whole line switches it.
 final class CTOProjectButton: NSButton {
+    static let checkboxCenter: CGFloat = 15
+    static let titleOrigin: CGFloat = 30
     let scopeTarget: CTOScopeTarget
     var onForget: (() -> Void)?
     private(set) var isOn = false
@@ -216,7 +239,7 @@ final class CTOProjectButton: NSButton {
         // Deux couleurs : la coche se découpe dans la case pleine.
         let checked = NSImage.SymbolConfiguration(paletteColors: [WorkspaceTheme.canvas, WorkspaceTheme.accent])
         if let image = isOn ? symbol?.withSymbolConfiguration(checked) : symbol {
-            image.draw(in: NSRect(x: (15 - image.size.width / 2).rounded(), y: ((bounds.height - image.size.height) / 2).rounded(),
+            image.draw(in: NSRect(x: (Self.checkboxCenter - image.size.width / 2).rounded(), y: ((bounds.height - image.size.height) / 2).rounded(),
                                   width: image.size.width, height: image.size.height))
         }
         let paragraph = NSMutableParagraphStyle()
@@ -226,7 +249,7 @@ final class CTOProjectButton: NSButton {
             .foregroundColor: isOn || hover ? WorkspaceTheme.text : WorkspaceTheme.muted, .paragraphStyle: paragraph,
         ]
         let size = (title as NSString).size(withAttributes: attributes)
-        (title as NSString).draw(in: NSRect(x: 30, y: ((bounds.height - size.height) / 2).rounded(),
-                                            width: max(0, bounds.width - 38), height: size.height), withAttributes: attributes)
+        (title as NSString).draw(in: NSRect(x: Self.titleOrigin, y: ((bounds.height - size.height) / 2).rounded(),
+                                            width: max(0, bounds.width - Self.titleOrigin - 8), height: size.height), withAttributes: attributes)
     }
 }

@@ -8,6 +8,9 @@ struct SessionPresentation {
 enum WorkspaceTab: String {
     case settings, cto, kanban, factory
     case archivedProjects = "archived_projects"
+
+    /// The other pages lend the sidebar to their own navigation, which spans every machine.
+    var keepsProjectTree: Bool { self == .factory }
 }
 
 final class WorkspaceDetail: NSViewController {

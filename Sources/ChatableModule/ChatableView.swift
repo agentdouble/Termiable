@@ -177,7 +177,7 @@ public final class ChatableView: NSView {
         self.connection = connection
         self.transcriptStore = transcriptStore
         self.agentClient = agentClient
-        folderBadge = ChatHeaderPill(symbol: connection == nil ? "folder" : "network")
+        folderBadge = ChatHeaderPill(symbol: connection == nil ? "folder" : MachinePresentation.remoteSymbol)
         super.init(frame: .zero)
         setAccessibilityRole(.group)
         setAccessibilityLabel(state.mode == .cto ? "CTO" : "Chatable")

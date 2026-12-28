@@ -355,14 +355,13 @@ final class WorkspaceController: NSSplitViewController {
         if abs((headerCenterY?.constant ?? 0) - placement.centerFromTop) > 0.5 {
             headerCenterY?.constant = placement.centerFromTop
         }
-        let collapsed = sidebarSplitItem?.isCollapsed == true
-        let detailOriginX = detail.view.convert(detail.view.bounds, to: view).minX
-        if collapsed {
-            header.updateBadgeMaxWidth(140)
-            let headerWidth = max(WorkspaceHeader.buttonHeight, header.fittingSize.width)
-            let inset = max(0, placement.leading + headerWidth + 10 - detailOriginX)
-            detail.setHeaderInset(inset)
+        if sidebarSplitItem?.isCollapsed == true {
+            // The page then starts right after the fixed rail. Its own frame may still be the one it had
+            // beside the open sidebar, which would leave no room for the toggle.
+            let pageOrigin = WorkspaceRail.width + splitView.dividerThickness
+            detail.setHeaderInset(max(0, placement.leading + WorkspaceHeader.buttonHeight + 10 - pageOrigin))
         } else {
+            let detailOriginX = detail.view.convert(detail.view.bounds, to: view).minX
             let minEdge = placement.leading + WorkspaceHeader.buttonHeight + 14
             if detailOriginX > minEdge {
                 header.updateBadgeMaxWidth(detailOriginX - minEdge)
@@ -503,6 +502,15 @@ final class WorkspaceController: NSSplitViewController {
         }
     }
 
+    private func refreshHeader() {
+        let connection = activeConnection
+        let machine = activeTab?.keepsProjectTree ?? true
+            ? MachinePresentation(connection, in: document.connections) : nil
+        header.update(machine: machine,
+                      detail: connection.map { [$0.destination, $0.projectsRoot].joined(separator: " · ") })
+        updateHeaderPlacement()
+    }
+
     func updateSidebar(selecting item: AnyObject?, expanding project: WorkspaceProject? = nil) {
         sessionIndex = WorkspaceSessionIndex(projects: document.projects, sessions: document.sessions,
                                              spaces: document.spaces, connections: document.connections)
@@ -512,10 +520,7 @@ final class WorkspaceController: NSSplitViewController {
             activeConnectionID = effectiveConnectionID(activeConnectionID)
         }
         rail.updateMachines(document.connections, activeConnectionID: activeConnectionID)
-        let activeConnection = activeConnectionID.flatMap { document.connection(withID: $0) }
-        let headerAccent = activeConnectionID.map { WorkspaceMachineAccent.color(for: $0, in: document.connections) } ?? WorkspaceTheme.spark
-        header.update(machine: activeConnection, accentColor: headerAccent)
-        updateHeaderPlacement()
+        refreshHeader()
         sidebar.update(document, activeConnectionID: activeConnectionID, selecting: item, expanding: project)
         if let current = machineSelection(for: sidebar.selection) {
             lastSelectionByMachine[activeConnectionID] = current
@@ -696,6 +701,7 @@ final class WorkspaceController: NSSplitViewController {
         if let activeTab { detail.hideTab(activeTab) }
         activeTab = tab
         composer = nil
+        refreshHeader()
         rail.setActiveTab(tab)
         sidebar.selectTab(tab)
         detail.showTab(tab)
@@ -722,6 +728,7 @@ final class WorkspaceController: NSSplitViewController {
     func leaveTab(restoreSelection: Bool = true) {
         guard let activeTab else { return }
         self.activeTab = nil
+        refreshHeader()
         rail.setActiveTab(nil)
         sidebar.setContext(nil)
         sidebar.leaveTab(restoreSelection: restoreSelection)

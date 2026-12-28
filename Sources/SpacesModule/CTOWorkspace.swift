@@ -186,7 +186,7 @@ public extension WorkspaceDocument {
             guard let id = target.connectionID, connection(withID: id) == nil else { continue }
             orphans[id] = target.connectionName ?? "Machine supprimée"
         }
-        return [section(nil, title: "Ce Mac", isAvailable: true)]
+        return [section(nil, title: MachinePresentation.localName, isAvailable: true)]
             + connections.map { section($0.id, title: $0.name, isAvailable: true) }
             + orphans.sorted { $0.value < $1.value }.map { section($0.key, title: $0.value, isAvailable: false) }
     }

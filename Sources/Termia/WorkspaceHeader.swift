@@ -1,6 +1,6 @@
 import AppKit
 
-/// The sidebar toggle and active machine label, placed right after the traffic lights.
+/// The sidebar toggle and the machine whose projects are listed, placed right after the traffic lights.
 /// Floats above the split view so the New button in the sidebar never shifts vertically when switching machines.
 final class WorkspaceHeader: NSView {
     /// Height of the top bar shared by the sidebar header and the workspace tab strip.
@@ -11,27 +11,44 @@ final class WorkspaceHeader: NSView {
     private static let labelGap: CGFloat = 6
 
     let sidebarToggle = WorkspaceButton(symbol: "sidebar.left", help: "Masquer la barre latérale")
-    let machineLabel = NSTextField(labelWithString: "")
+    let machineLabel = WorkspaceTheme.label("", size: 12, weight: .semibold)
+    let machineIcon = NSImageView()
+    private let machineBadge = NSStackView()
     private var labelMaxWidth: NSLayoutConstraint?
+    private var badgeTrailing: NSLayoutConstraint?
+    private var toggleTrailing: NSLayoutConstraint?
+    private var isSidebarCollapsed = false
 
-    private(set) var machineName = "Local"
+    /// The machine whose projects fill the sidebar; `nil` when the open page brings its own navigation.
+    private(set) var machine: MachinePresentation?
+    var showsMachine: Bool { !machineBadge.isHidden }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        sidebarToggle.translatesAutoresizingMaskIntoConstraints = false
-        machineLabel.translatesAutoresizingMaskIntoConstraints = false
         machineLabel.usesSingleLineMode = true
         machineLabel.maximumNumberOfLines = 1
         machineLabel.lineBreakMode = .byTruncatingTail
         machineLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         machineLabel.setContentHuggingPriority(.required, for: .horizontal)
         machineLabel.setAccessibilityIdentifier("header.machine")
+        machineIcon.setContentHuggingPriority(.required, for: .horizontal)
+        machineIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        machineIcon.setAccessibilityElement(false)
+        machineBadge.orientation = .horizontal
+        machineBadge.alignment = .centerY
+        machineBadge.spacing = 5
+        machineBadge.addArrangedSubview(machineIcon)
+        machineBadge.addArrangedSubview(machineLabel)
 
-        addSubview(sidebarToggle)
-        addSubview(machineLabel)
+        for child in [sidebarToggle, machineBadge] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(child)
+        }
 
-        let maxWidth = machineLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 140)
-        labelMaxWidth = maxWidth
+        labelMaxWidth = machineBadge.widthAnchor.constraint(lessThanOrEqualToConstant: 140)
+        labelMaxWidth?.isActive = true
+        badgeTrailing = machineBadge.trailingAnchor.constraint(equalTo: trailingAnchor)
+        toggleTrailing = sidebarToggle.trailingAnchor.constraint(equalTo: trailingAnchor)
         NSLayoutConstraint.activate([
             sidebarToggle.leadingAnchor.constraint(equalTo: leadingAnchor),
             sidebarToggle.topAnchor.constraint(equalTo: topAnchor),
@@ -39,12 +56,10 @@ final class WorkspaceHeader: NSView {
             sidebarToggle.widthAnchor.constraint(equalToConstant: Self.buttonHeight),
             sidebarToggle.heightAnchor.constraint(equalToConstant: Self.buttonHeight),
 
-            machineLabel.leadingAnchor.constraint(equalTo: sidebarToggle.trailingAnchor, constant: Self.labelGap),
-            machineLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            machineLabel.centerYAnchor.constraint(equalTo: sidebarToggle.centerYAnchor),
-            maxWidth,
+            machineBadge.leadingAnchor.constraint(equalTo: sidebarToggle.trailingAnchor, constant: Self.labelGap),
+            machineBadge.centerYAnchor.constraint(equalTo: sidebarToggle.centerYAnchor),
         ])
-        update(machine: nil, accentColor: WorkspaceTheme.spark)
+        refreshBadge()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -53,19 +68,32 @@ final class WorkspaceHeader: NSView {
         let label = collapsed ? "Afficher la barre latérale" : "Masquer la barre latérale"
         sidebarToggle.toolTip = label
         sidebarToggle.setAccessibilityLabel(label)
+        isSidebarCollapsed = collapsed
+        refreshBadge()
     }
 
-    func update(machine connection: SSHConnection?, accentColor: NSColor) {
-        let name = connection?.name ?? "Local"
-        machineName = name
-        machineLabel.attributedStringValue = NSAttributedString(string: name.uppercased(), attributes: [
-            .font: WorkspaceTheme.mono(10.5, weight: .semibold),
-            .foregroundColor: accentColor,
-            .kern: 0.9,
-        ])
-        machineLabel.toolTip = connection.map { [$0.destination, $0.projectsRoot].joined(separator: " · ") } ?? "Local — Ce Mac"
-        machineLabel.setAccessibilityLabel(name)
-        machineLabel.invalidateIntrinsicContentSize()
+    func update(machine: MachinePresentation?, detail: String? = nil) {
+        self.machine = machine
+        if let machine {
+            machineLabel.stringValue = machine.name
+            machineLabel.textColor = machine.color
+            machineLabel.toolTip = detail
+            machineLabel.setAccessibilityLabel(machine.accessibilityLabel)
+            machineIcon.image = NSImage(systemSymbolName: machine.symbol, accessibilityDescription: nil)
+            machineIcon.symbolConfiguration = .init(pointSize: 11.5, weight: .medium)
+            machineIcon.contentTintColor = machine.color
+        }
+        refreshBadge()
+    }
+
+    /// The badge titles the sidebar: without it, it would float over the page.
+    private func refreshBadge() {
+        let isShown = machine != nil && !isSidebarCollapsed
+        machineBadge.isHidden = !isShown
+        // Hidden views keep their constraints: the header must shrink to its button.
+        badgeTrailing?.isActive = false
+        toggleTrailing?.isActive = false
+        (isShown ? badgeTrailing : toggleTrailing)?.isActive = true
     }
 
     func updateBadgeMaxWidth(_ width: CGFloat) {
