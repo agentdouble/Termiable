@@ -640,6 +640,40 @@ public struct ChatableArchivedConversation: Codable, Equatable, Identifiable, Se
         self.usage = usage
         self.updatedAt = updatedAt
     }
+
+    /// Clean title for lists: strips any redundant `CTO · ` prefix and prefers the first user line
+    /// when the stored title is generic or a short auto-truncated prefix of that line.
+    public var displayTitle: String {
+        let raw = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = raw.hasPrefix("CTO · ") ? String(raw.dropFirst("CTO · ".count)).trimmingCharacters(in: .whitespacesAndNewlines) : raw
+        if let firstLine = firstUserMessageLine {
+            if stripped.isEmpty || stripped == "CTO" || Self.isTruncatedPrefix(stripped, of: firstLine) {
+                return firstLine
+            }
+        }
+        return stripped.isEmpty ? "Conversation" : stripped
+    }
+
+    private var firstUserMessageLine: String? {
+        for message in messages where message.role == .user {
+            let line = message.text
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first(where: { !$0.isEmpty })
+            if let line { return line }
+            if let attachment = message.attachments.first?.filename.trimmingCharacters(in: .whitespacesAndNewlines),
+               !attachment.isEmpty {
+                return attachment
+            }
+        }
+        return nil
+    }
+
+    private static func isTruncatedPrefix(_ candidate: String, of full: String) -> Bool {
+        guard candidate.hasSuffix("…") else { return false }
+        let stem = String(candidate.dropLast())
+        return !stem.isEmpty && full.hasPrefix(stem)
+    }
 }
 
 /// Per-directory conversation archive persisted under `<ChatableDir>/History/<hash>.json`.

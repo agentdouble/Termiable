@@ -160,6 +160,7 @@ public final class ChatableView: NSView {
     private var activeScopePopover: NSPopover?
     var activeSettingsPopover: NSPopover?
     var activeClosedWorkersPopover: NSPopover?
+    var activeHistoryPopover: NSPopover?
     var activeWorkerCardRows: [UUID: [CTOWorkerCardRowView]] = [:]
     private var lastReportedWorkerSignature: [WorkerSidebarSignature] = []
 
@@ -663,6 +664,11 @@ public final class ChatableView: NSView {
     }
 
     public func restoreConversation(_ archived: ChatableArchivedConversation) {
+        activeHistoryPopover?.close()
+        if archived.id == transcript.threadID {
+            focus()
+            return
+        }
         if isRunning { stopCurrentTurn() }
         archiveCurrentConversation()
         var restoredUsageByAgent: [String: ChatableUsageSummary]? = nil
@@ -679,6 +685,7 @@ public final class ChatableView: NSView {
         )
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
+        ctoSystemPromptSentForAgents.removeAll()
         state.agent = archived.agent
         state.conversationIDs = archived.conversationIDs
         state.title = archived.title
@@ -696,6 +703,10 @@ public final class ChatableView: NSView {
 
     public func archivedConversations() -> [ChatableArchivedConversation] {
         transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).load()
+    }
+
+    public func removeArchivedConversation(id: UUID) {
+        transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).remove(id: id)
     }
 
     // MARK: - Layout
@@ -808,7 +819,7 @@ public final class ChatableView: NSView {
         resetButton.action = #selector(resetTapped)
 
         let rightStack = NSStackView(views: isCTO
-            ? [closedWorkersButton, detailedRepliesButton, voiceModeButton, settingsPill, moreButton]
+            ? [closedWorkersButton, historyButton, detailedRepliesButton, voiceModeButton, settingsPill, moreButton]
             : [historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
@@ -1314,7 +1325,7 @@ public final class ChatableView: NSView {
         onTranscriptSaved?(transcript)
     }
 
-    private func archiveCurrentConversation() {
+    func archiveCurrentConversation() {
         guard !transcript.messages.isEmpty else { return }
         let title = state.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? state.title!
@@ -2101,6 +2112,10 @@ public final class ChatableView: NSView {
     }
 
     @objc func historyTapped() {
+        if state.mode == .cto {
+            presentCTOHistory()
+            return
+        }
         archiveCurrentConversation()
         let items = archivedConversations()
         let menu = NSMenu(title: "Historique")
@@ -2128,8 +2143,7 @@ public final class ChatableView: NSView {
             clearItem.target = self
             menu.addItem(clearItem)
         }
-        let anchor = state.mode == .cto ? moreButton : historyButton
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: historyButton.bounds.height + 4), in: historyButton)
     }
 
     @objc private func selectArchivedConversation(_ sender: NSMenuItem) {
@@ -2137,7 +2151,7 @@ public final class ChatableView: NSView {
         restoreConversation(archived)
     }
 
-    @objc private func clearHistoryTapped() {
+    @objc func clearHistoryTapped() {
         transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).clear()
     }
 
@@ -2173,6 +2187,7 @@ public final class ChatableView: NSView {
     @objc func resetTapped() {
         stopCurrentTurn()
         activeWorkerPopover?.close()
+        activeHistoryPopover?.close()
         archiveCurrentConversation()
         let droppedQueuedAttachments = queuedPrompts.flatMap(\.attachments)
         queuedPrompts = []

@@ -460,13 +460,13 @@ final class CTOWorkerLifecycleTests: XCTestCase {
     func testCTOHeaderKeepsOnlyTheEverydayControls() throws {
         let (view, _, _) = try makeView()
         XCTAssertNil(view.agentSelector.superview, "Technical settings live in the popover")
-        XCTAssertNil(view.historyButton.superview)
+        XCTAssertNotNil(view.historyButton.superview)
         XCTAssertNotNil(view.detailedRepliesButton.superview)
         XCTAssertFalse(view.isDetailedRepliesEnabled)
         XCTAssertNotNil(view.voiceModeButton.superview)
         XCTAssertEqual(view.settingsPill.title, "Claude")
         XCTAssertTrue(view.settingsPill.marks.isEmpty)
-        XCTAssertEqual(view.makeMoreMenu().items.map(\.title), ["Nouvelle discussion", "Historique", "Reprendre dans un terminal"])
+        XCTAssertEqual(view.makeMoreMenu().items.map(\.title), ["Nouvelle discussion", "Reprendre dans un terminal"])
 
         view.setCTOWorkerSettings(.init(agent: .codex, isDynamic: true))
         view.setCTOScreenAccessMode(.control)
@@ -550,6 +550,38 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             try write(settings(mixed), "reglages")
             try write(settings(.init(agent: .claude, models: ["claude": "opus"])), "reglages-fixe")
             try write(CTOClosedWorkersController(workers: view.ctoListWorkers() + [record("Export", .cancelled, closedAt: Date(timeIntervalSinceNow: -90_000))]).view, "termines")
+            let currentHistoryID = UUID()
+            let historyEntries: [ChatableArchivedConversation] = [
+                .init(
+                    id: currentHistoryID,
+                    directory: "/tmp/cto",
+                    title: "CTO · Ajouter l’accès à l’histor…",
+                    agent: .claude,
+                    conversationIDs: ["claude": "c-now"],
+                    messages: [.init(role: .user, text: "Ajouter l’accès à l’historique des conversations CTO")],
+                    updatedAt: Date()
+                ),
+                .init(
+                    id: UUID(),
+                    directory: "/tmp/cto",
+                    title: "CTO · Audit des performances SSH",
+                    agent: .codex,
+                    conversationIDs: ["codex": "c-1"],
+                    messages: [.init(role: .user, text: "Audit des performances SSH sur radis")],
+                    updatedAt: Date(timeIntervalSinceNow: -3600)
+                ),
+                .init(
+                    id: UUID(),
+                    directory: "/tmp/cto",
+                    title: "CTO · Migration du store Kanban",
+                    agent: .agy,
+                    conversationIDs: ["agy": "c-2"],
+                    messages: [.init(role: .user, text: "Migration du store Kanban vers SQLite")],
+                    updatedAt: Date(timeIntervalSinceNow: -86_400)
+                ),
+            ]
+            try write(CTOHistoryPopoverController(conversations: historyEntries, currentThreadID: currentHistoryID).view, "historique")
+            try write(CTOHistoryPopoverController(conversations: [], currentThreadID: currentHistoryID).view, "historique-vide")
             try write(CTOWorkerInspectorController(worker: record("Migration", .error)).view, "detail", size: CTOWorkerInspectorController.size)
             try write(CTOWorkerInspectorController(worker: running).view, "detail-en-cours", size: CTOWorkerInspectorController.size)
 

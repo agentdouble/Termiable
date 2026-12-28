@@ -117,6 +117,9 @@ extension ChatableView {
         closedWorkersButton.target = self
         closedWorkersButton.action = #selector(closedWorkersTapped)
 
+        historyButton.toolTip = "Historique des conversations CTO"
+        historyButton.setAccessibilityLabel("Historique des conversations CTO")
+
         moreButton.setAccessibilityIdentifier("chatable.cto.more")
         moreButton.target = self
         moreButton.action = #selector(moreTapped)
@@ -229,6 +232,40 @@ extension ChatableView {
         if state.mode == .cto { presentCTOSettings() } else { effortSelector.performClick(nil) }
     }
 
+    // MARK: History
+
+    func makeCTOHistoryController() -> CTOHistoryPopoverController {
+        archiveCurrentConversation()
+        let controller = CTOHistoryPopoverController(
+            conversations: archivedConversations(),
+            currentThreadID: transcript.threadID
+        )
+        controller.onSelect = { [weak self] archived in
+            self?.restoreConversation(archived)
+        }
+        controller.onRemove = { [weak self, weak controller] id in
+            guard let self else { return }
+            removeArchivedConversation(id: id)
+            controller?.update(conversations: archivedConversations(), currentThreadID: transcript.threadID)
+        }
+        controller.onClearAll = { [weak self, weak controller] in
+            guard let self else { return }
+            clearHistoryTapped()
+            controller?.update(conversations: archivedConversations(), currentThreadID: transcript.threadID)
+        }
+        return controller
+    }
+
+    func presentCTOHistory() {
+        guard state.mode == .cto else { return }
+        activeHistoryPopover?.close()
+        let popover = NSPopover()
+        popover.contentViewController = makeCTOHistoryController()
+        popover.behavior = .transient
+        popover.show(relativeTo: historyButton.bounds, of: historyButton, preferredEdge: .minY)
+        activeHistoryPopover = popover
+    }
+
     // MARK: Occasional actions
 
     func makeMoreMenu() -> NSMenu {
@@ -236,7 +273,6 @@ extension ChatableView {
         menu.autoenablesItems = false
         for (title, symbol, action, enabled) in [
             ("Nouvelle discussion", "arrow.counterclockwise", #selector(resetTapped), resetButton.isEnabled),
-            ("Historique", "clock.arrow.circlepath", #selector(historyTapped), true),
             ("Reprendre dans un terminal", "terminal", #selector(openInTerminalTapped), true),
         ] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
