@@ -47,12 +47,31 @@ public struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendabl
         result.identityFile = identityFile.trimmingCharacters(in: .whitespacesAndNewlines)
         if !result.identityFile.isEmpty {
             result.identityFile = (result.identityFile as NSString).expandingTildeInPath
-            guard result.identityFile.hasPrefix("/"), !result.identityFile.contains("\0") else {
+            guard result.identityFile.hasPrefix("/"),
+                  !result.identityFile.contains("\0"),
+                  !result.identityFile.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
                 throw RemoteFailure("Indiquez le chemin complet de la clé SSH.")
             }
         }
         result.projectsRoot = try Self.folderPath(projectsRoot)
         return result
+    }
+
+    public func validateUniqueness(against existing: [SSHConnection]) throws {
+        let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedHost = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedUser = user.trimmingCharacters(in: .whitespacesAndNewlines)
+        for other in existing where other.id != id {
+            if other.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(normalizedName) == .orderedSame {
+                throw RemoteFailure("Une machine nommée « \(other.name) » existe déjà.")
+            }
+            if other.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedHost,
+               other.user.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedUser,
+               other.port == port {
+                throw RemoteFailure("Cette connexion SSH existe déjà sous le nom « \(other.name) ».")
+            }
+        }
     }
 
     public static func folderPath(_ input: String) throws -> String {
@@ -75,8 +94,12 @@ public struct SSHConnection: Codable, Equatable, Hashable, Identifiable, Sendabl
     }
 }
 
-public struct RemoteFailure: LocalizedError {
+public struct RemoteFailure: LocalizedError, Equatable {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    public let isCancelled: Bool
+    public init(_ message: String, isCancelled: Bool = false) {
+        self.message = message
+        self.isCancelled = isCancelled
+    }
     public var errorDescription: String? { message }
 }

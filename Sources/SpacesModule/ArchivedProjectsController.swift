@@ -9,6 +9,7 @@ import AppKit
 
 public final class ArchivedProjectsController: NSViewController {
     public var onRestore: ((WorkspaceProject) -> Void)?
+    public var onRemove: ((WorkspaceProject) -> Void)?
     private let content = ArchiveDocumentView()
     private var projects: [WorkspaceProject] = []
     private var section: NSStackView?
@@ -86,13 +87,18 @@ public final class ArchivedProjectsController: NSViewController {
         labels.orientation = .vertical
         labels.alignment = .leading
         labels.spacing = 3
+        let remove = WorkspaceButton("Retirer…")
+        remove.setAccessibilityLabel("Retirer \(project.name)")
+        remove.target = self
+        remove.action = #selector(removeProject(_:))
+        remove.identifier = NSUserInterfaceItemIdentifier(project.id.uuidString)
         let restore = WorkspaceButton("Restaurer")
         restore.setAccessibilityLabel("Restaurer \(project.name)")
         restore.target = self
         restore.action = #selector(restoreProject(_:))
         restore.identifier = NSUserInterfaceItemIdentifier(project.id.uuidString)
         let row = NSView()
-        for child in [labels, restore] as [NSView] {
+        for child in [labels, remove, restore] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             row.addSubview(child)
         }
@@ -100,7 +106,9 @@ public final class ArchivedProjectsController: NSViewController {
             labels.leadingAnchor.constraint(equalTo: row.leadingAnchor),
             labels.topAnchor.constraint(equalTo: row.topAnchor),
             labels.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-            labels.trailingAnchor.constraint(lessThanOrEqualTo: restore.leadingAnchor, constant: -12),
+            labels.trailingAnchor.constraint(lessThanOrEqualTo: remove.leadingAnchor, constant: -12),
+            remove.trailingAnchor.constraint(equalTo: restore.leadingAnchor, constant: -8),
+            remove.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             restore.trailingAnchor.constraint(equalTo: row.trailingAnchor),
             restore.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             row.heightAnchor.constraint(greaterThanOrEqualTo: restore.heightAnchor),
@@ -110,6 +118,10 @@ public final class ArchivedProjectsController: NSViewController {
 
     @objc private func restoreProject(_ sender: NSButton) {
         if let project = projects.first(where: { $0.id.uuidString == sender.identifier?.rawValue }) { onRestore?(project) }
+    }
+
+    @objc private func removeProject(_ sender: NSButton) {
+        if let project = projects.first(where: { $0.id.uuidString == sender.identifier?.rawValue }) { onRemove?(project) }
     }
 }
 

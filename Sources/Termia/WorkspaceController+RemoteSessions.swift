@@ -4,10 +4,11 @@ extension WorkspaceController {
     func publishRemoteSession(_ run: WorkspaceSession) {
         guard let connection = run.connection else { return }
         let id = run.record.id
+        let handler = publishRemoteSessionHandler
         do {
             let data = try RemoteSessionCatalog.encode(run.record, projectPath: run.record.remoteProjectPath ?? run.workingDirectory)
             remoteQueue.async {
-                do { try RemoteSessionCatalog.publish(connection, id: id, data: data) }
+                do { try handler(connection, id, data) }
                 catch { NSLog("Mimpli couldn’t publish its remote session: %@", error.localizedDescription) }
             }
         } catch { NSLog("Mimpli couldn’t encode its remote session: %@", error.localizedDescription) }
@@ -41,7 +42,13 @@ extension WorkspaceController {
     }
 
     /// Removing a remote item ends its remote processes. Quitting or Disconnect only detaches.
-    func endRemoteSessions(_ records: [SessionRecord], in project: WorkspaceProject?, then done: @escaping () -> Void) -> Bool {
+    /// If the remote host is unreachable, offers to detach and remove the item locally without
+    /// leaving the user permanently blocked.
+    func endRemoteSessions(
+        _ records: [SessionRecord],
+        in project: WorkspaceProject?,
+        then done: @escaping (_ detachedOffline: Bool) -> Void
+    ) -> Bool {
         let targets: [(SSHConnection, [UUID], UUID)] = records.compactMap { record in
             let id = record.connectionID ?? (record.directory == nil ? project?.connectionID : nil)
             guard let connection = document.connections.first(where: { $0.id == id }) else { return nil }
@@ -53,19 +60,42 @@ extension WorkspaceController {
         let ids = Set(targets.flatMap(\.1))
         guard endingRemotePanes.isDisjoint(with: ids) else { return true }
         endingRemotePanes.formUnion(ids)
+        let terminator = terminateRemoteSessionHandler
         remoteQueue.async { [weak self] in
             let result = Result { for (connection, ids, id) in targets {
-                try RemoteExecution.terminate(connection, panes: ids)
-                try RemoteSessionCatalog.remove(connection, id: id)
+                try terminator(connection, ids, id)
             } }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 endingRemotePanes.subtract(ids)
-                do { try result.get(); done() }
-                catch { showError("Les sessions distantes n’ont pas pu être arrêtées", error) }
+                do {
+                    try result.get()
+                    done(false)
+                } catch {
+                    self.offerLocalRemovalAfterRemoteStopFailure(error) {
+                        done(true)
+                    }
+                }
             }
         }
         return true
+    }
+
+    private func offerLocalRemovalAfterRemoteStopFailure(_ error: Error, onForceLocal: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = "Les sessions distantes n’ont pas pu être arrêtées"
+        alert.informativeText = "\(error.localizedDescription)\n\nVous pouvez tout de même retirer cet élément de \(AppIdentity.displayName) sans arrêter ses processus ni modifier de fichiers sur la machine distante."
+        let force = alert.addButton(withTitle: "Retirer quand même")
+        force.hasDestructiveAction = true
+        force.keyEquivalent = ""
+        alert.addCancelButton()
+        if let window = view.window, window.attachedSheet == nil {
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn { onForceLocal() }
+            }
+        } else {
+            if alert.runModal() == .alertFirstButtonReturn { onForceLocal() }
+        }
     }
 
     func endRemotePanes(_ connection: SSHConnection, ids: [UUID], then done: @escaping () -> Void) {

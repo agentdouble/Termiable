@@ -2,18 +2,26 @@ import AppUI
 import AppKit
 
 public final class ConnectionsSettingsView: NSStackView {
+    public typealias ProbeHandler = (SSHConnection, SubprocessCancellation) throws -> String
+
     private enum TestState {
-        case running, connected, failed(String)
+        case running, connected, cancelled, failed(String)
     }
 
     public var read: () -> [SSHConnection] = { [] }
     public var onSave: ((SSHConnection) throws -> Void)?
     public var onRemove: ((UUID) throws -> Void)?
+    public var describeRemoval: ((SSHConnection) -> String)?
+    public var probe: ProbeHandler = { try RemoteExecution.probe($0, cancellation: $1) }
+
     private var connections: [SSHConnection] = []
     private var tests: [UUID: TestState] = [:]
+    private var testCancellations: [UUID: SubprocessCancellation] = [:]
+    private var testTokens: [UUID: UUID] = [:]
     private let status = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.attention)
     private let queue = DispatchQueue(label: "Mimpli.SSH.Settings", qos: .userInitiated, attributes: .concurrent)
     private var editor: SSHConnectionEditor?
+    private var pendingRemovalObserver: NSObjectProtocol?
 
     public init() {
         super.init(frame: .zero)
@@ -28,9 +36,22 @@ public final class ConnectionsSettingsView: NSStackView {
 
     public required init?(coder: NSCoder) { nil }
 
+    deinit {
+        for cancellation in testCancellations.values {
+            cancellation.cancel()
+        }
+        if let pendingRemovalObserver {
+            NotificationCenter.default.removeObserver(pendingRemovalObserver)
+        }
+    }
+
     public func reload() {
         arrangedSubviews.forEach { removeArrangedSubview($0); $0.removeFromSuperview() }
         connections = read()
+        let activeIDs = Set(connections.map(\.id))
+        for staleID in Array(testCancellations.keys) where !activeIDs.contains(staleID) {
+            cancelTest(for: staleID, updateState: false)
+        }
         if !connections.isEmpty {
             let section = SettingsLayout.section(rows: connections.enumerated().map { row(for: $1, at: $0) })
             addArrangedSubview(section)
@@ -58,28 +79,47 @@ public final class ConnectionsSettingsView: NSStackView {
         let state = WorkspaceTheme.label("", size: 12.5, color: WorkspaceTheme.muted)
         state.lineBreakMode = .byTruncatingTail
         state.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(200), for: .horizontal)
-        let test = WorkspaceButton("Tester")
-        test.setAccessibilityLabel("Tester \(connection.name)")
-        test.action = #selector(testConnection(_:))
+
+        let isRunning: Bool
         switch tests[connection.id] {
         case .running:
+            isRunning = true
             state.stringValue = "Connexion…"
-            test.isEnabled = false
-        case .connected: state.stringValue = "Connecté"
+        case .connected:
+            isRunning = false
+            state.stringValue = "Connecté"
+        case .cancelled:
+            isRunning = false
+            state.stringValue = "Annulé"
         case .failed(let message):
+            isRunning = false
             state.stringValue = "Échec"
             state.textColor = WorkspaceTheme.attention
             state.toolTip = message
-        case nil: break
+        case nil:
+            isRunning = false
         }
+
+        let test = WorkspaceButton(isRunning ? "Annuler" : "Tester")
+        test.setAccessibilityLabel(isRunning ? "Annuler le test de \(connection.name)" : "Tester \(connection.name)")
+        test.action = isRunning ? #selector(cancelConnectionTest(_:)) : #selector(testConnection(_:))
+
         let edit = WorkspaceButton("Modifier…")
         edit.setAccessibilityLabel("Modifier \(connection.name)")
         edit.action = #selector(editConnection(_:))
-        for button in [test, edit] { button.target = self; button.tag = index }
+
+        let remove = WorkspaceButton("Supprimer…")
+        remove.setAccessibilityLabel("Supprimer \(connection.name)")
+        remove.action = #selector(removeConnection(_:))
+
+        for button in [test, edit, remove] {
+            button.target = self
+            button.tag = index
+        }
 
         let identity = NSStackView(views: [badge, name, state])
         identity.spacing = 12
-        let controls = NSStackView(views: [test, edit])
+        let controls = NSStackView(views: [test, edit, remove])
         controls.spacing = 8
         let row = NSView()
         for child in [identity, controls] {
@@ -105,60 +145,146 @@ public final class ConnectionsSettingsView: NSStackView {
         reload()
     }
 
+    private func connection(for sender: NSButton) -> SSHConnection? {
+        guard connections.indices.contains(sender.tag) else { return nil }
+        return connections[sender.tag]
+    }
+
+    private func cancelTest(for id: UUID, updateState: Bool) {
+        testTokens.removeValue(forKey: id)
+        if let active = testCancellations.removeValue(forKey: id) {
+            active.cancel()
+        }
+        if updateState {
+            tests[id] = .cancelled
+        } else {
+            tests[id] = nil
+        }
+    }
+
     @objc private func addConnection() {
         edit(SSHConnection(name: "", host: ""))
     }
 
-    @objc private func editConnection(_ sender: NSButton) { edit(connections[sender.tag]) }
+    @objc private func editConnection(_ sender: NSButton) {
+        guard let connection = connection(for: sender) else { return }
+        edit(connection)
+    }
+
+    @objc private func removeConnection(_ sender: NSButton) {
+        guard let connection = connection(for: sender) else { return }
+        confirmRemoval(of: connection)
+    }
 
     private func edit(_ connection: SSHConnection) {
         guard let window, window.attachedSheet == nil else { return }
-        let editor = SSHConnectionEditor(connection: connection, editing: connections.contains { $0.id == connection.id }) { [weak self] updated in
+        let editing = connections.contains { $0.id == connection.id }
+        let editor = SSHConnectionEditor(connection: connection, editing: editing, probe: probe) { [weak self] updated in
             guard let self, let onSave else { throw RemoteFailure("L’espace de travail est en lecture seule.") }
+            self.cancelTest(for: updated.id, updateState: false)
             try onSave(updated)
-            tests[updated.id] = nil
-            show("")
+            self.tests[updated.id] = nil
+            self.show("")
         }
         self.editor = editor
         editor.begin(for: window) { [weak self] wantsRemoval in
-            self?.editor = nil
-            // The form has to leave the window before the question can take its place.
-            if wantsRemoval { DispatchQueue.main.async { self?.confirmRemoval(of: connection) } }
+            guard let self else { return }
+            self.editor = nil
+            guard wantsRemoval else { return }
+            self.scheduleRemovalConfirmation(of: connection, on: window)
         }
     }
 
-    private func confirmRemoval(of connection: SSHConnection) {
+    /// Presents the confirmation sheet reliably even if AppKit has not yet cleared `attachedSheet`
+    /// on the turn immediately following the editor sheet's completion callback.
+    private func scheduleRemovalConfirmation(of connection: SSHConnection, on window: NSWindow) {
+        if let pendingRemovalObserver {
+            NotificationCenter.default.removeObserver(pendingRemovalObserver)
+            self.pendingRemovalObserver = nil
+        }
+        if window.attachedSheet == nil {
+            DispatchQueue.main.async { [weak self] in
+                self?.confirmRemoval(of: connection)
+            }
+            return
+        }
+        pendingRemovalObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didEndSheetNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            if let observer = self.pendingRemovalObserver {
+                NotificationCenter.default.removeObserver(observer)
+                self.pendingRemovalObserver = nil
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.confirmRemoval(of: connection)
+            }
+        }
+    }
+
+    public func confirmRemoval(of connection: SSHConnection) {
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Supprimer la connexion « \(connection.name) » ?"
-        alert.informativeText = "Rien n’est modifié sur la machine distante."
-        let remove = alert.addButton(withTitle: "Supprimer la connexion")
+        alert.messageText = "Supprimer la machine « \(connection.name) » ?"
+        alert.informativeText = describeRemoval?(connection)
+            ?? "Aucun fichier ne sera supprimé sur la machine distante. Vos clés et votre configuration SSH ne seront pas modifiées."
+        let remove = alert.addButton(withTitle: "Supprimer la machine")
         remove.hasDestructiveAction = true
         remove.keyEquivalent = ""
         alert.addCancelButton()
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }
-            do { try onRemove?(connection.id); tests[connection.id] = nil; show("") }
-            catch { show(error.localizedDescription) }
+            do {
+                guard let onRemove = self.onRemove else {
+                    throw RemoteFailure("L’espace de travail est en lecture seule.")
+                }
+                self.cancelTest(for: connection.id, updateState: false)
+                try onRemove(connection.id)
+                self.tests[connection.id] = nil
+                self.show("")
+            } catch {
+                self.show(error.localizedDescription)
+            }
         }
     }
 
+    @objc private func cancelConnectionTest(_ sender: NSButton) {
+        guard let connection = connection(for: sender) else { return }
+        cancelTest(for: connection.id, updateState: true)
+        show("")
+    }
+
     @objc private func testConnection(_ sender: NSButton) {
-        let connection = connections[sender.tag]
+        guard let connection = connection(for: sender) else { return }
         if case .running = tests[connection.id] { return }
+        let token = UUID()
+        let cancellation = SubprocessCancellation()
+        testTokens[connection.id] = token
+        testCancellations[connection.id] = cancellation
         tests[connection.id] = .running
         show("")
+        let probeHandler = probe
         queue.async { [weak self] in
-            let result = Result { try RemoteExecution.probe(connection) }
+            let result = Result { try probeHandler(connection, cancellation) }
             DispatchQueue.main.async { [weak self] in
-                guard let self, connections.contains(connection) else { return }
+                guard let self, self.testTokens[connection.id] == token else { return }
+                self.testTokens.removeValue(forKey: connection.id)
+                self.testCancellations.removeValue(forKey: connection.id)
+                guard self.connections.contains(connection) else { return }
                 switch result {
                 case .success:
-                    tests[connection.id] = .connected
-                    show("")
+                    self.tests[connection.id] = .connected
+                    self.show("")
                 case .failure(let error):
-                    tests[connection.id] = .failed(error.localizedDescription)
-                    show("\(connection.name) : \(error.localizedDescription)")
+                    if let remote = error as? RemoteFailure, remote.isCancelled {
+                        self.tests[connection.id] = .cancelled
+                        self.show("")
+                    } else {
+                        self.tests[connection.id] = .failed(error.localizedDescription)
+                        self.show("\(connection.name) : \(error.localizedDescription)")
+                    }
                 }
             }
         }

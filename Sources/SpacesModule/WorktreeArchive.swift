@@ -58,7 +58,11 @@ public struct WorktreeArchive: Sendable {
         var info = WorktreeArchiveInfo(entry: entry, path: entry.workspace.rootPath)
         do {
             if entry.connectionID != nil {
-                guard let connection else { throw RemoteFailure("La connexion SSH de l’archive est introuvable.") }
+                guard let connection else {
+                    info.canRemove = true
+                    info.issue = "Connexion SSH introuvable : seule l’entrée d’archive locale sera retirée."
+                    return info
+                }
                 return try RemoteWorktreeArchive.inspect(entry, destination: destination.path,
                                                         references: references, connection: connection, move: move)
             }
@@ -93,7 +97,10 @@ public struct WorktreeArchive: Sendable {
     public func remove(_ entry: ArchivedWorktree, references: [ArchiveReference], connection: SSHConnection? = nil) throws {
         let destination = entry.destination(under: root)
         if entry.connectionID != nil {
-            guard let connection else { throw RemoteFailure("La connexion SSH de l’archive est introuvable.") }
+            guard let connection else {
+                // The SSH connection was removed: drop only the local metadata entry without touching remote files.
+                return
+            }
             try RemoteWorktreeArchive.remove(entry, destination: destination.path, references: references, connection: connection)
             return
         }

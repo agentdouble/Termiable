@@ -28,6 +28,26 @@ public struct CTOWorkspace: Codable, Equatable {
     public mutating func forgetFolder(_ target: CTOScopeTarget) {
         folders.removeAll { $0.isSameFolder(as: target) }
     }
+
+    public mutating func removeReferences(toConnectionID id: UUID) {
+        folders.removeAll { $0.connectionID == id }
+        _ = conversation.removeCTOTargets { $0.connectionID == id }
+    }
+
+    public mutating func renameConnection(id: UUID, to newName: String) {
+        func update(_ targets: inout [CTOScopeTarget]) {
+            for index in targets.indices where targets[index].connectionID == id {
+                let suffix = targets[index].nameWithoutMachine
+                targets[index].connectionName = newName
+                targets[index].label = "\(newName):\(suffix)"
+            }
+        }
+        update(&folders)
+        if var ctoTargets = conversation.ctoTargets {
+            update(&ctoTargets)
+            conversation.ctoTargets = ctoTargets
+        }
+    }
 }
 
 /// One machine of the CTO sidebar with the folders that can be opened to CTO.

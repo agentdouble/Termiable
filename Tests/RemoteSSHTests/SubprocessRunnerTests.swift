@@ -404,4 +404,45 @@ final class SubprocessRunnerTests: XCTestCase {
         XCTAssertEqual(String(decoding: result.stdout, as: UTF8.self), "parent-done")
         XCTAssertLessThan(elapsed, 2.0)
     }
+
+    func testCancellationTerminatesRunningSubprocessPromptly() throws {
+        let cancellation = SubprocessCancellation()
+        let started = Date()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.12) {
+            cancellation.cancel()
+        }
+        XCTAssertThrowsError(
+            try SubprocessRunner.run(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "trap '' TERM; while :; do sleep 0.05; done"],
+                timeout: 10,
+                killGracePeriod: 0.15,
+                cancellation: cancellation
+            )
+        ) { error in
+            XCTAssertEqual(error as? SubprocessRunner.Failure, .cancelled)
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertTrue(cancellation.isCancelled)
+        XCTAssertLessThan(elapsed, 2.0)
+    }
+
+    func testPreCancelledTokenFailsImmediatelyWithoutLaunchingProcess() throws {
+        let directory = try temporaryDirectory()
+        let marker = directory.appendingPathComponent("should-not-exist")
+        let cancellation = SubprocessCancellation()
+        cancellation.cancel()
+
+        XCTAssertThrowsError(
+            try SubprocessRunner.run(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "touch '\(marker.path)'"],
+                timeout: 5,
+                cancellation: cancellation
+            )
+        ) { error in
+            XCTAssertEqual(error as? SubprocessRunner.Failure, .cancelled)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
 }

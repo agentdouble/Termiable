@@ -40,6 +40,8 @@ final class WorkspaceController: NSSplitViewController {
     var lastCTOTabID: UUID?
     var composerConnection: SSHConnection?
     var remoteFolderPicker: RemoteFolderPicker?
+    var connectionEditor: SSHConnectionEditor?
+    var pendingConnectionRemovalObserver: NSObjectProtocol?
     let remoteQueue = DispatchQueue(label: "Mimpli.SSH", qos: .userInitiated)
     var remoteReconnectPolicy = RemoteReconnectPolicy()
     lazy var remotePrepareCoalescer = RemotePrepareCoalescer()
@@ -51,6 +53,13 @@ final class WorkspaceController: NSSplitViewController {
             arguments: connection.arguments(interactive: true)
                 + [RemoteExecution.terminalCommand(directory: directory, paneID: pane.id)]
         )
+    }
+    var publishRemoteSessionHandler: (SSHConnection, UUID, Data) throws -> Void = { connection, id, data in
+        try RemoteSessionCatalog.publish(connection, id: id, data: data)
+    }
+    var terminateRemoteSessionHandler: (SSHConnection, [UUID], UUID) throws -> Void = { connection, paneIDs, sessionID in
+        try RemoteExecution.terminate(connection, panes: paneIDs)
+        try RemoteSessionCatalog.remove(connection, id: sessionID)
     }
     var endingRemotePanes: Set<UUID> = []
     let archiveQueue = DispatchQueue(label: "Mimpli.WorktreeArchives", qos: .utility)
@@ -100,6 +109,9 @@ final class WorkspaceController: NSSplitViewController {
 
     deinit {
         remoteReconnectMonitor?.stop()
+        if let pendingConnectionRemovalObserver {
+            NotificationCenter.default.removeObserver(pendingConnectionRemovalObserver)
+        }
     }
 
     var hasActiveSessions: Bool { runs.values.contains { $0.hasActiveShell } }
@@ -119,41 +131,16 @@ final class WorkspaceController: NSSplitViewController {
 
         detail.settingsPanel.connectionsView.read = { [weak self] in self?.document.connections ?? [] }
         detail.settingsPanel.connectionsView.onSave = { [weak self] connection in
-            guard let self, canSave else { throw RemoteFailure("L’espace de travail est en lecture seule.") }
-            var updated = document
-            if let index = updated.connections.firstIndex(where: { $0.id == connection.id }) {
-                guard !runs.values.contains(where: { $0.connection?.id == connection.id && $0.hasActiveShell }) else {
-                    throw RemoteFailure("Déconnectez les terminaux de cette machine avant de modifier sa connexion.")
-                }
-                let previous = updated.connections[index]
-                if previous.host != connection.host || previous.user != connection.user || previous.port != connection.port {
-                    let referenced = document.spaces.contains { $0.connectionID == connection.id }
-                        || document.projects.contains { $0.connectionID == connection.id }
-                        || (document.sessions + document.projects.flatMap(\.sessions)).contains { $0.connectionID == connection.id }
-                        || document.archivedWorktrees.contains { $0.connectionID == connection.id }
-                    guard !referenced else { throw RemoteFailure("Des projets utilisent cette connexion. Ajoutez une autre connexion pour une machine différente.") }
-                }
-                updated.connections[index] = connection
-            } else { updated.connections.append(connection) }
-            try store.save(updated)
-            document = updated
-            for run in Array(runs.values) where run.connection?.id == connection.id { discardSession(run.record) }
-            syncKanbanConnections()
-            updateSidebar(selecting: sidebar.selection as AnyObject?)
+            guard let self else { throw RemoteFailure("L’espace de travail est en lecture seule.") }
+            try self.saveConnection(connection)
         }
         detail.settingsPanel.connectionsView.onRemove = { [weak self] id in
-            guard let self, canSave else { throw RemoteFailure("L’espace de travail est en lecture seule.") }
-            guard !document.spaces.contains(where: { $0.connectionID == id }),
-                  !document.projects.contains(where: { $0.connectionID == id }),
-                  !(document.sessions + document.projects.flatMap(\.sessions)).contains(where: { $0.connectionID == id }),
-                  !document.archivedWorktrees.contains(where: { $0.connectionID == id }) else {
-                throw RemoteFailure("Retirez d’abord les espaces, projets, sessions et worktrees archivés de cette connexion.")
-            }
-            var updated = document
-            updated.connections.removeAll { $0.id == id }
-            try store.save(updated); document = updated
-            syncKanbanConnections()
-            updateSidebar(selecting: sidebar.selection as AnyObject?)
+            guard let self else { throw RemoteFailure("L’espace de travail est en lecture seule.") }
+            try self.removeConnection(id: id)
+        }
+        detail.settingsPanel.connectionsView.describeRemoval = { [weak self] connection in
+            self?.describeConnectionRemoval(connection)
+                ?? "Aucun fichier ne sera supprimé sur la machine distante. Vos clés et votre configuration SSH ne seront pas modifiées."
         }
 
         sidebar.onAddProject = { [weak self] space, connection in self?.addProject(in: space, on: connection) }
@@ -173,6 +160,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
         sidebar.onArchiveProject = { [weak self] project in self?.setProjectArchived(project, archived: true) }
         detail.archivedProjects.onRestore = { [weak self] project in self?.setProjectArchived(project, archived: false) }
+        detail.archivedProjects.onRemove = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onDrop = { [weak self] drop in self?.performDrop(drop) == true }
         sidebar.onNewSession = { [weak self] project in self?.newSession(in: project) }
         sidebar.onNewIsolatedSession = { [weak self] project in self?.newIsolatedSession(in: project) }
@@ -216,6 +204,8 @@ final class WorkspaceController: NSSplitViewController {
         rail.onNewSpaceForMachine = { [weak self] connection in self?.newSpace(on: connection) }
         rail.onAddProjectForMachine = { [weak self] connection in self?.addProject(in: nil, on: connection) }
         rail.onAttachProjectForMachine = { [weak self] connection in self?.attachProject(in: nil, on: connection) }
+        rail.onEditMachine = { [weak self] connection in self?.editConnectionFromRail(connection) }
+        rail.onRemoveMachine = { [weak self] connection in self?.confirmConnectionRemoval(connection) }
         rail.onCTO = { [weak self] in self?.openCTO() }
         rail.onKanban = { [weak self] in self?.showKanban() }
         rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
@@ -441,6 +431,17 @@ final class WorkspaceController: NSSplitViewController {
             return firstSpace
         }
         return nil
+    }
+
+    func clearMachineMemory(for connectionID: UUID) {
+        lastSelectionByMachine.removeValue(forKey: connectionID)
+        if activeConnectionID == connectionID {
+            activeConnectionID = nil
+        }
+    }
+
+    func fallbackSelectionAfterMachineRemoval() -> AnyObject? {
+        defaultSelection(for: nil)
     }
 
     func selectMachine(_ connectionID: UUID?) {

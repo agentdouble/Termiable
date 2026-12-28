@@ -97,6 +97,8 @@ public enum GitWorktree {
             switch error {
             case .timedOut:
                 throw Failure(message: "La commande Git a dépassé le délai.")
+            case .cancelled:
+                throw Failure(message: "La commande Git a été annulée.")
             case .outputExceededLimit:
                 throw Failure(message: "La sortie de la commande Git dépasse la taille autorisée.")
             case let .launchFailed(message):

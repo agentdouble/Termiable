@@ -9,13 +9,21 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
     private let status = NSTextField(labelWithString: "")
     private let choose = NSButton(title: "Ajouter le projet", target: nil, action: nil)
     private let queue = DispatchQueue(label: "Mimpli.SSH.Folders", qos: .userInitiated)
+    private let loadFolders: (SSHConnection, String, SubprocessCancellation) throws -> RemoteFolder
     private var folder: RemoteFolder?
     private var request = UUID()
+    private var activeCancellation: SubprocessCancellation?
     public var onChoose: ((String) -> Void)?
     public var onClose: (() -> Void)?
 
-    public init(connection: SSHConnection) {
+    public init(
+        connection: SSHConnection,
+        loadFolders: @escaping (SSHConnection, String, SubprocessCancellation) throws -> RemoteFolder = {
+            try RemoteExecution.folders($0, at: $1, cancellation: $2)
+        }
+    ) {
         self.connection = connection
+        self.loadFolders = loadFolders
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 400),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.title = connection.name
@@ -69,6 +77,10 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
 
     public required init?(coder: NSCoder) { nil }
 
+    deinit {
+        activeCancellation?.cancel()
+    }
+
     public func present(on parent: NSWindow) { if let window { parent.beginSheet(window) } }
 
     public func numberOfRows(in tableView: NSTableView) -> Int { folder?.directories.count ?? 0 }
@@ -84,20 +96,28 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
     }
 
     private func load(_ value: String) {
-        let token = UUID(); request = token
+        activeCancellation?.cancel()
+        let token = UUID()
+        let cancellation = SubprocessCancellation()
+        request = token
+        activeCancellation = cancellation
         path.stringValue = value
         choose.isEnabled = false
         status.stringValue = "Connexion…"
+        let loader = loadFolders
         queue.async { [weak self, connection] in
-            let result = Result { try RemoteExecution.folders(connection, at: value) }
+            let result = Result { try loader(connection, value, cancellation) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, request == token else { return }
+                self.activeCancellation = nil
                 switch result {
                 case .success(let value):
                     folder = value; path.stringValue = value.path
                     table.reloadData(); table.deselectAll(nil)
                     choose.isEnabled = true; status.stringValue = ""
-                case .failure(let error): status.stringValue = error.localizedDescription
+                case .failure(let error):
+                    if let remote = error as? RemoteFailure, remote.isCancelled { return }
+                    status.stringValue = error.localizedDescription
                 }
             }
         }
@@ -116,8 +136,11 @@ public final class RemoteFolderPicker: NSWindowController, NSTableViewDataSource
         finish(); onChoose?(selected)
     }
     @objc private func cancelPicker() { finish() }
+    public func cancel() { finish() }
     private func finish() {
         request = UUID()
+        activeCancellation?.cancel()
+        activeCancellation = nil
         if let window { window.sheetParent?.endSheet(window); window.orderOut(nil) }
         onClose?()
     }

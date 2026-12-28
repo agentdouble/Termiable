@@ -129,37 +129,53 @@ extension WorkspaceController {
         }
     }
 
-    func deleteSession(_ record: SessionRecord, remoteStopped: Bool = false) {
+    func deleteSession(_ record: SessionRecord, remoteStopped: Bool = false, detachedOffline: Bool = false) {
         guard canSave, let location = sessionIndex[record.id] else { return }
-        if !remoteStopped, endRemoteSessions([record], in: location.project, then: { [weak self] in
-            self?.deleteSession(record, remoteStopped: true)
+        if !remoteStopped, endRemoteSessions([record], in: location.project, then: { [weak self] offline in
+            self?.deleteSession(record, remoteStopped: true, detachedOffline: offline)
         }) { return }
         let project = location.project
         let siblings = project?.sessions ?? document.sessions
         guard let index = siblings.firstIndex(where: { $0.id == record.id }) else { return }
-        let visibleSiblings = project?.sessions ?? document.sessions.filter { $0.spaceID == record.spaceID }
+        let scopeConnectionID = effectiveConnectionID(record.connectionID)
+        let visibleSiblings = project?.sessions ?? document.sessions.filter {
+            $0.spaceID == record.spaceID && effectiveConnectionID($0.connectionID) == scopeConnectionID
+        }
         let selectionIndex = visibleSiblings.firstIndex { $0.id == record.id } ?? 0
         let wasSelected = isSelected(record)
         let previousSelection = sidebar.selection as AnyObject?
+        let previousSelectedSessionID = document.selectedSessionID
         let previousArchives = document.archivedWorktrees
         if let project { project.sessions.remove(at: index) }
         else { document.sessions.remove(at: index) }
-        retainWorktreeArchives([record], project: project, in: &document)
+        if document.selectedSessionID == record.id {
+            document.selectedSessionID = nil
+        }
+        if !detachedOffline {
+            retainWorktreeArchives([record], project: project, in: &document)
+        }
         do {
             try store.save(document)
         } catch {
             if let project { project.sessions.insert(record, at: index) }
             else { document.sessions.insert(record, at: index) }
+            document.selectedSessionID = previousSelectedSessionID
             document.archivedWorktrees = previousArchives
             showError("La session n’a pas pu être supprimée", error)
             return
         }
 
-        discardSession(record)
-        refreshWorktreeArchives(for: [record])
+        if detachedOffline {
+            detachSessionForRemovedConnection(record)
+        } else {
+            discardSession(record)
+            refreshWorktreeArchives(for: [record])
+        }
         let selection: AnyObject?
         if wasSelected {
-            let remaining = project?.sessions ?? document.sessions.filter { $0.spaceID == record.spaceID }
+            let remaining = project?.sessions ?? document.sessions.filter {
+                $0.spaceID == record.spaceID && effectiveConnectionID($0.connectionID) == scopeConnectionID
+            }
             selection = remaining.isEmpty
                 ? project.map { $0 as AnyObject } ?? document.space(withID: record.spaceID)
                 : remaining[min(selectionIndex, remaining.count - 1)]

@@ -78,6 +78,34 @@ Ne jamais inscrire d’hôte, de clé ou de jeton dans le dépôt.
 
 **Ne pas le lancer si la session en cours ou une session CTO tourne dans Termiable Dev** : la relance la couperait. Dans ce cas, le signaler et laisser Jeremy relancer. Ne jamais arrêter `/Applications/Termiable.app`, qui est la version stable.
 
+## Matrice des fonctionnalités
+
+État de couverture des parcours clés sur macOS :
+
+| Fonctionnalité | Couverture | Tests automatiques | Contrôle manuel / limites |
+| --- | --- | --- | --- |
+| Machines distantes : ajout, modification, validation, doublons, test et annulation | Automatique + manuel | `ConnectionsSettingsTests`, `SSHConnectionTests`, `RemoteConnectionLifecycleTests`, `SubprocessRunnerTests` | Connexion SSH réelle opt-in (`TERMISH_TEST_SSH_HOST`) ; ne jamais tester sur les serveurs ou `~/.ssh` de l’utilisateur |
+| Machines distantes : suppression (rail, Réglages → Connexions, éditeur), hors ligne, nettoyage complet et détachement sans interrompre le travail distant | Automatique | `RemoteConnectionLifecycleTests`, `ConnectionsSettingsTests` | Vérifie la confirmation, le rollback sur échec disque, l’absence d’orphelins et la préservation des fichiers distants/SSH |
+| Machines distantes : erreurs SSH (clé d’hôte modifiée/inconnue, auth refusée, hôte injoignable) et reconnexion | Automatique + manuel | `ConnectionsSettingsTests`, `RemoteReconnectTests`, `RemoteSSHIntegrationTests` (opt-in) | Classification et `StrictHostKeyChecking=yes` vérifiés par doublures ; mise en veille réelle macOS à confirmer à la main |
+| Espaces (création local/SSH, renommage, déplacement, retrait) | Automatique | `SSHMachineSpacesTests`, `WorkspaceDocumentTests`, `WorkspaceMoveTests`, `WorkspaceControlTests`, `RemoteConnectionLifecycleTests` | — |
+| Projets (création, dossier existant, renommage, archivage/restauration, retrait local et SSH hors ligne) | Automatique | `WorkspaceDocumentTests`, `ArchivedProjectsTests`, `WorkspaceControlTests`, `RemoteConnectionLifecycleTests`, `WorktreeArchiveControllerTests` | — |
+| Sessions et terminaux (création, suppression, splits, onglets, reprise locale, titres/états d’agents, moteur VT/PTY) | Automatique | `TerminalCoreTests`, `TerminalModuleTests`, `TerminalSessionTests`, `LocalTerminalRestoreTests`, `SessionTabTests`, `SessionDockTests`, `TerminalSplitViewTests`, `SessionConversationTitleTests`, `AgentConversationResumeTests`, `RemoteConnectionLifecycleTests` | `testRealAGYNegotiates…KittyShiftTab` échoue si `agy` demande la confiance du dossier |
+| Worktrees isolés et archives (création, archivage, vidage local/orphelin) | Automatique + manuel | `GitWorktreeTests`, `WorktreeArchiveTests`, `WorktreeArchiveControllerTests`, `RemoteConnectionLifecycleTests`, `WorktreeArchiveRemoteTests` (opt-in) | Nettoyage d’archive distante sur vrai hôte SSH opt-in |
+| Vue CTO et cibles supplémentaires (activation, dossiers locaux/SSH, oubli, périmètre) | Automatique | `CTOViewTests`, `CTOScopeSidebarTests`, `RemoteConnectionLifecycleTests` | — |
+| Workers CTO (lancement, envoi, arrêt, clôture, suppression, relance, grille dynamique) | Automatique | `CTOWorkerLifecycleTests`, `CTOWorkerSettingsTests`, `ChatableCTOTests`, `RemoteConnectionLifecycleTests` | Exécution réelle d’un CLI agent distant opt-in |
+| Mode vocal CTO (micro, dictée, VAD/barge-in, overlay flottant, voix) | Automatique + manuel | `CTODictationRouterTests`, `CTOPushToTalkGestureTests`, `CTOSpeechFloorTests`, `ChatableCTOTests` | Micro réel, audio haut-parleurs, transparence overlay et autorisations macOS nécessitent un contrôle manuel |
+| Chatable (onglets directs, pièces jointes, file d’attente, historique) | Automatique + manuel | `ChatableTests`, `ChatableModuleTests` | L’action UI « Effacer l’historique de ce dossier » n’a pas encore de test UI dédié |
+| Kanban (création, édition, déplacement, filtres, pause, suppression, vidage idées) | Automatique + manuel | `KanbanTests`, `KanbanClearIdeasTests`, `KanbanModuleTests`, `RemoteKanbanSSHTests`, `RemoteConnectionLifecycleTests` | Synchronisation Kanban SSH sur serveur réel opt-in |
+| SoftwareFactory Hub et réglages | Automatique + manuel | `SoftwareFactoryHubTests`, `SoftwareFactorySettingsTests`, `SoftwareFactoryModuleTests` | Appels `sf rpc` réels (QA, débloqueur, file de fusion) dépendent d’un service `sf` actif |
+| Explorateur de fichiers et Git Diff (création, renommage, corbeille, édition, diff) | Automatique + manuel | `FileExplorerTests`, `GitDiffTests`, `CodeToolsModuleTests`, `FileExplorerSSHTests` (opt-in) | Opérations sur vrai serveur SSH opt-in |
+| Navigateur intégré Chromium/CEF et navigateur agent | Automatique + manuel | `ChromiumTabTests`, `BrowserModuleTests`, `AgentBrowserCoreTests` (opt-in), `scripts/test-chromium-integration.py` (opt-in) | Test intégration Chromium ouvre une fenêtre jetable et peut être sensible sur la persistance cookies |
+| Password for Agents (courtier natif, suppression de compte, déconnexion) | Automatique + manuel | `NativePasswordsTests`, `scripts/test-passwords-integration.py` (opt-in) | Boutons SwiftUI `PasswordPanel` (`Supprimer le compte`, `Déconnecter Mimpli`) non couverts en test UI automatisé |
+| Réglages (recherche, apparence, barre latérale, raccourcis et réinitialisation, dossier projets) | Automatique | `SettingsSearchTests`, `InterfaceAppearanceTests`, `TerminalAppearanceTests`, `ShortcutTests`, `RemoteConnectionLifecycleTests` | — |
+| Pilotage CLI/MCP (`mimpli`) et skills embarqués | Automatique | `WorkspaceControlTests`, `MimpliControlCoreTests`, `SkillInstallerTests` | — |
+| Quotas des agents et accès écran (Peekaboo) | Automatique + manuel | `AgentUsageTests`, `ClaudeUsageCredentialsTests`, `UsageCommandTests` | Autorisations macOS (Enregistrement d’écran, Accessibilité) et renouvellement OAuth réel à vérifier à la main |
+| Fenêtre, rail, barre latérale, glisser-déposer et rendus clair/sombre | Automatique + manuel | `WorkspaceWindowTests`, `SidebarHoverTests`, `SidebarDisclosureTests`, `SidebarDraggingTests`, `SidebarAgentsPanelTests`, `SidebarCreateControlTests`, `WindowPreviewTests` (opt-in) | Relecture visuelle humaine des PNG générés en clair et en sombre |
+| Applications Windows et Linux | Non couvert (macOS) | — | Voir `Windows/TESTING.md` et `Linux/TESTING.md` sur leurs OS dédiés |
+
 ## Avant un commit
 
 - La compilation et la suite complète passent, à l’exception connue ci-dessous.

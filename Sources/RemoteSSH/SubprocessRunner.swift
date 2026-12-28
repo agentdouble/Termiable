@@ -2,6 +2,52 @@ import AppUI
 import Darwin
 import Foundation
 
+/// Thread-safe cancellation token for an in-flight `SubprocessRunner` invocation.
+public final class SubprocessCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var onCancel: (() -> Void)?
+
+    public init() {}
+
+    public var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    public func cancel() {
+        let handler: (() -> Void)?
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            return
+        }
+        cancelled = true
+        handler = onCancel
+        onCancel = nil
+        lock.unlock()
+        handler?()
+    }
+
+    fileprivate func register(_ handler: @escaping () -> Void) -> Bool {
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            return false
+        }
+        onCancel = handler
+        lock.unlock()
+        return true
+    }
+
+    fileprivate func clear() {
+        lock.lock()
+        onCancel = nil
+        lock.unlock()
+    }
+}
+
 /// Runs external macOS subprocesses with bounded stdout/stderr, timeout, and SIGTERM -> SIGKILL escalation.
 public enum SubprocessRunner {
     public static let defaultTimeout: TimeInterval = 30
@@ -30,6 +76,7 @@ public enum SubprocessRunner {
 
     public enum Failure: LocalizedError, Equatable {
         case timedOut(TimeInterval)
+        case cancelled
         case outputExceededLimit(stream: Stream, limit: Int)
         case launchFailed(String)
 
@@ -37,6 +84,8 @@ public enum SubprocessRunner {
             switch self {
             case .timedOut:
                 return "La commande a dépassé le délai."
+            case .cancelled:
+                return "La commande a été annulée."
             case let .outputExceededLimit(stream, limit):
                 return "La sortie \(stream.rawValue) de la commande dépasse la limite de \(limit) octets."
             case let .launchFailed(message):
@@ -110,7 +159,8 @@ public enum SubprocessRunner {
         maxStdoutBytes: Int = defaultMaxStdoutBytes,
         maxStderrBytes: Int = defaultMaxStderrBytes,
         stdoutOverflow: OutputOverflowBehavior = .fail,
-        stderrOverflow: OutputOverflowBehavior = .fail
+        stderrOverflow: OutputOverflowBehavior = .fail,
+        cancellation: SubprocessCancellation? = nil
     ) throws -> Result {
         try runInternal(
             executableURL: executableURL,
@@ -124,6 +174,7 @@ public enum SubprocessRunner {
             maxStderrBytes: maxStderrBytes,
             stdoutOverflow: stdoutOverflow,
             stderrOverflow: stderrOverflow,
+            cancellation: cancellation,
             onResourcesCreated: nil
         )
     }
@@ -140,8 +191,12 @@ public enum SubprocessRunner {
         maxStderrBytes: Int = defaultMaxStderrBytes,
         stdoutOverflow: OutputOverflowBehavior = .fail,
         stderrOverflow: OutputOverflowBehavior = .fail,
+        cancellation: SubprocessCancellation? = nil,
         onResourcesCreated: ((_ process: Process, _ controller: AnyObject, _ stdoutPipe: Pipe, _ stderrPipe: Pipe) -> Void)? = nil
     ) throws -> Result {
+        if cancellation?.isCancelled == true {
+            throw Failure.cancelled
+        }
         let effectiveTimeout = max(0, timeout)
         let effectiveGrace = max(0, killGracePeriod)
         let effectiveMaxStdout = max(0, maxStdoutBytes)
@@ -175,12 +230,22 @@ public enum SubprocessRunner {
         }
         defer {
             process.terminationHandler = nil
+            cancellation?.clear()
         }
 
         do {
             try process.run()
         } catch {
             throw Failure.launchFailed(error.localizedDescription)
+        }
+
+        if let cancellation {
+            let registered = cancellation.register { [weak controller] in
+                controller?.requestTermination(reason: .cancelled)
+            }
+            if !registered {
+                controller.requestTermination(reason: .cancelled)
+            }
         }
 
         let outReader = PipeReader(
@@ -242,6 +307,8 @@ public enum SubprocessRunner {
             switch stopReason {
             case .timedOut:
                 throw Failure.timedOut(effectiveTimeout)
+            case .cancelled:
+                throw Failure.cancelled
             case let .outputExceeded(stream, limit):
                 throw Failure.outputExceededLimit(stream: stream, limit: limit)
             case .stdoutTruncated:
@@ -268,6 +335,7 @@ public enum SubprocessRunner {
 
 private enum StopReason {
     case timedOut
+    case cancelled
     case outputExceeded(SubprocessRunner.Stream, Int)
     case stdoutTruncated
 }
@@ -312,9 +380,14 @@ private final class ProcessController: @unchecked Sendable {
 
     func requestTermination(reason: StopReason) {
         lock.lock()
-        if case .timedOut = reason, exited {
-            lock.unlock()
-            return
+        switch reason {
+        case .timedOut, .cancelled:
+            if exited {
+                lock.unlock()
+                return
+            }
+        case .outputExceeded, .stdoutTruncated:
+            break
         }
         if stopReason == nil {
             stopReason = reason

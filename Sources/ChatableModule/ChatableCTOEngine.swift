@@ -402,6 +402,23 @@ public final class CTOWorkerManager: @unchecked Sendable {
         notifyChanged(persist: true)
     }
 
+    /// Detaches any running handle targeting `connectionID` without cancelling work on the remote host,
+    /// then removes those workers from this tab's local list.
+    @discardableResult
+    public func detachAndRemoveWorkers(forConnectionID connectionID: UUID) -> Int {
+        let matchingIDs = workers.filter { $0.connectionID == connectionID }.map(\.id)
+        guard !matchingIDs.isEmpty else { return 0 }
+        for id in matchingIDs {
+            activeTurnIDs.removeValue(forKey: id)
+            streamingBuffers.removeValue(forKey: id)
+            streamingActivities.removeValue(forKey: id)
+            activeHandles.removeValue(forKey: id)?.detach()
+        }
+        workers.removeAll { $0.connectionID == connectionID }
+        notifyChanged(persist: true)
+        return matchingIDs.count
+    }
+
     public func stopAll(silent: Bool = false) {
         let ids = Array(activeHandles.keys)
         for id in ids {

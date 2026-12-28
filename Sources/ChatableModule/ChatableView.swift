@@ -2852,6 +2852,44 @@ public final class ChatableView: NSView {
         ctoManager?.removeClosedWorkers()
         rebuildTranscript(scrollToBottom: false)
     }
+
+    /// Detaches from any in-flight remote run without cancelling work on the remote host.
+    public var sshConnectionID: UUID? { connection?.id }
+
+    public func detachForRemovedConnection() {
+        voiceOverlay?.hide()
+        voiceEngine?.stop()
+        detachCurrentTurn()
+    }
+
+    /// Removes CTO targets and detaches/removes CTO workers pointing to a deleted SSH connection,
+    /// leaving any running remote processes untouched.
+    public func removeConnectionReferences(_ connectionID: UUID) {
+        guard state.mode == .cto else { return }
+        _ = updateCTOTargets { $0.removeCTOTargets { $0.connectionID == connectionID } }
+        if let removed = ctoManager?.detachAndRemoveWorkers(forConnectionID: connectionID), removed > 0 {
+            rebuildTranscript(scrollToBottom: false)
+        }
+    }
+
+    /// Updates cached machine names on CTO targets after an SSH connection is renamed.
+    public func renameConnectionReferences(_ connectionID: UUID, newName: String) {
+        guard state.mode == .cto, var targets = state.ctoTargets else { return }
+        var changed = false
+        for index in targets.indices where targets[index].connectionID == connectionID {
+            let suffix = targets[index].nameWithoutMachine
+            if targets[index].connectionName != newName || targets[index].label != "\(newName):\(suffix)" {
+                targets[index].connectionName = newName
+                targets[index].label = "\(newName):\(suffix)"
+                changed = true
+            }
+        }
+        guard changed else { return }
+        state.ctoTargets = targets
+        ctoManager?.targets = targets
+        onStateChanged?(state)
+        syncHeader()
+    }
 }
 
 

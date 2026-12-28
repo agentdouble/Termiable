@@ -10,6 +10,8 @@ final class WorkspaceRail: NSViewController {
     var onNewSpaceForMachine: ((SSHConnection) -> Void)?
     var onAddProjectForMachine: ((SSHConnection) -> Void)?
     var onAttachProjectForMachine: ((SSHConnection) -> Void)?
+    var onEditMachine: ((SSHConnection) -> Void)?
+    var onRemoveMachine: ((SSHConnection) -> Void)?
     var onCTO: (() -> Void)?
     var onKanban: (() -> Void)?
     var onSoftwareFactory: (() -> Void)?
@@ -221,6 +223,8 @@ final class WorkspaceRail: NSViewController {
             button.onNewSpace = { [weak self] conn in self?.onNewSpaceForMachine?(conn) }
             button.onAddProject = { [weak self] conn in self?.onAddProjectForMachine?(conn) }
             button.onAttachProject = { [weak self] conn in self?.onAttachProjectForMachine?(conn) }
+            button.onEdit = { [weak self] conn in self?.onEditMachine?(conn) }
+            button.onRemove = { [weak self] conn in self?.onRemoveMachine?(conn) }
             button.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 34),
@@ -307,6 +311,8 @@ final class RailMachineButton: NSButton {
     var onNewSpace: ((SSHConnection) -> Void)?
     var onAddProject: ((SSHConnection) -> Void)?
     var onAttachProject: ((SSHConnection) -> Void)?
+    var onEdit: ((SSHConnection) -> Void)?
+    var onRemove: ((SSHConnection) -> Void)?
     var isActive = false { didSet { needsDisplay = true } }
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
@@ -351,6 +357,11 @@ final class RailMachineButton: NSButton {
         project.target = self
         let folder = menu.addItem(withTitle: "Dossier existant…", action: #selector(attachFolder), keyEquivalent: "")
         folder.target = self
+        menu.addItem(.separator())
+        let edit = menu.addItem(withTitle: "Modifier la connexion…", action: #selector(editMachine), keyEquivalent: "")
+        edit.target = self
+        let remove = menu.addItem(withTitle: "Supprimer la machine…", action: #selector(removeMachine), keyEquivalent: "")
+        remove.target = self
         menu.appearance = NSApp.effectiveAppearance
         return menu
     }
@@ -358,6 +369,8 @@ final class RailMachineButton: NSButton {
     @objc private func createSpace() { onNewSpace?(connection) }
     @objc private func createProject() { onAddProject?(connection) }
     @objc private func attachFolder() { onAttachProject?(connection) }
+    @objc private func editMachine() { onEdit?(connection) }
+    @objc private func removeMachine() { onRemove?(connection) }
 
     override var focusRingMaskBounds: NSRect { bounds }
 

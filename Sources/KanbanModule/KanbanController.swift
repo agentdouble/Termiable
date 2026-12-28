@@ -906,8 +906,10 @@ public final class KanbanController: NSViewController {
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = "Cette suppression est définitive."
-        alert.addButton(withTitle: action).hasDestructiveAction = true
-        alert.addButton(withTitle: "Annuler").keyEquivalent = "\u{1b}"
+        let destructive = alert.addButton(withTitle: action)
+        destructive.hasDestructiveAction = true
+        destructive.keyEquivalent = ""
+        alert.addCancelButton()
         alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { perform() } }
     }
 

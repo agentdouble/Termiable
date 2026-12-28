@@ -77,11 +77,9 @@ extension WorkspaceController {
         }
         let selected = sidebar.selection as AnyObject?
         let removesSelection = selected === space
-        let fallback: AnyObject? = document.activeProjects.first(where: { $0.connectionID == space.connectionID }).map { $0 as AnyObject }
-            ?? document.spaces.first(where: { $0.connectionID == space.connectionID })
+        let fallback: AnyObject? = document.activeProjects.first(where: { effectiveConnectionID($0.connectionID) == effectiveConnectionID(space.connectionID) }).map { $0 as AnyObject }
+            ?? document.spaces.first(where: { effectiveConnectionID($0.connectionID) == effectiveConnectionID(space.connectionID) })
             ?? space.connectionID.flatMap { sidebar.machineNode(for: $0) }
-            ?? document.activeProjects.first.map { $0 as AnyObject }
-            ?? document.spaces.first
         updateSidebar(selecting: removesSelection ? fallback : selected)
         render(focus: removesSelection)
     }
@@ -110,6 +108,11 @@ extension WorkspaceController {
     }
 
     func createSpace(named name: String) {
+        guard canSave else { return }
+        if let targetConnection = composerConnection, document.connection(withID: targetConnection.id) == nil {
+            showError("L’espace n’a pas pu être créé", RemoteFailure("La connexion SSH sélectionnée n’existe plus."))
+            return
+        }
         do {
             let space = try WorkspaceSpace(name: name, connectionID: composerConnection?.id)
             var updated = document
@@ -402,9 +405,8 @@ extension WorkspaceController {
             let selected = sidebar.selection as AnyObject?
             let selectionIsArchived = selected === project || project.sessions.contains { $0 === selected }
             let fallback = document.space(withID: project.spaceID) as AnyObject?
-                ?? document.activeProjects.first(where: { $0.connectionID == project.connectionID })
+                ?? document.activeProjects.first(where: { effectiveConnectionID($0.connectionID) == effectiveConnectionID(project.connectionID) })
                 ?? project.connectionID.flatMap { sidebar.machineNode(for: $0) }
-                ?? document.activeProjects.first
             if selectionIsArchived { composer = nil }
             updateSidebar(selecting: selectionIsArchived ? fallback : selected)
             render()
@@ -467,14 +469,19 @@ extension WorkspaceController {
         }
     }
 
-    func removeProject(_ project: WorkspaceProject, remoteStopped: Bool = false) {
-        if !remoteStopped, endRemoteSessions(project.sessions, in: project, then: { [weak self] in
-            self?.removeProject(project, remoteStopped: true)
+    func removeProject(_ project: WorkspaceProject, remoteStopped: Bool = false, detachedOffline: Bool = false) {
+        if !remoteStopped, endRemoteSessions(project.sessions, in: project, then: { [weak self] offline in
+            self?.removeProject(project, remoteStopped: true, detachedOffline: offline)
         }) { return }
         guard let index = document.projects.firstIndex(where: { $0 === project }) else { return }
         var updated = document
         updated.projects.remove(at: index)
-        retainWorktreeArchives(project.sessions, project: project, in: &updated)
+        if let selectedID = updated.selectedSessionID, project.sessions.contains(where: { $0.id == selectedID }) {
+            updated.selectedSessionID = nil
+        }
+        if !detachedOffline {
+            retainWorktreeArchives(project.sessions, project: project, in: &updated)
+        }
         do {
             try store.save(updated)
         } catch {
@@ -489,17 +496,23 @@ extension WorkspaceController {
         let selection: AnyObject?
         if removesSelection {
             selection = updated.space(withID: project.spaceID).map { $0 as AnyObject }
-                ?? updated.activeProjects.first(where: { $0.connectionID == project.connectionID }).map { $0 as AnyObject }
+                ?? updated.activeProjects.first(where: { effectiveConnectionID($0.connectionID) == effectiveConnectionID(project.connectionID) }).map { $0 as AnyObject }
                 ?? project.connectionID.flatMap { sidebar.machineNode(for: $0) }
-                ?? updated.activeProjects.first.map { $0 as AnyObject }
-                ?? updated.spaces.first
         } else {
             selection = previousSelection as AnyObject?
         }
 
         document = updated
-        for record in project.sessions { discardSession(record) }
-        refreshWorktreeArchives(for: project.sessions)
+        for record in project.sessions {
+            if detachedOffline {
+                detachSessionForRemovedConnection(record)
+            } else {
+                discardSession(record)
+            }
+        }
+        if !detachedOffline {
+            refreshWorktreeArchives(for: project.sessions)
+        }
         updateSidebar(selecting: selection)
         render(focus: removesSelection)
     }

@@ -14,13 +14,21 @@ public struct RemoteFolder: Decodable {
 public enum RemoteExecution {
     public static let pathSetup = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
 
-    public static func run(_ connection: SSHConnection, command: String, timeout: TimeInterval = 25, input: Data? = nil) throws -> Data {
+    public static func run(
+        _ connection: SSHConnection,
+        command: String,
+        timeout: TimeInterval = 25,
+        input: Data? = nil,
+        cancellation: SubprocessCancellation? = nil
+    ) throws -> Data {
         let connection = try connection.validated()
         return try runProcess(
             executableURL: URL(fileURLWithPath: "/usr/bin/ssh"),
             arguments: connection.arguments(interactive: false) + [pathSetup + command],
             timeout: timeout,
-            input: input
+            input: input,
+            cancellation: cancellation,
+            classifySSHErrors: true
         )
     }
 
@@ -31,7 +39,9 @@ public enum RemoteExecution {
         input: Data? = nil,
         killGracePeriod: TimeInterval = SubprocessRunner.defaultKillGracePeriod,
         maxStdoutBytes: Int = SubprocessRunner.defaultMaxStdoutBytes,
-        maxStderrBytes: Int = SubprocessRunner.defaultMaxStderrBytes
+        maxStderrBytes: Int = SubprocessRunner.defaultMaxStderrBytes,
+        cancellation: SubprocessCancellation? = nil,
+        classifySSHErrors: Bool = false
     ) throws -> Data {
         // A file avoids pipe deadlocks and argv limits when an editor saves over SSH.
         var inputURL: URL?
@@ -59,12 +69,15 @@ public enum RemoteExecution {
                 maxStdoutBytes: maxStdoutBytes,
                 maxStderrBytes: maxStderrBytes,
                 stdoutOverflow: .fail,
-                stderrOverflow: .fail
+                stderrOverflow: .fail,
+                cancellation: cancellation
             )
         } catch let error as SubprocessRunner.Failure {
             switch error {
             case .timedOut:
                 throw RemoteFailure("La requête SSH a dépassé le délai. Vérifiez que la machine est en ligne.")
+            case .cancelled:
+                throw RemoteFailure("Connexion annulée.", isCancelled: true)
             case .outputExceededLimit:
                 throw RemoteFailure("La sortie de la commande distante dépasse la taille autorisée.")
             case let .launchFailed(message):
@@ -74,12 +87,63 @@ public enum RemoteExecution {
 
         guard result.terminationStatus == 0 else {
             let message = String(decoding: result.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if classifySSHErrors {
+                throw RemoteFailure(describeSSHFailure(stderr: message, status: result.terminationStatus))
+            }
             throw RemoteFailure(message.isEmpty ? "La commande distante a échoué (\(result.terminationStatus))." : message)
         }
         return result.stdout
     }
 
-    public static func folders(_ connection: SSHConnection, at path: String) throws -> RemoteFolder {
+    public static func describeSSHFailure(stderr: String, status: Int32) -> String {
+        let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower.contains("remote host identification has changed")
+            || (lower.contains("host key for") && lower.contains("has changed"))
+            || lower.contains("offending ") {
+            return "La clé d’hôte de cette machine a changé. Par sécurité, la connexion est refusée : vérifiez l’empreinte du serveur et mettez à jour ~/.ssh/known_hosts."
+        }
+        if lower.contains("host key verification failed")
+            || lower.contains("the authenticity of host")
+            || (lower.contains("no ") && lower.contains("host key is known for")) {
+            return "Clé d’hôte inconnue. Vérifiez l’empreinte de la machine et enregistrez-la dans ~/.ssh/known_hosts avant de vous connecter."
+        }
+        if status == 255 {
+            if lower.contains("no such identity")
+                || (lower.contains("load key")
+                    && (lower.contains("no such file") || lower.contains("invalid format")
+                        || lower.contains("permission denied") || lower.contains("bad permissions")))
+                || lower.contains("unprotected private key file") {
+                return "Clé SSH introuvable, illisible ou aux permissions trop larges. Vérifiez le chemin et les droits de la clé."
+            }
+            if lower.contains("permission denied")
+                || lower.contains("too many authentication failures")
+                || lower.contains("authentication failed") {
+                return "Authentification SSH refusée. Vérifiez le nom d’utilisateur, la clé SSH ou votre agent SSH."
+            }
+            if lower.contains("could not resolve hostname")
+                || lower.contains("nodename nor servname provided")
+                || lower.contains("name or service not known") {
+                return "Hôte SSH introuvable. Vérifiez le nom d’hôte, l’alias SSH ou votre connexion réseau."
+            }
+            if lower.contains("connection refused") {
+                return "Connexion refusée par la machine distante. Vérifiez le port SSH et que le service SSH est actif."
+            }
+            if lower.contains("operation timed out")
+                || lower.contains("connection timed out")
+                || lower.contains("no route to host")
+                || lower.contains("network is unreachable") {
+                return "Machine distante injoignable. Vérifiez qu’elle est allumée et accessible sur le réseau."
+            }
+        }
+        return trimmed.isEmpty ? "La commande distante a échoué (\(status))." : trimmed
+    }
+
+    public static func folders(
+        _ connection: SSHConnection,
+        at path: String,
+        cancellation: SubprocessCancellation? = nil
+    ) throws -> RemoteFolder {
         let script = """
         import json, os, sys
         path = os.path.realpath(os.path.expanduser(sys.argv[1]))
@@ -91,7 +155,8 @@ public enum RemoteExecution {
         print(json.dumps({'path': path, 'directories': entries}))
         """
         return try JSONDecoder().decode(RemoteFolder.self, from: run(connection, command:
-            ShellQuote.command(["python3", "-c", script, try SSHConnection.folderPath(path)])))
+            ShellQuote.command(["python3", "-c", script, try SSHConnection.folderPath(path)]),
+            cancellation: cancellation))
     }
 
     public static func createFolder(_ connection: SSHConnection, name: String) throws -> String {
@@ -111,8 +176,15 @@ public enum RemoteExecution {
             "python3", "-c", script, connection.projectsRoot, name])), as: UTF8.self).trimmingCharacters(in: .newlines)
     }
 
-    public static func probe(_ connection: SSHConnection) throws -> String {
-        let data = try run(connection, command: "printf '%s\\n' \"$(hostname)\"; command -v tmux >/dev/null && command -v python3 >/dev/null || { printf '%s\\n' 'Les sessions distantes nécessitent tmux et Python 3 sur cette machine.' >&2; exit 1; }")
+    public static func probe(
+        _ connection: SSHConnection,
+        cancellation: SubprocessCancellation? = nil
+    ) throws -> String {
+        let data = try run(
+            connection,
+            command: "printf '%s\\n' \"$(hostname)\"; command -v tmux >/dev/null && command -v python3 >/dev/null || { printf '%s\\n' 'Les sessions distantes nécessitent tmux et Python 3 sur cette machine.' >&2; exit 1; }",
+            cancellation: cancellation
+        )
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
