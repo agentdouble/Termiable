@@ -349,4 +349,21 @@ final class CTOViewTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(WorkspaceDocument.self, from: data).cto)
         XCTAssertEqual(ChatableTabState(directory: "/tmp/CTO", mode: .cto, ctoProjectsOnly: true).tabTitle, "CTO")
     }
+
+    @MainActor func testCTODetailedRepliesPreferenceSurvivesWorkspaceRelaunch() throws {
+        var controller = try makeController(document().0)
+        controller.openCTO()
+        let chat = try XCTUnwrap(controller.detail.cto.chat)
+        XCTAssertFalse(chat.isDetailedRepliesEnabled)
+        chat.detailedRepliesButton.performClick(nil)
+        XCTAssertTrue(chat.isDetailedRepliesEnabled)
+        controller.stopAll()
+
+        controller = try makeController()
+        defer { controller.stopAll() }
+        controller.openCTO()
+        let reloaded = try XCTUnwrap(controller.detail.cto.chat)
+        XCTAssertTrue(reloaded.isDetailedRepliesEnabled)
+        XCTAssertTrue(reloaded.detailedRepliesButton.emphasized)
+    }
 }

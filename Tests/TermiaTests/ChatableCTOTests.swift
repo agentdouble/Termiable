@@ -895,6 +895,70 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertTrue(status.isInstalled, "Expected /opt/homebrew/bin/peekaboo to be installed")
     }
 
+    @MainActor func testCTODetailedRepliesToggleUpdatesPromptAndPersistsState() throws {
+        _ = NSApplication.shared
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let client = ManualCTOAgentClient()
+        let tab = ChatableTabState(directory: root.path, agent: .agy, mode: .cto)
+        let store = ChatableTranscriptStore(url: root.appendingPathComponent("transcript.json"))
+        let view = ChatableView(state: tab, connection: nil, transcriptStore: store, agentClient: client)
+
+        var persistedStates: [ChatableTabState] = []
+        view.onStateChanged = { persistedStates.append($0) }
+
+        // Default state is OFF (short replies)
+        XCTAssertFalse(view.isDetailedRepliesEnabled)
+        XCTAssertFalse(view.state.ctoDetailedReplies)
+        XCTAssertFalse(view.detailedRepliesButton.emphasized)
+        XCTAssertEqual(view.detailedRepliesButton.accessibilityIdentifier(), "chatable.cto.detailedReplies")
+        XCTAssertEqual(view.detailedRepliesButton.accessibilityValue() as? Int, 0)
+
+        // Turn 0 with detailed OFF -> short directive injected
+        view.submit(prompt: "État du dépôt")
+        XCTAssertTrue(client.turns[0].request.prompt.contains("[Réponse courte]"))
+        XCTAssertTrue(client.turns[0].request.prompt.contains("1 à 3 phrases"))
+        XCTAssertFalse(client.turns[0].request.prompt.contains("[Réponse détaillée active]"))
+        client.complete(index: 0, outcome: .success(ChatableTurnResult(conversationID: "c-detail", responseText: "Tout est propre.")))
+        let wait0 = expectation(description: "turn 0 done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { wait0.fulfill() }
+        wait(for: [wait0], timeout: 2)
+
+        // Toggle ON via UI button -> persists state and removes length limit on next turn
+        view.detailedRepliesButton.performClick(nil)
+        XCTAssertTrue(view.isDetailedRepliesEnabled)
+        XCTAssertTrue(view.state.ctoDetailedReplies)
+        XCTAssertTrue(view.detailedRepliesButton.emphasized)
+        XCTAssertEqual(view.detailedRepliesButton.accessibilityValue() as? Int, 1)
+        XCTAssertEqual(persistedStates.last?.ctoDetailedReplies, true)
+
+        view.submit(prompt: "Analyse complète de l'architecture")
+        XCTAssertTrue(client.turns[1].request.prompt.contains("[Réponse détaillée active]"))
+        XCTAssertFalse(client.turns[1].request.prompt.contains("[Réponse courte]"))
+        XCTAssertFalse(client.turns[1].request.prompt.contains("1 à 3 phrases"))
+        client.complete(index: 1, outcome: .success(ChatableTurnResult(conversationID: "c-detail", responseText: "Analyse complète.")))
+        let wait1 = expectation(description: "turn 1 done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { wait1.fulfill() }
+        wait(for: [wait1], timeout: 2)
+
+        // Restoring a new view from the saved state preserves detailedReplies ON
+        let restoredState = try XCTUnwrap(persistedStates.last)
+        let restoredView = ChatableView(state: restoredState, connection: nil, transcriptStore: store, agentClient: client)
+        XCTAssertTrue(restoredView.isDetailedRepliesEnabled)
+        XCTAssertTrue(restoredView.detailedRepliesButton.emphasized)
+
+        // Toggle back OFF -> returns to short directive
+        view.detailedRepliesButton.performClick(nil)
+        XCTAssertFalse(view.isDetailedRepliesEnabled)
+        XCTAssertFalse(view.detailedRepliesButton.emphasized)
+        XCTAssertEqual(persistedStates.last?.ctoDetailedReplies, false)
+
+        view.submit(prompt: "Prochaine étape ?")
+        XCTAssertTrue(client.turns[2].request.prompt.contains("[Réponse courte]"))
+        XCTAssertFalse(client.turns[2].request.prompt.contains("[Réponse détaillée active]"))
+    }
+
     func testPushToTalkKeyBindingAndPreferencesPersistence() throws {
         // Standalone modifier key (Right Option = 61)
         let opt = CTOVoiceKeyBinding.rightOption

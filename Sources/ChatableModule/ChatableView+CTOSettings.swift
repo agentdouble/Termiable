@@ -75,6 +75,10 @@ extension ChatableView {
 
     func configureCTOHeaderControls() {
         guard state.mode == .cto else { return }
+        detailedRepliesButton.setAccessibilityIdentifier("chatable.cto.detailedReplies")
+        detailedRepliesButton.target = self
+        detailedRepliesButton.action = #selector(toggleDetailedRepliesTapped)
+
         settingsPill.accessibilityName = "Réglages du CTO"
         settingsPill.setAccessibilityIdentifier("chatable.cto.settings")
         settingsPill.onPress = { [weak self] in self?.presentCTOSettings() }
@@ -88,6 +92,30 @@ extension ChatableView {
         moreButton.setAccessibilityIdentifier("chatable.cto.more")
         moreButton.target = self
         moreButton.action = #selector(moreTapped)
+    }
+
+    public var isDetailedRepliesEnabled: Bool { state.ctoDetailedReplies }
+
+    public func setCTODetailedReplies(_ enabled: Bool) {
+        guard state.mode == .cto, state.ctoDetailedReplies != enabled else { return }
+        applyCTODetailedReplies(enabled)
+        updateDetailedRepliesButtonAppearance()
+    }
+
+    @objc private func toggleDetailedRepliesTapped() {
+        setCTODetailedReplies(!state.ctoDetailedReplies)
+    }
+
+    func updateDetailedRepliesButtonAppearance() {
+        guard state.mode == .cto else { return }
+        let active = state.ctoDetailedReplies
+        let label = active
+            ? "Réponses détaillées activées (cliquer pour revenir au mode court)"
+            : "Réponses courtes par défaut (cliquer pour laisser CTO développer)"
+        detailedRepliesButton.emphasized = active
+        detailedRepliesButton.toolTip = label
+        detailedRepliesButton.setAccessibilityLabel(label)
+        detailedRepliesButton.setAccessibilityValue(active ? 1 : 0)
     }
 
     /// The pill names the orchestrator and only marks the modes worth noticing: dynamic workers, screen access.

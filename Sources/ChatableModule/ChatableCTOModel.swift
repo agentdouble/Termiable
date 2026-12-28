@@ -778,13 +778,33 @@ public enum CTOActionBlockParser {
 }
 
 public enum CTOPromptBuilder {
-    private static let voiceConversationalDirective = """
+    public static let shortReplyDirective = """
+    [Réponse courte]
+    Réponds toujours de façon courte, directe et synthétique (1 à 3 phrases maximum). Va droit à l’essentiel et commence par la réponse, sans pavés ni listes longues (conserve uniquement les options numérotées lorsqu’une décision utilisateur est attendue).
+    """
+
+    public static let detailedReplyDirective = """
+    [Réponse détaillée active]
+    L’utilisateur a activé le mode détaillé : aucune limite de longueur n’est imposée. Tu peux développer librement ta réponse, détailler ton raisonnement et apporter toutes les explications utiles.
+    """
+
+    public static let voiceOralDirective = """
     [Mode Vocal actif]
     L’utilisateur te parle et t’écoute à l’oral comme dans une vraie conversation.
-    Réponds de façon très courte, naturelle et directe (1 à 3 phrases maximum), sans markdown lourd, sans blocs de code ni listes longues. Va droit à l’essentiel.
-    Commence par la réponse, pas par ce que tu vas faire. Ne lis jamais à voix haute un chemin de fichier, un identifiant ou un hash : nomme la chose avec des mots.
+    Adopte un ton naturel et parlé, sans markdown lourd, sans blocs de code ni mise en forme visuelle. Ne lis jamais à voix haute un chemin de fichier, un identifiant ou un hash : nomme la chose avec des mots.
     Le message vient d’une dictée : si un mot technique semble mal transcrit, déduis-le du contexte ; ne demande une précision que si l’action change vraiment.
     """
+
+    public static func responseStyleDirectives(
+        detailedReplies: Bool,
+        voiceMode: Bool
+    ) -> [String] {
+        var directives = [detailedReplies ? detailedReplyDirective : shortReplyDirective]
+        if voiceMode {
+            directives.append(voiceOralDirective)
+        }
+        return directives
+    }
 
     /// Sent by "Faire le point": CTO reads the real state of the projects and says what comes next.
     public static let briefingRequest = "Fais le point sur mes projets et dis-moi ce que je dois décider ou lancer maintenant."
@@ -801,6 +821,7 @@ public enum CTOPromptBuilder {
         includeFullSystemInstructions: Bool,
         orchestrationGuide: (filename: String, content: String)? = nil,
         voiceMode: Bool = false,
+        detailedReplies: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
         peekabooPath: String? = nil,
         workerDirective: String? = nil
@@ -816,6 +837,7 @@ public enum CTOPromptBuilder {
                 isRemoteSSH: isRemoteSSH,
                 orchestrationGuide: orchestrationGuide,
                 voiceMode: voiceMode,
+                detailedReplies: detailedReplies,
                 screenAccessMode: screenAccessMode,
                 peekabooPath: peekabooPath,
                 workerDirective: workerDirective
@@ -829,9 +851,7 @@ public enum CTOPromptBuilder {
         }
 
         var sections: [String] = []
-        if voiceMode {
-            sections.append(voiceConversationalDirective)
-        }
+        sections.append(contentsOf: responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode))
         sections.append("[Consigne] \(workerDisclosureRule)")
         if !isRemoteSSH, let screenDirective = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
             sections.append(screenDirective)
@@ -866,6 +886,7 @@ public enum CTOPromptBuilder {
         isRemoteSSH: Bool,
         orchestrationGuide: (filename: String, content: String)? = nil,
         voiceMode: Bool = false,
+        detailedReplies: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
         peekabooPath: String? = nil,
         workerDirective: String? = nil
@@ -929,7 +950,7 @@ public enum CTOPromptBuilder {
             - Arrêter un agent en cours :
               `mimpli call cto_worker_stop '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>"}'`
 
-            IMPORTANT : `cto_worker_spawn` et `cto_worker_send` lancent les agents en arrière-plan et reviennent tout de suite. N’attends pas dans une boucle `sleep` : réponds brièvement à l’utilisateur pour lui dire ce que tu as lancé. Termiable te réveillera automatiquement avec le résultat dès qu’un agent termine.
+            IMPORTANT : `cto_worker_spawn` et `cto_worker_send` lancent les agents en arrière-plan et reviennent tout de suite. N’attends pas dans une boucle `sleep` : informe l’utilisateur de ce que tu as lancé. Termiable te réveillera automatiquement avec le résultat dès qu’un agent termine.
             """
         }
 
@@ -955,7 +976,7 @@ public enum CTOPromptBuilder {
             \(guide.content)
             """
         }
-        let voiceSection = voiceMode ? "\n\n\(voiceConversationalDirective)" : ""
+        let styleSection = "\n\n" + responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode).joined(separator: "\n\n")
         let workerSettingsSection = workerDirective.map { "\n\n\($0)" } ?? ""
         let screenSection: String
         if !isRemoteSSH, let dir = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
@@ -981,10 +1002,10 @@ public enum CTOPromptBuilder {
         6. C’est toi qui mènes : après chaque résultat, propose la prochaine étape utile. Lance toi-même ce qui découle de la demande ; ne demande une décision que si elle engage vraiment l’utilisateur (choix produit, action irréversible, coût).
         7. Quand tu attends une décision, termine ton message par une seule question suivie de 2 à 4 options numérotées, une par ligne, la meilleure marquée « (recommandé) ». Termiable les affiche en boutons.
         8. Quand l’utilisateur demande de faire le point, vérifie l’état réel (`git status`, branches non fusionnées, derniers commits, agents en cours) avant de répondre, puis donne au plus trois priorités. Ne lance rien pour ce simple point.
-        9. Réponds en français, de façon concise et directe.
+        9. Réponds en français.
         10. \(workerDisclosureRule)
 
-        \(toolingSection)\(workerSettingsSection)\(screenSection)\(voiceSection)
+        \(toolingSection)\(workerSettingsSection)\(screenSection)\(styleSection)
         """
     }
 
@@ -1019,6 +1040,7 @@ public enum CTOPromptBuilder {
         allWorkers: [CTOWorkerRecord],
         tabID: UUID,
         voiceMode: Bool = false,
+        detailedReplies: Bool = false,
         workerDirective: String? = nil
     ) -> String {
         let running = allWorkers.filter { $0.status == .running }
@@ -1048,9 +1070,19 @@ public enum CTOPromptBuilder {
             return lines.joined(separator: "\n")
         }.joined(separator: "\n\n")
 
-        let closingInstruction = voiceMode
-            ? "\(voiceConversationalDirective)\nAnnonce le résultat à l’oral en 1 à 2 phrases courtes et naturelles. Ne relance un agent que si nécessaire."
-            : "Transmets un compte-rendu clair et concis à l’utilisateur. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
+        let styleBlock = responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode).joined(separator: "\n\n")
+        let closingAction: String
+        switch (detailedReplies, voiceMode) {
+        case (false, true):
+            closingAction = "Annonce le résultat à l’oral en 1 à 2 phrases courtes et naturelles. Ne relance un agent que si nécessaire."
+        case (false, false):
+            closingAction = "Transmets un compte-rendu court et direct (1 à 3 phrases maximum) à l’utilisateur. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
+        case (true, true):
+            closingAction = "Présente le résultat complet à l’oral de façon naturelle et développée. Ne relance un agent que si nécessaire."
+        case (true, false):
+            closingAction = "Transmets un compte-rendu complet et détaillé à l’utilisateur. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
+        }
+        let closingInstruction = "\(styleBlock)\n\n\(closingAction)"
 
         return """
         [Événement CTO — Fin d’exécution d’agent(s) (tab_id=\(tabID.uuidString))]

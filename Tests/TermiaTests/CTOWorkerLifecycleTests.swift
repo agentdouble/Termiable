@@ -395,6 +395,8 @@ final class CTOWorkerLifecycleTests: XCTestCase {
         let (view, _, _) = try makeView()
         XCTAssertNil(view.agentSelector.superview, "Technical settings live in the popover")
         XCTAssertNil(view.historyButton.superview)
+        XCTAssertNotNil(view.detailedRepliesButton.superview)
+        XCTAssertFalse(view.isDetailedRepliesEnabled)
         XCTAssertNotNil(view.voiceModeButton.superview)
         XCTAssertEqual(view.settingsPill.title, "Claude")
         XCTAssertTrue(view.settingsPill.marks.isEmpty)
@@ -415,6 +417,7 @@ final class CTOWorkerLifecycleTests: XCTestCase {
         let (direct, _, _) = try makeView(mode: .direct)
         XCTAssertNotNil(direct.agentSelector.superview)
         XCTAssertNotNil(direct.historyButton.superview)
+        XCTAssertNil(direct.detailedRepliesButton.superview)
         XCTAssertNil(direct.settingsPill.superview)
     }
 

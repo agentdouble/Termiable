@@ -89,6 +89,7 @@ public final class ChatableView: NSView {
     let settingsPill = ChatHeaderPill(symbol: "slider.horizontal.3", truncates: false)
     let closedWorkersButton = WorkspaceButton("")
     let moreButton = WorkspaceButton(symbol: "ellipsis", help: "Plus d’actions")
+    public let detailedRepliesButton = WorkspaceButton(symbol: "text.alignleft", help: "Réponses courtes par défaut (cliquer pour laisser CTO développer)")
     public let voiceModeButton = WorkspaceButton(symbol: "waveform", help: "Mode vocal local (parler avec CTO)")
     public let historyButton = WorkspaceButton(symbol: "clock.arrow.circlepath", help: "Historique des discussions du dossier")
     public let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal")
@@ -518,6 +519,7 @@ public final class ChatableView: NSView {
                 includeFullSystemInstructions: needsSystemPrompt,
                 orchestrationGuide: ctoOrchestrationGuide,
                 voiceMode: isVoiceModeActive,
+                detailedReplies: state.ctoDetailedReplies,
                 screenAccessMode: state.screenAccessMode,
                 peekabooPath: peekabooPath,
                 workerDirective: ctoWorkerDirective
@@ -796,7 +798,7 @@ public final class ChatableView: NSView {
         resetButton.action = #selector(resetTapped)
 
         let rightStack = NSStackView(views: isCTO
-            ? [closedWorkersButton, voiceModeButton, settingsPill, moreButton]
+            ? [closedWorkersButton, detailedRepliesButton, voiceModeButton, settingsPill, moreButton]
             : [historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
@@ -1173,6 +1175,7 @@ public final class ChatableView: NSView {
 
     private func syncHeader() {
         updateSettingsPill()
+        updateDetailedRepliesButtonAppearance()
         updateVoiceButtonAppearance()
         selectAgentInPopup(state.agent)
         syncModelAndEffortSelectors()
@@ -2380,6 +2383,7 @@ public final class ChatableView: NSView {
             allWorkers: ctoManager?.workers ?? batch,
             tabID: state.id,
             voiceMode: isVoiceModeActive,
+            detailedReplies: state.ctoDetailedReplies,
             workerDirective: ctoWorkerDirective
         )
 
@@ -2578,6 +2582,11 @@ public final class ChatableView: NSView {
 
     func applyCTOScreenAccessMode(_ mode: CTOScreenAccessMode) {
         state.screenAccessMode = mode
+        onStateChanged?(state)
+    }
+
+    func applyCTODetailedReplies(_ enabled: Bool) {
+        state.ctoDetailedReplies = enabled
         onStateChanged?(state)
     }
 
