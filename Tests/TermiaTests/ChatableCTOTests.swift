@@ -767,4 +767,35 @@ final class ChatableCTOTests: XCTestCase {
         let status = CTOPeekabooStatus.inspect()
         XCTAssertTrue(status.isInstalled, "Expected /opt/homebrew/bin/peekaboo to be installed")
     }
+
+    func testPushToTalkKeyBindingAndPreferencesPersistence() throws {
+        // Standalone modifier key (Right Option = 61)
+        let opt = CTOVoiceKeyBinding.rightOption
+        XCTAssertEqual(opt.transitionForFlagsChanged(keyCode: 61, flags: [.option]), .pressed)
+        XCTAssertEqual(opt.transitionForFlagsChanged(keyCode: 61, flags: []), .released)
+        XCTAssertEqual(opt.transitionForFlagsChanged(keyCode: 58, flags: [.option]), .none) // Left Option ignored
+
+        // Regular key with modifier (Ctrl + Space = 49)
+        let ctrlSpace = CTOVoiceKeyBinding(
+            keyCode: 49,
+            isModifierOnly: false,
+            modifierMaskRawValue: NSEvent.ModifierFlags.control.rawValue,
+            displayLabel: "⌃ Espace"
+        )
+        XCTAssertTrue(ctrlSpace.matchesKeyDown(keyCode: 49, flags: [.control], isRepeat: false))
+        XCTAssertFalse(ctrlSpace.matchesKeyDown(keyCode: 49, flags: [.control], isRepeat: true))
+        XCTAssertFalse(ctrlSpace.matchesKeyDown(keyCode: 49, flags: [], isRepeat: false))
+        XCTAssertTrue(ctrlSpace.matchesKeyUp(keyCode: 49))
+
+        // Persistence round-trip in isolated UserDefaults
+        let suite = "Mimpli.CTOVoicePrefs.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let saved = CTOVoicePreferences(triggerMode: .pushToTalk, pushToTalkKey: ctrlSpace, sttMode: .whisperTurbo, ttsMode: .kokoro)
+        saved.save(to: defaults)
+        let loaded = CTOVoicePreferences.load(from: defaults)
+        XCTAssertEqual(loaded, saved)
+        XCTAssertEqual(CTOVoicePhase.readyToHold(ctrlSpace.displayLabel).displayLabel, "Maintenir ⌃ Espace pour parler")
+    }
 }

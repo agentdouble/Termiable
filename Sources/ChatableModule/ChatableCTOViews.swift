@@ -846,17 +846,22 @@ final class CTOVoiceBarView: NSView {
 
 final class CTOVoiceSettingsController: NSViewController {
     var onPreferencesChanged: ((CTOVoicePreferences) -> Void)?
+    var onKeyCaptureActiveChanged: ((Bool) -> Void)?
     var onInstallRuntime: ((@escaping @Sendable (String) -> Void, @escaping @Sendable (Bool, String) -> Void) -> Void)?
 
     private var preferences: CTOVoicePreferences
     private var capabilities: CTOVoiceCapabilities
 
+    private let triggerPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    private let keyBindButton = WorkspaceButton("", emphasized: false)
     private let sttPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let ttsPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let voicePopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let silencePopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
     private let installButton = WorkspaceButton("Installer le moteur local", emphasized: false)
+    private var isCapturingKey = false
+    private var captureMonitor: Any?
 
     init(preferences: CTOVoicePreferences, capabilities: CTOVoiceCapabilities) {
         self.preferences = preferences
@@ -866,12 +871,32 @@ final class CTOVoiceSettingsController: NSViewController {
 
     required init?(coder: NSCoder) { nil }
 
+    deinit {
+        stopKeyCapture()
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        stopKeyCapture()
+    }
+
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 245))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 370, height: 315))
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
         view = root
 
         let title = WorkspaceTheme.label("Mode vocal local", size: 13.5, color: WorkspaceTheme.text, weight: .semibold)
+
+        for mode in CTOVoiceTriggerMode.allCases {
+            triggerPopup.addItem(withTitle: mode.title)
+            triggerPopup.lastItem?.representedObject = mode.rawValue
+        }
+        triggerPopup.target = self
+        triggerPopup.action = #selector(changed)
+
+        keyBindButton.target = self
+        keyBindButton.action = #selector(toggleKeyCaptureTapped)
+        keyBindButton.toolTip = "Cliquez puis appuyez sur la touche à maintenir pour parler (ex. Option droite, Fn, F5…)"
 
         for mode in CTOVoiceSTTMode.allCases {
             sttPopup.addItem(withTitle: mode.title)
@@ -913,6 +938,8 @@ final class CTOVoiceSettingsController: NSViewController {
 
         let stack = NSStackView(views: [
             title,
+            row("Déclenchement", triggerPopup),
+            row("Touche PTT", keyBindButton),
             row("Transcription", sttPopup),
             row("Synthèse vocale", ttsPopup),
             row("Voix Kokoro", voicePopup),
@@ -922,7 +949,7 @@ final class CTOVoiceSettingsController: NSViewController {
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 9
         stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
@@ -951,6 +978,9 @@ final class CTOVoiceSettingsController: NSViewController {
     }
 
     private func syncControls() {
+        if let idx = triggerPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.triggerMode.rawValue }) {
+            triggerPopup.selectItem(at: idx)
+        }
         if let idx = sttPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.sttMode.rawValue }) {
             sttPopup.selectItem(at: idx)
         }
@@ -963,6 +993,11 @@ final class CTOVoiceSettingsController: NSViewController {
         if let idx = silencePopup.itemArray.firstIndex(where: { abs((($0.representedObject as? Double) ?? 0) - preferences.silenceDuration) < 0.15 }) {
             silencePopup.selectItem(at: idx)
         }
+
+        let isPTT = preferences.triggerMode == .pushToTalk
+        keyBindButton.isEnabled = isPTT
+        keyBindButton.title = isCapturingKey ? "Appuyez sur une touche…" : preferences.pushToTalkKey.displayLabel
+        silencePopup.isEnabled = !isPTT
         voicePopup.isEnabled = preferences.ttsMode == .kokoro
 
         var parts: [String] = []
@@ -973,7 +1008,48 @@ final class CTOVoiceSettingsController: NSViewController {
         installButton.isHidden = capabilities.sileroVAD && capabilities.kokoro && capabilities.whisperTurbo
     }
 
+    @objc private func toggleKeyCaptureTapped() {
+        if isCapturingKey {
+            stopKeyCapture()
+            syncControls()
+            return
+        }
+        isCapturingKey = true
+        onKeyCaptureActiveChanged?(true)
+        syncControls()
+        captureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+            guard let self, self.isCapturingKey else { return event }
+            if event.type == .keyDown && event.keyCode == 53 {
+                self.stopKeyCapture()
+                self.syncControls()
+                return nil
+            }
+            if let captured = CTOVoiceKeyBinding.capture(from: event) {
+                self.preferences.pushToTalkKey = captured
+                self.stopKeyCapture()
+                self.onPreferencesChanged?(self.preferences)
+                self.syncControls()
+                return event.type == .keyDown ? nil : event
+            }
+            return event
+        }
+    }
+
+    private func stopKeyCapture() {
+        if let monitor = captureMonitor {
+            NSEvent.removeMonitor(monitor)
+            captureMonitor = nil
+        }
+        if isCapturingKey {
+            isCapturingKey = false
+            onKeyCaptureActiveChanged?(false)
+        }
+    }
+
     @objc private func changed() {
+        if let raw = triggerPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceTriggerMode(rawValue: raw) {
+            preferences.triggerMode = mode
+        }
         if let raw = sttPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceSTTMode(rawValue: raw) {
             preferences.sttMode = mode
         }
@@ -986,7 +1062,7 @@ final class CTOVoiceSettingsController: NSViewController {
         if let sec = silencePopup.selectedItem?.representedObject as? Double {
             preferences.silenceDuration = sec
         }
-        voicePopup.isEnabled = preferences.ttsMode == .kokoro
+        syncControls()
         onPreferencesChanged?(preferences)
     }
 

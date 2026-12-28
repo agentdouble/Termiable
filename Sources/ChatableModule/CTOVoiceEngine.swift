@@ -1,3 +1,4 @@
+import AppKit
 import AppUI
 import AVFoundation
 import Darwin
@@ -5,6 +6,155 @@ import Foundation
 import Speech
 
 // MARK: - Voice Configuration & State
+
+public enum CTOVoiceTriggerMode: String, Codable, Equatable, CaseIterable, Sendable {
+    case pushToTalk
+    case handsFreeVAD
+
+    public var title: String {
+        switch self {
+        case .pushToTalk: return "Appuyer pour parler (Push-to-Talk)"
+        case .handsFreeVAD: return "Mains libres (Silero VAD)"
+        }
+    }
+}
+
+public enum CTOVoiceKeyTransition: Equatable, Sendable {
+    case none
+    case pressed
+    case released
+}
+
+/// Configurable hardware key or modifier binding for Push-to-Talk.
+public struct CTOVoiceKeyBinding: Codable, Equatable, Sendable {
+    public let keyCode: UInt16
+    public let isModifierOnly: Bool
+    public let modifierMaskRawValue: UInt
+    public let displayLabel: String
+
+    public init(
+        keyCode: UInt16,
+        isModifierOnly: Bool,
+        modifierMaskRawValue: UInt = 0,
+        displayLabel: String
+    ) {
+        self.keyCode = keyCode
+        self.isModifierOnly = isModifierOnly
+        self.modifierMaskRawValue = modifierMaskRawValue
+        self.displayLabel = displayLabel
+    }
+
+    public static let rightOption = CTOVoiceKeyBinding(
+        keyCode: 61,
+        isModifierOnly: true,
+        modifierMaskRawValue: NSEvent.ModifierFlags.option.rawValue,
+        displayLabel: "Option droite (⌥)"
+    )
+
+    public static let rightCommand = CTOVoiceKeyBinding(
+        keyCode: 54,
+        isModifierOnly: true,
+        modifierMaskRawValue: NSEvent.ModifierFlags.command.rawValue,
+        displayLabel: "Commande droite (⌘)"
+    )
+
+    public static let fnKey = CTOVoiceKeyBinding(
+        keyCode: 63,
+        isModifierOnly: true,
+        modifierMaskRawValue: NSEvent.ModifierFlags.function.rawValue,
+        displayLabel: "Fn"
+    )
+
+    public static let modifierKeyCodes: [UInt16: (flag: NSEvent.ModifierFlags, label: String)] = [
+        61: (.option, "Option droite (⌥)"),
+        58: (.option, "Option gauche (⌥)"),
+        54: (.command, "Commande droite (⌘)"),
+        55: (.command, "Commande gauche (⌘)"),
+        60: (.shift, "Maj droite (⇧)"),
+        56: (.shift, "Maj gauche (⇧)"),
+        62: (.control, "Contrôle droit (⌃)"),
+        59: (.control, "Contrôle gauche (⌃)"),
+        63: (.function, "Fn"),
+    ]
+
+    public func transitionForFlagsChanged(keyCode incomingCode: UInt16, flags: NSEvent.ModifierFlags) -> CTOVoiceKeyTransition {
+        guard isModifierOnly, incomingCode == keyCode else { return .none }
+        let expectedFlag = NSEvent.ModifierFlags(rawValue: modifierMaskRawValue)
+        let isDown = flags.intersection(.deviceIndependentFlagsMask).contains(expectedFlag)
+        return isDown ? .pressed : .released
+    }
+
+    public func matchesKeyDown(keyCode incomingCode: UInt16, flags: NSEvent.ModifierFlags, isRepeat: Bool) -> Bool {
+        guard !isModifierOnly, !isRepeat, incomingCode == keyCode else { return false }
+        let significant: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+        let actual = flags.intersection(significant)
+        let expected = NSEvent.ModifierFlags(rawValue: modifierMaskRawValue).intersection(significant)
+        return actual == expected
+    }
+
+    public func matchesKeyUp(keyCode incomingCode: UInt16) -> Bool {
+        guard !isModifierOnly else { return false }
+        return incomingCode == keyCode
+    }
+
+    public static func capture(from event: NSEvent) -> CTOVoiceKeyBinding? {
+        if event.type == .flagsChanged {
+            guard let info = modifierKeyCodes[event.keyCode] else { return nil }
+            let isDown = event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(info.flag)
+            guard isDown else { return nil }
+            return CTOVoiceKeyBinding(
+                keyCode: event.keyCode,
+                isModifierOnly: true,
+                modifierMaskRawValue: info.flag.rawValue,
+                displayLabel: info.label
+            )
+        }
+        if event.type == .keyDown {
+            // Escape cancels binding capture
+            guard event.keyCode != 53 else { return nil }
+            let significant: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+            let mods = event.modifierFlags.intersection(significant)
+            let keyName = Self.readableKeyName(for: event)
+            var prefix = ""
+            if mods.contains(.control) { prefix += "⌃" }
+            if mods.contains(.option) { prefix += "⌥" }
+            if mods.contains(.shift) { prefix += "⇧" }
+            if mods.contains(.command) { prefix += "⌘" }
+            let label = prefix.isEmpty ? keyName : "\(prefix) \(keyName)"
+            return CTOVoiceKeyBinding(
+                keyCode: event.keyCode,
+                isModifierOnly: false,
+                modifierMaskRawValue: mods.rawValue,
+                displayLabel: label
+            )
+        }
+        return nil
+    }
+
+    private static func readableKeyName(for event: NSEvent) -> String {
+        switch event.keyCode {
+        case 49: return "Espace"
+        case 36, 76: return "Entrée"
+        case 48: return "Tab"
+        case 51: return "Effacer"
+        case 122: return "F1"
+        case 120: return "F2"
+        case 99: return "F3"
+        case 118: return "F4"
+        case 96: return "F5"
+        case 97: return "F6"
+        case 98: return "F7"
+        case 100: return "F8"
+        case 101: return "F9"
+        case 109: return "F10"
+        case 103: return "F11"
+        case 111: return "F12"
+        default:
+            let chars = (event.charactersIgnoringModifiers ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return chars.isEmpty ? "Touche #\(event.keyCode)" : chars.uppercased()
+        }
+    }
+}
 
 public enum CTOVoiceSTTMode: String, Codable, Equatable, CaseIterable, Sendable {
     case appleSpeechAnalyzer
@@ -31,6 +181,8 @@ public enum CTOVoiceTTSMode: String, Codable, Equatable, CaseIterable, Sendable 
 }
 
 public struct CTOVoicePreferences: Equatable, Sendable {
+    public var triggerMode: CTOVoiceTriggerMode
+    public var pushToTalkKey: CTOVoiceKeyBinding
     public var sttMode: CTOVoiceSTTMode
     public var ttsMode: CTOVoiceTTSMode
     public var kokoroVoice: String
@@ -39,6 +191,8 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     public var localeIdentifier: String
 
     public init(
+        triggerMode: CTOVoiceTriggerMode = .pushToTalk,
+        pushToTalkKey: CTOVoiceKeyBinding = .rightOption,
         sttMode: CTOVoiceSTTMode = .appleSpeechAnalyzer,
         ttsMode: CTOVoiceTTSMode = .kokoro,
         kokoroVoice: String = "ff_siwis",
@@ -46,6 +200,8 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         silenceDuration: TimeInterval = 1.1,
         localeIdentifier: String = "fr-FR"
     ) {
+        self.triggerMode = triggerMode
+        self.pushToTalkKey = pushToTalkKey
         self.sttMode = sttMode
         self.ttsMode = ttsMode
         self.kokoroVoice = kokoroVoice
@@ -55,6 +211,8 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     }
 
     private enum Keys {
+        static let triggerMode = "termia.cto.voice.triggerMode"
+        static let pushToTalkKey = "termia.cto.voice.pushToTalkKey"
         static let sttMode = "termia.cto.voice.sttMode"
         static let ttsMode = "termia.cto.voice.ttsMode"
         static let kokoroVoice = "termia.cto.voice.kokoroVoice"
@@ -64,6 +222,14 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> CTOVoicePreferences {
+        let trigger = defaults.string(forKey: Keys.triggerMode).flatMap(CTOVoiceTriggerMode.init(rawValue:)) ?? .pushToTalk
+        let pttKey: CTOVoiceKeyBinding
+        if let data = defaults.data(forKey: Keys.pushToTalkKey),
+           let decoded = try? JSONDecoder().decode(CTOVoiceKeyBinding.self, from: data) {
+            pttKey = decoded
+        } else {
+            pttKey = .rightOption
+        }
         let stt = defaults.string(forKey: Keys.sttMode).flatMap(CTOVoiceSTTMode.init(rawValue:)) ?? .appleSpeechAnalyzer
         let tts = defaults.string(forKey: Keys.ttsMode).flatMap(CTOVoiceTTSMode.init(rawValue:)) ?? .kokoro
         let voice = defaults.string(forKey: Keys.kokoroVoice) ?? "ff_siwis"
@@ -71,6 +237,8 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         let silence = defaults.object(forKey: Keys.silenceDuration) as? Double ?? 1.1
         let locale = defaults.string(forKey: Keys.locale) ?? "fr-FR"
         return CTOVoicePreferences(
+            triggerMode: trigger,
+            pushToTalkKey: pttKey,
             sttMode: stt,
             ttsMode: tts,
             kokoroVoice: voice.isEmpty ? "ff_siwis" : voice,
@@ -81,6 +249,10 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     }
 
     public func save(to defaults: UserDefaults = .standard) {
+        defaults.set(triggerMode.rawValue, forKey: Keys.triggerMode)
+        if let encoded = try? JSONEncoder().encode(pushToTalkKey) {
+            defaults.set(encoded, forKey: Keys.pushToTalkKey)
+        }
         defaults.set(sttMode.rawValue, forKey: Keys.sttMode)
         defaults.set(ttsMode.rawValue, forKey: Keys.ttsMode)
         defaults.set(kokoroVoice, forKey: Keys.kokoroVoice)
@@ -119,6 +291,7 @@ public enum CTOVoicePhase: Equatable, Sendable {
     case off
     case starting(String)
     case listening
+    case readyToHold(String)
     case userSpeaking
     case transcribing
     case thinking
@@ -136,7 +309,8 @@ public enum CTOVoicePhase: Equatable, Sendable {
         case .off: return "Vocal inactif"
         case .starting(let detail): return detail
         case .listening: return "À l’écoute…"
-        case .userSpeaking: return "Je t’écoute…"
+        case .readyToHold(let keyLabel): return "Maintenir \(keyLabel) pour parler"
+        case .userSpeaking: return "Enregistrement…"
         case .transcribing: return "Transcription…"
         case .thinking: return "CTO réfléchit…"
         case .assistantSpeaking: return "CTO parle…"
@@ -1060,6 +1234,9 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     public private(set) var capabilities = CTOVoiceCapabilities(appleSpeechAvailable: CTOVoiceDaemonClient.isAppleSpeechSupported())
     public private(set) var isMuted = false
     public private(set) var isCTOThinking = false
+    public private(set) var isPushToTalkHeld = false
+    /// Temporarily pauses Push-to-Talk hotkey handling while the user is binding a new key in Settings.
+    public var isSuspendingHotkeys = false
 
     private let daemon = CTOVoiceDaemonClient()
     private lazy var speechPlayer = CTOSpeechOutputPlayer(daemon: daemon)
@@ -1071,9 +1248,12 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private var preRollPCM: [Int16] = []
     private var utterancePCM: [Int16] = []
     private let maxPreRollSamples = 16_000 / 3 // ~330 ms pre-roll
-    private let maxUtteranceSamples = 16_000 * 60 // 60 s cap
+    private let maxUtteranceSamples = 16_000 * 120 // 120 s cap for long push-to-talk dictation
     private var vadChunkAccumulator = Data()
     private var isAssistantSpeaking = false
+    private var pttStartedAt: TimeInterval = 0
+    private var localKeyMonitor: Any?
+    private var globalKeyMonitor: Any?
     private var liveSpeechSession: AnyObject?
     private var legacySpeechSession: LegacyOnDeviceSpeechSession?
     private var activeAppleSTT = false
@@ -1102,28 +1282,40 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     public func updatePreferences(_ updated: CTOVoicePreferences) {
         let sttChanged = updated.sttMode != preferences.sttMode || updated.localeIdentifier != preferences.localeIdentifier
+        let triggerChanged = updated.triggerMode != preferences.triggerMode || updated.pushToTalkKey != preferences.pushToTalkKey
         preferences = updated
         preferences.save()
         vadLock.lock()
         vadMachine.silenceDuration = updated.silenceDuration
         vadLock.unlock()
-        if phase.isActive && sttChanged {
-            restartLiveRecognizerIfNeeded()
+        if phase.isActive {
+            if sttChanged {
+                restartLiveRecognizerIfNeeded()
+            }
+            if triggerChanged {
+                if isPushToTalkHeld {
+                    endPushToTalkHold(cancel: true)
+                }
+                refreshKeyMonitors()
+                refreshIdleListeningPhase()
+            }
         }
     }
 
     public func start() {
         guard !phase.isActive else { return }
         isMuted = false
+        isPushToTalkHeld = false
         phase = .starting("Préparation du micro…")
 
         // Start local Silero VAD + Kokoro 82M + Whisper Turbo daemon in background if installed
         _ = daemon.start()
-
+        refreshKeyMonitors()
         requestPermissionsAndStartAudio()
     }
 
     public func stop() {
+        removeKeyMonitors()
         speechPlayer.stopImmediately()
         stopAudioCapture()
         stopLiveRecognizer()
@@ -1134,6 +1326,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         utterancePCM.removeAll()
         vadChunkAccumulator.removeAll()
         isAssistantSpeaking = false
+        isPushToTalkHeld = false
         vadLock.unlock()
         isMuted = false
         isCTOThinking = false
@@ -1141,6 +1334,133 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in
             self?.onLiveTranscriptChanged?("")
             self?.onAudioLevelChanged?(0)
+        }
+    }
+
+    public func beginPushToTalkHold() {
+        guard phase.isActive, !isMuted, !isPushToTalkHeld else { return }
+        if isAssistantSpeaking {
+            speechPlayer.stopImmediately()
+        }
+        vadLock.lock()
+        isPushToTalkHeld = true
+        pttStartedAt = ProcessInfo.processInfo.systemUptime
+        utterancePCM = preRollPCM
+        preRollPCM.removeAll(keepingCapacity: true)
+        vadMachine.reset()
+        vadLock.unlock()
+
+        // Clear any leftover live recognizer buffer before starting the new held utterance
+        if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
+            _ = session.consumeUtteranceTranscript()
+        } else if let legacy = legacySpeechSession {
+            _ = legacy.consumeUtteranceTranscript(restartLocale: preferences.localeIdentifier)
+        }
+        onLiveTranscriptChanged?("")
+        phase = .userSpeaking
+    }
+
+    public func endPushToTalkHold(cancel: Bool = false) {
+        vadLock.lock()
+        guard isPushToTalkHeld else {
+            vadLock.unlock()
+            return
+        }
+        isPushToTalkHeld = false
+        let heldDuration = ProcessInfo.processInfo.systemUptime - pttStartedAt
+        let captured = utterancePCM
+        utterancePCM.removeAll(keepingCapacity: true)
+        vadLock.unlock()
+
+        if cancel || heldDuration < 0.18 {
+            if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
+                _ = session.consumeUtteranceTranscript()
+            } else if let legacy = legacySpeechSession {
+                _ = legacy.consumeUtteranceTranscript(restartLocale: preferences.localeIdentifier)
+            }
+            onLiveTranscriptChanged?("")
+            refreshIdleListeningPhase()
+            return
+        }
+
+        // Small drain delay (160 ms) for Apple SpeechAnalyzer so the very last spoken word before key release is captured.
+        if preferences.sttMode == .appleSpeechAnalyzer && activeAppleSTT {
+            phase = .transcribing
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                self?.finalizeUtterance(pcmSamples: captured)
+            }
+        } else {
+            finalizeUtterance(pcmSamples: captured)
+        }
+    }
+
+    private func refreshKeyMonitors() {
+        removeKeyMonitors()
+        guard phase.isActive, preferences.triggerMode == .pushToTalk else { return }
+        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp]
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            guard let self else { return event }
+            return self.handlePushToTalkKeyEvent(event, isGlobal: false) ? nil : event
+        }
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            _ = self?.handlePushToTalkKeyEvent(event, isGlobal: true)
+        }
+    }
+
+    private func removeKeyMonitors() {
+        if let local = localKeyMonitor {
+            NSEvent.removeMonitor(local)
+            localKeyMonitor = nil
+        }
+        if let global = globalKeyMonitor {
+            NSEvent.removeMonitor(global)
+            globalKeyMonitor = nil
+        }
+    }
+
+    @discardableResult
+    private func handlePushToTalkKeyEvent(_ event: NSEvent, isGlobal: Bool) -> Bool {
+        guard phase.isActive, preferences.triggerMode == .pushToTalk, !isSuspendingHotkeys else { return false }
+
+        // Escape cancels an active Push-to-Talk recording without sending
+        if event.type == .keyDown, event.keyCode == 53, isPushToTalkHeld {
+            endPushToTalkHold(cancel: true)
+            return !isGlobal
+        }
+
+        let binding = preferences.pushToTalkKey
+        switch event.type {
+        case .flagsChanged:
+            switch binding.transitionForFlagsChanged(keyCode: event.keyCode, flags: event.modifierFlags) {
+            case .pressed:
+                beginPushToTalkHold()
+                return false // never swallow modifier flagsChanged
+            case .released:
+                endPushToTalkHold(cancel: false)
+                return false
+            case .none:
+                return false
+            }
+
+        case .keyDown:
+            if binding.matchesKeyDown(keyCode: event.keyCode, flags: event.modifierFlags, isRepeat: event.isARepeat) {
+                beginPushToTalkHold()
+                return !isGlobal
+            }
+            if isPushToTalkHeld && !binding.isModifierOnly && event.keyCode == binding.keyCode && event.isARepeat {
+                return !isGlobal
+            }
+            return false
+
+        case .keyUp:
+            if binding.matchesKeyUp(keyCode: event.keyCode) && isPushToTalkHeld {
+                endPushToTalkHold(cancel: false)
+                return !isGlobal
+            }
+            return false
+
+        default:
+            return false
         }
     }
 
@@ -1375,6 +1695,32 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         // Convert to 16 kHz mono Int16 PCM
         guard let pcm16 = convertToPCM16(buffer), pcm16.count > 0 else { return }
 
+        if preferences.triggerMode == .pushToTalk {
+            vadLock.lock()
+            let held = isPushToTalkHeld && !isMuted
+            if held {
+                if utterancePCM.count < maxUtteranceSamples {
+                    utterancePCM.append(contentsOf: pcm16)
+                }
+            } else {
+                preRollPCM.append(contentsOf: pcm16)
+                if preRollPCM.count > maxPreRollSamples {
+                    preRollPCM.removeFirst(preRollPCM.count - maxPreRollSamples)
+                }
+            }
+            vadLock.unlock()
+
+            // Feed Apple SpeechAnalyzer live ONLY while the Push-to-Talk key is held; never auto-send on silence!
+            if held && activeAppleSTT {
+                if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
+                    session.append(buffer: buffer)
+                } else {
+                    legacySpeechSession?.append(buffer: buffer)
+                }
+            }
+            return
+        }
+
         vadLock.lock()
         let gated = isMuted || isAssistantSpeaking || isCTOThinking
         if !gated {
@@ -1421,6 +1767,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     }
 
     private func handleVADProbability(_ prob: Float) {
+        guard preferences.triggerMode == .handsFreeVAD else { return }
         let now = ProcessInfo.processInfo.systemUptime
         vadLock.lock()
         let gated = isMuted || isAssistantSpeaking || isCTOThinking
@@ -1541,10 +1888,14 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         guard phase.isActive else { return }
         if isMuted {
             phase = .muted
+        } else if isPushToTalkHeld {
+            phase = .userSpeaking
         } else if isAssistantSpeaking {
             phase = .assistantSpeaking
         } else if isCTOThinking {
             phase = .thinking
+        } else if preferences.triggerMode == .pushToTalk {
+            phase = .readyToHold(preferences.pushToTalkKey.displayLabel)
         } else {
             phase = .listening
         }

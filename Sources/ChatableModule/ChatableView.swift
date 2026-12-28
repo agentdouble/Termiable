@@ -2708,6 +2708,9 @@ public final class ChatableView: NSView {
         controller.onPreferencesChanged = { [weak engine] updated in
             engine?.updatePreferences(updated)
         }
+        controller.onKeyCaptureActiveChanged = { [weak engine] capturing in
+            engine?.isSuspendingHotkeys = capturing
+        }
         controller.onInstallRuntime = { [weak engine] onProgress, onComplete in
             engine?.installLocalRuntime(onProgress: onProgress, onComplete: onComplete)
         }
@@ -2715,7 +2718,7 @@ public final class ChatableView: NSView {
         popover.contentViewController = controller
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 340, height: 245)
+        popover.contentSize = NSSize(width: 370, height: 315)
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         activeVoiceSettingsPopover = popover
     }
