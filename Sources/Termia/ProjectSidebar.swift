@@ -75,6 +75,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onNewIsolatedSession: ((WorkspaceProject) -> Void)?
     var onRefreshRemoteSessions: ((WorkspaceProject) -> Void)?
     var isPreparingWorktree: ((WorkspaceProject) -> Bool)?
+    /// How a project relates to the open CTO, or `nil` when there is none.
+    var ctoMembership: ((WorkspaceProject) -> CTOScopeMembership?)?
+    var onToggleCTO: ((WorkspaceProject) -> Void)?
     var onDeleteSession: ((SessionRecord) -> Void)?
     var onSelection: ((Any?) -> Void)?
     var presentation: ((SessionRecord) -> SessionPresentation?)?
@@ -494,6 +497,18 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         if let row = rowView(for: item) { updateSummary(row, for: item) }
     }
 
+    func refreshCTOMembership() {
+        guard isViewLoaded else { return }
+        for index in 0..<outline.numberOfRows {
+            guard let project = outline.item(atRow: index) as? WorkspaceProject, let row = rowView(for: project) else { continue }
+            let membership = ctoMembership?(project)
+            guard row.ctoMembership != membership else { continue }
+            row.ctoMembership = membership
+            outline.rowView(atRow: index, makeIfNecessary: false)?
+                .setAccessibilityCustomActions(accessibilityActions(for: project))
+        }
+    }
+
     private func updateSummary(_ row: SidebarRow, for item: AnyObject) {
         let sessions: [SessionRecord]
         var isPreparing = false
@@ -541,22 +556,34 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         let row = WorkspaceSelectionRow()
         row.indicatorColor = activeAccentColor
-        // Outline rows coalesce their cell buttons; expose both actions to assistive input.
+        // Outline rows coalesce their cell buttons; expose their actions to assistive input.
         if let project = item as? WorkspaceProject {
-            row.setAccessibilityCustomActions([
-                NSAccessibilityCustomAction(name: "Nouvelle session", handler: { [weak self, weak project] in
-                    guard let self, let project else { return false }
-                    onNewSession?(project)
-                    return true
-                }),
-                NSAccessibilityCustomAction(name: "Nouvelle session isolée", handler: { [weak self, weak project] in
-                    guard let self, let project, isPreparingWorktree?(project) != true else { return false }
-                    onNewIsolatedSession?(project)
-                    return true
-                }),
-            ])
+            row.setAccessibilityCustomActions(accessibilityActions(for: project))
         }
         return row
+    }
+
+    private func accessibilityActions(for project: WorkspaceProject) -> [NSAccessibilityCustomAction] {
+        var actions = [
+            NSAccessibilityCustomAction(name: "Nouvelle session", handler: { [weak self, weak project] in
+                guard let self, let project else { return false }
+                onNewSession?(project)
+                return true
+            }),
+            NSAccessibilityCustomAction(name: "Nouvelle session isolée", handler: { [weak self, weak project] in
+                guard let self, let project, isPreparingWorktree?(project) != true else { return false }
+                onNewIsolatedSession?(project)
+                return true
+            }),
+        ]
+        if let membership = ctoMembership?(project), membership != .primary {
+            actions.append(NSAccessibilityCustomAction(name: SidebarCTOControl.title(for: membership), handler: { [weak self, weak project] in
+                guard let self, let project else { return false }
+                onToggleCTO?(project)
+                return true
+            }))
+        }
+        return actions
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -593,6 +620,10 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             row.onNew = { [weak self, weak project] in
                 if let project { self?.onNewSession?(project) }
             }
+            row.onToggleCTO = { [weak self, weak project] in
+                if let project { self?.onToggleCTO?(project) }
+            }
+            row.ctoMembership = ctoMembership?(project)
             row.onMore = { [weak self, weak project, weak row] in
                 if let project, let row { self?.showOptions(for: project, from: row) }
             }

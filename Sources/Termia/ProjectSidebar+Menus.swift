@@ -116,6 +116,11 @@ extension ProjectSidebar {
             add("Nouvelle session isolée", #selector(newIsolatedSession(_:)), to: menu, for: project)
                 .isEnabled = isPreparingWorktree?(project) != true
             menu.addItem(.separator())
+            if let membership = ctoMembership?(project) {
+                let entry = add(SidebarCTOControl.title(for: membership), #selector(toggleCTO(_:)), to: menu, for: project)
+                entry.isEnabled = membership != .primary
+                menu.addItem(.separator())
+            }
             add("Renommer…", #selector(renameProject(_:)), to: menu, for: project)
             if let colorInfo = projectColorInfo?(project), onSelectProjectColor != nil {
                 let colorItem = menu.addItem(withTitle: "Couleur du projet", action: nil, keyEquivalent: "")
@@ -166,6 +171,10 @@ extension ProjectSidebar {
 
     @objc private func newIsolatedSession(_ sender: NSMenuItem) {
         if let project = sender.representedObject as? WorkspaceProject { onNewIsolatedSession?(project) }
+    }
+
+    @objc private func toggleCTO(_ sender: NSMenuItem) {
+        if let project = sender.representedObject as? WorkspaceProject { onToggleCTO?(project) }
     }
 
     @objc private func removeProject(_ sender: NSMenuItem) {

@@ -74,9 +74,7 @@ public final class ChatableView: NSView {
     private let statusDot = NSView()
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .medium)
     public let usageLabel = WorkspaceTheme.label("", size: 10.5, color: WorkspaceTheme.muted, weight: .medium)
-    private let folderBadge = NSStackView()
-    private let folderIcon = NSImageView()
-    private let folderLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
+    private let folderBadge: ChatFolderBadge
     public let screenAccessButton = WorkspaceButton(symbol: "display", help: "Accès écran macOS (Peekaboo)")
     public let workerSettingsButton = WorkspaceButton(symbol: "person.2", help: "Agents workers")
     public let voiceModeButton = WorkspaceButton(symbol: "waveform", help: "Mode vocal local (parler avec CTO)")
@@ -156,6 +154,7 @@ public final class ChatableView: NSView {
         self.connection = connection
         self.transcriptStore = transcriptStore
         self.agentClient = agentClient
+        folderBadge = ChatFolderBadge(symbol: connection == nil ? "folder" : "network")
         super.init(frame: .zero)
         setAccessibilityRole(.group)
         setAccessibilityLabel(state.mode == .cto ? "CTO" : "Chatable")
@@ -737,26 +736,8 @@ public final class ChatableView: NSView {
         effortSelector.setContentHuggingPriority(.required, for: .horizontal)
         effortSelector.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        folderIcon.image = WorkspaceTheme.symbol(
-            connection == nil ? "folder" : "network",
-            size: 11.5,
-            weight: .medium,
-            color: WorkspaceTheme.muted
-        )
-        folderIcon.setContentHuggingPriority(.required, for: .horizontal)
-
-        folderLabel.lineBreakMode = .byTruncatingMiddle
-        folderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        folderBadge.orientation = .horizontal
-        folderBadge.alignment = .centerY
-        folderBadge.spacing = 5
-        folderBadge.addArrangedSubview(folderIcon)
-        folderBadge.addArrangedSubview(folderLabel)
-        folderBadge.translatesAutoresizingMaskIntoConstraints = false
         if state.mode == .cto {
-            let click = NSClickGestureRecognizer(target: self, action: #selector(ctoFolderScopeTapped))
-            folderBadge.addGestureRecognizer(click)
+            folderBadge.onPress = { [weak self] in self?.showCTOScope() }
             folderBadge.setAccessibilityIdentifier("chatable.cto.scopeButton")
         }
 
@@ -1203,14 +1184,14 @@ public final class ChatableView: NSView {
         let extraTargets = state.ctoTargets ?? []
         let extraSuffix = (state.mode == .cto && !extraTargets.isEmpty) ? " (+\(extraTargets.count))" : ""
         if let connection {
-            folderLabel.stringValue = "\(connection.name) · \(state.folderName)\(extraSuffix)"
+            folderBadge.title = "\(connection.name) · \(state.folderName)\(extraSuffix)"
             folderBadge.toolTip = state.mode == .cto
-                ? "\(connection.name): \(state.directory) — Cliquer pour configurer les dossiers locaux & SSH"
+                ? "\(connection.name): \(state.directory)\nModifier les dossiers du CTO"
                 : "\(connection.name): \(state.directory)"
         } else {
-            folderLabel.stringValue = "\(state.folderName)\(extraSuffix)"
+            folderBadge.title = "\(state.folderName)\(extraSuffix)"
             folderBadge.toolTip = state.mode == .cto
-                ? "\(state.directory) — Cliquer pour configurer les dossiers locaux & SSH"
+                ? "\(state.directory)\nModifier les dossiers du CTO"
                 : state.directory
         }
         inputView.placeholderText = state.mode == .cto
@@ -2485,7 +2466,7 @@ public final class ChatableView: NSView {
 
     // MARK: - CTO Folder & Remote SSH Scope Configuration
 
-    @objc private func ctoFolderScopeTapped() {
+    private func showCTOScope() {
         guard state.mode == .cto else { return }
         activeScopePopover?.close()
         let connections = availableConnectionsProvider?() ?? []
@@ -2508,7 +2489,7 @@ public final class ChatableView: NSView {
             self?.setCTODirectory(newPath)
         }
         controller.onAddTarget = { [weak self] target in
-            self?.addCTOTarget(target)
+            self?.addCTOTarget(target) ?? false
         }
         controller.onRemoveTarget = { [weak self] targetID in
             self?.removeCTOTarget(id: targetID)
@@ -2540,27 +2521,29 @@ public final class ChatableView: NSView {
         refreshEmptyState()
     }
 
-    public func addCTOTarget(_ target: CTOScopeTarget) {
-        guard state.mode == .cto else { return }
-        var current = state.ctoTargets ?? []
-        guard !current.contains(where: { $0.connectionID == target.connectionID && $0.directory == target.directory }) else { return }
-        current.append(target)
-        state.ctoTargets = current
-        ctoManager?.targets = current
-        onStateChanged?(state)
-        syncHeader()
-        refreshEmptyState()
+    @discardableResult
+    public func addCTOTarget(_ target: CTOScopeTarget) -> Bool {
+        updateCTOTargets { $0.addCTOTarget(target, primaryConnectionID: connection?.id) }
     }
 
     public func removeCTOTarget(id: UUID) {
-        guard state.mode == .cto else { return }
-        var current = state.ctoTargets ?? []
-        current.removeAll { $0.id == id }
-        state.ctoTargets = current.isEmpty ? nil : current
-        ctoManager?.targets = current
+        updateCTOTargets { $0.removeCTOTargets { $0.id == id } }
+    }
+
+    /// Adds the folder to the CTO, or removes it when it is already attached.
+    @discardableResult
+    public func toggleCTOTarget(_ target: CTOScopeTarget) -> Bool {
+        updateCTOTargets { $0.toggleCTOTarget(target, primaryConnectionID: connection?.id) }
+    }
+
+    @discardableResult
+    private func updateCTOTargets(_ change: (inout ChatableTabState) -> Bool) -> Bool {
+        guard change(&state) else { return false }
+        ctoManager?.targets = state.ctoTargets ?? []
         onStateChanged?(state)
         syncHeader()
         refreshEmptyState()
+        return true
     }
 
     func applyCTOWorkerSettings(_ settings: CTOWorkerSettings) {

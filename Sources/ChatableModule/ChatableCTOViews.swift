@@ -1199,7 +1199,8 @@ final class CTOScopePopoverController: NSViewController {
     }
 
     var onChangePrimaryLocalDirectory: ((String) -> Void)?
-    var onAddTarget: ((CTOScopeTarget) -> Void)?
+    /// Returns false when the folder is already part of the scope.
+    var onAddTarget: ((CTOScopeTarget) -> Bool)?
     var onRemoveTarget: ((UUID) -> Void)?
     var onPickRemoteFolder: ((SSHConnection, @escaping (String) -> Void) -> Void)?
 
@@ -1429,10 +1430,7 @@ final class CTOScopePopoverController: NSViewController {
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             let target = CTOScopeTarget(directory: url.path)
-            if !targets.contains(where: { $0.connectionID == nil && $0.directory == target.directory }) {
-                targets.append(target)
-                onAddTarget?(target)
-            }
+            add(target)
         }
         refresh()
     }
@@ -1455,11 +1453,8 @@ final class CTOScopePopoverController: NSViewController {
         onPickRemoteFolder?(conn) { [weak self] chosenPath in
             guard let self else { return }
             let target = CTOScopeTarget(directory: chosenPath, connectionID: conn.id, connectionName: conn.name)
-            if !self.targets.contains(where: { $0.connectionID == conn.id && $0.directory == target.directory }) {
-                self.targets.append(target)
-                self.onAddTarget?(target)
-                self.refresh()
-            }
+            self.add(target)
+            self.refresh()
         }
     }
 
@@ -1479,17 +1474,13 @@ final class CTOScopePopoverController: NSViewController {
 
     @objc private func selectExistingProject(_ sender: NSMenuItem) {
         guard let proj = sender.representedObject as? ExistingProjectOption else { return }
-        let target = CTOScopeTarget(
-            label: proj.connectionName.map { "\($0):\(proj.name)" } ?? proj.name,
-            directory: proj.path,
-            connectionID: proj.connectionID,
-            connectionName: proj.connectionName
-        )
-        if !targets.contains(where: { $0.connectionID == target.connectionID && $0.directory == target.directory }) {
-            targets.append(target)
-            onAddTarget?(target)
-            refresh()
-        }
+        add(CTOScopeTarget(projectName: proj.name, path: proj.path,
+                           connectionID: proj.connectionID, connectionName: proj.connectionName))
+        refresh()
+    }
+
+    private func add(_ target: CTOScopeTarget) {
+        if onAddTarget?(target) == true { targets.append(target) }
     }
 
     @objc private func removeTargetTapped(_ sender: NSButton) {

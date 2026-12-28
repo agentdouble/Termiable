@@ -32,6 +32,8 @@ final class WorkspaceController: NSSplitViewController {
     private var lastSelectionByMachine: [UUID?: MachineSelection] = [:]
     enum Composer { case newProject, existingFolder, newSpace }
     var composer: Composer?
+    /// The CTO that receives projects from the sidebar while another tab is on screen.
+    var lastCTOTabID: UUID?
     var composerConnection: SSHConnection?
     var remoteFolderPicker: RemoteFolderPicker?
     let remoteQueue = DispatchQueue(label: "Mimpli.SSH", qos: .userInitiated)
@@ -235,6 +237,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.canOpenSessionInFinder = { [weak self] record in self?.isLocalSession(record) == true }
         sidebar.onOpenSessionInFinder = { [weak self] record in self?.openInFinder(session: record) }
         sidebar.onOpenProjectInFinder = { [weak self] project in self?.openInFinder(project: project) }
+        configureCTOScope()
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
     }
 
@@ -562,6 +565,7 @@ final class WorkspaceController: NSSplitViewController {
 
     func refreshSidebarAgents() {
         sidebar.updateAgents(sidebarAgentItems())
+        sidebar.refreshCTOMembership()
     }
 
     private func agentNavigation(visibleOnly: Bool = false) -> AgentNavigation {
@@ -733,6 +737,7 @@ final class WorkspaceController: NSSplitViewController {
 
     func render(focus: Bool = false) {
         guard composer == nil, activeTab == nil else { return }
+        sidebar.refreshCTOMembership()
         if let record = sidebar.selection as? SessionRecord, let location = sessionIndex[record.id] {
             guard let run = runs[record.id] else {
                 openShell(record, in: location.project)

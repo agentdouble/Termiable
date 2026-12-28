@@ -8,6 +8,17 @@ final class SidebarRow: NSTableCellView {
 
     var onNew: (() -> Void)?
     var onMore: (() -> Void)?
+    var onToggleCTO: (() -> Void)?
+    var ctoMembership: CTOScopeMembership? {
+        get { ctoControl?.membership }
+        set {
+            guard newValue != ctoMembership else { return }
+            let control = ctoControl ?? addCTOControl()
+            control.membership = newValue
+            updateTrailingLayout()
+        }
+    }
+    private(set) var ctoControl: SidebarCTOControl?
     let signView = ActivitySignView()
     let countLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted)
     private let isolationIndicator = NSImageView()
@@ -83,6 +94,23 @@ final class SidebarRow: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
+    /// Created with the first CTO only. It keeps one place, hovered or not, so a click never misses it.
+    private func addCTOControl() -> SidebarCTOControl {
+        let control = SidebarCTOControl()
+        control.isRowHovered = isHovered
+        control.onToggle = { [weak self] in self?.onToggleCTO?() }
+        control.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(control)
+        NSLayoutConstraint.activate([
+            control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(hoveredActionsInset + 2)),
+            control.centerYAnchor.constraint(equalTo: centerYAnchor),
+            control.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+            control.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
+        ])
+        ctoControl = control
+        return control
+    }
+
     /// The state is wordless on screen; its words live in the tooltip and the accessibility label.
     func setSession(_ record: SessionRecord, status: SessionPresentation?) {
         let title = record.displayTitle
@@ -126,6 +154,7 @@ final class SidebarRow: NSTableCellView {
     private func setHovered(_ hovered: Bool) {
         isHovered = hovered
         for action in hoverActions { action.alphaValue = hovered ? 1 : 0 }
+        ctoControl?.isRowHovered = hovered
         updateTrailingLayout()
     }
 
@@ -134,7 +163,8 @@ final class SidebarRow: NSTableCellView {
                       countLabel.isHidden ? 0 : ceil(countLabel.intrinsicContentSize.width),
                       signView.isHidden ? 0 : ActivitySignView.size].filter { $0 > 0 }
         accessories.isHidden = widths.isEmpty
-        let edge = isHovered ? hoveredActionsInset : SidebarLayout.gutter
+        let actionsInset = hoveredActionsInset + (ctoMembership == nil ? 0 : SidebarLayout.buttonSize + 2)
+        let edge = isHovered ? actionsInset : SidebarLayout.gutter
         let accessoryEdge = isHovered ? edge + Self.gap : edge
         accessoriesTrailing?.constant = -accessoryEdge
         if widths.isEmpty {
@@ -142,6 +172,9 @@ final class SidebarRow: NSTableCellView {
         } else {
             let content = widths.reduce(0, +) + CGFloat(widths.count - 1) * Self.gap
             titleTrailing?.constant = -(accessoryEdge + content + SidebarLayout.titleGap)
+        }
+        if !isHovered, ctoControl?.isMarked == true, let titleTrailing {
+            titleTrailing.constant = min(titleTrailing.constant, -(actionsInset + SidebarLayout.titleGap))
         }
     }
 
