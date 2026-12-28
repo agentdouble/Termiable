@@ -1,0 +1,352 @@
+import AppKit
+import XCTest
+@testable import ChatableModule
+@testable import Termia
+
+private final class SilentAgentClient: ChatableAgentRunning, @unchecked Sendable {
+    private final class Handle: ChatableTurnHandle, @unchecked Sendable { func cancel() {} }
+    private let lock = NSLock()
+    private var recorded: [(request: ChatableTurnRequest, onComplete: @Sendable (ChatableTurnOutcome) -> Void)] = []
+    var requests: [ChatableTurnRequest] { lock.withLock { recorded.map(\.request) } }
+
+    func runTurn(
+        _ request: ChatableTurnRequest,
+        onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
+        onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
+    ) -> ChatableTurnHandle {
+        lock.withLock { recorded.append((request, onComplete)) }
+        return Handle()
+    }
+
+    func complete(_ index: Int, text: String = "OK") {
+        lock.withLock { recorded[index].onComplete }(.success(ChatableTurnResult(conversationID: "c-\(index)", responseText: text)))
+    }
+}
+
+/// The dedicated CTO view, its sidebar and its scope made of enabled projects only.
+final class CTOViewTests: XCTestCase {
+    private var folder: URL!
+    private var suites: [String] = []
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("cto-view-\(UUID())", isDirectory: true)
+        for name in ["root/app/src", "root/site", "elsewhere"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+    }
+
+    override func tearDownWithError() throws {
+        suites.forEach { UserDefaults.standard.removePersistentDomain(forName: $0) }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+    private var store: WorkspaceStore { WorkspaceStore(url: folder.appendingPathComponent("data/workspace.json")) }
+
+    @MainActor private func makeController(_ document: WorkspaceDocument? = nil) throws -> WorkspaceController {
+        _ = NSApplication.shared
+        if let document { try store.save(document) }
+        let suite = "Mimpli.CTOViewTests.\(UUID())"
+        suites.append(suite)
+        let settings = TermiaSettings(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        try settings.setProjectsRoot(path("root"))
+        let controller = WorkspaceController(settings: settings, store: store)
+        _ = controller.view
+        controller.loadProjects()
+        return controller
+    }
+
+    private func document() -> (WorkspaceDocument, radis: SSHConnection) {
+        let radis = SSHConnection(name: "radis", host: "radis.invalid", projectsRoot: "/srv")
+        var document = WorkspaceDocument()
+        document.connections = [radis]
+        document.projects = [WorkspaceProject(path: "/srv/formable", connectionID: radis.id),
+                             WorkspaceProject(path: path("root/app")), WorkspaceProject(path: path("root/site"))]
+        return (document, radis)
+    }
+
+    @MainActor private func button(_ name: String, in controller: WorkspaceController) throws -> CTOProjectButton {
+        try XCTUnwrap(controller.detail.cto.sidebar.projectButtons.first { $0.title == name })
+    }
+
+    // MARK: View
+
+    @MainActor func testRailOpensTheDedicatedViewWithoutASessionOrTheProjectsRoot() throws {
+        let controller = try makeController(document().0)
+        defer { controller.stopAll() }
+        XCTAssertFalse(controller.rail.ctoButton.isActive)
+        controller.rail.ctoButton.performClick(nil)
+
+        XCTAssertEqual(controller.activeTab, .cto)
+        XCTAssertEqual(controller.controlView, "cto")
+        XCTAssertTrue(controller.rail.ctoButton.isActive)
+        XCTAssertFalse(controller.rail.projectsButton.isActive)
+        XCTAssertTrue(controller.document.activeSessions.isEmpty, "no session stands for the CTO")
+        XCTAssertTrue(controller.runs.isEmpty)
+        let chat = try XCTUnwrap(controller.detail.cto.chat)
+        XCTAssertTrue(chat.isDescendant(of: controller.detail.view))
+        XCTAssertTrue(controller.detail.cto.sidebar.isDescendant(of: controller.sidebar.view))
+        XCTAssertNil(chat.state.ctoTargets, "nothing is open before the user says so")
+        XCTAssertFalse(chat.state.directory.hasPrefix(path("root")))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: chat.state.directory))
+        XCTAssertEqual(controller.sidebarAgentItems().map(\.id), [chat.state.id])
+
+        // Leaving and coming back finds the same conversation.
+        controller.rail.kanbanButton.performClick(nil)
+        XCTAssertFalse(controller.rail.ctoButton.isActive)
+        XCTAssertNil(chat.window)
+        XCTAssertFalse(controller.detail.cto.sidebar.isDescendant(of: controller.sidebar.view))
+        controller.openAgentPane(sessionID: chat.state.id, paneID: chat.state.id)
+        XCTAssertEqual(controller.activeTab, .cto)
+        XCTAssertTrue(controller.detail.cto.chat === chat)
+        controller.openCTO()
+        XCTAssertEqual(controller.activeTab, .cto)
+        controller.showProjects()
+        XCTAssertNil(controller.activeTab)
+    }
+
+    @MainActor func testViewIsReachableThroughTheControlTool() async throws {
+        let controller = try makeController(document().0)
+        defer { controller.stopAll() }
+        XCTAssertTrue(controller.controlSnapshot()["cto"] is NSNull)
+        _ = try await controller.performControl("mimpli_view", arguments: ["view": "cto"])
+        XCTAssertEqual(controller.activeTab, .cto)
+        let snapshot = try XCTUnwrap(controller.controlSnapshot()["cto"] as? [String: Any])
+        let id = try XCTUnwrap(snapshot["tab_id"] as? String)
+        controller.showProjects()
+        _ = try await controller.performControl("mimpli_select", arguments: ["kind": "tab", "id": id])
+        XCTAssertEqual(controller.activeTab, .cto)
+    }
+
+    // MARK: Projects
+
+    @MainActor func testSidebarSwitchesLocalAndSSHProjectsAndSurvivesARelaunch() throws {
+        let (document, radis) = document()
+        var controller = try makeController(document)
+        controller.openCTO()
+        let sidebar = controller.detail.cto.sidebar
+        XCTAssertEqual(sidebar.projectButtons.map(\.title), ["app", "site", "formable"])
+        XCTAssertEqual(Set(sidebar.addButtons.keys), [nil, radis.id])
+        XCTAssertEqual(sidebar.projectButtons.map(\.isOn), [false, false, false])
+
+        let remote = try button("formable", in: controller)
+        remote.performClick(nil)
+        try button("app", in: controller).performClick(nil)
+        XCTAssertTrue(try button("formable", in: controller) === remote, "rows are kept, with the keyboard focus")
+        XCTAssertTrue(remote.isOn)
+        XCTAssertEqual(remote.accessibilityValue() as? Int, 1)
+        let chat = try XCTUnwrap(controller.detail.cto.chat)
+        XCTAssertEqual(chat.ctoManager?.targets.map(\.label), ["radis:formable", "app"])
+        XCTAssertEqual(chat.ctoManager?.targets.map(\.connectionID), [radis.id, nil])
+        // The project tree speaks of the same CTO.
+        let projects = controller.document.projects
+        XCTAssertEqual(projects.map { controller.ctoMembership(of: $0) }, [.attached, .attached, CTOScopeMembership.none])
+        controller.toggleCTOScope(of: projects[2])
+        XCTAssertTrue(try button("site", in: controller).isOn)
+        try button("app", in: controller).performClick(nil)
+        controller.stopAll()
+
+        controller = try makeController()
+        defer { controller.stopAll() }
+        XCTAssertNil(controller.activeTab)
+        controller.openCTO()
+        XCTAssertEqual(controller.detail.cto.chat?.state.id, chat.state.id)
+        XCTAssertEqual(controller.detail.cto.sidebar.projectButtons.map(\.isOn), [false, true, true])
+        XCTAssertEqual(controller.detail.cto.chat?.ctoManager?.targets.map(\.label), ["radis:formable", "site"])
+    }
+
+    @MainActor func testExtraFoldersStayListedAndAnArchivedProjectNeverStaysOpenUnseen() throws {
+        let (document, radis) = document()
+        let controller = try makeController(document)
+        defer { controller.stopAll() }
+        controller.openCTO()
+        controller.addCTOFolder(at: path("elsewhere"), on: nil)
+        controller.addCTOFolder(at: "/opt/tools", on: radis)
+        controller.addCTOFolder(at: path("root/app") + "/", on: nil)
+        let sidebar = controller.detail.cto.sidebar
+        XCTAssertEqual(sidebar.projectButtons.map(\.title), ["app", "site", "elsewhere", "formable", "tools"])
+        XCTAssertEqual(sidebar.projectButtons.map(\.isOn), [true, false, true, false, true])
+        XCTAssertEqual(controller.document.projects.count, 3, "a folder is not a project")
+        XCTAssertNil(try button("app", in: controller).menu(for: NSEvent()))
+
+        try button("elsewhere", in: controller).performClick(nil)
+        XCTAssertFalse(try button("elsewhere", in: controller).isOn)
+        let tools = try button("tools", in: controller)
+        tools.onForget?()
+        XCTAssertEqual(sidebar.projectButtons.map(\.title), ["app", "site", "elsewhere", "formable"])
+        XCTAssertEqual(controller.detail.cto.chat?.ctoManager?.targets.map(\.directory), [path("root/app")])
+
+        controller.document.projects[1].archivedAt = Date()
+        controller.updateSidebar(selecting: nil)
+        XCTAssertTrue(try button("app", in: controller).isOn, "still authorized, so still shown")
+        try button("app", in: controller).performClick(nil)
+        XCTAssertEqual(sidebar.projectButtons.map(\.title), ["site", "elsewhere", "formable"])
+        XCTAssertNil(controller.detail.cto.chat?.state.ctoTargets)
+    }
+
+    // MARK: Workers
+
+    @MainActor func testSpawnToolReachesEnabledProjectsOnly() async throws {
+        let controller = try makeController(document().0)
+        defer { controller.stopAll() }
+        controller.openCTO()
+        let chat = try XCTUnwrap(controller.detail.cto.chat)
+        let client = SilentAgentClient()
+        chat.agentClient = client
+        func spawn(_ extra: [String: Any]) async throws -> [String: Any] {
+            try await controller.performControl("mimpli_cto_worker_spawn", arguments: extra.merging(
+                ["tab_id": chat.state.id.uuidString, "prompt": "Fais"], uniquingKeysWith: { a, _ in a }))
+        }
+        func assertRefused(_ extra: [String: Any], _ expected: CTOWorkerError, line: UInt = #line) async {
+            do { _ = try await spawn(extra); XCTFail("refusal expected", line: line) }
+            catch { XCTAssertEqual(error as? CTOWorkerError, expected, line: line) }
+        }
+        await assertRefused(["path": "app"], .noProjectEnabled)
+
+        try button("app", in: controller).performClick(nil)
+        let alone = try await spawn(["path": "src"])
+        XCTAssertEqual(alone["directory"] as? String, path("root/app/src"), "a single project needs no name")
+
+        try button("site", in: controller).performClick(nil)
+        let site = try await spawn(["target_id": controller.document.projects[2].id.uuidString, "path": "."])
+        XCTAssertEqual(site["directory"] as? String, path("root/site"))
+        let app = try await spawn(["path": "app/src"])
+        XCTAssertEqual(app["directory"] as? String, path("root/app/src"))
+        await assertRefused(["path": "."], .projectRequired(["app", "site"]))
+        do { _ = try await spawn(["path": path("elsewhere")]); XCTFail("refusal expected") }
+        catch { XCTAssertEqual(error as? CTOScopeError, .outsideRoot(path("elsewhere"))) }
+        XCTAssertEqual(client.requests.count, 3)
+    }
+
+    func testRemoteProjectFirstThenItsWorkerFollowsTheProjectSwitch() throws {
+        let radis = SSHConnection(name: "radis", host: "radis.invalid", projectsRoot: "/srv")
+        let formable = CTOScopeTarget(projectName: "formable", path: "/srv/formable", connectionID: radis.id, connectionName: "radis")
+        let app = CTOScopeTarget(projectName: "app", path: path("root/app"), connectionID: nil, connectionName: nil)
+        let client = SilentAgentClient()
+        let manager = CTOWorkerManager(tabID: UUID(), rootDirectory: folder.path, connection: nil, agentClient: client)
+        manager.projectsOnly = true
+        manager.targets = [formable, app]
+        manager.connectionResolver = { $0 == radis.id ? radis : nil }
+        manager.resolveRemoteFolder = { subpath, root, _ in (root, subpath ?? ".") }
+
+        let remote = try manager.spawnWorker(.init(path: "formable", prompt: "Fais"))
+        XCTAssertEqual(remote.directory, "/srv/formable")
+        XCTAssertEqual(remote.name, "radis:formable")
+        XCTAssertEqual(client.requests[0].connection?.id, radis.id)
+        let local = try manager.spawnWorker(.init(path: "app", prompt: "Fais"))
+        XCTAssertNil(local.connectionID)
+        XCTAssertNil(client.requests[1].connection)
+
+        _ = try manager.stopWorker(id: remote.id)
+        manager.targets = [app]
+        XCTAssertThrowsError(try manager.sendToWorker(id: remote.id, prompt: "Suite")) {
+            XCTAssertEqual($0 as? CTOWorkerError, .projectDisabled("radis:formable"))
+        }
+        manager.targets = [app, formable]
+        XCTAssertNoThrow(try manager.sendToWorker(id: remote.id, prompt: "Suite"))
+        _ = try manager.stopWorker(id: remote.id)
+        manager.connectionResolver = { _ in nil }
+        XCTAssertThrowsError(try manager.sendToWorker(id: remote.id, prompt: "Suite"), "never resumed on this Mac") {
+            XCTAssertEqual($0 as? CTOWorkerError, .missingSSHConnection("radis"))
+        }
+    }
+
+    func testAmbiguousNamesAreRefusedAndTheDeepestFolderWins() throws {
+        let radis = UUID(), ovh = UUID()
+        func target(_ name: String, _ path: String, _ machine: (UUID, String)? = nil) -> CTOScopeTarget {
+            CTOScopeTarget(projectName: name, path: path, connectionID: machine?.0, connectionName: machine?.1)
+        }
+        let onRadis = target("app", "/srv/app", (radis, "radis")), onOvh = target("app", "/srv/app", (ovh, "ovh"))
+        func resolve(_ path: String?, _ targets: [CTOScopeTarget], connection: UUID? = nil) throws -> CTOProjectScope.Match {
+            try CTOProjectScope.resolve(path: path, targetID: nil, connectionID: connection, targets: targets)
+        }
+        let twins = [onRadis, onOvh]
+        for path in ["app", "/srv/app/api"] {
+            XCTAssertThrowsError(try resolve(path, twins)) {
+                XCTAssertEqual($0 as? CTOWorkerError, .projectRequired(["radis:app", "ovh:app"]))
+            }
+        }
+        XCTAssertEqual(try resolve("ovh:app/api", twins), .init(target: onOvh, subpath: "api"))
+        XCTAssertEqual(try resolve("app", twins, connection: radis), .init(target: onRadis, subpath: "."))
+        // The exact label of the local project settles it.
+        let local = target("app", "/tmp/app")
+        XCTAssertEqual(try resolve("app", twins + [local]).target, local)
+
+        let mono = target("mono", "/tmp/mono"), web = target("web", "/tmp/mono/web")
+        XCTAssertEqual(try resolve("/tmp/mono/web/src", [mono, web]).target, web)
+        XCTAssertEqual(try resolve("/tmp/mono/api", [mono, web]).target, mono)
+        XCTAssertThrowsError(try resolve("/tmp/monolith", [mono, web]))
+        XCTAssertThrowsError(try resolve("/srv/app/../secret", twins))
+    }
+
+    // MARK: Conversation
+
+    @MainActor func testConversationKnowsTheEnabledProjectsAtEveryTurn() async throws {
+        let controller = try makeController(document().0)
+        defer { controller.stopAll() }
+        controller.openCTO()
+        let chat = try XCTUnwrap(controller.detail.cto.chat)
+        let client = SilentAgentClient()
+        chat.agentClient = client
+
+        chat.submit(prompt: "Bonjour")
+        XCTAssertTrue(client.requests[0].prompt.contains("Aucun projet n’est activé"))
+        XCTAssertTrue(client.requests[0].prompt.contains("barre latérale"))
+        XCTAssertFalse(client.requests[0].prompt.contains(path("root")))
+        XCTAssertEqual(client.requests[0].additionalDirectories, [])
+        client.complete(0)
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        try button("app", in: controller).performClick(nil)
+        try button("formable", in: controller).performClick(nil)
+        chat.submit(prompt: "Et maintenant ?")
+        let prompt = client.requests[1].prompt
+        XCTAssertFalse(prompt.contains("[Contexte CTO"))
+        XCTAssertTrue(prompt.contains(controller.document.projects[1].id.uuidString))
+        XCTAssertTrue(prompt.contains("/srv/formable"))
+        XCTAssertFalse(prompt.contains(path("root/site")))
+        XCTAssertEqual(client.requests[1].directory, chat.state.directory)
+        XCTAssertEqual(client.requests[1].additionalDirectories, [path("root/app")])
+        let arguments = ChatableCLIClient.localArguments(for: client.requests[1]).arguments
+        XCTAssertEqual(arguments.firstIndex(of: "--add-dir").map { arguments[$0 + 1] }, path("root/app"))
+    }
+
+    // MARK: Compatibility
+
+    @MainActor func testCTOTabsOfSessionsStillOpenAndKeepTheirFolder() async throws {
+        var (document, _) = document()
+        let session = SessionRecord(title: "Pilotage")
+        // A tab as saved before the dedicated view existed.
+        let saved = #"{"id":"\#(UUID().uuidString)","directory":"\#(path("root"))","agent":"claude","mode":"cto","title":"CTO · Point du jour"}"#
+        let tab = try JSONDecoder().decode(ChatableTabState.self, from: Data(saved.utf8))
+        XCTAssertFalse(tab.ctoProjectsOnly)
+        session.chatableTabs = [tab]
+        document.projects[1].sessions = [session]
+        document.selectedSessionID = session.id
+        let controller = try makeController(document)
+        defer { controller.stopAll() }
+
+        controller.openCTO()
+        XCTAssertNotEqual(controller.detail.cto.chat?.state.id, tab.id)
+        let entry = try XCTUnwrap(controller.detail.cto.sidebar.conversationButtons.first)
+        XCTAssertEqual(entry.title, "Point du jour")
+        XCTAssertEqual(entry.toolTip, "app · Pilotage")
+        entry.performClick(nil)
+        XCTAssertNil(controller.activeTab)
+        XCTAssertEqual(controller.selectedRun?.record.selectedChatableTabID, tab.id)
+        XCTAssertEqual(controller.targetCTOTab()?.tab.id, tab.id, "the CTO on screen receives the projects")
+
+        let chat = try XCTUnwrap(controller.chatableViews[tab.id])
+        chat.agentClient = SilentAgentClient()
+        let worker = try await controller.performControl("mimpli_cto_worker_spawn", arguments: [
+            "tab_id": tab.id.uuidString, "path": "site", "prompt": "Fais"])
+        XCTAssertEqual(worker["directory"] as? String, path("root/site"), "its folder still covers the subfolders")
+    }
+
+    func testWorkspacesSavedBeforeTheViewStillLoad() throws {
+        let data = Data(#"{"projects":[],"spaces":[]}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(WorkspaceDocument.self, from: data).cto)
+        XCTAssertEqual(ChatableTabState(directory: "/tmp/CTO", mode: .cto, ctoProjectsOnly: true).tabTitle, "CTO")
+    }
+}

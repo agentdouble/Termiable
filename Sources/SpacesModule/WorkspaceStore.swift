@@ -114,8 +114,10 @@ public struct WorkspaceDocument: Codable {
     public var sessions: [SessionRecord] = []
     public var connections: [SSHConnection] = []
     public var archivedWorktrees: [ArchivedWorktree] = []
+    /// `nil` until the CTO view is opened for the first time.
+    public var cto: CTOWorkspace?
 
-    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions, connections, selectedSessionID, archivedWorktrees }
+    private enum CodingKeys: String, CodingKey { case projects, spaces, sessions, connections, selectedSessionID, archivedWorktrees, cto }
 
     public init() {}
 
@@ -130,6 +132,7 @@ public struct WorkspaceDocument: Codable {
             connections = try document.decodeIfPresent([SSHConnection].self, forKey: .connections) ?? []
             selectedSessionID = try document.decodeIfPresent(UUID.self, forKey: .selectedSessionID)
             archivedWorktrees = try document.decodeIfPresent([ArchivedWorktree].self, forKey: .archivedWorktrees) ?? []
+            cto = try document.decodeIfPresent(CTOWorkspace.self, forKey: .cto)
         }
     }
 

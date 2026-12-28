@@ -55,6 +55,14 @@ extension WorkspaceController {
             "kanban_count": kanbanDocument.tickets.count,
             "projects_root": settings.projectsRoot,
             "selection": selectionValue,
+            "cto": document.cto.map { cto in
+                ["tab_id": cto.conversation.id.uuidString, "title": cto.conversation.tabTitle,
+                 "cto_workers_count": chatableViews[cto.conversation.id]?.ctoListWorkers().count ?? 0,
+                 "projects": (cto.conversation.ctoTargets ?? []).map {
+                     ["target_id": $0.id.uuidString, "name": $0.label, "path": $0.directory,
+                      "connection_id": optional($0.connectionID)] as [String: Any]
+                 }] as [String: Any]
+            } as Any? ?? NSNull(),
             "spaces": document.spaces.map { ["id": $0.id.uuidString, "name": $0.name, "connection_id": optional($0.connectionID), "expanded": sidebar.outline.isItemExpanded($0)] as [String: Any] },
             "connections": document.connections.map {
                 ["id": $0.id.uuidString, "name": $0.name, "projects_root": $0.projectsRoot,

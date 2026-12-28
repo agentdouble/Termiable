@@ -21,12 +21,12 @@ extension WorkspaceController {
         }
     }
 
-    func chatableView(for tab: ChatableTabState, in run: WorkspaceSession) -> ChatableView {
-        if let existing = chatableViews[tab.id] { return existing }
+    /// A chat view wired to the app, without what depends on where it is shown.
+    func makeChatableView(for tab: ChatableTabState, connection: SSHConnection?) -> ChatableView {
         let transcriptStore = ChatableTranscriptStore(
             url: ChatableTranscriptStore.url(for: tab.id, workspaceStore: store)
         )
-        let view = ChatableView(state: tab, connection: run.connection, transcriptStore: transcriptStore)
+        let view = ChatableView(state: tab, connection: connection, transcriptStore: transcriptStore)
         view.controlEnvironmentProvider = {
             var env = MimpliControlCoordinator.shared.environment
             if let commands = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands").path {
@@ -52,18 +52,34 @@ extension WorkspaceController {
                 }
         }
         view.onPickRemoteFolder = { [weak self] conn, completion in
-            guard let self, let window = self.view.window, window.attachedSheet == nil else { return }
-            let picker = RemoteFolderPicker(connection: conn)
-            self.remoteFolderPicker = picker
-            picker.onChoose = { [weak self] chosenPath in
-                self?.remoteFolderPicker = nil
-                completion(chosenPath)
-            }
-            picker.onClose = { [weak self] in
-                self?.remoteFolderPicker = nil
-            }
-            picker.present(on: window)
+            self?.pickRemoteFolder(on: conn, completion: completion)
         }
+        view.onOpenURL = { [weak self] url in
+            guard let self else { return }
+            if TerminalLinks.webURL(url.absoluteString) != nil || url.isFileURL {
+                _ = openExternalURL(url)
+            }
+        }
+        return view
+    }
+
+    func pickRemoteFolder(on connection: SSHConnection, completion: @escaping (String) -> Void) {
+        guard let window = view.window, window.attachedSheet == nil else { return }
+        let picker = RemoteFolderPicker(connection: connection)
+        remoteFolderPicker = picker
+        picker.onChoose = { [weak self] chosenPath in
+            self?.remoteFolderPicker = nil
+            completion(chosenPath)
+        }
+        picker.onClose = { [weak self] in
+            self?.remoteFolderPicker = nil
+        }
+        picker.present(on: window)
+    }
+
+    func chatableView(for tab: ChatableTabState, in run: WorkspaceSession) -> ChatableView {
+        if let existing = chatableViews[tab.id] { return existing }
+        let view = makeChatableView(for: tab, connection: run.connection)
         view.onStateChanged = { [weak self, weak run, weak record = run.record] updated in
             guard let self, let record, !isShuttingDown,
                   let idx = record.chatableTabs?.firstIndex(where: { $0.id == updated.id }) else { return }
@@ -98,12 +114,6 @@ extension WorkspaceController {
             guard let self, let run else { return }
             openTerminalFromCTOWorker(worker, in: run)
         }
-        view.onOpenURL = { [weak self] url in
-            guard let self else { return }
-            if TerminalLinks.webURL(url.absoluteString) != nil || url.isFileURL {
-                _ = openExternalURL(url)
-            }
-        }
         view.onFocusTabWindow = { [weak self] in
             guard let self else { return }
             NSApp.activate(ignoringOtherApps: true)
@@ -112,24 +122,6 @@ extension WorkspaceController {
         }
         chatableViews[tab.id] = view
         return view
-    }
-
-    /// Shows the one CTO that covers every local project, creating it in a session of its own the first time.
-    func openCTO() {
-        guard canSave, view.window?.attachedSheet == nil else { return }
-        let root = URL(fileURLWithPath: (settings.projectsRoot as NSString).expandingTildeInPath).standardizedFileURL.path
-        let existing = document.activeSessions.lazy
-            .filter { $0.connectionID == nil }
-            .flatMap { $0.chatableTabs ?? [] }
-            .first { $0.mode == .cto && URL(fileURLWithPath: $0.directory).standardizedFileURL.path == root }
-        if let existing, selectChatableTab(existing.id) {
-            chatableViews[existing.id]?.focus()
-            return
-        }
-        newSession(in: nil)
-        guard let run = selectedRun else { return }
-        run.record.title = "CTO"
-        openChatable(in: run, directory: root, mode: .cto)
     }
 
     func newChatableTab(
@@ -205,6 +197,10 @@ extension WorkspaceController {
 
     @discardableResult
     func selectChatableTab(_ id: UUID) -> Bool {
+        if id == document.cto?.conversation.id {
+            openCTO()
+            return isShowingCTO
+        }
         guard let record = chatableRecord(id),
               project(containing: record)?.archivedAt == nil,
               view.window?.attachedSheet == nil else { return false }
@@ -355,6 +351,8 @@ extension WorkspaceController {
                   let run = runs[record.id],
                   let tab = record.chatableTabs?.first(where: { $0.id == tabID }) {
             chatView = chatableView(for: tab, in: run)
+        } else if tabID == document.cto?.conversation.id {
+            chatView = ctoChatView()
         } else {
             throw ControlFailure("Unknown or closed CTO tab ID. Refresh mimpli_state.")
         }
@@ -439,7 +437,7 @@ extension WorkspaceController {
         }
     }
 
-    private func openChatableFromCTOWorker(_ worker: CTOWorkerRecord, in run: WorkspaceSession) {
+    func openChatableFromCTOWorker(_ worker: CTOWorkerRecord, in run: WorkspaceSession) {
         guard view.window?.attachedSheet == nil else { return }
         leaveTab(restoreSelection: false)
         composer = nil
@@ -511,7 +509,7 @@ extension WorkspaceController {
         opened.focus()
     }
 
-    private func openTerminalFromCTOWorker(_ worker: CTOWorkerRecord, in run: WorkspaceSession) {
+    func openTerminalFromCTOWorker(_ worker: CTOWorkerRecord, in run: WorkspaceSession) {
         var state = ChatableTabState(directory: worker.effectiveDirectory, agent: worker.agent)
         if let cid = worker.conversationID {
             state.setConversationID(cid, for: worker.agent)
@@ -519,7 +517,7 @@ extension WorkspaceController {
         openTerminalFromChatable(state, in: run)
     }
 
-    private func openTerminalFromChatable(_ state: ChatableTabState, in run: WorkspaceSession) {
+    func openTerminalFromChatable(_ state: ChatableTabState, in run: WorkspaceSession) {
         guard view.window?.attachedSheet == nil else { return }
         if activeTab != nil {
             leaveTab(restoreSelection: false)

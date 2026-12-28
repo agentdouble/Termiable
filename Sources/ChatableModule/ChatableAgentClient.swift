@@ -14,6 +14,8 @@ public struct ChatableTurnRequest: Sendable {
     public let directory: String
     public let connection: SSHConnection?
     public let imagePaths: [String]
+    /// Local folders the agent may use besides `directory`.
+    public let additionalDirectories: [String]
     public let model: String?
     public let effort: String?
     /// Existing detached remote run identifier to re-attach to (instead of starting a new run).
@@ -32,6 +34,7 @@ public struct ChatableTurnRequest: Sendable {
         directory: String,
         connection: SSHConnection?,
         imagePaths: [String] = [],
+        additionalDirectories: [String] = [],
         model: String? = nil,
         effort: String? = nil,
         runID: String? = nil,
@@ -45,6 +48,7 @@ public struct ChatableTurnRequest: Sendable {
         self.directory = directory
         self.connection = connection
         self.imagePaths = imagePaths
+        self.additionalDirectories = additionalDirectories
         self.model = model
         self.effort = effort
         self.runID = runID
@@ -720,6 +724,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         let attachmentDirs = Array(Set(validImages.map {
             URL(fileURLWithPath: $0).deletingLastPathComponent().path
         })).sorted()
+        let extraDirectories = attachmentDirs + request.additionalDirectories.filter { !attachmentDirs.contains($0) }
         let finalPrompt = promptWithImageContext(request.prompt, imagePaths: validImages, agent: request.agent)
 
         switch request.agent {
@@ -728,7 +733,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             if let validCID { args += ["--conversation", validCID] }
             if let validModel { args += ["--model", validModel] }
             if let validEffort { args += ["--effort", validEffort] }
-            for dir in attachmentDirs {
+            for dir in extraDirectories {
                 args += ["--add-dir", dir]
             }
             args += ["-p", finalPrompt]
@@ -739,7 +744,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             if let validCID { args += ["--resume", validCID] }
             if let validModel { args += ["--model", validModel] }
             if let validEffort { args += ["--effort", validEffort] }
-            for dir in attachmentDirs {
+            for dir in extraDirectories {
                 args += ["--add-dir", dir]
             }
             args += ["--", finalPrompt]

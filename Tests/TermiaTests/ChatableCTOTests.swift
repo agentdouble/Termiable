@@ -491,35 +491,6 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertEqual((afterList["workers"] as? [[String: Any]])?.count, 0)
     }
 
-    @MainActor func testCTOButtonOpensOneOrchestratorForAllProjects() throws {
-        _ = NSApplication.shared
-        let root = try makeTempWorkspace()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "Mimpli.CTOControlTests.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = TermiaSettings(defaults: defaults)
-        try settings.setProjectsRoot(root.path)
-        let controller = WorkspaceController(settings: settings, store: WorkspaceStore(url: root.appendingPathComponent("workspace.json")))
-        _ = controller.view
-        controller.loadProjects()
-        defer { controller.stopAll() }
-
-        controller.rail.ctoButton.performClick(nil)
-        let record = try XCTUnwrap(controller.document.sessions.first)
-        let tab = try XCTUnwrap(record.chatableTabs?.first)
-        XCTAssertEqual(record.title, "CTO")
-        XCTAssertEqual(tab.mode, .cto)
-        XCTAssertEqual(URL(fileURLWithPath: tab.directory).resolvingSymlinksInPath(), root.resolvingSymlinksInPath())
-
-        // From anywhere, the button comes back to the same conversation
-        controller.newTerminal()
-        XCTAssertNil(controller.selectedRun?.record.selectedChatableTabID)
-        controller.rail.ctoButton.performClick(nil)
-        XCTAssertEqual(controller.selectedRun?.record.selectedChatableTabID, tab.id)
-        XCTAssertEqual(controller.document.sessions.flatMap { $0.chatableTabs ?? [] }.count, 1)
-    }
-
     func testRemoteSessionResourcesBundleCtoCommand() throws {
         let files = try RemoteSessionResources.files()
         let encoded = try XCTUnwrap(files["bin/cto"])

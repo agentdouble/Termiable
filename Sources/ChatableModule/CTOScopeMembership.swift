@@ -30,8 +30,9 @@ struct CTOScopeLocation: Equatable {
 
 extension CTOScopeTarget {
     /// A Termiable project, labelled with its machine when it is remote.
-    public init(projectName: String, path: String, connectionID: UUID?, connectionName: String?) {
-        self.init(label: connectionName.map { "\($0):\(projectName)" } ?? projectName, directory: path,
+    /// Passing the project's own identifier keeps its workers attached when it is switched off and on again.
+    public init(id: UUID = UUID(), projectName: String, path: String, connectionID: UUID?, connectionName: String?) {
+        self.init(id: id, label: connectionName.map { "\($0):\(projectName)" } ?? projectName, directory: path,
                   connectionID: connectionID, connectionName: connectionName)
     }
 
@@ -42,7 +43,7 @@ extension CTOScopeTarget {
 public extension ChatableTabState {
     func ctoMembership(directory: String, connectionID: UUID?, primaryConnectionID: UUID?) -> CTOScopeMembership {
         let location = CTOScopeLocation(directory: directory, connectionID: connectionID)
-        if location == CTOScopeLocation(directory: self.directory, connectionID: primaryConnectionID) { return .primary }
+        if !ctoProjectsOnly, location == CTOScopeLocation(directory: self.directory, connectionID: primaryConnectionID) { return .primary }
         return ctoTargets?.contains { $0.location == location } == true ? .attached : .none
     }
 

@@ -238,6 +238,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onOpenSessionInFinder = { [weak self] record in self?.openInFinder(session: record) }
         sidebar.onOpenProjectInFinder = { [weak self] project in self?.openInFinder(project: project) }
         configureCTOScope()
+        configureCTOView()
         sidebar.presentation = { [weak self] record in self?.presentation(for: record) }
     }
 
@@ -478,6 +479,7 @@ final class WorkspaceController: NSSplitViewController {
         }
         if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshSidebarAgents()
+        refreshCTOSidebar()
         refreshKanbanUI()
     }
 
@@ -533,34 +535,43 @@ final class WorkspaceController: NSSplitViewController {
             }
 
             for tab in run.record.chatableTabs ?? [] {
-                let chatView = chatableViews[tab.id]
-                let programState = chatView?.agentState ?? .idle
-                let state = SidebarAgentState(programState: programState)
-                let changedAt: Date
-                if let chatView {
-                    changedAt = chatView.agentStateChangedAt
-                } else if let existing = chatableIdleSince[tab.id] {
-                    changedAt = existing
-                } else {
-                    let now = Date()
-                    chatableIdleSince[tab.id] = now
-                    changedAt = now
-                }
-                items.append(SidebarAgentItem(
-                    id: tab.id,
-                    sessionID: run.record.id,
-                    agent: tab.agent,
-                    title: run.sidebarAgentTitle(for: tab),
-                    subtitle: "Chatable",
-                    machineName: run.connection?.name,
-                    connectionID: run.connection?.id,
-                    state: state,
-                    stateChangedAt: changedAt,
-                    isSelected: isActiveSession && activeTargetID == tab.id
-                ))
+                items.append(sidebarAgentItem(for: tab, sessionID: run.record.id, title: run.sidebarAgentTitle(for: tab),
+                                              connection: run.connection,
+                                              isSelected: isActiveSession && activeTargetID == tab.id))
             }
         }
+        // The dedicated CTO belongs to no session; it shows up once it was opened.
+        if let tab = document.cto?.conversation, chatableViews[tab.id] != nil {
+            items.append(sidebarAgentItem(for: tab, sessionID: tab.id, title: tab.tabTitle, connection: nil,
+                                          isSelected: isShowingCTO))
+        }
         return items
+    }
+
+    private func sidebarAgentItem(for tab: ChatableTabState, sessionID: UUID, title: String,
+                                  connection: SSHConnection?, isSelected: Bool) -> SidebarAgentItem {
+        let chatView = chatableViews[tab.id]
+        let changedAt: Date
+        if let chatView {
+            changedAt = chatView.agentStateChangedAt
+        } else if let existing = chatableIdleSince[tab.id] {
+            changedAt = existing
+        } else {
+            changedAt = Date()
+            chatableIdleSince[tab.id] = changedAt
+        }
+        return SidebarAgentItem(
+            id: tab.id,
+            sessionID: sessionID,
+            agent: tab.agent,
+            title: title,
+            subtitle: "Chatable",
+            machineName: connection?.name,
+            connectionID: connection?.id,
+            state: SidebarAgentState(programState: chatView?.agentState ?? .idle),
+            stateChangedAt: changedAt,
+            isSelected: isSelected
+        )
     }
 
     func refreshSidebarAgents() {
@@ -579,6 +590,10 @@ final class WorkspaceController: NSSplitViewController {
     }
 
     func openAgentPane(sessionID: UUID, paneID: UUID) {
+        if paneID == document.cto?.conversation.id {
+            openCTO()
+            return
+        }
         guard view.window?.attachedSheet == nil, let run = runs[sessionID],
               run.project?.archivedAt == nil else { return }
         if run.record.chatableTabs?.contains(where: { $0.id == paneID }) == true {
@@ -621,6 +636,7 @@ final class WorkspaceController: NSSplitViewController {
         detail.showTab(tab)
         switch tab {
         case .settings, .archivedProjects: sidebar.setContext(detail.settingsPanel.navigation, keepsAgents: false)
+        case .cto: sidebar.setContext(detail.cto.sidebar)
         case .kanban: sidebar.setContext(detail.kanban.filterView)
         case .factory: sidebar.setContext(nil)
         }

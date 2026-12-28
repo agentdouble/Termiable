@@ -1,0 +1,82 @@
+import ChatableModule
+import Foundation
+import RemoteSSH
+
+/// State of the dedicated CTO view: one conversation for the whole app, outside any session.
+public struct CTOWorkspace: Codable, Equatable {
+    /// Its `ctoTargets` are the projects switched on in the sidebar.
+    public var conversation: ChatableTabState
+    /// Folders added from the CTO sidebar without being Termiable projects. They stay listed once switched off.
+    public private(set) var folders: [CTOScopeTarget]
+
+    public init(directory: String, folders: [CTOScopeTarget] = []) {
+        conversation = ChatableTabState(directory: directory, mode: .cto, ctoProjectsOnly: true)
+        self.folders = folders
+    }
+
+    public func isEnabled(_ target: CTOScopeTarget) -> Bool {
+        conversation.ctoTargets?.contains { $0.isSameFolder(as: target) } == true
+    }
+
+    /// Keeps the enabled folders that no project already lists.
+    public mutating func rememberFolders(besides projects: [CTOScopeTarget]) {
+        for target in conversation.ctoTargets ?? [] where !(projects + folders).contains(where: { $0.isSameFolder(as: target) }) {
+            folders.append(target)
+        }
+    }
+
+    public mutating func forgetFolder(_ target: CTOScopeTarget) {
+        folders.removeAll { $0.isSameFolder(as: target) }
+    }
+}
+
+/// One machine of the CTO sidebar with the folders that can be opened to CTO.
+public struct CTOProjectSection: Equatable {
+    public struct Row: Equatable {
+        public let target: CTOScopeTarget
+        public let isEnabled: Bool
+        /// Extra folders can be removed from the list; projects belong to Termiable.
+        public let isProject: Bool
+    }
+
+    public let connectionID: UUID?
+    public let title: String
+    /// False for a machine that was removed while one of its folders was still enabled.
+    public let isAvailable: Bool
+    public let rows: [Row]
+}
+
+public extension WorkspaceDocument {
+    func ctoTarget(for project: WorkspaceProject) -> CTOScopeTarget {
+        CTOScopeTarget(id: project.id, projectName: project.name, path: project.path, connectionID: project.connectionID,
+                       connectionName: connection(withID: project.connectionID)?.name)
+    }
+
+    var ctoProjectTargets: [CTOScopeTarget] { activeProjects.map(ctoTarget(for:)) }
+
+    /// Everything CTO can reach is listed, including folders whose project was archived or whose machine is gone.
+    var ctoSections: [CTOProjectSection] {
+        let projects = ctoProjectTargets
+        var extras: [CTOScopeTarget] = []
+        for target in (cto?.folders ?? []) + (cto?.conversation.ctoTargets ?? [])
+        where !(projects + extras).contains(where: { $0.isSameFolder(as: target) }) {
+            extras.append(target)
+        }
+        func section(_ connectionID: UUID?, title: String, isAvailable: Bool) -> CTOProjectSection {
+            func rows(_ targets: [CTOScopeTarget], isProject: Bool) -> [CTOProjectSection.Row] {
+                targets.filter { $0.connectionID == connectionID }
+                    .map { .init(target: $0, isEnabled: cto?.isEnabled($0) == true, isProject: isProject) }
+            }
+            return CTOProjectSection(connectionID: connectionID, title: title, isAvailable: isAvailable,
+                                     rows: rows(projects, isProject: true) + rows(extras, isProject: false))
+        }
+        var orphans: [UUID: String] = [:]
+        for target in extras {
+            guard let id = target.connectionID, connection(withID: id) == nil else { continue }
+            orphans[id] = target.connectionName ?? "Machine supprimée"
+        }
+        return [section(nil, title: "Ce Mac", isAvailable: true)]
+            + connections.map { section($0.id, title: $0.name, isAvailable: true) }
+            + orphans.sorted { $0.value < $1.value }.map { section($0.key, title: $0.value, isAvailable: false) }
+    }
+}

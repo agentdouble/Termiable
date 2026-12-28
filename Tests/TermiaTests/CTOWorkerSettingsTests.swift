@@ -255,7 +255,8 @@ final class CTOWorkerSettingsTests: XCTestCase {
         _ = controller.view
         controller.loadProjects()
         defer { controller.stopAll() }
-        controller.rail.ctoButton.performClick(nil)
+        controller.newTerminal()
+        controller.newChatableTab(directory: root.path, mode: .cto)
         let tabID = try XCTUnwrap(controller.document.sessions.first?.chatableTabs?.first?.id)
         let view = try XCTUnwrap(controller.chatableViews[tabID])
         let client = RecordingAgentClient()

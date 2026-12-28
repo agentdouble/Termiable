@@ -80,6 +80,7 @@ extension WorkspaceController {
             return ["id": args["id"]!, "expanded": sidebar.outline.isItemExpanded(item)]
         case "mimpli_view":
             switch args["view"] as! String {
+            case "cto": openCTO()
             case "kanban": showKanban()
             case "factory": showSoftwareFactory()
             case "settings": showSettings()

@@ -25,6 +25,9 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var effortOverrides: [String: String]
     /// Additional authorized local or remote SSH folders that a CTO tab can dispatch workers to.
     public var ctoTargets: [CTOScopeTarget]?
+    /// The CTO of the dedicated view has no folder of its own: only `ctoTargets` are in scope,
+    /// and `directory` is the neutral place its agent runs in.
+    public var ctoProjectsOnly: Bool
     /// Screen perception/control level granted to CTO via Peekaboo on macOS.
     public var screenAccessMode: CTOScreenAccessMode
     /// Agent, model and effort given to the workers a CTO tab launches.
@@ -40,6 +43,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         modelOverrides: [String: String] = [:],
         effortOverrides: [String: String] = [:],
         ctoTargets: [CTOScopeTarget]? = nil,
+        ctoProjectsOnly: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
         ctoWorkerSettings: CTOWorkerSettings = CTOWorkerSettings()
     ) {
@@ -52,12 +56,13 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         self.modelOverrides = modelOverrides
         self.effortOverrides = effortOverrides
         self.ctoTargets = ctoTargets
+        self.ctoProjectsOnly = ctoProjectsOnly
         self.screenAccessMode = screenAccessMode
         self.ctoWorkerSettings = ctoWorkerSettings
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, screenAccessMode, ctoWorkerSettings
+        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, ctoProjectsOnly, screenAccessMode, ctoWorkerSettings
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,6 +76,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         modelOverrides = try container.decodeIfPresent([String: String].self, forKey: .modelOverrides) ?? [:]
         effortOverrides = try container.decodeIfPresent([String: String].self, forKey: .effortOverrides) ?? [:]
         ctoTargets = try container.decodeIfPresent([CTOScopeTarget].self, forKey: .ctoTargets)
+        ctoProjectsOnly = try container.decodeIfPresent(Bool.self, forKey: .ctoProjectsOnly) ?? false
         screenAccessMode = try container.decodeIfPresent(CTOScreenAccessMode.self, forKey: .screenAccessMode) ?? .off
         ctoWorkerSettings = try container.decodeIfPresent(CTOWorkerSettings.self, forKey: .ctoWorkerSettings) ?? CTOWorkerSettings()
     }
@@ -115,7 +121,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
             return custom
         }
         if mode == .cto {
-            return "CTO · \(folderName)"
+            return ctoProjectsOnly ? "CTO" : "CTO · \(folderName)"
         }
         return "\(agent.title) · \(folderName)"
     }

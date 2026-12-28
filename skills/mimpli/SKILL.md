@@ -61,6 +61,10 @@ strictly scoped inside the CTO tab's folder (with optional `isolated:true` Git w
 A worker closes by itself once its task succeeds (`lifecycle:"closed"`): no process is left,
 and `cto_worker_send` with its `worker_id` makes it active again in the same conversation.
 
+`view` with `view:"cto"` shows the dedicated CTO view. Its conversation belongs to no session:
+`state --full` reports it under `cto` with its `tab_id` and enabled `projects`. It has no folder of its own,
+so pass the `target_id` of an enabled project to `cto_worker_spawn`.
+
 For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send
 only confirms input delivery; read the pane afterwards to verify execution.

@@ -16,7 +16,7 @@ final class WorkspaceRail: NSViewController {
     var onSettings: (() -> Void)?
 
     let projectsButton = RailButton(symbol: "terminal", help: "Ce Mac")
-    let ctoButton = RailButton(symbol: "point.3.connected.trianglepath.dotted", help: "Parler à CTO")
+    let ctoButton = RailButton(symbol: "point.3.connected.trianglepath.dotted", help: "CTO")
     let kanbanButton = RailButton(symbol: "rectangle.split.3x1", help: "Kanban")
     let factoryButton = RailButton(symbol: "cpu", help: "SoftwareFactory")
     let settingsButton = RailButton(symbol: "gearshape", help: "Réglages (⌘,)")
@@ -239,6 +239,7 @@ final class WorkspaceRail: NSViewController {
 
         if let activeTab {
             switch activeTab {
+            case .cto: selectedView = ctoButton
             case .kanban: selectedView = kanbanButton
             case .factory: selectedView = factoryButton
             case .settings, .archivedProjects: selectedView = settingsButton
@@ -252,7 +253,7 @@ final class WorkspaceRail: NSViewController {
             indicatorColor = WorkspaceTheme.spark
         }
 
-        for button in [projectsButton, kanbanButton, factoryButton, settingsButton] {
+        for button in [projectsButton, ctoButton, kanbanButton, factoryButton, settingsButton] {
             button.isActive = (button === selectedView)
         }
         for button in machineButtons {

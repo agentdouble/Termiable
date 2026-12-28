@@ -105,6 +105,7 @@ public final class ChatableView: NSView {
     public let inputView = ChatInputTextView()
     public let inlineMenu = ChatableInlineMenuView()
     private var inputHeightConstraint: NSLayoutConstraint?
+    private var headerLeading: NSLayoutConstraint?
     public let attachButton = WorkspaceButton(symbol: "paperclip", help: "Joindre une image ou un fichier (ou glisser / ⌘V)", symbolSize: 13)
     public let stopButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter l’agent", symbolSize: 10.5)
     public let sendButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", title: "", emphasized: true, symbolSize: 13)
@@ -201,6 +202,11 @@ public final class ChatableView: NSView {
 
     public func setSlashCommandsForTesting(_ commands: [ChatableSlashCommand]) {
         slashCommands = commands
+    }
+
+    /// Room for the window controls when the chat reaches the window's top left corner.
+    public func setHeaderInset(_ inset: CGFloat) {
+        headerLeading?.constant = max(12, inset)
     }
 
     public func focus() {
@@ -469,10 +475,10 @@ public final class ChatableView: NSView {
         let expandedPrompt = expandSlashPromptIfNeeded(trimmed)
         let dispatchedPrompt: String
         if state.mode == .cto {
-            if ctoProjects.isEmpty && connection == nil {
+            if ctoProjects.isEmpty && connection == nil && !state.ctoProjectsOnly {
                 ctoProjects = CTOScopeResolver.discoverLocalProjects(in: state.directory)
             }
-            if ctoOrchestrationGuide == nil && connection == nil {
+            if ctoOrchestrationGuide == nil && connection == nil && !state.ctoProjectsOnly {
                 ctoOrchestrationGuide = CTOScopeResolver.loadLocalOrchestrationGuide(in: state.directory)
             }
             let needsSystemPrompt = state.conversationID(for: state.agent) == nil
@@ -485,6 +491,7 @@ public final class ChatableView: NSView {
                 rootDirectory: state.directory,
                 projects: ctoProjects,
                 targets: state.ctoTargets ?? [],
+                projectsOnly: state.ctoProjectsOnly,
                 workers: ctoManager?.workers ?? [],
                 isRemoteSSH: connection != nil,
                 includeFullSystemInstructions: needsSystemPrompt,
@@ -545,6 +552,7 @@ public final class ChatableView: NSView {
             directory: state.directory,
             connection: connection,
             imagePaths: attachmentsToSend.map(\.localPath),
+            additionalDirectories: ctoReadableDirectories,
             model: state.modelOverride(for: state.agent),
             effort: state.effortOverride(for: state.agent),
             extraEnvironment: buildExtraEnvironment()
@@ -745,6 +753,8 @@ public final class ChatableView: NSView {
         leftStack.detachesHiddenViews = true
         leftStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(leftStack)
+        let leftStackLeading = leftStack.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 12)
+        headerLeading = leftStackLeading
 
         configureCTOHeaderControls()
 
@@ -1064,7 +1074,7 @@ public final class ChatableView: NSView {
             topDivider.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
             topDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            leftStack.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 12),
+            leftStackLeading,
             leftStack.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             leftStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -10),
 
@@ -1152,6 +1162,9 @@ public final class ChatableView: NSView {
             folderBadge.toolTip = state.mode == .cto
                 ? "\(connection.name): \(state.directory)\nModifier les dossiers du CTO"
                 : "\(connection.name): \(state.directory)"
+        } else if state.ctoProjectsOnly {
+            folderBadge.title = ctoProjectsTitle
+            folderBadge.toolTip = ctoProjectsTooltip
         } else {
             folderBadge.title = "\(state.folderName)\(extraSuffix)"
             folderBadge.toolTip = state.mode == .cto
@@ -1194,8 +1207,9 @@ public final class ChatableView: NSView {
         if let connection {
             emptyFolderLabel.stringValue = "\(connection.name) · \(state.directory)"
         } else {
-            emptyFolderLabel.stringValue = state.directory
+            emptyFolderLabel.stringValue = state.ctoProjectsOnly ? Self.noProjectHint : state.directory
         }
+        emptyFolderLabel.isHidden = state.ctoProjectsOnly && state.ctoTargets?.isEmpty == false
 
         for view in emptyProjectsRow.arrangedSubviews {
             emptyProjectsRow.removeArrangedSubview(view)
@@ -1751,9 +1765,12 @@ public final class ChatableView: NSView {
         isScanningFiles = true
         let dir = state.directory
         let conn = connection
+        let projectDirectories = state.ctoProjectsOnly ? ctoReadableDirectories : nil
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let scanned: [String]
-            if let conn {
+            if let projectDirectories {
+                scanned = ChatableFileIndex.scanLocal(directories: projectDirectories)
+            } else if let conn {
                 scanned = ChatableFileIndex.scanRemote(directory: dir, connection: conn)
             } else {
                 scanned = ChatableFileIndex.scanLocal(directory: dir)
@@ -2206,6 +2223,7 @@ public final class ChatableView: NSView {
             initialWorkers: transcript.ctoWorkers ?? []
         )
         manager.targets = state.ctoTargets ?? []
+        manager.projectsOnly = state.ctoProjectsOnly
         manager.connectionResolver = { [weak self] connID in
             self?.availableConnectionsProvider?().first(where: { $0.id == connID })
         }
@@ -2228,7 +2246,7 @@ public final class ChatableView: NSView {
     }
 
     private func discoverCTOProjectsAsync() {
-        guard state.mode == .cto else { return }
+        guard state.mode == .cto, !state.ctoProjectsOnly else { return }
         let dir = state.directory
         let conn = connection
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -2353,6 +2371,7 @@ public final class ChatableView: NSView {
             conversationID: state.conversationID(for: state.agent),
             directory: state.directory,
             connection: connection,
+            additionalDirectories: ctoReadableDirectories,
             model: state.modelOverride(for: state.agent),
             effort: state.effortOverride(for: state.agent),
             extraEnvironment: buildExtraEnvironment()
@@ -2444,7 +2463,7 @@ public final class ChatableView: NSView {
             )
         }
         let controller = CTOScopePopoverController(
-            primaryDirectory: state.directory,
+            primaryDirectory: state.ctoProjectsOnly ? nil : state.directory,
             primaryConnectionName: connection?.name,
             targets: state.ctoTargets ?? [],
             connections: connections,
@@ -2474,7 +2493,7 @@ public final class ChatableView: NSView {
 
     public func setCTODirectory(_ newDirectory: String) {
         let trimmed = newDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard state.mode == .cto, !trimmed.isEmpty, state.directory != trimmed else { return }
+        guard state.mode == .cto, !state.ctoProjectsOnly, !trimmed.isEmpty, state.directory != trimmed else { return }
         state.directory = trimmed
         ctoManager?.rootDirectory = trimmed
         ctoProjects = []
@@ -2505,6 +2524,12 @@ public final class ChatableView: NSView {
     private func updateCTOTargets(_ change: (inout ChatableTabState) -> Bool) -> Bool {
         guard change(&state) else { return false }
         ctoManager?.targets = state.ctoTargets ?? []
+        if state.ctoProjectsOnly {
+            // The files suggested after `@` come from the enabled projects.
+            indexedFiles = []
+            lastFileScanDate = nil
+            syncVoiceVocabulary()
+        }
         onStateChanged?(state)
         syncHeader()
         refreshEmptyState()

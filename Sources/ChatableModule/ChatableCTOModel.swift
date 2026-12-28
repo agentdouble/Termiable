@@ -783,6 +783,7 @@ public enum CTOPromptBuilder {
         rootDirectory: String,
         projects: [CTOProjectEntry],
         targets: [CTOScopeTarget] = [],
+        projectsOnly: Bool = false,
         workers: [CTOWorkerRecord],
         isRemoteSSH: Bool,
         includeFullSystemInstructions: Bool,
@@ -798,6 +799,7 @@ public enum CTOPromptBuilder {
                 rootDirectory: rootDirectory,
                 projects: projects,
                 targets: targets,
+                projectsOnly: projectsOnly,
                 workers: workers,
                 isRemoteSSH: isRemoteSSH,
                 orchestrationGuide: orchestrationGuide,
@@ -823,7 +825,9 @@ public enum CTOPromptBuilder {
             sections.append(screenDirective)
         }
         if let workerDirective { sections.append(workerDirective) }
-        if !targets.isEmpty {
+        if projectsOnly {
+            sections.append(CTOProjectScope.promptSection(targets))
+        } else if !targets.isEmpty {
             sections.append("[Dossiers supplémentaires autorisés (locaux & SSH)]\n\(formatTargetsList(targets))")
         }
         if !workers.isEmpty {
@@ -845,6 +849,7 @@ public enum CTOPromptBuilder {
         rootDirectory: String,
         projects: [CTOProjectEntry],
         targets: [CTOScopeTarget] = [],
+        projectsOnly: Bool = false,
         workers: [CTOWorkerRecord],
         isRemoteSSH: Bool,
         orchestrationGuide: (filename: String, content: String)? = nil,
@@ -874,6 +879,10 @@ public enum CTOPromptBuilder {
 
         // The worker settings already name the agent: an example naming another would contradict them.
         let agentExample = workerDirective == nil ? "\"agent\":\"claude\"," : ""
+        let spawnFolder = projectsOnly ? "\"target_id\":\"<UUID du projet>\",\"path\":\".\"" : "\"path\":\"test1\""
+        let targetOption = projectsOnly
+            ? ". `\"target_id\"` désigne le projet activé et `\"path\"` un sous-dossier de ce projet (`\".\"` pour sa racine)."
+            : ", `\"target_id\":\"<UUID>\"` (pour cibler un dossier local ou distant SSH supplémentaire configuré dans CTO)."
         let toolingSection: String
         if isRemoteSSH {
             toolingSection = """
@@ -897,8 +906,8 @@ public enum CTOPromptBuilder {
             toolingSection = """
             Tu disposes de la commande locale `mimpli` (déjà configurée dans ton environnement) pour piloter tes agents headless dans Termiable (tab_id exact : `\(tabID.uuidString)`) :
             - Lancer un agent headless (non bloquant, retourne immédiatement le `worker_id`) :
-              `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche","path":"test1",\(agentExample)"prompt":"Instructions complètes..."}'`
-              Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle), `"target_id":"<UUID>"` (pour cibler un dossier local ou distant SSH supplémentaire configuré dans CTO).
+              `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche",\(spawnFolder),\(agentExample)"prompt":"Instructions complètes..."}'`
+              Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle)\(targetOption)
             - Reprendre un agent existant, même clôturé, pour un changement ou une suite (réutilise sa conversation exacte) :
               `mimpli call cto_worker_send '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>","prompt":"Ajustement demandé..."}'`
             - Lister tes agents (`lifecycle` : `active` en cours, `attention` en erreur ou arrêté, `closed` clôturé) :
@@ -920,6 +929,12 @@ public enum CTOPromptBuilder {
             \(formatTargetsList(targets))
             """
         }
+        let scopeSection = projectsOnly ? CTOProjectScope.instructions(targets) : """
+        Périmètre strict autorisé : `\(rootDirectory)` (et ses sous-dossiers) ainsi que les éventuels dossiers supplémentaires listés ci-dessous. Ne sors jamais de ces dossiers autorisés.
+
+        Projets / sous-dossiers détectés dans le dossier principal :
+        \(projectLines)\(targetsSection)
+        """
         var guideSection = ""
         if let guide = orchestrationGuide {
             guideSection = """
@@ -940,10 +955,7 @@ public enum CTOPromptBuilder {
         return """
         [Contexte CTO — Orchestrateur Termiable]
         Tu es **CTO**, l’agent orchestrateur unique auquel parle l’utilisateur.
-        Périmètre strict autorisé : `\(rootDirectory)` (et ses sous-dossiers) ainsi que les éventuels dossiers supplémentaires listés ci-dessous. Ne sors jamais de ces dossiers autorisés.
-
-        Projets / sous-dossiers détectés dans le dossier principal :
-        \(projectLines)\(targetsSection)
+        \(scopeSection)
 
         Agents workers :
         \(workerSection)\(guideSection)

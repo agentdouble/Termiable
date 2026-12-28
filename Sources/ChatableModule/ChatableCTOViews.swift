@@ -753,7 +753,8 @@ final class CTOScopePopoverController: NSViewController {
     var onRemoveTarget: ((UUID) -> Void)?
     var onPickRemoteFolder: ((SSHConnection, @escaping (String) -> Void) -> Void)?
 
-    private var primaryDirectory: String
+    /// `nil` when the CTO only has enabled projects, none of them being its own folder.
+    private var primaryDirectory: String?
     private let primaryConnectionName: String?
     private var targets: [CTOScopeTarget]
     private let connections: [SSHConnection]
@@ -766,7 +767,7 @@ final class CTOScopePopoverController: NSViewController {
     private let addProjectButton = WorkspaceButton("Projet Termiable…", emphasized: false)
 
     init(
-        primaryDirectory: String,
+        primaryDirectory: String?,
         primaryConnectionName: String?,
         targets: [CTOScopeTarget],
         connections: [SSHConnection],
@@ -846,6 +847,9 @@ final class CTOScopePopoverController: NSViewController {
         addRow.spacing = 6
         addRow.detachesHiddenViews = true
 
+        for primaryView in [primarySectionLabel, primaryRow, divider, extrasLabel] { primaryView.isHidden = primaryDirectory == nil }
+        if primaryDirectory == nil { emptyTargetsLabel.stringValue = "Aucun projet activé." }
+
         let main = NSStackView(views: [
             headerTitle,
             primarySectionLabel,
@@ -858,6 +862,7 @@ final class CTOScopePopoverController: NSViewController {
         main.orientation = .vertical
         main.alignment = .leading
         main.spacing = 8
+        main.detachesHiddenViews = true
         main.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(main)
 
@@ -887,6 +892,7 @@ final class CTOScopePopoverController: NSViewController {
     }
 
     private func refresh() {
+        let primaryDirectory = primaryDirectory ?? ""
         if let conn = primaryConnectionName {
             primaryPathLabel.stringValue = "\(conn) · \(primaryDirectory)"
         } else {
@@ -962,7 +968,7 @@ final class CTOScopePopoverController: NSViewController {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: (primaryDirectory as NSString).expandingTildeInPath)
+        panel.directoryURL = URL(fileURLWithPath: ((primaryDirectory ?? "") as NSString).expandingTildeInPath)
         panel.prompt = "Choisir"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         primaryDirectory = url.path

@@ -286,6 +286,14 @@ public enum ChatableFileIndex {
         return results
     }
 
+    /// Files of several projects, with absolute paths since they share no root.
+    public static func scanLocal(directories: [String], maxFiles: Int = 1800) -> [String] {
+        guard !directories.isEmpty else { return [] }
+        return directories.flatMap { directory in
+            scanLocal(directory: directory, maxFiles: max(100, maxFiles / directories.count)).map { "\(directory)/\($0)" }
+        }
+    }
+
     public static func scanRemote(directory: String, connection: SSHConnection, maxFiles: Int = 1200) -> [String] {
         let script = """
         import os, sys

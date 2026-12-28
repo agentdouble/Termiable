@@ -10,6 +10,9 @@ public enum CTOWorkerError: LocalizedError, Equatable {
     case cannotCloseRunningWorker(String)
     case targetNotFound(UUID)
     case missingSSHConnection(String)
+    case noProjectEnabled
+    case projectRequired([String])
+    case projectDisabled(String)
 
     public var errorDescription: String? {
         switch self {
@@ -27,6 +30,12 @@ public enum CTOWorkerError: LocalizedError, Equatable {
             return "Dossier cible CTO introuvable : \(id.uuidString)"
         case .missingSSHConnection(let name):
             return "Connexion SSH introuvable dans Termiable : \(name)"
+        case .noProjectEnabled:
+            return "Aucun projet n’est activé pour CTO. L’utilisateur peut en activer un dans la barre latérale de CTO."
+        case .projectRequired(let labels):
+            return "Précise le projet avec `target_id`. Projets possibles : \(labels.joined(separator: ", "))"
+        case .projectDisabled(let name):
+            return "Le projet de l’agent « \(name) » n’est plus activé pour CTO."
         }
     }
 }
@@ -72,8 +81,14 @@ public final class CTOWorkerManager: @unchecked Sendable {
     public var rootDirectory: String
     public let connection: SSHConnection?
     public var targets: [CTOScopeTarget] = []
+    /// Restricts the workers to `targets`, ignoring `rootDirectory`.
+    public var projectsOnly = false
     public var connectionResolver: ((UUID) -> SSHConnection?)?
     public var agentClient: ChatableAgentRunning
+    /// Replaced in tests, which have no SSH machine to ask.
+    var resolveRemoteFolder: (String?, String, SSHConnection) throws -> (directory: String, relativePath: String) = {
+        try CTOScopeResolver.resolveRemote(requestedPath: $0, rootDirectory: $1, connection: $2)
+    }
 
     public private(set) var workers: [CTOWorkerRecord] = []
 
@@ -140,11 +155,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
 
         let resolved: (directory: String, relativePath: String)
         if let activeConnection {
-            resolved = try CTOScopeResolver.resolveRemote(
-                requestedPath: requestedSubpath,
-                rootDirectory: activeRoot,
-                connection: activeConnection
-            )
+            resolved = try resolveRemoteFolder(requestedSubpath, activeRoot, activeConnection)
         } else {
             resolved = try CTOScopeResolver.resolveLocal(
                 requestedPath: requestedSubpath,
@@ -224,6 +235,12 @@ public final class CTOWorkerManager: @unchecked Sendable {
         subpath: String?,
         connection: SSHConnection?
     ) {
+        if projectsOnly {
+            let match = try CTOProjectScope.resolve(path: options.path, targetID: options.targetID,
+                                                    connectionID: options.connectionID, targets: targets)
+            return (match.target, match.target.directory, match.subpath, try resolveConnection(for: match.target))
+        }
+
         // 1. Explicit target_id
         if let targetID = options.targetID {
             guard let target = targets.first(where: { $0.id == targetID }) else {
@@ -300,6 +317,9 @@ public final class CTOWorkerManager: @unchecked Sendable {
         }
         guard workers[index].status != .running else {
             throw CTOWorkerError.workerAlreadyRunning(workers[index].name)
+        }
+        if projectsOnly, !CTOProjectScope.covers(workers[index], targets: targets) {
+            throw CTOWorkerError.projectDisabled(workers[index].name)
         }
         // Never fall back to another machine: the folder and the conversation only exist on this one.
         if workers[index].connectionID != nil, resolvedConnection(for: workers[index]) == nil {

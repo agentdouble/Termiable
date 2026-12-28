@@ -18,6 +18,7 @@ final class WindowPreviewTests: XCTestCase {
         for mode in [InterfaceAppearance.night, .day] {
             for scene in ["session", "collapsed", "project", "empty"]
                 + ["kanban", "kanban-panel", "kanban-edit", "kanban-compose", "kanban-wide"]
+                + ["cto", "cto-empty", "cto-wide"]
                 + ["archives"] + SettingsPane.allCases.map({ "settings-\($0.rawValue)" }) {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
@@ -118,7 +119,7 @@ final class WindowPreviewTests: XCTestCase {
             header.leadingAnchor.constraint(equalTo: split.view.leadingAnchor, constant: placement.leading),
             header.centerYAnchor.constraint(equalTo: split.view.topAnchor, constant: placement.centerFromTop),
         ])
-        if scene == "collapsed" || scene == "kanban-wide" { sidebarItem.isCollapsed = true }
+        if ["collapsed", "kanban-wide", "cto-wide"].contains(scene) { sidebarItem.isCollapsed = true }
         window.layoutIfNeeded()
         header.update(sidebarCollapsed: sidebarItem.isCollapsed)
         detail.setSidebarCollapsed(sidebarItem.isCollapsed)
@@ -176,6 +177,30 @@ final class WindowPreviewTests: XCTestCase {
                 detail.kanban.compose()
             default: break
             }
+        case let scene where scene.hasPrefix("cto"):
+            let radis = SSHConnection(name: "radis", host: "radis.example")
+            let formable = WorkspaceProject(path: "/srv/formable", connectionID: radis.id)
+            document.connections = [radis]
+            document.projects.append(formable)
+            let data = FileManager.default.temporaryDirectory.appendingPathComponent("cto-preview-\(UUID())", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: data) }
+            document.cto = CTOWorkspace(directory: data.path, folders: [CTOScopeTarget(directory: "/tmp/outils")])
+            if scene != "cto-empty" {
+                let enabled = [mimpli, formable].map(document.ctoTarget(for:))
+                document.cto?.conversation.ctoTargets = enabled
+            }
+            sidebar.update(document)
+            rail.updateMachines(document.connections, activeConnectionID: nil)
+            rail.setActiveTab(.cto)
+            sidebar.selectTab(.cto)
+            let chat = ChatableView(state: try XCTUnwrap(document.cto).conversation, connection: nil,
+                                    transcriptStore: ChatableTranscriptStore(url: data.appendingPathComponent("transcript.json")))
+            detail.cto.show(chat)
+            detail.showTab(.cto)
+            sidebar.setContext(detail.cto.sidebar)
+            detail.cto.sidebar.update(document.ctoSections, conversations: scene == "cto-empty" ? [] : [
+                .init(id: UUID(), title: "Pilotage", location: "mimpli · Pilotage"),
+            ]) { id in id.map { WorkspaceMachineAccent.color(for: $0, in: document.connections) } ?? WorkspaceTheme.spark }
         case "archives":
             sidebar.update(document)
             rail.setActiveTab(.archivedProjects)

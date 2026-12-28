@@ -81,6 +81,21 @@ extension WorkspaceController {
         record.connectionID = project?.connectionID
         if project?.connectionID != nil { record.directory = project?.path }
         if project?.connectionID != nil { record.remoteProjectPath = project?.path }
+        open(record, in: project, workspace: workspace)
+    }
+
+    /// A session on an SSH machine, in a folder that is not a project.
+    func newSession(at directory: String, on connection: SSHConnection) {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveTab()
+        let record = SessionRecord(title: URL(fileURLWithPath: directory).lastPathComponent)
+        record.connectionID = connection.id
+        record.directory = directory
+        record.remoteProjectPath = directory
+        open(record, in: nil, workspace: nil)
+    }
+
+    private func open(_ record: SessionRecord, in project: WorkspaceProject?, workspace: IsolatedWorkspace?) {
         if let project { project.sessions.append(record) }
         else { document.sessions.append(record) }
         do {
