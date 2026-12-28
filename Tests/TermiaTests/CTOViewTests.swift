@@ -366,4 +366,159 @@ final class CTOViewTests: XCTestCase {
         XCTAssertTrue(reloaded.isDetailedRepliesEnabled)
         XCTAssertTrue(reloaded.detailedRepliesButton.emphasized)
     }
+
+    // MARK: Collapsible Machine Groups
+
+    @MainActor func testSingleMachineSectionCollapsesAndShowsDiscreteActiveCountBadge() throws {
+        var doc = WorkspaceDocument()
+        doc.projects = [WorkspaceProject(path: path("root/app")), WorkspaceProject(path: path("root/site"))]
+        let controller = try makeController(doc)
+        defer { controller.stopAll() }
+        controller.openCTO()
+
+        let sidebar = controller.detail.cto.sidebar
+        let localHeader = try XCTUnwrap(sidebar.sectionHeaders[nil])
+        XCTAssertEqual(sidebar.sectionHeaders.count, 1)
+        XCTAssertFalse(localHeader.isCollapsed)
+        XCTAssertFalse(localHeader.chevronView.isHidden)
+        XCTAssertTrue(localHeader.activeCountBadge.isHidden)
+        XCTAssertEqual(sidebar.projectButtons.map(\.title), ["app", "site"])
+
+        // Collapse with 0 enabled projects: rows hide and no active badge is shown.
+        localHeader.toggleButton.performClick(nil)
+        let foldedEmpty = try XCTUnwrap(sidebar.sectionHeaders[nil])
+        XCTAssertTrue(foldedEmpty.isCollapsed)
+        XCTAssertEqual(sidebar.projectButtons, [])
+        XCTAssertTrue(foldedEmpty.activeCountBadge.isHidden)
+
+        // Enable one project while collapsed: badge appears with count 1.
+        controller.toggleCTOScope(of: controller.document.projects[0])
+        XCTAssertFalse(foldedEmpty.activeCountBadge.isHidden)
+        XCTAssertEqual(foldedEmpty.activeCountBadge.count, 1)
+        XCTAssertEqual(foldedEmpty.enabledCount, 1)
+        XCTAssertEqual(sidebar.projectButtons, [], "toggling scope must keep the group collapsed")
+
+        // Enable the second project while collapsed: badge increments to 2.
+        controller.toggleCTOScope(of: controller.document.projects[1])
+        XCTAssertEqual(foldedEmpty.activeCountBadge.count, 2)
+
+        // Expand again: both rows return checked and badge hides.
+        foldedEmpty.toggleButton.performClick(nil)
+        let expanded = try XCTUnwrap(sidebar.sectionHeaders[nil])
+        XCTAssertFalse(expanded.isCollapsed)
+        XCTAssertTrue(expanded.activeCountBadge.isHidden)
+        XCTAssertEqual(sidebar.projectButtons.map(\.title), ["app", "site"])
+        XCTAssertEqual(sidebar.projectButtons.map(\.isOn), [true, true])
+    }
+
+    @MainActor func testMultipleMachinesCollapseIndependentlyPersistAcrossRelaunchAndHandleEdgeCases() throws {
+        let radis = SSHConnection(name: "radis", host: "radis.invalid", projectsRoot: "/srv")
+        let codein = SSHConnection(name: "codein", host: "codein.invalid", projectsRoot: "/srv")
+        var doc = WorkspaceDocument()
+        doc.connections = [radis, codein]
+        doc.projects = [
+            WorkspaceProject(path: path("root/app")),
+            WorkspaceProject(path: path("root/site")),
+            WorkspaceProject(path: "/srv/formable", connectionID: radis.id),
+        ]
+
+        let suite = "Mimpli.CTOViewTests.\(UUID())"
+        suites.append(suite)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        func openFreshController(seeding: WorkspaceDocument? = nil) throws -> WorkspaceController {
+            if let seeding { try store.save(seeding) }
+            let settings = TermiaSettings(defaults: defaults)
+            try settings.setProjectsRoot(path("root"))
+            let controller = WorkspaceController(settings: settings, store: store)
+            _ = controller.view
+            controller.loadProjects()
+            return controller
+        }
+
+        let first = try openFreshController(seeding: doc)
+        first.openCTO()
+        let sidebar1 = first.detail.cto.sidebar
+
+        // Empty remote machine (`codein`) cannot be collapsed, hides chevron, and keeps its `+` button.
+        let codeinHeader = try XCTUnwrap(sidebar1.sectionHeaders[codein.id])
+        XCTAssertFalse(codeinHeader.toggleButton.isEnabled)
+        XCTAssertTrue(codeinHeader.chevronView.isHidden)
+        XCTAssertNotNil(sidebar1.addButtons[codein.id])
+        codeinHeader.toggleButton.performClick(nil)
+        XCTAssertFalse(sidebar1.isMachineCollapsed(codein.id))
+
+        // Enable one local and one remote project, then collapse `radis` only.
+        try button("app", in: first).performClick(nil)
+        try button("formable", in: first).performClick(nil)
+        try XCTUnwrap(sidebar1.sectionHeaders[radis.id]).toggleButton.performClick(nil)
+
+        XCTAssertFalse(sidebar1.isMachineCollapsed(nil))
+        XCTAssertTrue(sidebar1.isMachineCollapsed(radis.id))
+        XCTAssertEqual(sidebar1.projectButtons.map(\.title), ["app", "site"])
+        let radisFolded = try XCTUnwrap(sidebar1.sectionHeaders[radis.id])
+        XCTAssertFalse(radisFolded.activeCountBadge.isHidden)
+        XCTAssertEqual(radisFolded.activeCountBadge.count, 1)
+
+        // Adding a folder to a collapsed machine automatically expands it so the user sees it immediately.
+        first.addCTOFolder(at: "/opt/tools", on: radis)
+        XCTAssertFalse(sidebar1.isMachineCollapsed(radis.id))
+        XCTAssertEqual(sidebar1.projectButtons.map(\.title), ["app", "site", "formable", "tools"])
+
+        // Collapse local machine (`Ce Mac`), then relaunch and verify persistence.
+        try XCTUnwrap(sidebar1.sectionHeaders[nil]).toggleButton.performClick(nil)
+        XCTAssertTrue(sidebar1.isMachineCollapsed(nil))
+        XCTAssertEqual(sidebar1.projectButtons.map(\.title), ["formable", "tools"])
+        first.stopAll()
+
+        let second = try openFreshController()
+        defer { second.stopAll() }
+        second.openCTO()
+        let sidebar2 = second.detail.cto.sidebar
+        XCTAssertTrue(sidebar2.isMachineCollapsed(nil), "collapsed state must persist across launches")
+        XCTAssertFalse(sidebar2.isMachineCollapsed(radis.id))
+        XCTAssertEqual(sidebar2.projectButtons.map(\.title), ["formable", "tools"])
+        let persistedLocal = try XCTUnwrap(sidebar2.sectionHeaders[nil])
+        XCTAssertFalse(persistedLocal.activeCountBadge.isHidden)
+        XCTAssertEqual(persistedLocal.activeCountBadge.count, 1)
+
+        // Removing the only enabled local project drops the badge; removing all local projects disables collapse.
+        let localProjects = second.document.projects.filter { $0.connectionID == nil }
+        second.removeProject(localProjects[0])
+        XCTAssertTrue(try XCTUnwrap(sidebar2.sectionHeaders[nil]).activeCountBadge.isHidden)
+        second.removeProject(localProjects[1])
+        let emptyLocal = try XCTUnwrap(sidebar2.sectionHeaders[nil])
+        XCTAssertFalse(emptyLocal.toggleButton.isEnabled)
+        XCTAssertTrue(emptyLocal.chevronView.isHidden)
+
+        // Deleting a collapsed remote connection clears its stored collapsed key.
+        try XCTUnwrap(sidebar2.sectionHeaders[radis.id]).toggleButton.performClick(nil)
+        XCTAssertTrue(second.settings.ctoCollapsedMachineKeys.contains(radis.id.uuidString))
+        try second.removeConnection(id: radis.id)
+        XCTAssertFalse(second.settings.ctoCollapsedMachineKeys.contains(radis.id.uuidString))
+        XCTAssertNil(sidebar2.sectionHeaders[radis.id])
+    }
+
+    @MainActor func testUnavailableOrphanMachineSectionStillCollapsesWithoutAddButton() throws {
+        let orphanID = UUID()
+        let orphanTarget = CTOScopeTarget(directory: "/srv/legacy", connectionID: orphanID, connectionName: "ancien-vps")
+        var doc = WorkspaceDocument()
+        var cto = CTOWorkspace(directory: path("data/CTO"), folders: [orphanTarget])
+        cto.conversation.ctoTargets = [orphanTarget]
+        doc.cto = cto
+
+        let sidebar = CTOSidebarView(frame: NSRect(x: 0, y: 0, width: SidebarLayout.defaultWidth, height: 320))
+        sidebar.update(doc.ctoSections, conversations: []) { _ in .systemOrange }
+
+        let header = try XCTUnwrap(sidebar.sectionHeaders[orphanID])
+        XCTAssertNil(header.addButton)
+        XCTAssertTrue(header.toggleButton.isEnabled)
+        XCTAssertEqual(sidebar.projectButtons.map(\.title), ["legacy"])
+
+        header.toggleButton.performClick(nil)
+        let collapsed = try XCTUnwrap(sidebar.sectionHeaders[orphanID])
+        XCTAssertTrue(collapsed.isCollapsed)
+        XCTAssertEqual(sidebar.projectButtons, [])
+        XCTAssertFalse(collapsed.activeCountBadge.isHidden)
+        XCTAssertEqual(collapsed.activeCountBadge.count, 1)
+    }
 }

@@ -138,6 +138,11 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
         set { defaults.set(Double(newValue), forKey: "sidebarAgentsHeight") }
     }
 
+    var ctoCollapsedMachineKeys: Set<String> {
+        get { Set(defaults.stringArray(forKey: "ctoCollapsedMachineKeys") ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: "ctoCollapsedMachineKeys") }
+    }
+
     var kanbanConnectionID: UUID? {
         get { defaults.string(forKey: Self.kanbanConnectionKey).flatMap(UUID.init(uuidString:)) }
         set {

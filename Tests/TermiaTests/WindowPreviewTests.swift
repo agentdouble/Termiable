@@ -18,7 +18,7 @@ final class WindowPreviewTests: XCTestCase {
         for mode in [InterfaceAppearance.night, .day] {
             for scene in ["session", "collapsed", "project", "remote", "empty"]
                 + ["kanban", "kanban-panel", "kanban-edit", "kanban-compose", "kanban-wide"]
-                + ["cto", "cto-empty", "cto-wide", "factory"]
+                + ["cto", "cto-collapsed", "cto-empty", "cto-wide", "factory"]
                 + ["archives"] + SettingsPane.allCases.map({ "settings-\($0.rawValue)" }) {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
@@ -214,6 +214,9 @@ final class WindowPreviewTests: XCTestCase {
             detail.cto.show(chat)
             detail.showTab(.cto)
             sidebar.setContext(detail.cto.sidebar)
+            if scene == "cto-collapsed" {
+                detail.cto.sidebar.setCollapsedMachineKeys([CTOSidebarView.localMachineKey])
+            }
             detail.cto.sidebar.update(document.ctoSections, conversations: scene == "cto-empty" ? [] : [
                 .init(id: UUID(), title: "Pilotage", location: "mimpli · Pilotage"),
             ]) { id in id.map { WorkspaceMachineAccent.color(for: $0, in: document.connections) } ?? WorkspaceTheme.spark }

@@ -470,6 +470,11 @@ final class WorkspaceController: NSSplitViewController {
 
     func clearMachineMemory(for connectionID: UUID) {
         lastSelectionByMachine.removeValue(forKey: connectionID)
+        detail.cto.sidebar.removeCollapsedState(for: connectionID)
+        var collapsedKeys = settings.ctoCollapsedMachineKeys
+        if collapsedKeys.remove(CTOSidebarView.machineKey(for: connectionID)) != nil {
+            settings.ctoCollapsedMachineKeys = collapsedKeys
+        }
         if activeConnectionID == connectionID {
             activeConnectionID = nil
         }

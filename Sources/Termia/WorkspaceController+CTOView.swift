@@ -6,6 +6,10 @@ extension WorkspaceController {
 
     func configureCTOView() {
         let panel = detail.cto.sidebar
+        panel.setCollapsedMachineKeys(settings.ctoCollapsedMachineKeys)
+        panel.onCollapsedMachinesChanged = { [weak self] keys in
+            self?.settings.ctoCollapsedMachineKeys = keys
+        }
         panel.onToggle = { [weak self] target in self?.toggleCTOFolder(target) }
         panel.onAddFolder = { [weak self] connectionID in self?.browseForCTOFolder(on: connectionID) }
         panel.onForget = { [weak self] target in self?.forgetCTOFolder(target) }
@@ -335,6 +339,7 @@ extension WorkspaceController {
         let folder = CTOScopeTarget(directory: path, connectionID: connection?.id, connectionName: connection?.name)
         // An existing project keeps its name and identity.
         let target = document.ctoProjectTargets.first { $0.isSameFolder(as: folder) } ?? folder
+        detail.cto.sidebar.expandMachine(connection?.id)
         guard document.cto?.isEnabled(target) == false else { return }
         toggleCTOFolder(target)
     }
