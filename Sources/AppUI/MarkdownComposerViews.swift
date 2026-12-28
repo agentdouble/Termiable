@@ -140,7 +140,11 @@ public final class ChatMarkdownView: NSView, NSTextViewDelegate {
         }
         guard let url else { return false }
         if Self.isValidWebURL(url) {
-            onOpenURL?(url)
+            if let onOpenURL {
+                onOpenURL(url)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
             return true
         }
         if url.isFileURL {

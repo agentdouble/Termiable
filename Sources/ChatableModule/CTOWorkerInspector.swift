@@ -11,10 +11,12 @@ final class CTOWorkerInspectorController: NSViewController {
     var onOpenInTerminal: ((CTOWorkerRecord) -> Void)?
     var onRemove: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
+    var onOpenURL: ((URL) -> Void)?
     /// The follow-up is empty when the user just wants the task carried on.
     var onRelaunch: ((UUID, String) -> Void)?
 
     private(set) var worker: CTOWorkerRecord
+    let proofStrip = CTOWorkerProofStripView(thumbnailSize: NSSize(width: 132, height: 84), maxCharsPerLinkRow: 58)
 
     private let dotView = NSView()
     private let titleLabel = WorkspaceTheme.label("", size: 13.5, color: WorkspaceTheme.text, weight: .semibold)
@@ -206,6 +208,13 @@ final class CTOWorkerInspectorController: NSViewController {
             sub.removeFromSuperview()
         }
 
+        proofStrip.onOpenURL = { [weak self] url in self?.openURL(url) }
+        proofStrip.update(links: worker.testLinks, screenshots: worker.screenshots)
+        if !proofStrip.isHidden {
+            turnsStack.addArrangedSubview(proofStrip)
+            proofStrip.widthAnchor.constraint(equalTo: turnsStack.widthAnchor).isActive = true
+        }
+
         for turn in worker.turns {
             let promptLabel = WorkspaceTheme.label(turn.prompt, size: 12, color: WorkspaceTheme.text, weight: .medium)
             promptLabel.maximumNumberOfLines = 0
@@ -242,6 +251,7 @@ final class CTOWorkerInspectorController: NSViewController {
             if !responseTrimmed.isEmpty {
                 let md = ChatMarkdownView()
                 md.translatesAutoresizingMaskIntoConstraints = false
+                md.onOpenURL = { [weak self] url in self?.openURL(url) }
                 md.setMarkdown(responseTrimmed)
                 turnsStack.addArrangedSubview(md)
                 md.widthAnchor.constraint(equalTo: turnsStack.widthAnchor).isActive = true
@@ -259,6 +269,14 @@ final class CTOWorkerInspectorController: NSViewController {
                 turnsStack.addArrangedSubview(errLabel)
                 errLabel.widthAnchor.constraint(equalTo: turnsStack.widthAnchor).isActive = true
             }
+        }
+    }
+
+    private func openURL(_ url: URL) {
+        if let onOpenURL {
+            onOpenURL(url)
+        } else {
+            NSWorkspace.shared.open(url)
         }
     }
 

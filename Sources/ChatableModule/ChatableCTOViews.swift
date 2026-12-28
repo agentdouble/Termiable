@@ -10,6 +10,7 @@ final class CTOWorkerCardRowView: NSView {
     var onStop: ((UUID) -> Void)?
     var onOpenInChatable: ((CTOWorkerRecord) -> Void)?
     var onOpenInTerminal: ((CTOWorkerRecord) -> Void)?
+    var onOpenURL: ((URL) -> Void)?
 
     private(set) var worker: CTOWorkerRecord
     private let card = NSView()
@@ -23,6 +24,7 @@ final class CTOWorkerCardRowView: NSView {
     private let bodyLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
     /// Why the worker runs with something else than what was asked for.
     let noticeLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.attention, weight: .regular)
+    let proofStrip = CTOWorkerProofStripView(thumbnailSize: NSSize(width: 88, height: 56), maxCharsPerLinkRow: 48)
     private let previewBox = NSView()
     private let previewLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
     private var isHovered = false { didSet { updateCardSurface() } }
@@ -100,7 +102,15 @@ final class CTOWorkerCardRowView: NSView {
             previewLabel.bottomAnchor.constraint(equalTo: previewBox.bottomAnchor, constant: -5),
         ])
 
-        let contentStack = NSStackView(views: [header, noticeLabel, bodyLabel, previewBox])
+        proofStrip.onOpenURL = { [weak self] url in
+            if let onOpenURL = self?.onOpenURL {
+                onOpenURL(url)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
+        }
+
+        let contentStack = NSStackView(views: [header, noticeLabel, bodyLabel, proofStrip, previewBox])
         contentStack.orientation = .vertical
         contentStack.alignment = .leading
         contentStack.spacing = 6
@@ -122,6 +132,7 @@ final class CTOWorkerCardRowView: NSView {
             header.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             bodyLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             noticeLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
+            proofStrip.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             previewBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
 
             dotView.leadingAnchor.constraint(equalTo: header.leadingAnchor),
@@ -198,6 +209,7 @@ final class CTOWorkerCardRowView: NSView {
             previewBox.isHidden = true
             bodyLabel.isHidden = true
         }
+        proofStrip.update(links: worker.testLinks, screenshots: worker.screenshots)
         updateCardSurface()
     }
 
@@ -214,10 +226,13 @@ final class CTOWorkerCardRowView: NSView {
     override func mouseUp(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         guard card.frame.contains(pt) else { return }
-        // Don't hijack clicks on the action buttons
+        // Don't hijack clicks on the action buttons or proof controls
         for btn in [stopButton, openChatableButton, openTerminalButton] where !btn.isHidden {
             let p = btn.convert(event.locationInWindow, from: nil)
             if btn.bounds.contains(p) { return }
+        }
+        if proofStrip.containsInteractiveControl(atWindowPoint: event.locationInWindow) {
+            return
         }
         onInspect?(worker, card)
     }
@@ -228,6 +243,7 @@ final class CTOWorkerCardRowView: NSView {
             ? WorkspaceTheme.accent.withAlphaComponent(0.45)
             : WorkspaceTheme.border
         WorkspaceTheme.setBorder(card, color: borderColor)
+        proofStrip.refreshThemeColors()
     }
 
     @objc private func stopTapped() { onStop?(worker.id) }

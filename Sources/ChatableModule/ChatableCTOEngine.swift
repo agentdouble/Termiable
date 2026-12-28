@@ -612,6 +612,11 @@ public final class CTOWorkerManager: @unchecked Sendable {
             workers[index].closedAt = now
             workers[index].lastSummary = finalText
             workers[index].lastError = nil
+            let extracted = CTOWorkerArtifactsExtractor.extract(
+                from: finalText,
+                workingDirectory: workers[index].connectionID == nil ? workers[index].effectiveDirectory : nil
+            )
+            workers[index].mergeTestArtifacts(extracted)
             if let turnIdx = workers[index].turns.lastIndex(where: { $0.id == turnID }) {
                 workers[index].turns[turnIdx].response = finalText
                 workers[index].turns[turnIdx].activities = bufferedActivities
@@ -624,6 +629,13 @@ public final class CTOWorkerManager: @unchecked Sendable {
             workers[index].status = .error
             workers[index].lastSummary = bufferedText
             workers[index].lastError = message
+            if !bufferedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let extracted = CTOWorkerArtifactsExtractor.extract(
+                    from: bufferedText,
+                    workingDirectory: workers[index].connectionID == nil ? workers[index].effectiveDirectory : nil
+                )
+                workers[index].mergeTestArtifacts(extracted)
+            }
             if let turnIdx = workers[index].turns.lastIndex(where: { $0.id == turnID }) {
                 workers[index].turns[turnIdx].response = bufferedText
                 workers[index].turns[turnIdx].activities = bufferedActivities

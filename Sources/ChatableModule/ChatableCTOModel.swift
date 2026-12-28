@@ -188,6 +188,10 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
     public var lastError: String?
     public var usage: ChatableUsageSummary?
     public var turns: [CTOWorkerTurn]
+    /// Clickable test links (preview URLs, commit/PR links, built `.app` or local files) extracted from worker output.
+    public var testLinks: [CTOWorkerLink]
+    /// Local screenshot paths captured by the worker as visual proof.
+    public var screenshots: [CTOWorkerScreenshot]
     public let createdAt: Date
     public var updatedAt: Date
     /// When the worker was put away, on success or by the user. Relaunching clears it.
@@ -219,6 +223,8 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         lastError: String? = nil,
         usage: ChatableUsageSummary? = nil,
         turns: [CTOWorkerTurn] = [],
+        testLinks: [CTOWorkerLink] = [],
+        screenshots: [CTOWorkerScreenshot] = [],
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         closedAt: Date? = nil,
@@ -247,10 +253,62 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         self.lastError = lastError
         self.usage = usage
         self.turns = turns
+        self.testLinks = testLinks
+        self.screenshots = screenshots
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.closedAt = closedAt
         self.remoteRunID = remoteRunID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, agent, model, effort, usedModel, usedEffort, launchNotice
+        case relativePath, directory, targetID, connectionID, connectionName
+        case worktreePath, worktreeBranch, conversationID, status
+        case liveActivity, liveOutputPreview, lastSummary, lastError, usage, turns
+        case testLinks, screenshots, createdAt, updatedAt, closedAt, remoteRunID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        agent = try container.decode(SessionAgent.self, forKey: .agent)
+        model = try container.decodeIfPresent(String.self, forKey: .model)
+        effort = try container.decodeIfPresent(String.self, forKey: .effort)
+        usedModel = try container.decodeIfPresent(String.self, forKey: .usedModel)
+        usedEffort = try container.decodeIfPresent(String.self, forKey: .usedEffort)
+        launchNotice = try container.decodeIfPresent(String.self, forKey: .launchNotice)
+        relativePath = try container.decode(String.self, forKey: .relativePath)
+        directory = try container.decode(String.self, forKey: .directory)
+        targetID = try container.decodeIfPresent(UUID.self, forKey: .targetID)
+        connectionID = try container.decodeIfPresent(UUID.self, forKey: .connectionID)
+        connectionName = try container.decodeIfPresent(String.self, forKey: .connectionName)
+        worktreePath = try container.decodeIfPresent(String.self, forKey: .worktreePath)
+        worktreeBranch = try container.decodeIfPresent(String.self, forKey: .worktreeBranch)
+        conversationID = try container.decodeIfPresent(String.self, forKey: .conversationID)
+        status = try container.decode(CTOWorkerStatus.self, forKey: .status)
+        liveActivity = try container.decodeIfPresent(String.self, forKey: .liveActivity)
+        liveOutputPreview = try container.decodeIfPresent(String.self, forKey: .liveOutputPreview)
+        lastSummary = try container.decodeIfPresent(String.self, forKey: .lastSummary) ?? ""
+        lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
+        usage = try container.decodeIfPresent(ChatableUsageSummary.self, forKey: .usage)
+        turns = try container.decodeIfPresent([CTOWorkerTurn].self, forKey: .turns) ?? []
+        testLinks = try container.decodeIfPresent([CTOWorkerLink].self, forKey: .testLinks) ?? []
+        screenshots = try container.decodeIfPresent([CTOWorkerScreenshot].self, forKey: .screenshots) ?? []
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        closedAt = try container.decodeIfPresent(Date.self, forKey: .closedAt)
+        remoteRunID = try container.decodeIfPresent(String.self, forKey: .remoteRunID)
+    }
+
+    public mutating func mergeTestArtifacts(
+        _ extracted: CTOWorkerExtractedArtifacts,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) {
+        testLinks = CTOWorkerArtifactsExtractor.deduplicatedLinks(extracted.links + testLinks)
+        let retainedShots = screenshots.filter { fileExists($0.fileURL.path) }
+        screenshots = CTOWorkerArtifactsExtractor.deduplicatedScreenshots(extracted.screenshots + retainedShots)
     }
 
     public var effectiveDirectory: String {
@@ -288,6 +346,12 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         let summaryPreview = Self.truncated(lastSummary, limit: includeTranscript ? maxChars : 600)
         if !summaryPreview.isEmpty {
             dict["last_summary"] = summaryPreview
+        }
+        if !testLinks.isEmpty {
+            dict["test_links"] = testLinks.map { $0.toControlDictionary() }
+        }
+        if !screenshots.isEmpty {
+            dict["screenshots"] = screenshots.map { $0.toControlDictionary() }
         }
         if includeTranscript {
             let clampedLimit = max(500, min(60_000, maxChars))
@@ -894,7 +958,7 @@ public enum CTOPromptBuilder {
 
         var sections: [String] = []
         sections.append(contentsOf: responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode))
-        sections.append("[Consigne] \(workerDisclosureRule)")
+        sections.append("[Consigne] \(workerDisclosureRule)\n\(workerVerificationProofRule)")
         if !isRemoteSSH, let screenDirective = screenAccessDirective(mode: screenAccessMode, tabID: tabID, peekabooStatus: peekabooStatus) {
             sections.append(screenDirective)
         }
@@ -917,6 +981,9 @@ public enum CTOPromptBuilder {
 
     /// Keeps the orchestrator from repeating worker settings in its replies: the worker card already shows them.
     public static let workerDisclosureRule = "Ne précise pas à l’utilisateur quel agent, quel modèle ni quel niveau d’effort tu as utilisé pour lancer un worker : l’interface l’affiche déjà sur la carte du worker. Ne le mentionne que si l’utilisateur le demande explicitement."
+
+    /// Ensures every worker returns concrete clickable proof (link and/or screenshot) and CTO relays it cleanly.
+    public static let workerVerificationProofRule = "À chaque lancement ou reprise d’un worker, demande-lui systématiquement de terminer son rapport avec au moins une preuve cliquable permettant à l’utilisateur de voir ou tester le résultat : un lien testable (URL locale/preview `http(s)://`, lien commit/PR, chemin d’app `.app` compilée ou fichier de sortie) et/ou le chemin d’une capture d’écran locale (`.png`, `.jpg`, `.jpeg`, `.webp`). Quand tu synthétises la fin d’un worker, relaie proprement ces liens cliquables (au format Markdown `[titre](url)` ou URL/chemin direct) et captures."
 
     public static func systemInstructions(
         tabID: UUID,
@@ -1046,6 +1113,7 @@ public enum CTOPromptBuilder {
         8. Quand l’utilisateur demande de faire le point, vérifie l’état réel (`git status`, branches non fusionnées, derniers commits, agents en cours) avant de répondre, puis donne au plus trois priorités. Ne lance rien pour ce simple point.
         9. Réponds en français.
         10. \(workerDisclosureRule)
+        11. \(workerVerificationProofRule)
 
         \(toolingSection)\(workerSettingsSection)\(screenSection)\(styleSection)
         """
@@ -1124,6 +1192,14 @@ public enum CTOPromptBuilder {
             if let err = worker.lastError, !err.isEmpty {
                 lines.append("- erreur: \(err)")
             }
+            if !worker.testLinks.isEmpty {
+                let formattedLinks = worker.testLinks.map { "[\($0.title)](\($0.target))" }.joined(separator: ", ")
+                lines.append("- liens de test : \(formattedLinks)")
+            }
+            if !worker.screenshots.isEmpty {
+                let formattedShots = worker.screenshots.map { "`\($0.path)`" }.joined(separator: ", ")
+                lines.append("- captures : \(formattedShots)")
+            }
             let body = worker.lastSummary.trimmingCharacters(in: .whitespacesAndNewlines)
             if !body.isEmpty {
                 let preview = body.count > 4000 ? String(body.prefix(4000)) + "\n… [utilise `cto_worker_read` pour la suite]" : body
@@ -1140,11 +1216,11 @@ public enum CTOPromptBuilder {
         case (false, true):
             closingAction = "Annonce le résultat à l’oral en 1 à 2 phrases courtes et naturelles. Ne relance un agent que si nécessaire."
         case (false, false):
-            closingAction = "Transmets un compte-rendu court et direct (1 à 3 phrases maximum) à l’utilisateur. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
+            closingAction = "Transmets un compte-rendu court et direct (1 à 3 phrases maximum) à l’utilisateur en relayant les liens cliquables et/ou captures fournis pour tester le résultat. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
         case (true, true):
             closingAction = "Présente le résultat complet à l’oral de façon naturelle et développée. Ne relance un agent que si nécessaire."
         case (true, false):
-            closingAction = "Transmets un compte-rendu complet et détaillé à l’utilisateur. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
+            closingAction = "Transmets un compte-rendu complet et détaillé à l’utilisateur en relayant les liens cliquables et/ou captures fournis pour tester le résultat. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
         }
         let closingInstruction = "\(styleBlock)\n\n\(closingAction)"
 

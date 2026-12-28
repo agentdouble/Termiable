@@ -70,6 +70,9 @@ extension ChatableView {
             self?.activeWorkerPopover?.close()
             try? self?.ctoRemoveWorker(id: id)
         }
+        controller.onOpenURL = { [weak self] url in
+            self?.openLinkURL(url)
+        }
         let popover = NSPopover()
         popover.contentViewController = controller
         popover.behavior = .transient
@@ -116,6 +119,14 @@ extension ChatableView {
             presentWorkerInspector(for: worker, relativeTo: anchor)
         }
         return true
+    }
+
+    func openLinkURL(_ url: URL) {
+        if let onOpenURL {
+            onOpenURL(url)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func relaunchFromInterface(_ id: UUID, followUp: String = "") {

@@ -717,7 +717,18 @@ public enum KanbanMarkdownRenderer {
             return web
         }
         guard allowFileLinks else { return nil }
-        return TerminalLinks.target(raw)
+        if let target = TerminalLinks.target(raw) {
+            return target
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
+              trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") else {
+            return nil
+        }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        guard FileManager.default.fileExists(atPath: expanded) else { return nil }
+        return URL(fileURLWithPath: expanded).standardizedFileURL
     }
 
     private static func parseInline(
@@ -1051,6 +1062,28 @@ public enum KanbanMarkdownRenderer {
         guard let closeBracket = labelEnd, closeBracket + 1 < count, chars[closeBracket + 1] == "(" else {
             return nil
         }
+        let destStart = closeBracket + 2
+        guard destStart < count else { return nil }
+
+        // Angle-bracketed destination: [label](<path with spaces>)
+        if chars[destStart] == "<" {
+            var k = destStart + 1
+            while k < count {
+                if chars[k] == ">" {
+                    if k + 1 < count, chars[k + 1] == ")", closeBracket > start + 1, k > destStart + 1 {
+                        let label = String(chars[(start + 1)..<closeBracket])
+                        let url = String(chars[(destStart + 1)..<k])
+                        return (label, url, k + 2)
+                    }
+                    return nil
+                }
+                k += 1
+            }
+            return nil
+        }
+
+        let destPrefix = String(chars[destStart..<min(count, destStart + 7)])
+        let allowSpaces = destPrefix.hasPrefix("/") || destPrefix.hasPrefix("~/") || destPrefix.hasPrefix("file://")
         var parenDepth = 0
         var urlEnd: Int?
         var k = closeBracket + 1
@@ -1063,7 +1096,7 @@ public enum KanbanMarkdownRenderer {
                     urlEnd = k
                     break
                 }
-            } else if chars[k].isWhitespace && parenDepth == 1 {
+            } else if chars[k].isWhitespace && !allowSpaces && parenDepth == 1 {
                 return nil
             }
             k += 1

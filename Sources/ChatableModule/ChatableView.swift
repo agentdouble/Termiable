@@ -1412,6 +1412,9 @@ public final class ChatableView: NSView {
                 cardRow.onOpenInTerminal = { [weak self] latest in
                     self?.onOpenWorkerInTerminal?(latest)
                 }
+                cardRow.onOpenURL = { [weak self] url in
+                    self?.openLinkURL(url)
+                }
                 transcriptStack.addArrangedSubview(cardRow)
                 cardRow.widthAnchor.constraint(equalTo: transcriptStack.widthAnchor).isActive = true
                 activeWorkerCardRows[workerID, default: []].append(cardRow)
@@ -1448,7 +1451,7 @@ public final class ChatableView: NSView {
                 interactivePrompts: interactivePrompts,
                 canRetry: canRetry
             )
-            row.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
+            row.onOpenURL = { [weak self] url in self?.openLinkURL(url) }
             row.onRetry = { [weak self] in self?.retryLastPrompt() }
             row.onSelectPromptOption = { [weak self] answer in
                 self?.submit(prompt: answer)

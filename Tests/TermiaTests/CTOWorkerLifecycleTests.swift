@@ -486,6 +486,42 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             try write(CTOClosedWorkersController(workers: view.ctoListWorkers() + [record("Export", .cancelled, closedAt: Date(timeIntervalSinceNow: -90_000))]).view, "termines")
             try write(CTOWorkerInspectorController(worker: record("Migration", .error)).view, "detail", size: CTOWorkerInspectorController.size)
             try write(CTOWorkerInspectorController(worker: running).view, "detail-en-cours", size: CTOWorkerInspectorController.size)
+
+            // Worker card & inspector with clickable links and screenshots
+            let shotURL = URL(fileURLWithPath: directory).appendingPathComponent("tmp-proof-\(name).png")
+            let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 320, pixelsHigh: 200, bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0
+            )!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSColor.systemIndigo.setFill()
+            NSBezierPath(rect: NSRect(x: 0, y: 0, width: 320, height: 200)).fill()
+            NSColor.white.withAlphaComponent(0.85).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 24, y: 36, width: 272, height: 128), xRadius: 12, yRadius: 12).fill()
+            NSGraphicsContext.restoreGraphicsState()
+            try rep.representation(using: .png, properties: [:])?.write(to: shotURL)
+            defer { try? FileManager.default.removeItem(at: shotURL) }
+
+            var withProof = ran(record("Aperçu dashboard", .done), .claude, "claude-sonnet-5-6", "medium")
+            withProof.lastSummary = "Nouvelle page prête sur http://localhost:3000/dashboard et PR #42 ouverte."
+            withProof.turns = [CTOWorkerTurn(prompt: "Ajoute la vue dashboard", response: "Feature prête sur [Preview locale](http://localhost:3000/dashboard) et [PR #42](https://github.com/agentdouble/termia/pull/42).")]
+            withProof.testLinks = [
+                CTOWorkerLink(title: "Preview locale", target: "http://localhost:3000/dashboard"),
+                CTOWorkerLink(title: "PR #42", target: "https://github.com/agentdouble/termia/pull/42"),
+            ]
+            withProof.screenshots = [CTOWorkerScreenshot(path: shotURL.path, title: "Dashboard")]
+            let cardContainer = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 190))
+            let cardView = CTOWorkerCardRowView(worker: withProof)
+            cardContainer.addSubview(cardView)
+            NSLayoutConstraint.activate([
+                cardView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor, constant: 12),
+                cardView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor, constant: -12),
+                cardView.topAnchor.constraint(equalTo: cardContainer.topAnchor, constant: 12),
+            ])
+            try write(cardContainer, "carte-preuves", size: NSSize(width: 520, height: 190))
+            try write(CTOWorkerInspectorController(worker: withProof).view, "detail-preuves", size: CTOWorkerInspectorController.size)
         }
         NSApplication.shared.appearance = nil
     }
