@@ -91,10 +91,8 @@ public enum ChatableAgentConfigResolver {
             let configURL = home.appendingPathComponent(".codex/config.toml")
             let text = (try? String(contentsOf: configURL, encoding: .utf8)) ?? ""
             let parsed = parseCodexConfig(text)
-            var models: [ChatableModelOption] = []
-            if let current = parsed.model {
-                models.append(ChatableModelOption(id: current, label: current))
-            }
+            let cache = try? Data(contentsOf: home.appendingPathComponent(".codex/models_cache.json"))
+            let models = codexModels(configured: parsed.model, cache: parseCodexModelsCache(cache))
             return ChatableAgentConfigSnapshot(
                 agent: .codex,
                 configuredModel: parsed.model,
@@ -146,6 +144,11 @@ public enum ChatableAgentConfigResolver {
                     out["codex_toml"] = open(path, "r", encoding="utf-8").read()
                 except Exception:
                     pass
+            try:
+                cache = json.load(open(os.path.expanduser("~/.codex/models_cache.json"), "r", encoding="utf-8"))
+                out["codex_models"] = [{k: m.get(k) for k in ("slug", "display_name", "visibility")} for m in cache["models"]]
+            except Exception:
+                pass
         print(json.dumps(out))
         """
         guard let raw = try? RemoteExecution.run(
@@ -214,7 +217,9 @@ public enum ChatableAgentConfigResolver {
         case .codex:
             let toml = (dict["codex_toml"] as? String) ?? ""
             let parsed = parseCodexConfig(toml)
-            let models = parsed.model.map { [ChatableModelOption(id: $0, label: $0)] } ?? []
+            let cache = (dict["codex_models"] as? [[String: Any]])
+                .flatMap { try? JSONSerialization.data(withJSONObject: ["models": $0]) }
+            let models = codexModels(configured: parsed.model, cache: parseCodexModelsCache(cache))
             return ChatableAgentConfigSnapshot(
                 agent: .codex,
                 configuredModel: parsed.model,
@@ -304,6 +309,22 @@ public enum ChatableAgentConfigResolver {
             else if key == "model_reasoning_effort" { effort = value }
         }
         return (model, effort)
+    }
+
+    /// Models Codex offers in its own picker, from the catalog it caches in `~/.codex/models_cache.json`.
+    public static func parseCodexModelsCache(_ data: Data?) -> [ChatableModelOption] {
+        guard let data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = json["models"] as? [[String: Any]] else { return [] }
+        return entries.compactMap { entry in
+            guard let slug = cleaned(entry["slug"] as? String), entry["visibility"] as? String == "list" else { return nil }
+            return ChatableModelOption(id: slug, label: cleaned(entry["display_name"] as? String) ?? slug)
+        }
+    }
+
+    private static func codexModels(configured: String?, cache: [ChatableModelOption]) -> [ChatableModelOption] {
+        guard let configured, !cache.contains(where: { $0.id == configured }) else { return cache }
+        return [ChatableModelOption(id: configured, label: configured)] + cache
     }
 
     private static func fetchLocalAgyModels() -> [ChatableModelOption] {

@@ -27,6 +27,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var ctoTargets: [CTOScopeTarget]?
     /// Screen perception/control level granted to CTO via Peekaboo on macOS.
     public var screenAccessMode: CTOScreenAccessMode
+    /// Agent, model and effort given to the workers a CTO tab launches.
+    public var ctoWorkerSettings: CTOWorkerSettings
 
     public init(
         id: UUID = UUID(),
@@ -38,7 +40,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         modelOverrides: [String: String] = [:],
         effortOverrides: [String: String] = [:],
         ctoTargets: [CTOScopeTarget]? = nil,
-        screenAccessMode: CTOScreenAccessMode = .off
+        screenAccessMode: CTOScreenAccessMode = .off,
+        ctoWorkerSettings: CTOWorkerSettings = CTOWorkerSettings()
     ) {
         self.id = id
         self.directory = directory
@@ -50,10 +53,11 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         self.effortOverrides = effortOverrides
         self.ctoTargets = ctoTargets
         self.screenAccessMode = screenAccessMode
+        self.ctoWorkerSettings = ctoWorkerSettings
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, screenAccessMode
+        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, screenAccessMode, ctoWorkerSettings
     }
 
     public init(from decoder: Decoder) throws {
@@ -68,6 +72,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         effortOverrides = try container.decodeIfPresent([String: String].self, forKey: .effortOverrides) ?? [:]
         ctoTargets = try container.decodeIfPresent([CTOScopeTarget].self, forKey: .ctoTargets)
         screenAccessMode = try container.decodeIfPresent(CTOScreenAccessMode.self, forKey: .screenAccessMode) ?? .off
+        ctoWorkerSettings = try container.decodeIfPresent(CTOWorkerSettings.self, forKey: .ctoWorkerSettings) ?? CTOWorkerSettings()
     }
 
     public func modelOverride(for agent: SessionAgent) -> String? {

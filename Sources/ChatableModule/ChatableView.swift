@@ -78,6 +78,7 @@ public final class ChatableView: NSView {
     private let folderIcon = NSImageView()
     private let folderLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
     public let screenAccessButton = WorkspaceButton(symbol: "display", help: "Accès écran macOS (Peekaboo)")
+    public let workerSettingsButton = WorkspaceButton(symbol: "person.2", help: "Agents workers")
     public let voiceModeButton = WorkspaceButton(symbol: "waveform", help: "Mode vocal local (parler avec CTO)")
     public let historyButton = WorkspaceButton(symbol: "clock.arrow.circlepath", help: "Historique des discussions du dossier")
     public let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal")
@@ -119,7 +120,7 @@ public final class ChatableView: NSView {
     private var streamRenderWork: DispatchWorkItem?
     private var lastSubmittedPrompt: String?
     private var lastSubmittedAttachments: [ChatableImageAttachment] = []
-    private var configSnapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [:]
+    private(set) var configSnapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [:]
     private var loadingConfigAgents: Set<SessionAgent> = []
     private var indexedFiles: [String] = []
     private var lastFileScanDate: Date?
@@ -142,6 +143,7 @@ public final class ChatableView: NSView {
     private var activeVoiceSettingsPopover: NSPopover?
     private var activeScopePopover: NSPopover?
     private var activeScreenAccessPopover: NSPopover?
+    var activeWorkerSettingsPopover: NSPopover?
     private var activeWorkerCardRows: [UUID: [CTOWorkerCardRowView]] = [:]
 
     public init(
@@ -368,9 +370,10 @@ public final class ChatableView: NSView {
         if snapshot.agent == state.agent {
             syncModelAndEffortSelectors()
         }
+        refreshWorkerSettingsPopover()
     }
 
-    private func refreshAgentConfig(for agent: SessionAgent) {
+    func refreshAgentConfig(for agent: SessionAgent) {
         if let cached = configSnapshots[agent], !cached.isFallback {
             syncModelAndEffortSelectors()
             return
@@ -403,6 +406,7 @@ public final class ChatableView: NSView {
                 if self.state.agent == agent {
                     self.syncModelAndEffortSelectors()
                 }
+                self.refreshWorkerSettingsPopover()
             }
         }
     }
@@ -490,7 +494,8 @@ public final class ChatableView: NSView {
                 orchestrationGuide: ctoOrchestrationGuide,
                 voiceMode: isVoiceModeActive,
                 screenAccessMode: state.screenAccessMode,
-                peekabooPath: peekabooPath
+                peekabooPath: peekabooPath,
+                workerDirective: ctoWorkerDirective
             )
         } else {
             dispatchedPrompt = expandedPrompt
@@ -789,6 +794,11 @@ public final class ChatableView: NSView {
         screenAccessButton.action = #selector(screenAccessTapped)
         screenAccessButton.isHidden = state.mode != .cto || connection != nil
 
+        workerSettingsButton.setAccessibilityIdentifier("chatable.cto.workers")
+        workerSettingsButton.target = self
+        workerSettingsButton.action = #selector(workerSettingsTapped)
+        workerSettingsButton.isHidden = state.mode != .cto
+
         voiceModeButton.setAccessibilityIdentifier("chatable.voice.toggle")
         voiceModeButton.target = self
         voiceModeButton.action = #selector(toggleVoiceModeTapped)
@@ -806,7 +816,7 @@ public final class ChatableView: NSView {
         resetButton.target = self
         resetButton.action = #selector(resetTapped)
 
-        let rightStack = NSStackView(views: [screenAccessButton, voiceModeButton, historyButton, openTerminalButton, resetButton])
+        let rightStack = NSStackView(views: [workerSettingsButton, screenAccessButton, voiceModeButton, historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 6
@@ -1169,18 +1179,7 @@ public final class ChatableView: NSView {
     private func populateAgentSelector() {
         isPopulatingPopup = true
         defer { isPopulatingPopup = false }
-        agentSelector.removeAllItems()
-        let ordered: [SessionAgent] = [.agy, .claude, .codex]
-        for agent in ordered {
-            agentSelector.addItem(withTitle: agent.title)
-            if let item = agentSelector.lastItem {
-                item.representedObject = agent.rawValue
-                if let icon = Self.agentMenuIcon(for: agent) {
-                    item.image = icon
-                }
-            }
-        }
-        selectAgentInPopup(state.agent)
+        ChatableAgentSelectors.populateAgents(agentSelector, selected: state.agent.rawValue)
     }
 
     private func selectAgentInPopup(_ agent: SessionAgent) {
@@ -1191,21 +1190,12 @@ public final class ChatableView: NSView {
         }
     }
 
-    private static func agentMenuIcon(for agent: SessionAgent) -> NSImage? {
-        if let url = Bundle.main.url(forResource: agent.rawValue, withExtension: "pdf", subdirectory: "AgentIcons"),
-           let image = NSImage(contentsOf: url) {
-            let sized = image.copy() as? NSImage ?? image
-            sized.size = NSSize(width: 13, height: 13)
-            sized.isTemplate = (agent == .codex || agent == .agy)
-            return sized
-        }
-        return nil
-    }
-
     private func syncHeader() {
         ctoModeBadge.isHidden = state.mode != .cto
         screenAccessButton.isHidden = state.mode != .cto || connection != nil
         voiceModeButton.isHidden = state.mode != .cto
+        workerSettingsButton.isHidden = state.mode != .cto
+        updateWorkerSettingsButtonAppearance()
         updateScreenAccessButtonAppearance()
         updateVoiceButtonAppearance()
         selectAgentInPopup(state.agent)
@@ -1234,73 +1224,17 @@ public final class ChatableView: NSView {
         defer { isPopulatingPopup = false }
 
         let snapshot = configSnapshots[state.agent]
-        let defaultModel = snapshot?.configuredModel
-        let currentModelOverride = state.modelOverride(for: state.agent)
-
-        modelSelector.removeAllItems()
-        let defaultModelTitle = defaultModel ?? "Modèle par défaut"
-        modelSelector.addItem(withTitle: defaultModelTitle)
-        modelSelector.lastItem?.representedObject = ""
-
-        let options = snapshot?.availableModels ?? []
-        var addedIDs = Set<String>()
-        for opt in options {
-            if let def = defaultModel,
-               opt.id.caseInsensitiveCompare(def) == .orderedSame
-                || opt.label.caseInsensitiveCompare(def) == .orderedSame {
-                continue
-            }
-            guard addedIDs.insert(opt.id.lowercased()).inserted else { continue }
-            modelSelector.addItem(withTitle: opt.label)
-            modelSelector.lastItem?.representedObject = opt.id
-        }
-        if let override = currentModelOverride,
-           !modelSelector.itemArray.contains(where: { ($0.representedObject as? String)?.caseInsensitiveCompare(override) == .orderedSame }) {
-            modelSelector.addItem(withTitle: override)
-            modelSelector.lastItem?.representedObject = override
-        }
-
-        if let override = currentModelOverride,
-           let idx = modelSelector.itemArray.firstIndex(where: { ($0.representedObject as? String)?.caseInsensitiveCompare(override) == .orderedSame }) {
-            modelSelector.selectItem(at: idx)
-        } else {
-            modelSelector.selectItem(at: 0)
-        }
-        modelSelector.isHidden = (defaultModel == nil && options.isEmpty && currentModelOverride == nil)
-
-        // Effort selector
-        let defaultEffort = snapshot?.configuredEffort
-        let currentEffortOverride = state.effortOverride(for: state.agent)
-        let efforts = snapshot?.availableEfforts ?? ChatableAgentConfigResolver.defaultEfforts(for: state.agent)
-
-        effortSelector.removeAllItems()
-        let defaultEffortTitle = defaultEffort.map(Self.displayEffort) ?? "Effort défaut"
-        effortSelector.addItem(withTitle: defaultEffortTitle)
-        effortSelector.lastItem?.representedObject = ""
-        for level in efforts {
-            if let def = defaultEffort, def.caseInsensitiveCompare(level) == .orderedSame { continue }
-            effortSelector.addItem(withTitle: Self.displayEffort(level))
-            effortSelector.lastItem?.representedObject = level
-        }
-        if let override = currentEffortOverride,
-           let idx = effortSelector.itemArray.firstIndex(where: { ($0.representedObject as? String)?.caseInsensitiveCompare(override) == .orderedSame }) {
-            effortSelector.selectItem(at: idx)
-        } else {
-            effortSelector.selectItem(at: 0)
-        }
-    }
-
-    private static func displayEffort(_ raw: String) -> String {
-        switch raw.lowercased() {
-        case "none": return "Aucun"
-        case "minimal": return "Minimal"
-        case "low": return "Low"
-        case "medium": return "Medium"
-        case "high": return "High"
-        case "xhigh": return "XHigh"
-        case "max": return "Max"
-        default: return raw
-        }
+        let modelOverride = state.modelOverride(for: state.agent)
+        ChatableAgentSelectors.populateModels(modelSelector, snapshot: snapshot, selected: modelOverride)
+        modelSelector.isHidden = snapshot?.configuredModel == nil
+            && (snapshot?.availableModels ?? []).isEmpty
+            && modelOverride == nil
+        ChatableAgentSelectors.populateEfforts(
+            effortSelector,
+            agent: state.agent,
+            snapshot: snapshot,
+            selected: state.effortOverride(for: state.agent)
+        )
     }
 
     private func refreshEmptyState() {
@@ -2344,6 +2278,7 @@ public final class ChatableView: NSView {
             saveTranscript()
         }
         discoverCTOProjectsAsync()
+        loadCTOWorkerConfigs()
     }
 
     private func discoverCTOProjectsAsync() {
@@ -2448,7 +2383,8 @@ public final class ChatableView: NSView {
             completedWorkers: batch,
             allWorkers: ctoManager?.workers ?? batch,
             tabID: state.id,
-            voiceMode: isVoiceModeActive
+            voiceMode: isVoiceModeActive,
+            workerDirective: ctoWorkerDirective
         )
 
         activeAssistantMessageID = assistantMessage.id
@@ -2502,13 +2438,14 @@ public final class ChatableView: NSView {
             do {
                 switch directive {
                 case .spawn(let name, let path, let prompt, let agent, let model, let effort, let isolated, let targetID):
+                    let launch = ctoWorkerLaunch(agent: agent, model: model, effort: effort)
                     _ = try ctoSpawnWorker(CTOWorkerSpawnOptions(
                         name: name,
                         path: path,
                         prompt: prompt,
-                        agent: agent ?? state.agent,
-                        model: model,
-                        effort: effort,
+                        agent: launch.agent,
+                        model: launch.model,
+                        effort: launch.effort,
                         isolated: isolated,
                         targetID: targetID
                     ))
@@ -2624,6 +2561,13 @@ public final class ChatableView: NSView {
         onStateChanged?(state)
         syncHeader()
         refreshEmptyState()
+    }
+
+    func applyCTOWorkerSettings(_ settings: CTOWorkerSettings) {
+        state.ctoWorkerSettings = settings
+        // Instructions already sent describe the previous settings.
+        ctoSystemPromptSentForAgents.removeAll()
+        onStateChanged?(state)
     }
 
     // MARK: - CTO Screen Access (Peekaboo)

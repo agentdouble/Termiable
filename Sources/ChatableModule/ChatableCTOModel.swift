@@ -780,7 +780,8 @@ public enum CTOPromptBuilder {
         orchestrationGuide: (filename: String, content: String)? = nil,
         voiceMode: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
-        peekabooPath: String? = nil
+        peekabooPath: String? = nil,
+        workerDirective: String? = nil
     ) -> String {
         if includeFullSystemInstructions {
             let instructions = systemInstructions(
@@ -793,7 +794,8 @@ public enum CTOPromptBuilder {
                 orchestrationGuide: orchestrationGuide,
                 voiceMode: voiceMode,
                 screenAccessMode: screenAccessMode,
-                peekabooPath: peekabooPath
+                peekabooPath: peekabooPath,
+                workerDirective: workerDirective
             )
             return """
             \(instructions)
@@ -810,6 +812,7 @@ public enum CTOPromptBuilder {
         if !isRemoteSSH, let screenDirective = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
             sections.append(screenDirective)
         }
+        if let workerDirective { sections.append(workerDirective) }
         if !targets.isEmpty {
             sections.append("[Dossiers supplémentaires autorisés (locaux & SSH)]\n\(formatTargetsList(targets))")
         }
@@ -835,7 +838,8 @@ public enum CTOPromptBuilder {
         orchestrationGuide: (filename: String, content: String)? = nil,
         voiceMode: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
-        peekabooPath: String? = nil
+        peekabooPath: String? = nil,
+        workerDirective: String? = nil
     ) -> String {
         let projectLines: String
         if projects.isEmpty {
@@ -856,13 +860,15 @@ public enum CTOPromptBuilder {
             ? "Aucun agent worker lancé pour l’instant."
             : formatWorkerRoster(workers)
 
+        // The worker settings already name the agent: an example naming another would contradict them.
+        let agentExample = workerDirective == nil ? "\"agent\":\"claude\"," : ""
         let toolingSection: String
         if isRemoteSSH {
             toolingSection = """
             Pour piloter tes agents headless sur cette machine distante, ajoute à la fin de ta réponse un ou plusieurs blocs JSON ```cto-action``` :
             - Lancer un nouvel agent headless :
               ```cto-action
-              {"action":"spawn","name":"test1 · titre court","path":"test1","agent":"claude","isolated":false,"prompt":"Instructions complètes..."}
+              {"action":"spawn","name":"test1 · titre court","path":"test1",\(agentExample)"isolated":false,"prompt":"Instructions complètes..."}
               ```
             - Reprendre un agent existant (conserve tout son historique et contexte) :
               ```cto-action
@@ -879,7 +885,7 @@ public enum CTOPromptBuilder {
             toolingSection = """
             Tu disposes de la commande locale `mimpli` (déjà configurée dans ton environnement) pour piloter tes agents headless dans Termiable (tab_id exact : `\(tabID.uuidString)`) :
             - Lancer un agent headless (non bloquant, retourne immédiatement le `worker_id`) :
-              `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche","path":"test1","agent":"claude","prompt":"Instructions complètes..."}'`
+              `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche","path":"test1",\(agentExample)"prompt":"Instructions complètes..."}'`
               Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle), `"target_id":"<UUID>"` (pour cibler un dossier local ou distant SSH supplémentaire configuré dans CTO).
             - Reprendre un agent existant pour un changement ou une suite (réutilise sa conversation exacte) :
               `mimpli call cto_worker_send '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>","prompt":"Ajustement demandé..."}'`
@@ -911,6 +917,7 @@ public enum CTOPromptBuilder {
             """
         }
         let voiceSection = voiceMode ? "\n\n\(voiceConversationalDirective)" : ""
+        let workerSettingsSection = workerDirective.map { "\n\n\($0)" } ?? ""
         let screenSection: String
         if !isRemoteSSH, let dir = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
             screenSection = "\n\n\(dir)"
@@ -940,7 +947,7 @@ public enum CTOPromptBuilder {
         8. Quand l’utilisateur demande de faire le point, vérifie l’état réel (`git status`, branches non fusionnées, derniers commits, agents en cours) avant de répondre, puis donne au plus trois priorités. Ne lance rien pour ce simple point.
         9. Réponds en français, de façon concise et directe.
 
-        \(toolingSection)\(screenSection)\(voiceSection)
+        \(toolingSection)\(workerSettingsSection)\(screenSection)\(voiceSection)
         """
     }
 
@@ -974,7 +981,8 @@ public enum CTOPromptBuilder {
         completedWorkers: [CTOWorkerRecord],
         allWorkers: [CTOWorkerRecord],
         tabID: UUID,
-        voiceMode: Bool = false
+        voiceMode: Bool = false,
+        workerDirective: String? = nil
     ) -> String {
         let running = allWorkers.filter { $0.status == .running }
         let runningSummary = running.isEmpty
@@ -1011,7 +1019,7 @@ public enum CTOPromptBuilder {
         [Événement CTO — Fin d’exécution d’agent(s) (tab_id=\(tabID.uuidString))]
         \(runningSummary)
 
-        \(reports)
+        \(reports)\(workerDirective.map { "\n\n\($0)" } ?? "")
 
         \(closingInstruction)
         """

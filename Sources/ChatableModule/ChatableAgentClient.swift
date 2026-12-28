@@ -1939,7 +1939,7 @@ private final class ChatableStderrCollector: @unchecked Sendable {
     }
 }
 
-private extension String {
+extension String {
     var nilIfEmpty: String? {
         isEmpty ? nil : self
     }

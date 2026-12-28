@@ -553,9 +553,3 @@ public final class CTOWorkerManager: @unchecked Sendable {
         onWorkersChanged?(workers, persist)
     }
 }
-
-private extension String {
-    var nilIfEmpty: String? {
-        isEmpty ? nil : self
-    }
-}

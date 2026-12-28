@@ -384,14 +384,18 @@ extension WorkspaceController {
 
         case "mimpli_cto_worker_spawn":
             let prompt = (args["prompt"] as? String) ?? ""
-            let agent = (args["agent"] as? String).flatMap(SessionAgent.init(rawValue:)) ?? chatView.state.agent
+            let launch = chatView.ctoWorkerLaunch(
+                agent: (args["agent"] as? String).flatMap(SessionAgent.init(rawValue:)),
+                model: args["model"] as? String,
+                effort: args["effort"] as? String
+            )
             let options = CTOWorkerSpawnOptions(
                 name: args["name"] as? String,
                 path: args["path"] as? String,
                 prompt: prompt,
-                agent: agent,
-                model: args["model"] as? String,
-                effort: args["effort"] as? String,
+                agent: launch.agent,
+                model: launch.model,
+                effort: launch.effort,
                 isolated: (args["isolated"] as? Bool) ?? false,
                 targetID: controlID(args, "target_id"),
                 connectionID: controlID(args, "connection_id")

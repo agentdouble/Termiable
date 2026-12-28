@@ -67,7 +67,7 @@ public enum ControlTools {
         tool("mimpli_chatable_open", "Open a Chatable or CTO orchestrator tab in an open session (optionally split beside the current pane) targeting a folder and agent.",
              ["session_id": string(), "pane_id": string(), "directory": string(),
               "agent": string(["agy", "claude", "codex"]), "mode": string(["direct", "cto"]), "prompt": string(), "split": boolean]),
-        tool("mimpli_cto_worker_spawn", "Spawn an asynchronous headless worker agent scoped inside a CTO tab's primary folder or one of its configured local/remote SSH targets (with optional isolated Git worktree). Returns immediately with worker_id; Termiable notifies CTO automatically when the worker finishes.",
+        tool("mimpli_cto_worker_spawn", "Spawn an asynchronous headless worker agent scoped inside a CTO tab's primary folder or one of its configured local/remote SSH targets (with optional isolated Git worktree). Returns immediately with worker_id; Termiable notifies CTO automatically when the worker finishes. The CTO tab's worker settings supply the agent and, in fixed mode, override agent, model and effort; in dynamic mode pass the model and effort suited to the task. The result reports what was applied.",
              ["tab_id": string(), "name": string(), "path": string(), "prompt": string(),
               "agent": string(["agy", "claude", "codex"]), "model": string(), "effort": string(),
               "isolated": boolean, "target_id": string(), "connection_id": string()],
