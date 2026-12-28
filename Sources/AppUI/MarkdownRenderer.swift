@@ -1134,6 +1134,10 @@ public enum KanbanMarkdownRenderer {
 /// Read-only selectable Markdown text view that draws rounded inline code pills, code block cards,
 /// blockquote bars, and horizontal rules using the active Night/Day `WorkspaceTheme`.
 public final class KanbanMarkdownTextView: NSTextView {
+    /// Code sits on a soft surface instead of an outlined card.
+    public var softCodeBlocks = false
+    private var isResizing = false
+
     /// Always initialize on TextKit 1 so `drawBackground(in:)` never triggers a mid-draw
     /// TextKit 2 → TextKit 1 fallback (which drops rendered glyphs on macOS 13+).
     public convenience init() {
@@ -1196,11 +1200,13 @@ public final class KanbanMarkdownTextView: NSTextView {
             )
             guard cardRect.intersects(rect) else { return }
             let path = NSBezierPath(roundedRect: cardRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-            WorkspaceTheme.canvas.setFill()
+            (softCodeBlocks ? WorkspaceTheme.sidebar : WorkspaceTheme.canvas).setFill()
             path.fill()
-            WorkspaceTheme.border.setStroke()
-            path.lineWidth = 1
-            path.stroke()
+            if !softCodeBlocks {
+                WorkspaceTheme.border.setStroke()
+                path.lineWidth = 1
+                path.stroke()
+            }
         }
 
         // 2. Blockquote left accent bars
@@ -1331,9 +1337,19 @@ public final class KanbanMarkdownTextView: NSTextView {
 
     public override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = abs(newSize.width - frame.size.width) > 0.5
+        // Called again by its own super implementation, hence the restored value.
+        let wasResizing = isResizing
+        isResizing = true
         super.setFrameSize(newSize)
+        isResizing = wasResizing
         if widthChanged {
             needsDisplay = true
         }
+    }
+
+    /// AppKit scrolls to a text view whenever its size changes, which moved the whole conversation
+    /// each time a reply grew. Only a selection or a search may scroll to the text.
+    public override func scrollToVisible(_ rect: NSRect) -> Bool {
+        isResizing ? false : super.scrollToVisible(rect)
     }
 }

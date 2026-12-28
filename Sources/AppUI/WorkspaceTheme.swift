@@ -19,6 +19,8 @@ public enum WorkspaceTheme {
     /// Selection bars, active tab markers, focus rings and the cursor.
     public static let spark = color(0xfa500f, day: 0xfa500f)
     public static let selected = color(0xfafaf4, 0.075, day: 0x18181b, 0.055)
+    /// What the user said in a conversation, and the quiet pills around it.
+    public static let messageFill = color(0x222227, day: 0xefede6)
     /// Agent questions and errors.
     public static let attention = color(0xff5229, day: 0xe10500)
     private static let fills = NSMapTable<NSView, NSColor>(keyOptions: .weakMemory, valueOptions: .strongMemory)

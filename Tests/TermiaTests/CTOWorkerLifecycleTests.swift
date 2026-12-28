@@ -1,5 +1,6 @@
 import AgentsCore
 import AppKit
+import AppUI
 import RemoteSSH
 import XCTest
 @testable import ChatableModule
@@ -513,6 +514,7 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             ]
             withProof.screenshots = [CTOWorkerScreenshot(path: shotURL.path, title: "Dashboard")]
             let cardContainer = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 190))
+            WorkspaceTheme.fill(cardContainer, color: WorkspaceTheme.canvas)
             let cardView = CTOWorkerCardRowView(worker: withProof)
             cardContainer.addSubview(cardView)
             NSLayoutConstraint.activate([

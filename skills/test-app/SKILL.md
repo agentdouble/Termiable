@@ -44,7 +44,7 @@ Pour un changement d’interface, produire les images puis les regarder, en clai
 
 ```bash
 out="$(mktemp -d)" && mkdir "$out/cto" "$out/window" "$out/sf" "$out/tabs"
-CTO_SNAPSHOT_DIR="$out/cto" swift test --filter CTOWorkerLifecycleTests
+CTO_SNAPSHOT_DIR="$out/cto" swift test --filter 'CTOWorkerLifecycleTests|ChatTranscriptScrollTests'
 TERMISH_PREVIEW_DIR="$out/window" swift test --filter 'WindowPreviewTests|GitDiffTests|FileExplorerTests'
 TERMISH_SF_PREVIEW_DIR="$out/sf" swift test --filter SoftwareFactoryHubTests
 TERMISH_TAB_PREVIEW_DIR="$out/tabs" swift test --filter TabClosingTests
@@ -97,6 +97,7 @@ Ne jamais inscrire d’hôte, de clé ou de jeton dans le dépôt.
 | Vue CTO, persistance singleton, groupes de machines repliables et cibles supplémentaires (activation, dossiers locaux/SSH, repli/dépli persisté, badge d’actifs, oubli, périmètre, reprise après redémarrage) | Automatique | `CTOViewTests`, `CTOScopeSidebarTests`, `CTOPersistenceTests`, `MachinePresentationTests`, `RemoteConnectionLifecycleTests`, `WindowPreviewTests` (opt-in, scènes `cto` et `cto-collapsed`) | — |
 | Workers CTO (lancement, envoi, arrêt, clôture, suppression, relance, grille dynamique, preuves cliquables liens/captures, vue Agents latérale) | Automatique | `CTOWorkerLifecycleTests`, `CTOWorkerTestArtifactsTests`, `CTOWorkerSettingsTests`, `CTOWorkerModelTests`, `CTOSidebarAgentsTests`, `ChatableCTOTests`, `RemoteConnectionLifecycleTests` | Exécution réelle d’un CLI agent distant opt-in |
 | Mode vocal CTO (micro, dictée, VAD/barge-in, overlay flottant, voix) | Automatique + manuel | `CTODictationRouterTests`, `CTOPushToTalkGestureTests`, `CTOSpeechFloorTests`, `ChatableCTOTests` | Micro réel, audio haut-parleurs, transparence overlay et autorisations macOS nécessitent un contrôle manuel |
+| Conversation CTO et Chatable : stabilité du défilement (streaming, sorties d’outils, workers, fin de tour, redimensionnement), position conservée quand l’utilisateur remonte, rendu clair/sombre | Automatique + manuel | `ChatTranscriptScrollTests` (captures `conversation-*` avec `CTO_SNAPSHOT_DIR`) | Inertie du trackpad à vérifier à la main. `NSTextView` fait défiler son parent dès que sa taille change : `KanbanMarkdownTextView` neutralise ce comportement, ne pas le retirer |
 | Chatable (onglets directs, pièces jointes, file d’attente, historique) | Automatique + manuel | `ChatableTests`, `ChatableModuleTests` | L’action UI « Effacer l’historique de ce dossier » n’a pas encore de test UI dédié |
 | Kanban (création, édition, déplacement, filtres, pause, suppression, vidage idées) | Automatique + manuel | `KanbanTests`, `KanbanClearIdeasTests`, `KanbanModuleTests`, `RemoteKanbanSSHTests`, `RemoteConnectionLifecycleTests` | Synchronisation Kanban SSH sur serveur réel opt-in |
 | SoftwareFactory Hub et réglages | Automatique + manuel | `SoftwareFactoryHubTests`, `SoftwareFactorySettingsTests`, `SoftwareFactoryModuleTests` | Appels `sf rpc` réels (QA, débloqueur, file de fusion) dépendent d’un service `sf` actif |

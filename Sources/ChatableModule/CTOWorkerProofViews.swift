@@ -283,8 +283,7 @@ final class CTOWorkerLinkPillButton: NSButton {
         imagePosition = .imageLeading
         imageHugsTitle = true
         wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.borderWidth = 1
+        layer?.cornerRadius = 12
 
         title = link.title
         font = WorkspaceTheme.ui(11.5, weight: .medium)
@@ -308,15 +307,12 @@ final class CTOWorkerLinkPillButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: min(230, ceil(base.width) + 16), height: 24)
+        return NSSize(width: min(230, ceil(base.width) + 20), height: 24)
     }
 
     func refreshThemeColors() {
-        let fillColor = isHovered ? WorkspaceTheme.selected : WorkspaceTheme.canvas
-        let borderColor = isHovered ? WorkspaceTheme.accent.withAlphaComponent(0.55) : WorkspaceTheme.border
         let tintColor = isHovered ? WorkspaceTheme.accent : WorkspaceTheme.text
-        WorkspaceTheme.fill(self, color: fillColor)
-        WorkspaceTheme.setBorder(self, color: borderColor)
+        WorkspaceTheme.fill(self, color: isHovered ? WorkspaceTheme.border : WorkspaceTheme.messageFill)
         image = WorkspaceTheme.symbol(link.symbolName, size: 11, weight: .medium, color: WorkspaceTheme.accent)
         attributedTitle = NSAttributedString(
             string: " " + link.title,

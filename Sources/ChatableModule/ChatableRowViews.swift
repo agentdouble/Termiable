@@ -6,23 +6,24 @@ import TerminalCore
 
 // MARK: - Message Row View
 
+/// What the user said sits in a soft bubble on the right; the agent answers in plain text over the whole column.
 final class ChatableMessageRowView: NSView {
     var onOpenURL: ((URL) -> Void)?
     var onRetry: (() -> Void)?
     var onSelectPromptOption: ((String) -> Void)?
 
-    private let markdownView = ChatMarkdownView()
-    private let activityLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
-    private let liveOutputContainer = NSView()
-    private let liveOutputLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
+    private static let bubbleShare: CGFloat = 0.78
+    private static let bubblePadding: CGFloat = 16
+
+    private let markdownView = ChatMarkdownView(fontSize: 14, conversational: true)
+    /// Labels whose wrapping only depends on the width of the row, never on their own.
+    private var wrappingLabels: [(label: NSTextField, width: (CGFloat) -> CGFloat)] = []
 
     init(
         message: ChatableMessage,
-        isStreaming: Bool,
-        liveActivity: String?,
-        liveOutput: String?,
-        interactivePrompts: [ChatableQuestionPrompt],
-        canRetry: Bool
+        interactivePrompts: [ChatableQuestionPrompt] = [],
+        canRetry: Bool = false,
+        showsAgent: Bool = false
     ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -32,85 +33,50 @@ final class ChatableMessageRowView: NSView {
         case .user:
             buildUserLayout(message: message)
         case .assistant:
-            buildAssistantLayout(
-                message: message,
-                isStreaming: isStreaming,
-                liveActivity: liveActivity,
-                liveOutput: liveOutput,
-                interactivePrompts: interactivePrompts,
-                canRetry: canRetry
-            )
-        case .system:
-            buildSystemEventLayout(message: message)
-        case .workerCard:
+            buildAssistantLayout(message: message, interactivePrompts: interactivePrompts, canRetry: canRetry, showsAgent: showsAgent)
+        case .system, .workerCard:
             buildSystemEventLayout(message: message)
         }
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func updateStreaming(text: String, liveActivity: String?, liveOutput: String?) {
+    override func layout() {
+        for (label, width) in wrappingLabels {
+            let target = max(40, floor(width(bounds.width)))
+            if label.preferredMaxLayoutWidth != target { label.preferredMaxLayoutWidth = target }
+        }
+        super.layout()
+    }
+
+    func updateStreaming(text: String) {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         markdownView.setMarkdown(cleaned)
-        markdownView.isHidden = cleaned.isEmpty
-
-        if let liveActivity, !liveActivity.isEmpty {
-            activityLabel.stringValue = liveActivity
-            activityLabel.isHidden = false
-        } else if cleaned.isEmpty {
-            activityLabel.stringValue = "Réflexion…"
-            activityLabel.isHidden = false
-        } else {
-            activityLabel.isHidden = true
-        }
-        updateLiveOutput(liveOutput, isStreaming: true)
+        isHidden = cleaned.isEmpty
     }
 
     private func buildSystemEventLayout(message: ChatableMessage) {
-        let leftLine = NSView()
-        let rightLine = NSView()
-        for line in [leftLine, rightLine] {
-            line.translatesAutoresizingMaskIntoConstraints = false
-            WorkspaceTheme.fill(line, color: WorkspaceTheme.border)
-            addSubview(line)
-        }
-
-        let label = WorkspaceTheme.label(
-            message.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            size: 11,
-            color: WorkspaceTheme.muted,
-            weight: .medium
-        )
+        let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = WorkspaceTheme.label(text, size: 11.5, color: WorkspaceTheme.muted)
         label.lineBreakMode = .byTruncatingMiddle
-        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.toolTip = text
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
-
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 18),
-            label.centerXAnchor.constraint(equalTo: centerXAnchor),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-
-            leftLine.leadingAnchor.constraint(equalTo: leadingAnchor),
-            leftLine.trailingAnchor.constraint(equalTo: label.leadingAnchor, constant: -10),
-            leftLine.centerYAnchor.constraint(equalTo: label.centerYAnchor),
-            leftLine.heightAnchor.constraint(equalToConstant: 1),
-
-            rightLine.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
-            rightLine.trailingAnchor.constraint(equalTo: trailingAnchor),
-            rightLine.centerYAnchor.constraint(equalTo: label.centerYAnchor),
-            rightLine.heightAnchor.constraint(equalToConstant: 1),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            label.topAnchor.constraint(equalTo: topAnchor),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
     private func buildUserLayout(message: ChatableMessage) {
         let bubble = NSView()
         bubble.translatesAutoresizingMaskIntoConstraints = false
-        WorkspaceTheme.fill(bubble, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(bubble, color: WorkspaceTheme.border)
-        bubble.layer?.borderWidth = 1
-        bubble.layer?.cornerRadius = 14
+        WorkspaceTheme.fill(bubble, color: WorkspaceTheme.messageFill)
+        bubble.layer?.cornerRadius = 18
+        bubble.layer?.cornerCurve = .continuous
 
         let contentStack = NSStackView()
         contentStack.orientation = .vertical
@@ -138,20 +104,20 @@ final class ChatableMessageRowView: NSView {
             let label = ChatableUserMessageLabel(text: cleanedText)
             label.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
             contentStack.addArrangedSubview(label)
+            wrappingLabels.append((label, { $0 * Self.bubbleShare - Self.bubblePadding * 2 }))
         }
 
         bubble.addSubview(contentStack)
         addSubview(bubble)
 
         NSLayoutConstraint.activate([
-            contentStack.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 14),
-            contentStack.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -14),
-            contentStack.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9),
-            contentStack.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -9),
+            contentStack.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: Self.bubblePadding),
+            contentStack.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -Self.bubblePadding),
+            contentStack.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 10),
+            contentStack.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -10),
 
             bubble.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 48),
-            bubble.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.78),
+            bubble.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: Self.bubbleShare),
             bubble.topAnchor.constraint(equalTo: topAnchor),
             bubble.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
@@ -159,176 +125,32 @@ final class ChatableMessageRowView: NSView {
 
     private func buildAssistantLayout(
         message: ChatableMessage,
-        isStreaming: Bool,
-        liveActivity: String?,
-        liveOutput: String?,
         interactivePrompts: [ChatableQuestionPrompt],
-        canRetry: Bool
+        canRetry: Bool,
+        showsAgent: Bool
     ) {
-        let headerRow = NSStackView()
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
-        headerRow.spacing = 7
-        headerRow.translatesAutoresizingMaskIntoConstraints = false
-
-        let dot = NSView()
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        WorkspaceTheme.fill(dot, color: WorkspaceTheme.accent)
-        dot.layer?.cornerRadius = 3.5
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 7),
-            dot.heightAnchor.constraint(equalToConstant: 7),
-        ])
-
-        let agentName = (message.agent ?? .agy).title.uppercased()
-        let agentLabel = NSTextField(labelWithString: agentName)
-        agentLabel.attributedStringValue = NSAttributedString(string: agentName, attributes: [
-            .font: WorkspaceTheme.mono(10.5, weight: .semibold),
-            .foregroundColor: WorkspaceTheme.muted,
-            .kern: 1.0,
-        ])
-
-        activityLabel.lineBreakMode = .byTruncatingTail
-        headerRow.addArrangedSubview(dot)
-        headerRow.addArrangedSubview(agentLabel)
-        headerRow.addArrangedSubview(activityLabel)
-
         let mainStack = NSStackView()
         mainStack.orientation = .vertical
         mainStack.alignment = .leading
-        mainStack.spacing = 7
+        mainStack.spacing = 14
         mainStack.detachesHiddenViews = true
         mainStack.translatesAutoresizingMaskIntoConstraints = false
 
-        mainStack.addArrangedSubview(headerRow)
-
-        // Live working output card: visible ONLY while the agent is actively running a turn.
-        WorkspaceTheme.fill(liveOutputContainer, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(liveOutputContainer, color: WorkspaceTheme.border)
-        liveOutputContainer.layer?.borderWidth = 1
-        liveOutputContainer.layer?.cornerRadius = 8
-        liveOutputContainer.translatesAutoresizingMaskIntoConstraints = false
-
-        liveOutputLabel.font = WorkspaceTheme.mono(11.5)
-        liveOutputLabel.textColor = WorkspaceTheme.muted
-        liveOutputLabel.lineBreakMode = .byWordWrapping
-        liveOutputLabel.maximumNumberOfLines = 6
-        liveOutputLabel.cell?.wraps = true
-        liveOutputLabel.translatesAutoresizingMaskIntoConstraints = false
-        liveOutputContainer.addSubview(liveOutputLabel)
-        NSLayoutConstraint.activate([
-            liveOutputLabel.leadingAnchor.constraint(equalTo: liveOutputContainer.leadingAnchor, constant: 10),
-            liveOutputLabel.trailingAnchor.constraint(equalTo: liveOutputContainer.trailingAnchor, constant: -10),
-            liveOutputLabel.topAnchor.constraint(equalTo: liveOutputContainer.topAnchor, constant: 7),
-            liveOutputLabel.bottomAnchor.constraint(equalTo: liveOutputContainer.bottomAnchor, constant: -7),
-        ])
-        updateLiveOutput(liveOutput, isStreaming: isStreaming)
-        mainStack.addArrangedSubview(liveOutputContainer)
+        if showsAgent, let agent = message.agent {
+            let label = WorkspaceTheme.label(agent.title, size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
+            mainStack.addArrangedSubview(label)
+            mainStack.setCustomSpacing(6, after: label)
+        }
 
         let cleaned = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         markdownView.setMarkdown(cleaned)
-        markdownView.isHidden = cleaned.isEmpty
+        markdownView.isHidden = cleaned.isEmpty && message.error?.isEmpty == false
         mainStack.addArrangedSubview(markdownView)
 
-        if !interactivePrompts.isEmpty && !isStreaming {
-            let promptsStack = NSStackView()
-            promptsStack.orientation = .vertical
-            promptsStack.alignment = .leading
-            promptsStack.spacing = 6
-            promptsStack.translatesAutoresizingMaskIntoConstraints = false
-
-            for prompt in interactivePrompts {
-                if let q = prompt.question?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
-                    let qLabel = WorkspaceTheme.label(q, size: 12, color: WorkspaceTheme.muted, weight: .medium)
-                    qLabel.lineBreakMode = .byWordWrapping
-                    qLabel.maximumNumberOfLines = 3
-                    qLabel.cell?.wraps = true
-                    promptsStack.addArrangedSubview(qLabel)
-                }
-                var currentRow: [ChatablePromptOption] = []
-                var currentChars = 0
-                var rows: [[ChatablePromptOption]] = []
-                for option in prompt.options.prefix(5) {
-                    if !currentRow.isEmpty && (currentChars + option.label.count > 52 || currentRow.count >= 3) {
-                        rows.append(currentRow)
-                        currentRow = [option]
-                        currentChars = option.label.count
-                    } else {
-                        currentRow.append(option)
-                        currentChars += option.label.count + 4
-                    }
-                }
-                if !currentRow.isEmpty { rows.append(currentRow) }
-
-                for rowOptions in rows {
-                    let buttonsStack = NSStackView()
-                    buttonsStack.orientation = .horizontal
-                    buttonsStack.alignment = .centerY
-                    buttonsStack.spacing = 6
-                    buttonsStack.translatesAutoresizingMaskIntoConstraints = false
-                    for option in rowOptions {
-                        let btn = WorkspaceButton(option.label, emphasized: option.isRecommended)
-                        btn.setAccessibilityIdentifier("chatable.choice.\(option.label)")
-                        btn.target = self
-                        btn.action = #selector(choiceButtonTapped(_:))
-                        btn.identifier = NSUserInterfaceItemIdentifier(option.value)
-                        buttonsStack.addArrangedSubview(btn)
-                    }
-                    promptsStack.addArrangedSubview(buttonsStack)
-                }
-            }
-            mainStack.addArrangedSubview(promptsStack)
-        }
-
-        if isStreaming {
-            if let liveActivity, !liveActivity.isEmpty {
-                activityLabel.stringValue = liveActivity
-                activityLabel.isHidden = false
-            } else if cleaned.isEmpty {
-                activityLabel.stringValue = "Réflexion…"
-                activityLabel.isHidden = false
-            } else {
-                activityLabel.isHidden = true
-            }
-        } else {
-            activityLabel.isHidden = true
-        }
-
-        if let err = message.error, !err.isEmpty {
-            let errorContainer = NSView()
-            WorkspaceTheme.fill(errorContainer, color: WorkspaceTheme.sidebar)
-            WorkspaceTheme.setBorder(errorContainer, color: WorkspaceTheme.attention.withAlphaComponent(0.45))
-            errorContainer.layer?.borderWidth = 1
-            errorContainer.layer?.cornerRadius = 8
-            errorContainer.translatesAutoresizingMaskIntoConstraints = false
-
-            let errorLabel = WorkspaceTheme.label(err, size: 12, color: WorkspaceTheme.text, weight: .regular)
-            errorLabel.maximumNumberOfLines = 4
-            errorLabel.lineBreakMode = .byWordWrapping
-            errorLabel.cell?.wraps = true
-
-            let retryButton = WorkspaceButton("Réessayer")
-            retryButton.target = self
-            retryButton.action = #selector(retryTapped)
-            retryButton.isHidden = !canRetry
-            retryButton.setContentHuggingPriority(.required, for: .horizontal)
-
-            let errRow = NSStackView(views: [errorLabel, retryButton])
-            errRow.orientation = .horizontal
-            errRow.alignment = .centerY
-            errRow.spacing = 10
-            errRow.detachesHiddenViews = true
-            errRow.translatesAutoresizingMaskIntoConstraints = false
-            errorContainer.addSubview(errRow)
-            NSLayoutConstraint.activate([
-                errRow.leadingAnchor.constraint(equalTo: errorContainer.leadingAnchor, constant: 10),
-                errRow.trailingAnchor.constraint(equalTo: errorContainer.trailingAnchor, constant: -10),
-                errRow.topAnchor.constraint(equalTo: errorContainer.topAnchor, constant: 8),
-                errRow.bottomAnchor.constraint(equalTo: errorContainer.bottomAnchor, constant: -8),
-            ])
-            mainStack.addArrangedSubview(errorContainer)
-            errorContainer.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
-        }
+        for prompt in interactivePrompts { addChoices(prompt, to: mainStack) }
+        if let error = message.error, !error.isEmpty { addError(error, canRetry: canRetry, to: mainStack) }
+        // An empty reply takes no room: the live status already says that the agent is thinking.
+        isHidden = cleaned.isEmpty && interactivePrompts.isEmpty && message.error?.isEmpty != false
 
         addSubview(mainStack)
         NSLayoutConstraint.activate([
@@ -336,19 +158,74 @@ final class ChatableMessageRowView: NSView {
             mainStack.trailingAnchor.constraint(equalTo: trailingAnchor),
             mainStack.topAnchor.constraint(equalTo: topAnchor),
             mainStack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            liveOutputContainer.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
             markdownView.widthAnchor.constraint(equalTo: mainStack.widthAnchor),
         ])
     }
 
-    private func updateLiveOutput(_ output: String?, isStreaming: Bool) {
-        if isStreaming, let output, !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            liveOutputLabel.stringValue = output
-            liveOutputContainer.isHidden = false
-        } else {
-            liveOutputLabel.stringValue = ""
-            liveOutputContainer.isHidden = true
+    private func addChoices(_ prompt: ChatableQuestionPrompt, to mainStack: NSStackView) {
+        if let question = prompt.question?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
+            let label = wrappingLabel(question, size: 13, color: WorkspaceTheme.muted, lines: 3) { $0 }
+            mainStack.addArrangedSubview(label)
+            mainStack.setCustomSpacing(10, after: label)
         }
+        var rows: [[ChatablePromptOption]] = []
+        var currentChars = 0
+        for option in prompt.options.prefix(5) {
+            if let last = rows.last, last.count < 3, currentChars + option.label.count <= 52 {
+                rows[rows.count - 1].append(option)
+                currentChars += option.label.count + 4
+            } else {
+                rows.append([option])
+                currentChars = option.label.count
+            }
+        }
+        for options in rows {
+            let buttons = NSStackView(views: options.map { option in
+                let button = ChatChoiceButton(option.label, isRecommended: option.isRecommended)
+                button.setAccessibilityIdentifier("chatable.choice.\(option.label)")
+                button.target = self
+                button.action = #selector(choiceButtonTapped(_:))
+                button.identifier = NSUserInterfaceItemIdentifier(option.value)
+                return button
+            })
+            buttons.orientation = .horizontal
+            buttons.alignment = .centerY
+            buttons.spacing = 8
+            mainStack.addArrangedSubview(buttons)
+            buttons.widthAnchor.constraint(lessThanOrEqualTo: mainStack.widthAnchor).isActive = true
+            mainStack.setCustomSpacing(8, after: buttons)
+        }
+    }
+
+    private func addError(_ error: String, canRetry: Bool, to mainStack: NSStackView) {
+        let icon = NSImageView()
+        icon.image = WorkspaceTheme.symbol("exclamationmark.circle.fill", size: 13, color: WorkspaceTheme.attention)
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let label = wrappingLabel(error, size: 13, color: WorkspaceTheme.text, lines: 4) { $0 - 30 }
+        label.toolTip = error
+        let row = NSStackView(views: [icon, label])
+        row.orientation = .horizontal
+        row.alignment = .top
+        row.spacing = 8
+        mainStack.addArrangedSubview(row)
+        guard canRetry else { return }
+        let retry = ChatChoiceButton("Réessayer")
+        retry.setAccessibilityIdentifier("chatable.retry")
+        retry.target = self
+        retry.action = #selector(retryTapped)
+        mainStack.addArrangedSubview(retry)
+    }
+
+    private func wrappingLabel(_ text: String, size: CGFloat, color: NSColor, lines: Int, width: @escaping (CGFloat) -> CGFloat) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = WorkspaceTheme.ui(size)
+        label.textColor = color
+        label.maximumNumberOfLines = lines
+        label.cell?.truncatesLastVisibleLine = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        wrappingLabels.append((label, width))
+        return label
     }
 
     @objc private func retryTapped() {
@@ -416,7 +293,7 @@ final class ChatableQueuedPromptRowView: NSView {
 }
 
 /// Selectable, naturally wrapping text label for user bubbles that sizes tightly to short messages
-/// and wraps smoothly up to the bubble's maximum width on longer prompts.
+/// and wraps up to the `preferredMaxLayoutWidth` given by its row on longer prompts.
 final class ChatableUserMessageLabel: NSTextField {
     var onOpenURL: ((URL) -> Void)?
 
@@ -434,16 +311,16 @@ final class ChatableUserMessageLabel: NSTextField {
         lineBreakMode = .byWordWrapping
         cell?.wraps = true
         cell?.usesSingleLineMode = false
-        font = WorkspaceTheme.ui(13.5)
+        font = WorkspaceTheme.ui(14)
         textColor = WorkspaceTheme.text
 
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
+        paragraph.lineSpacing = 3.5
         paragraph.lineBreakMode = .byWordWrapping
         attributedStringValue = NSAttributedString(
             string: text.trimmingCharacters(in: .whitespacesAndNewlines),
             attributes: [
-                .font: WorkspaceTheme.ui(13.5),
+                .font: WorkspaceTheme.ui(14),
                 .foregroundColor: WorkspaceTheme.text,
                 .paragraphStyle: paragraph,
             ]
@@ -454,15 +331,6 @@ final class ChatableUserMessageLabel: NSTextField {
     }
 
     required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        let width = bounds.width
-        if width > 10, abs(preferredMaxLayoutWidth - width) > 0.5 {
-            preferredMaxLayoutWidth = width
-            invalidateIntrinsicContentSize()
-        }
-    }
 
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command),

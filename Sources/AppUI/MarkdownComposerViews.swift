@@ -22,7 +22,8 @@ public final class ChatMarkdownView: NSView, NSTextViewDelegate {
     private var textColor: NSColor
     private var fontSize: CGFloat
 
-    public init(fontSize: CGFloat = 13.5, textColor: NSColor? = nil) {
+    /// `conversational` drops the outlines and strong underlines suited to a document.
+    public init(fontSize: CGFloat = 13.5, textColor: NSColor? = nil, conversational: Bool = false) {
         self.fontSize = fontSize
         self.textColor = textColor ?? WorkspaceTheme.text
         super.init(frame: .zero)
@@ -40,8 +41,10 @@ public final class ChatMarkdownView: NSView, NSTextViewDelegate {
         textView.linkTextAttributes = [
             .foregroundColor: WorkspaceTheme.accent,
             .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .underlineColor: conversational ? WorkspaceTheme.accent.withAlphaComponent(0.35) : WorkspaceTheme.accent,
             .cursor: NSCursor.pointingHand,
         ]
+        textView.softCodeBlocks = conversational
         textView.delegate = self
         textView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textView)

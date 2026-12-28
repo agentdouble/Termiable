@@ -3,8 +3,10 @@ import AppKit
 import AppUI
 import RemoteSSH
 
-// MARK: - Inline Live Agent Card (Rendered directly inside CTO chat transcript)
+// MARK: - Worker in the conversation
 
+/// A worker launched by CTO, as an entry of the conversation: its mark, its name, what it is doing or what it did.
+/// Its height is the same during the whole run, whatever the activity says.
 final class CTOWorkerCardRowView: NSView {
     var onInspect: ((CTOWorkerRecord, NSView) -> Void)?
     var onStop: ((UUID) -> Void)?
@@ -13,21 +15,20 @@ final class CTOWorkerCardRowView: NSView {
     var onOpenURL: ((URL) -> Void)?
 
     private(set) var worker: CTOWorkerRecord
-    private let card = NSView()
-    private let dotView = NSView()
-    private let titleLabel = WorkspaceTheme.label("", size: 12.5, color: WorkspaceTheme.text, weight: .semibold)
-    let metaLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
-    private let statusBadge = WorkspaceTheme.label("", size: 10.5, color: WorkspaceTheme.muted, weight: .medium)
+    private static let textInset: CGFloat = 26
+    private let hoverSurface = NSView()
+    private let sign = ActivitySignView()
+    private let doneMark = NSImageView()
+    private let titleLabel = WorkspaceTheme.label("", size: 13.5, weight: .semibold)
+    let metaLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted)
     private let stopButton = WorkspaceButton(symbol: "stop.fill", help: "Arrêter l’agent", symbolSize: 9.5)
     private let openChatableButton = WorkspaceButton(symbol: "bubble.left.and.bubble.right", help: "Ouvrir dans un onglet Chatable", symbolSize: 11)
     private let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal", symbolSize: 11)
-    private let bodyLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .regular)
+    private let bodyLabel = NSTextField(wrappingLabelWithString: "")
     /// Why the worker runs with something else than what was asked for.
-    let noticeLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.attention, weight: .regular)
-    let proofStrip = CTOWorkerProofStripView(thumbnailSize: NSSize(width: 88, height: 56), maxCharsPerLinkRow: 48)
-    private let previewBox = NSView()
-    private let previewLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
-    private var isHovered = false { didSet { updateCardSurface() } }
+    let noticeLabel = NSTextField(wrappingLabelWithString: "")
+    let proofStrip = CTOWorkerProofStripView(thumbnailSize: NSSize(width: 120, height: 76), maxCharsPerLinkRow: 56)
+    private var isHovered = false { didSet { refreshHover() } }
     private var tracking: NSTrackingArea?
 
     init(worker: CTOWorkerRecord) {
@@ -41,66 +42,44 @@ final class CTOWorkerCardRowView: NSView {
     required init?(coder: NSCoder) { nil }
 
     private func buildLayout() {
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 10
-        card.layer?.borderWidth = 1
-        updateCardSurface()
-        addSubview(card)
+        hoverSurface.translatesAutoresizingMaskIntoConstraints = false
+        hoverSurface.wantsLayer = true
+        hoverSurface.layer?.cornerRadius = 12
+        hoverSurface.layer?.cornerCurve = .continuous
+        addSubview(hoverSurface)
 
-        dotView.translatesAutoresizingMaskIntoConstraints = false
-        dotView.wantsLayer = true
-        dotView.layer?.cornerRadius = 4
+        doneMark.image = WorkspaceTheme.symbol("checkmark", size: 11, weight: .semibold, color: .systemGreen)
+        for mark in [sign, doneMark] {
+            mark.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(mark)
+        }
 
-        titleLabel.lineBreakMode = .byTruncatingTail
-        metaLabel.lineBreakMode = .byTruncatingTail
-        for label in [titleLabel, metaLabel] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        statusBadge.setContentHuggingPriority(.required, for: .horizontal)
+        for label in [titleLabel, metaLabel] {
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        for label in [noticeLabel, bodyLabel] {
+            label.isSelectable = false
+            label.font = WorkspaceTheme.ui(13)
+            label.cell?.truncatesLastVisibleLine = true
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        noticeLabel.font = WorkspaceTheme.ui(11.5)
+        noticeLabel.textColor = WorkspaceTheme.attention
+        noticeLabel.maximumNumberOfLines = 2
 
-        stopButton.target = self
-        stopButton.action = #selector(stopTapped)
-        openChatableButton.target = self
-        openChatableButton.action = #selector(openChatableTapped)
-        openTerminalButton.target = self
-        openTerminalButton.action = #selector(openTerminalTapped)
-
-        let actions = NSStackView(views: [statusBadge, stopButton, openChatableButton, openTerminalButton])
+        for (button, action) in [
+            (stopButton, #selector(stopTapped)), (openChatableButton, #selector(openChatableTapped)), (openTerminalButton, #selector(openTerminalTapped)),
+        ] {
+            button.target = self
+            button.action = action
+        }
+        let actions = NSStackView(views: [openChatableButton, openTerminalButton, stopButton])
         actions.orientation = .horizontal
-        actions.alignment = .centerY
-        actions.spacing = 4
+        actions.spacing = 2
         actions.detachesHiddenViews = true
         actions.translatesAutoresizingMaskIntoConstraints = false
-
-        let header = NSView()
-        header.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(dotView)
-        header.addSubview(titleLabel)
-        header.addSubview(metaLabel)
-        header.addSubview(actions)
-
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        metaLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        noticeLabel.maximumNumberOfLines = 2
-        noticeLabel.lineBreakMode = .byTruncatingTail
-        bodyLabel.maximumNumberOfLines = 2
-        bodyLabel.lineBreakMode = .byTruncatingTail
-
-        previewBox.translatesAutoresizingMaskIntoConstraints = false
-        previewBox.wantsLayer = true
-        previewBox.layer?.cornerRadius = 6
-        WorkspaceTheme.fill(previewBox, color: WorkspaceTheme.canvas)
-        previewLabel.font = WorkspaceTheme.mono(10.5, weight: .regular)
-        previewLabel.maximumNumberOfLines = 3
-        previewLabel.lineBreakMode = .byTruncatingTail
-        previewLabel.translatesAutoresizingMaskIntoConstraints = false
-        previewBox.addSubview(previewLabel)
-        NSLayoutConstraint.activate([
-            previewLabel.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor, constant: 8),
-            previewLabel.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor, constant: -8),
-            previewLabel.topAnchor.constraint(equalTo: previewBox.topAnchor, constant: 5),
-            previewLabel.bottomAnchor.constraint(equalTo: previewBox.bottomAnchor, constant: -5),
-        ])
+        addSubview(actions)
 
         proofStrip.onOpenURL = { [weak self] url in
             if let onOpenURL = self?.onOpenURL {
@@ -110,67 +89,58 @@ final class CTOWorkerCardRowView: NSView {
             }
         }
 
-        let contentStack = NSStackView(views: [header, noticeLabel, bodyLabel, proofStrip, previewBox])
-        contentStack.orientation = .vertical
-        contentStack.alignment = .leading
-        contentStack.spacing = 6
-        contentStack.detachesHiddenViews = true
-        contentStack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(contentStack)
+        let text = NSStackView(views: [titleLabel, metaLabel, noticeLabel, bodyLabel, proofStrip])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 6
+        text.setCustomSpacing(2, after: titleLabel)
+        text.setCustomSpacing(10, after: bodyLabel)
+        text.detachesHiddenViews = true
+        text.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(text, positioned: .below, relativeTo: actions)
 
         NSLayoutConstraint.activate([
-            card.leadingAnchor.constraint(equalTo: leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: trailingAnchor),
-            card.topAnchor.constraint(equalTo: topAnchor),
-            card.bottomAnchor.constraint(equalTo: bottomAnchor),
+            hoverSurface.leadingAnchor.constraint(equalTo: leadingAnchor, constant: -10),
+            hoverSurface.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 10),
+            hoverSurface.topAnchor.constraint(equalTo: topAnchor, constant: -8),
+            hoverSurface.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 8),
 
-            contentStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            contentStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-            contentStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 9),
-            contentStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -9),
+            sign.leadingAnchor.constraint(equalTo: leadingAnchor),
+            sign.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            doneMark.centerXAnchor.constraint(equalTo: sign.centerXAnchor),
+            doneMark.centerYAnchor.constraint(equalTo: sign.centerYAnchor),
 
-            header.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            bodyLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            noticeLabel.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            proofStrip.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            previewBox.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
+            text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.textInset),
+            text.trailingAnchor.constraint(equalTo: trailingAnchor),
+            text.topAnchor.constraint(equalTo: topAnchor),
+            text.bottomAnchor.constraint(equalTo: bottomAnchor),
+            metaLabel.widthAnchor.constraint(lessThanOrEqualTo: text.widthAnchor),
+            proofStrip.widthAnchor.constraint(equalTo: text.widthAnchor),
 
-            dotView.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            dotView.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            dotView.widthAnchor.constraint(equalToConstant: 8),
-            dotView.heightAnchor.constraint(equalToConstant: 8),
-
-            titleLabel.leadingAnchor.constraint(equalTo: dotView.trailingAnchor, constant: 7),
-            titleLabel.topAnchor.constraint(equalTo: header.topAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -8),
-
-            metaLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            metaLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-            metaLabel.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-            metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -8),
-
-            actions.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            actions.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            stopButton.widthAnchor.constraint(equalToConstant: 24),
-            stopButton.heightAnchor.constraint(equalToConstant: 24),
-            openChatableButton.widthAnchor.constraint(equalToConstant: 24),
-            openChatableButton.heightAnchor.constraint(equalToConstant: 24),
-            openTerminalButton.widthAnchor.constraint(equalToConstant: 24),
-            openTerminalButton.heightAnchor.constraint(equalToConstant: 24),
+            actions.trailingAnchor.constraint(equalTo: trailingAnchor),
+            actions.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
         ])
 
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("chatable.cto.workerCard.\(worker.id.uuidString)")
     }
 
+    override func layout() {
+        let width = max(40, floor(bounds.width - Self.textInset))
+        for label in [noticeLabel, bodyLabel] where label.preferredMaxLayoutWidth != width { label.preferredMaxLayoutWidth = width }
+        super.layout()
+    }
+
     func update(worker: CTOWorkerRecord) {
         self.worker = worker
 
-        WorkspaceTheme.fill(dotView, color: worker.statusColor)
+        sign.sign = worker.sign
+        doneMark.isHidden = worker.status != .done
         titleLabel.stringValue = worker.name
-        statusBadge.stringValue = worker.statusTitle
-        statusBadge.textColor = worker.status == .done ? WorkspaceTheme.muted : worker.statusColor
         stopButton.isHidden = worker.status != .running
+        setAccessibilityLabel("\(worker.name), \(worker.statusTitle)")
+        toolTip = worker.statusTitle
 
         let turnCount = worker.turns.count > 1 ? ["\(worker.turns.count) tours"] : []
         metaLabel.stringValue = (worker.metaParts + turnCount).joined(separator: " · ")
@@ -178,39 +148,23 @@ final class CTOWorkerCardRowView: NSView {
         noticeLabel.stringValue = worker.launchNotice ?? ""
         noticeLabel.isHidden = worker.launchNotice == nil
 
+        let body: String
         switch worker.status {
-        case .running:
-            bodyLabel.textColor = WorkspaceTheme.muted
-            bodyLabel.stringValue = worker.liveActivity ?? "Travail en cours…"
-            bodyLabel.isHidden = false
-            if let liveOut = worker.liveOutputPreview?.trimmingCharacters(in: .whitespacesAndNewlines), !liveOut.isEmpty {
-                previewLabel.stringValue = liveOut
-                previewBox.isHidden = false
-            } else {
-                previewBox.isHidden = true
-            }
-        case .done:
-            previewBox.isHidden = true
-            let summary = worker.lastSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "\n", with: " ")
-            if !summary.isEmpty {
-                bodyLabel.textColor = WorkspaceTheme.text
-                bodyLabel.stringValue = summary.count > 220 ? String(summary.prefix(220)) + "…" : summary
-                bodyLabel.isHidden = false
-            } else {
-                bodyLabel.isHidden = true
-            }
-        case .error:
-            previewBox.isHidden = true
-            bodyLabel.textColor = WorkspaceTheme.attention
-            bodyLabel.stringValue = worker.lastError ?? "Erreur d’exécution"
-            bodyLabel.isHidden = false
-        case .cancelled:
-            previewBox.isHidden = true
-            bodyLabel.isHidden = true
+        case .running: body = worker.liveActivity?.nilIfBlank ?? "Travail en cours…"
+        case .done: body = MarkdownRenderer.render(worker.lastSummary, style: .init(treatFirstLineAsTitle: false)).string
+        case .error: body = worker.lastError?.nilIfBlank ?? "Erreur d’exécution"
+        case .cancelled: body = ""
+        }
+        bodyLabel.stringValue = String(body.singleLine.prefix(320))
+        bodyLabel.isHidden = bodyLabel.stringValue.isEmpty
+        bodyLabel.maximumNumberOfLines = worker.status == .running ? 1 : 2
+        switch worker.status {
+        case .running, .cancelled: bodyLabel.textColor = WorkspaceTheme.muted
+        case .done: bodyLabel.textColor = WorkspaceTheme.text
+        case .error: bodyLabel.textColor = WorkspaceTheme.attention
         }
         proofStrip.update(links: worker.testLinks, screenshots: worker.screenshots)
-        updateCardSurface()
+        refreshHover()
     }
 
     override func updateTrackingAreas() {
@@ -224,8 +178,7 @@ final class CTOWorkerCardRowView: NSView {
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
     override func mouseUp(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        guard card.frame.contains(pt) else { return }
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         // Don't hijack clicks on the action buttons or proof controls
         for btn in [stopButton, openChatableButton, openTerminalButton] where !btn.isHidden {
             let p = btn.convert(event.locationInWindow, from: nil)
@@ -234,16 +187,13 @@ final class CTOWorkerCardRowView: NSView {
         if proofStrip.containsInteractiveControl(atWindowPoint: event.locationInWindow) {
             return
         }
-        onInspect?(worker, card)
+        onInspect?(worker, self)
     }
 
-    private func updateCardSurface() {
-        WorkspaceTheme.fill(card, color: isHovered ? WorkspaceTheme.selected : WorkspaceTheme.sidebar)
-        let borderColor = worker.status == .running
-            ? WorkspaceTheme.accent.withAlphaComponent(0.45)
-            : WorkspaceTheme.border
-        WorkspaceTheme.setBorder(card, color: borderColor)
-        proofStrip.refreshThemeColors()
+    private func refreshHover() {
+        WorkspaceTheme.fill(hoverSurface, color: isHovered ? WorkspaceTheme.selected : .clear)
+        // Faded rather than hidden: the room is kept, and VoiceOver still finds them.
+        for button in [openChatableButton, openTerminalButton] { button.alphaValue = isHovered ? 1 : 0.35 }
     }
 
     @objc private func stopTapped() { onStop?(worker.id) }
@@ -297,6 +247,7 @@ final class CTOVoiceLevelMeterView: NSView {
     }
 }
 
+/// Voice state on one line above the composer. Its height never changes, whatever is being said.
 final class CTOVoiceBarView: NSView {
     var onToggleMute: (() -> Void)?
     var onInterruptSpeech: (() -> Void)?
@@ -305,8 +256,8 @@ final class CTOVoiceBarView: NSView {
     var onClose: (() -> Void)?
 
     private let levelMeter = CTOVoiceLevelMeterView()
-    private let phaseLabel = WorkspaceTheme.label("À l’écoute…", size: 12, color: WorkspaceTheme.text, weight: .medium)
-    private let transcriptLabel = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted, weight: .regular)
+    private let phaseLabel = WorkspaceTheme.label("À l’écoute…", size: 13, color: WorkspaceTheme.text, weight: .medium)
+    private let transcriptLabel = WorkspaceTheme.label("", size: 13, color: WorkspaceTheme.muted, weight: .regular)
     private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", title: "Couper", symbolSize: 11)
     private let overlayButton = WorkspaceButton(symbol: "macwindow.on.rectangle", help: "Afficher ou masquer l’overlay flottant", symbolSize: 12)
     private let muteButton = WorkspaceButton(symbol: "mic.fill", help: "Mettre le micro en pause", symbolSize: 12)
@@ -317,11 +268,6 @@ final class CTOVoiceBarView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.borderWidth = 1
-        refreshThemeColors()
-
         phaseLabel.setContentHuggingPriority(.required, for: .horizontal)
         transcriptLabel.lineBreakMode = .byTruncatingHead
         transcriptLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -363,7 +309,7 @@ final class CTOVoiceBarView: NSView {
         addSubview(rightStack)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 40),
+            heightAnchor.constraint(equalToConstant: 34),
             leftStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             leftStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             leftStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -10),
@@ -413,11 +359,6 @@ final class CTOVoiceBarView: NSView {
         default: color = WorkspaceTheme.muted.withAlphaComponent(0.75)
         }
         levelMeter.update(level: level, activeColor: color)
-    }
-
-    func refreshThemeColors() {
-        WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
     }
 
     func updateOverlayActive(_ active: Bool) {

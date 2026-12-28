@@ -7,8 +7,6 @@ import UniformTypeIdentifiers
 
 /// Native macOS agent chat view embedded inside a dockable/splittable session tab.
 public final class ChatableView: NSView {
-    private static let maxColumnWidth: CGFloat = 820
-
     public var onStateChanged: ((ChatableTabState) -> Void)?
     /// Fired whenever the tab transcript (messages, usage, CTO workers) is atomically saved to disk.
     public var onTranscriptSaved: ((ChatableTranscriptDocument) -> Void)?
@@ -45,7 +43,8 @@ public final class ChatableView: NSView {
     public private(set) var agentStateChangedAt = Date()
     public private(set) var pendingAttachments: [ChatableImageAttachment] = []
     public private(set) var queuedPrompts: [ChatableQueuedPrompt] = []
-    public internal(set) var isPinnedToBottom = true
+    /// True while the conversation follows its end; scrolling up lets go of it.
+    public var isPinnedToBottom: Bool { transcriptView.followsEnd }
     public private(set) var ctoManager: CTOWorkerManager?
     public private(set) var ctoProjects: [CTOProjectEntry] = []
     public private(set) var ctoOrchestrationGuide: (filename: String, content: String)?
@@ -97,9 +96,8 @@ public final class ChatableView: NSView {
     public let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal")
     public let resetButton = WorkspaceButton(symbol: "arrow.counterclockwise", help: "Nouvelle discussion", title: "Nouveau")
 
-    private let scrollView = NSScrollView()
-    private let documentView = ChatFlippedDocumentView()
-    private let transcriptStack = NSStackView()
+    let transcriptView = ChatTranscriptView()
+    private var renderedRows: [UUID: RenderedRow] = [:]
     public let scrollToBottomButton = WorkspaceButton(symbol: "arrow.down", help: "Revenir en bas", symbolSize: 12)
     private let emptyStateView = NSStackView()
     private let emptyTitle = WorkspaceTheme.label("Chatable", size: 18, color: WorkspaceTheme.text, weight: .medium)
@@ -109,7 +107,7 @@ public final class ChatableView: NSView {
 
     private let composerOuter = NSView()
     private let composerOuterStack = NSStackView()
-    private let ctoVoiceBar = CTOVoiceBarView()
+    let ctoVoiceBar = CTOVoiceBarView()
     private let composerFrame = NSView()
     private let composerContentStack = NSStackView()
     private let queueStrip = NSStackView()
@@ -149,9 +147,7 @@ public final class ChatableView: NSView {
     private var promptHistoryIndex: Int?
     private var savedDraftBeforeHistory = ""
     private var isUpdatingInputProgrammatically = false
-    private var isProgrammaticScroll = false
     private var isPopulatingPopup = false
-    private var scrollBoundsObserver: NSObjectProtocol?
     private var appearanceObservation: NSKeyValueObservation?
     private var ctoSystemPromptSentForAgents: Set<SessionAgent> = []
     private var pendingCTOWorkerCompletions: [CTOWorkerRecord] = []
@@ -187,7 +183,7 @@ public final class ChatableView: NSView {
         loadTranscriptData()
         configureCTOIfNeeded()
         refreshUsageIndicator()
-        rebuildTranscript(scrollToBottom: true)
+        rebuildTranscript()
         syncHeader()
         refreshAgentConfig(for: state.agent)
         loadSlashCatalogAsync()
@@ -205,9 +201,6 @@ public final class ChatableView: NSView {
     public required init?(coder: NSCoder) { nil }
 
     deinit {
-        if let scrollBoundsObserver {
-            NotificationCenter.default.removeObserver(scrollBoundsObserver)
-        }
         appearanceObservation?.invalidate()
         ctoCompletionDebounceWork?.cancel()
         voiceOverlay?.hide()
@@ -273,6 +266,7 @@ public final class ChatableView: NSView {
         streamingPromptChoices = []
         if wasRunning {
             setAgentState(.idle)
+            updateLiveStatus()
             updateComposerControls()
         }
     }
@@ -342,11 +336,9 @@ public final class ChatableView: NSView {
         streamingActivities = existingMessage.activities
         streamingPromptChoices = []
         isRunning = true
-        isPinnedToBottom = true
         voiceEngine?.setCTOThinking(true)
-        updateScrollToBottomButtonVisibility()
         setAgentState(.working)
-        rebuildTranscript(scrollToBottom: true)
+        rebuildTranscript()
         updateComposerControls()
 
         let request = ChatableTurnRequest(
@@ -392,7 +384,7 @@ public final class ChatableView: NSView {
         refreshAgentConfig(for: agent)
         refreshUsageIndicator()
         if wasRunning {
-            rebuildTranscript(scrollToBottom: isPinnedToBottom)
+            rebuildTranscript()
         } else {
             refreshEmptyState()
         }
@@ -484,6 +476,11 @@ public final class ChatableView: NSView {
     }
 
     public func submit(prompt rawText: String, attachments explicitAttachments: [ChatableImageAttachment]? = nil) {
+        submit(prompt: rawText, attachments: explicitAttachments, showsEnd: true)
+    }
+
+    /// `showsEnd` is false for a queued message, sent while the user may be reading something else.
+    private func submit(prompt rawText: String, attachments explicitAttachments: [ChatableImageAttachment]?, showsEnd: Bool) {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsToSend = explicitAttachments ?? pendingAttachments
         guard !trimmed.isEmpty || !attachmentsToSend.isEmpty else { return }
@@ -574,12 +571,11 @@ public final class ChatableView: NSView {
         streamingActivities = []
         streamingPromptChoices = []
         isRunning = true
-        isPinnedToBottom = true
+        if showsEnd { transcriptView.followsEnd = true }
         voiceEngine?.setCTOThinking(true)
-        updateScrollToBottomButtonVisibility()
         setAgentState(.working)
 
-        rebuildTranscript(scrollToBottom: true)
+        rebuildTranscript()
         updateComposerControls()
 
         let request = ChatableTurnRequest(
@@ -692,8 +688,8 @@ public final class ChatableView: NSView {
         syncHeader()
         refreshAgentConfig(for: state.agent)
         refreshUsageIndicator()
-        isPinnedToBottom = true
-        rebuildTranscript(scrollToBottom: true)
+        transcriptView.followsEnd = true
+        rebuildTranscript()
         updateComposerControls()
         focus()
     }
@@ -821,32 +817,8 @@ public final class ChatableView: NSView {
         rightStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(rightStack)
 
-        // Transcript ScrollView
-        scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.borderType = .noBorder
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.contentView.postsBoundsChangedNotifications = true
-        addSubview(scrollView)
-
-        scrollBoundsObserver = NotificationCenter.default.addObserver(
-            forName: NSView.boundsDidChangeNotification,
-            object: scrollView.contentView,
-            queue: .main
-        ) { [weak self] _ in
-            self?.handleScrollBoundsChanged()
-        }
-
-        documentView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.documentView = documentView
-
-        transcriptStack.orientation = .vertical
-        transcriptStack.alignment = .leading
-        transcriptStack.spacing = 18
-        transcriptStack.translatesAutoresizingMaskIntoConstraints = false
-        documentView.addSubview(transcriptStack)
+        transcriptView.onPositionChanged = { [weak self] in self?.updateScrollToBottomButtonVisibility() }
+        addSubview(transcriptView)
 
         scrollToBottomButton.translatesAutoresizingMaskIntoConstraints = false
         scrollToBottomButton.setAccessibilityIdentifier("chatable.scrollToBottom")
@@ -898,16 +870,12 @@ public final class ChatableView: NSView {
         WorkspaceTheme.fill(composerOuter, color: WorkspaceTheme.canvas)
         addSubview(composerOuter)
 
-        let composerDivider = NSView()
-        WorkspaceTheme.fill(composerDivider, color: WorkspaceTheme.border)
-        composerDivider.translatesAutoresizingMaskIntoConstraints = false
-        composerOuter.addSubview(composerDivider)
-
         composerFrame.translatesAutoresizingMaskIntoConstraints = false
         WorkspaceTheme.fill(composerFrame, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
         composerFrame.layer?.borderWidth = 1
-        composerFrame.layer?.cornerRadius = 10
+        composerFrame.layer?.cornerRadius = 16
+        composerFrame.layer?.cornerCurve = .continuous
 
         ctoVoiceBar.isHidden = true
         ctoVoiceBar.onToggleMute = { [weak self] in self?.voiceEngine?.toggleMute() }
@@ -1088,12 +1056,8 @@ public final class ChatableView: NSView {
         ])
 
         // Keep preferred column widths strictly below windowSizeStayPut (500) so split panes and fullscreen never fight,
-        // while staying above NSStackView's default hugging priority (250) so the chat column fills available space up to 820pt.
-        let transcriptMaxWidth = transcriptStack.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxColumnWidth)
-        let transcriptPreferredWidth = transcriptStack.widthAnchor.constraint(equalTo: documentView.widthAnchor, constant: -48)
-        transcriptPreferredWidth.priority = .init(450)
-
-        let composerMaxWidth = composerOuterStack.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxColumnWidth)
+        // while staying above NSStackView's default hugging priority (250) so the composer keeps the width of the conversation.
+        let composerMaxWidth = composerOuterStack.widthAnchor.constraint(lessThanOrEqualToConstant: ChatTranscriptView.maxColumnWidth)
         let composerPreferredWidth = composerOuterStack.widthAnchor.constraint(equalTo: composerOuter.widthAnchor, constant: -48)
         composerPreferredWidth.priority = .init(450)
 
@@ -1118,26 +1082,13 @@ public final class ChatableView: NSView {
             rightStack.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -12),
             rightStack.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: topHeaderStack.bottomAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: composerOuter.topAnchor),
+            transcriptView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            transcriptView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            transcriptView.topAnchor.constraint(equalTo: topHeaderStack.bottomAnchor),
+            transcriptView.bottomAnchor.constraint(equalTo: composerOuter.topAnchor),
 
-            documentView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            documentView.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
-            documentView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
-
-            transcriptStack.centerXAnchor.constraint(equalTo: documentView.centerXAnchor),
-            transcriptStack.leadingAnchor.constraint(greaterThanOrEqualTo: documentView.leadingAnchor, constant: 24),
-            transcriptStack.trailingAnchor.constraint(lessThanOrEqualTo: documentView.trailingAnchor, constant: -24),
-            transcriptMaxWidth,
-            transcriptPreferredWidth,
-            transcriptStack.topAnchor.constraint(equalTo: documentView.topAnchor, constant: 20),
-            transcriptStack.bottomAnchor.constraint(equalTo: documentView.bottomAnchor, constant: -20),
-
-            emptyStateView.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor, constant: -12),
+            emptyStateView.centerXAnchor.constraint(equalTo: transcriptView.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: transcriptView.centerYAnchor, constant: -12),
             emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
             emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
 
@@ -1145,23 +1096,18 @@ public final class ChatableView: NSView {
             composerOuter.trailingAnchor.constraint(equalTo: trailingAnchor),
             composerOuter.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            composerDivider.leadingAnchor.constraint(equalTo: composerOuter.leadingAnchor),
-            composerDivider.trailingAnchor.constraint(equalTo: composerOuter.trailingAnchor),
-            composerDivider.topAnchor.constraint(equalTo: composerOuter.topAnchor),
-            composerDivider.heightAnchor.constraint(equalToConstant: 1),
-
             composerOuterStack.centerXAnchor.constraint(equalTo: composerOuter.centerXAnchor),
             composerOuterStack.leadingAnchor.constraint(greaterThanOrEqualTo: composerOuter.leadingAnchor, constant: 24),
             composerOuterStack.trailingAnchor.constraint(lessThanOrEqualTo: composerOuter.trailingAnchor, constant: -24),
             composerMaxWidth,
             composerPreferredWidth,
-            composerOuterStack.topAnchor.constraint(equalTo: composerOuter.topAnchor, constant: 10),
-            composerOuterStack.bottomAnchor.constraint(equalTo: composerOuter.bottomAnchor, constant: -14),
+            composerOuterStack.topAnchor.constraint(equalTo: composerOuter.topAnchor, constant: 6),
+            composerOuterStack.bottomAnchor.constraint(equalTo: composerOuter.bottomAnchor, constant: -16),
             ctoVoiceBar.widthAnchor.constraint(equalTo: composerOuterStack.widthAnchor),
             composerFrame.widthAnchor.constraint(equalTo: composerOuterStack.widthAnchor),
 
-            scrollToBottomButton.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -20),
-            scrollToBottomButton.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -12),
+            scrollToBottomButton.trailingAnchor.constraint(equalTo: transcriptView.trailingAnchor, constant: -20),
+            scrollToBottomButton.bottomAnchor.constraint(equalTo: transcriptView.bottomAnchor, constant: -12),
             scrollToBottomButton.widthAnchor.constraint(equalToConstant: 30),
             scrollToBottomButton.heightAnchor.constraint(equalToConstant: 30),
 
@@ -1237,7 +1183,7 @@ public final class ChatableView: NSView {
     private func refreshEmptyState() {
         let isEmpty = transcript.messages.isEmpty
         emptyStateView.isHidden = !isEmpty
-        scrollView.isHidden = isEmpty
+        transcriptView.isHidden = isEmpty
         resetButton.isEnabled = !isEmpty || isRunning || !(ctoManager?.workers.isEmpty ?? true)
 
         guard isEmpty else { return }
@@ -1321,7 +1267,6 @@ public final class ChatableView: NSView {
     private func refreshThemeColors() {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
         WorkspaceTheme.fill(topBar, color: WorkspaceTheme.canvas)
-        ctoVoiceBar.refreshThemeColors()
         voiceOverlay?.refreshThemeColors()
         WorkspaceTheme.fill(composerOuter, color: WorkspaceTheme.canvas)
         WorkspaceTheme.fill(composerFrame, color: WorkspaceTheme.sidebar)
@@ -1387,120 +1332,127 @@ public final class ChatableView: NSView {
         transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).upsert(snapshot)
     }
 
-    private func rebuildTranscript(scrollToBottom: Bool) {
+    /// What a row shows: it is kept as is until one of these changes.
+    private struct RowContent: Equatable {
+        var message: ChatableMessage
+        var isWorkerCard = false
+        var isStreaming = false
+        var interactivePrompts: [ChatableQuestionPrompt] = []
+        var canRetry = false
+        var showsAgent = false
+    }
+
+    private struct RenderedRow {
+        let content: RowContent
+        let view: NSView
+    }
+
+    private func rebuildTranscript() {
         activeStreamRow = nil
         activeWorkerCardRows.removeAll()
-        for view in transcriptStack.arrangedSubviews {
-            transcriptStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-
-        let lastMessageID = transcript.messages.last?.id
-        for message in transcript.messages {
-            if message.role == .workerCard,
-               let workerID = message.workerID,
-               let worker = ctoManager?.worker(id: workerID) {
-                let cardRow = CTOWorkerCardRowView(worker: worker)
-                cardRow.onInspect = { [weak self] latest, anchor in
-                    self?.presentWorkerInspector(for: latest, relativeTo: anchor)
+        let messages = transcript.messages
+        var next: [UUID: RenderedRow] = [:]
+        var rows: [ChatTranscriptView.Row] = []
+        var previousAgent: SessionAgent?
+        for (index, message) in messages.enumerated() {
+            let worker = message.role == .workerCard ? message.workerID.flatMap { ctoManager?.worker(id: $0) } : nil
+            var content = RowContent(message: message, isWorkerCard: worker != nil)
+            if message.role == .assistant {
+                content.isStreaming = isRunning && message.id == activeAssistantMessageID
+                // Layout already tells who speaks; only a change of agent needs a name.
+                content.showsAgent = previousAgent != nil && message.agent != previousAgent
+                previousAgent = message.agent ?? previousAgent
+                if !isRunning, index == messages.count - 1 {
+                    if message.error != nil {
+                        content.canRetry = retryablePromptPayload() != nil
+                    } else {
+                        content.interactivePrompts = !message.promptChoices.isEmpty
+                            ? message.promptChoices
+                            : ChatableQuestionDetector.detectFallbackChoices(in: message.text)
+                    }
                 }
-                cardRow.onStop = { [weak self] id in
-                    _ = try? self?.ctoStopWorker(id: id)
-                }
-                cardRow.onOpenInChatable = { [weak self] latest in
-                    self?.onOpenWorkerInChatable?(latest)
-                }
-                cardRow.onOpenInTerminal = { [weak self] latest in
-                    self?.onOpenWorkerInTerminal?(latest)
-                }
-                cardRow.onOpenURL = { [weak self] url in
-                    self?.openLinkURL(url)
-                }
-                transcriptStack.addArrangedSubview(cardRow)
-                cardRow.widthAnchor.constraint(equalTo: transcriptStack.widthAnchor).isActive = true
-                activeWorkerCardRows[workerID, default: []].append(cardRow)
-                continue
             }
-
-            let isStreamingThis = isRunning && message.id == activeAssistantMessageID
-            let displayMessage: ChatableMessage
-            if isStreamingThis {
-                var copy = message
-                copy.text = streamingBuffer
-                copy.activities = streamingActivities
-                displayMessage = copy
+            let view: NSView
+            if let known = renderedRows[message.id], known.content == content {
+                view = known.view
+            } else if let worker {
+                view = makeWorkerCard(worker)
             } else {
-                displayMessage = message
+                view = makeMessageRow(content)
             }
-            let isLastCompletedAssistant = !isRunning && message.role == .assistant && message.id == lastMessageID
-            let canRetry = isLastCompletedAssistant && message.error != nil && retryablePromptPayload() != nil
-            let interactivePrompts: [ChatableQuestionPrompt]
-            if isLastCompletedAssistant && message.error == nil {
-                if !message.promptChoices.isEmpty {
-                    interactivePrompts = message.promptChoices
-                } else {
-                    interactivePrompts = ChatableQuestionDetector.detectFallbackChoices(in: message.text)
-                }
-            } else {
-                interactivePrompts = []
+            if let worker, let card = view as? CTOWorkerCardRowView {
+                card.update(worker: worker)
+                activeWorkerCardRows[worker.id, default: []].append(card)
             }
-            let row = ChatableMessageRowView(
-                message: displayMessage,
-                isStreaming: isStreamingThis,
-                liveActivity: isStreamingThis ? streamingActivity : nil,
-                liveOutput: isStreamingThis ? streamingLiveOutput : nil,
-                interactivePrompts: interactivePrompts,
-                canRetry: canRetry
-            )
-            row.onOpenURL = { [weak self] url in self?.openLinkURL(url) }
-            row.onRetry = { [weak self] in self?.retryLastPrompt() }
-            row.onSelectPromptOption = { [weak self] answer in
-                self?.submit(prompt: answer)
-            }
-            transcriptStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: transcriptStack.widthAnchor).isActive = true
-            if isStreamingThis {
+            if content.isStreaming, let row = view as? ChatableMessageRowView {
+                row.updateStreaming(text: streamingBuffer)
                 activeStreamRow = row
             }
+            next[message.id] = RenderedRow(content: content, view: view)
+            let following = index + 1 < messages.count ? messages[index + 1].role : nil
+            rows.append(.init(
+                id: message.id, view: view,
+                spacingAfter: Self.spacing(after: message.role, before: following),
+                resizesItself: content.isWorkerCard
+            ))
         }
-
+        renderedRows = next
         refreshEmptyState()
-        if scrollToBottom && isPinnedToBottom {
-            DispatchQueue.main.async { [weak self] in self?.scrollToBottom() }
-        } else {
-            DispatchQueue.main.async { [weak self] in self?.updateScrollToBottomButtonVisibility() }
+        updateLiveStatus()
+        transcriptView.setRows(rows)
+    }
+
+    private static func spacing(after role: ChatableMessage.Role, before next: ChatableMessage.Role?) -> CGFloat {
+        switch (role, next) {
+        case (.workerCard, .workerCard): return 16
+        case (.system, _): return 14
+        case (.assistant, _), (_, .user): return 34
+        default: return 24
         }
+    }
+
+    private func makeWorkerCard(_ worker: CTOWorkerRecord) -> CTOWorkerCardRowView {
+        let card = CTOWorkerCardRowView(worker: worker)
+        card.onInspect = { [weak self] latest, anchor in self?.presentWorkerInspector(for: latest, relativeTo: anchor) }
+        card.onStop = { [weak self] id in _ = try? self?.ctoStopWorker(id: id) }
+        card.onOpenInChatable = { [weak self] latest in self?.onOpenWorkerInChatable?(latest) }
+        card.onOpenInTerminal = { [weak self] latest in self?.onOpenWorkerInTerminal?(latest) }
+        card.onOpenURL = { [weak self] url in self?.openLinkURL(url) }
+        return card
+    }
+
+    private func makeMessageRow(_ content: RowContent) -> ChatableMessageRowView {
+        let row = ChatableMessageRowView(
+            message: content.message,
+            interactivePrompts: content.interactivePrompts,
+            canRetry: content.canRetry,
+            showsAgent: content.showsAgent
+        )
+        row.onOpenURL = { [weak self] url in self?.openLinkURL(url) }
+        row.onRetry = { [weak self] in self?.retryLastPrompt() }
+        row.onSelectPromptOption = { [weak self] answer in self?.submit(prompt: answer) }
+        return row
+    }
+
+    private func updateLiveStatus() {
+        transcriptView.status.update(
+            isRunning: isRunning,
+            hasText: streamingBuffer.nilIfBlank != nil,
+            activity: streamingActivity,
+            output: streamingLiveOutput
+        )
     }
 
     public func scrollToBottom() {
-        documentView.layoutSubtreeIfNeeded()
-        let contentHeight = documentView.bounds.height
-        let visibleHeight = scrollView.contentView.bounds.height
-        let targetY = max(0, contentHeight - visibleHeight)
-        isProgrammaticScroll = true
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-        isProgrammaticScroll = false
-        isPinnedToBottom = true
-        updateScrollToBottomButtonVisibility()
-    }
-
-    private func handleScrollBoundsChanged() {
-        guard !isProgrammaticScroll else { return }
-        let contentHeight = documentView.bounds.height
-        let visibleBottom = scrollView.contentView.bounds.origin.y + scrollView.contentView.bounds.height
-        let distanceFromBottom = contentHeight - visibleBottom
-        isPinnedToBottom = (contentHeight <= scrollView.contentView.bounds.height + 4) || (distanceFromBottom <= 28)
-        updateScrollToBottomButtonVisibility()
+        transcriptView.scrollToEnd()
     }
 
     func updateScrollToBottomButtonVisibility() {
-        let hasOverflow = documentView.bounds.height > scrollView.contentView.bounds.height + 24
-        scrollToBottomButton.isHidden = isPinnedToBottom || transcript.messages.isEmpty || !hasOverflow
+        let hidden = isPinnedToBottom || transcript.messages.isEmpty || !transcriptView.hasOverflow
+        if scrollToBottomButton.isHidden != hidden { scrollToBottomButton.isHidden = hidden }
     }
 
     @objc private func scrollToBottomTapped() {
-        isPinnedToBottom = true
         scrollToBottom()
     }
 
@@ -1602,19 +1554,11 @@ public final class ChatableView: NSView {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.streamRenderWork = nil
-            self.activeStreamRow?.updateStreaming(
-                text: self.streamingBuffer,
-                liveActivity: self.streamingActivity,
-                liveOutput: self.streamingLiveOutput
-            )
+            self.activeStreamRow?.updateStreaming(text: self.streamingBuffer)
+            self.updateLiveStatus()
             if self.state.mode == .cto, self.isVoiceModeActive {
                 self.voiceOverlay?.updateAssistantResponse(self.streamingBuffer, isStreaming: true)
                 self.voiceEngine?.speakAssistantReply(self.streamingBuffer, isComplete: false)
-            }
-            if self.isPinnedToBottom {
-                self.scrollToBottom()
-            } else {
-                self.updateScrollToBottomButtonVisibility()
             }
         }
         streamRenderWork = work
@@ -1687,7 +1631,7 @@ public final class ChatableView: NSView {
         streamingLiveOutput = nil
         streamingActivities = []
         streamingPromptChoices = []
-        rebuildTranscript(scrollToBottom: isPinnedToBottom)
+        rebuildTranscript()
         updateComposerControls()
 
         if state.mode == .cto, let text = completedResponseText {
@@ -1703,7 +1647,7 @@ public final class ChatableView: NSView {
         if shouldDequeueNext, !queuedPrompts.isEmpty {
             let next = queuedPrompts.removeFirst()
             rebuildQueueStrip()
-            submit(prompt: next.text, attachments: next.attachments)
+            submit(prompt: next.text, attachments: next.attachments, showsEnd: false)
         } else if shouldDequeueNext, state.mode == .cto, !pendingCTOWorkerCompletions.isEmpty {
             dispatchPendingCTOWorkerCompletions()
         }
@@ -2149,7 +2093,7 @@ public final class ChatableView: NSView {
 
     @objc private func stopButtonTapped() {
         stopCurrentTurn()
-        rebuildTranscript(scrollToBottom: isPinnedToBottom)
+        rebuildTranscript()
     }
 
     @objc private func sendOrStopTapped() {
@@ -2249,8 +2193,8 @@ public final class ChatableView: NSView {
         refreshUsageIndicator()
         setAgentState(.idle)
         onStateChanged?(state)
-        isPinnedToBottom = true
-        rebuildTranscript(scrollToBottom: false)
+        transcriptView.followsEnd = true
+        rebuildTranscript()
         focus()
     }
 
@@ -2425,11 +2369,9 @@ public final class ChatableView: NSView {
         streamingActivities = []
         streamingPromptChoices = []
         isRunning = true
-        isPinnedToBottom = true
         voiceEngine?.setCTOThinking(true)
-        updateScrollToBottomButtonVisibility()
         setAgentState(.working)
-        rebuildTranscript(scrollToBottom: true)
+        rebuildTranscript()
         updateComposerControls()
 
         let request = ChatableTurnRequest(
@@ -2495,7 +2437,7 @@ public final class ChatableView: NSView {
         if !notes.isEmpty {
             transcript.messages.append(ChatableMessage(role: .system, text: notes.joined(separator: " · ")))
             saveTranscript()
-            rebuildTranscript(scrollToBottom: isPinnedToBottom)
+            rebuildTranscript()
         }
     }
 
@@ -2513,7 +2455,7 @@ public final class ChatableView: NSView {
             transcript.messages.append(cardMessage)
         }
         saveTranscript()
-        rebuildTranscript(scrollToBottom: isPinnedToBottom)
+        rebuildTranscript()
     }
 
     // MARK: - CTO Folder & Remote SSH Scope Configuration
@@ -2895,7 +2837,7 @@ public final class ChatableView: NSView {
             throw CTOWorkerError.workerNotFound(id)
         }
         try manager.removeWorker(id: id)
-        rebuildTranscript(scrollToBottom: false)
+        rebuildTranscript()
     }
 
     @discardableResult
@@ -2919,7 +2861,7 @@ public final class ChatableView: NSView {
 
     public func ctoRemoveClosedWorkers() {
         ctoManager?.removeClosedWorkers()
-        rebuildTranscript(scrollToBottom: false)
+        rebuildTranscript()
     }
 
     /// Detaches from any in-flight remote run without cancelling work on the remote host.
@@ -2937,7 +2879,7 @@ public final class ChatableView: NSView {
         guard state.mode == .cto else { return }
         _ = updateCTOTargets { $0.removeCTOTargets { $0.connectionID == connectionID } }
         if let removed = ctoManager?.detachAndRemoveWorkers(forConnectionID: connectionID), removed > 0 {
-            rebuildTranscript(scrollToBottom: false)
+            rebuildTranscript()
         }
     }
 

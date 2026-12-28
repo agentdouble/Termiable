@@ -110,9 +110,7 @@ extension ChatableView {
         }
         let inlineCard = activeWorkerCardRows[id]?.last
         if let inlineCard {
-            isPinnedToBottom = false
-            inlineCard.scrollToVisible(inlineCard.bounds.insetBy(dx: 0, dy: -24))
-            updateScrollToBottomButtonVisibility()
+            transcriptView.reveal(inlineCard)
         }
         let anchor: NSView? = activeCard ?? inlineCard ?? (worker.lifecycle == .closed ? closedWorkersButton : nil)
         if let anchor, window != nil {
