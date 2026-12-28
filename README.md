@@ -10,6 +10,8 @@ sauvegardés à la fermeture puis rouverts à la demande.
 
 Juste après les trois commandes macOS, l'icône de barre latérale la masque ou
 la réaffiche. Elle garde cette place, barre latérale masquée comme en plein écran. Le masquage est conservé.
+Le bord droit de la barre se glisse à la souris, et un double-clic rétablit la largeur
+par défaut. La largeur choisie est conservée et ne dépend pas de la page ouverte.
 
 Glissez un onglet Terminal ou Chrome vers le bord gauche, droit, haut ou bas
 du contenu pour créer un groupe visible à côté. La zone de dépôt est surlignée.

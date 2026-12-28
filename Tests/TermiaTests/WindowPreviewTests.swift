@@ -18,14 +18,19 @@ final class WindowPreviewTests: XCTestCase {
         for mode in [InterfaceAppearance.night, .day] {
             for scene in ["session", "collapsed", "project", "empty"]
                 + ["kanban", "kanban-panel", "kanban-edit", "kanban-compose", "kanban-wide"]
-                + ["cto", "cto-empty", "cto-wide"]
+                + ["cto", "cto-empty", "cto-wide", "factory"]
                 + ["archives"] + SettingsPane.allCases.map({ "settings-\($0.rawValue)" }) {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
+            }
+            for scene in ["session", "kanban", "cto", "settings-general"] {
+                for (name, width) in [("min", SidebarLayout.minimumWidth), ("max", SidebarLayout.maximumWidth)] {
+                    try render(scene: scene, sidebarWidth: width, suffix: "-sidebar-\(name)", mode: mode, to: URL(fileURLWithPath: output))
+                }
             }
         }
     }
 
-    private func render(scene: String, mode: InterfaceAppearance, to output: URL) throws {
+    private func render(scene: String, sidebarWidth: CGFloat = SidebarLayout.defaultWidth, suffix: String = "", mode: InterfaceAppearance, to output: URL) throws {
         let suite = "Mimpli.Preview.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -99,8 +104,8 @@ final class WindowPreviewTests: XCTestCase {
         railItem.holdingPriority = .required
         split.addSplitViewItem(railItem)
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
-        sidebarItem.minimumThickness = 190
-        sidebarItem.preferredThicknessFraction = 0.24
+        sidebarItem.minimumThickness = SidebarLayout.minimumWidth
+        sidebarItem.maximumThickness = SidebarLayout.maximumWidth
         split.addSplitViewItem(sidebarItem)
         let detail = WorkspaceDetail(settings: settings)
         let detailItem = NSSplitViewItem(viewController: detail)
@@ -109,7 +114,7 @@ final class WindowPreviewTests: XCTestCase {
         split.view.wantsLayer = true
         window.setContentSize(NSSize(width: 1040, height: 640))
         split.splitView.setPosition(WorkspaceRail.width, ofDividerAt: 0)
-        split.splitView.setPosition(WorkspaceRail.width + 240, ofDividerAt: 1)
+        sidebar.view.widthAnchor.constraint(equalToConstant: sidebarWidth).isActive = true
         let header = WorkspaceHeader()
         header.translatesAutoresizingMaskIntoConstraints = false
         split.view.addSubview(header, positioned: .above, relativeTo: split.splitView)
@@ -201,6 +206,11 @@ final class WindowPreviewTests: XCTestCase {
             detail.cto.sidebar.update(document.ctoSections, conversations: scene == "cto-empty" ? [] : [
                 .init(id: UUID(), title: "Pilotage", location: "mimpli · Pilotage"),
             ]) { id in id.map { WorkspaceMachineAccent.color(for: $0, in: document.connections) } ?? WorkspaceTheme.spark }
+        case "factory":
+            sidebar.update(document)
+            rail.setActiveTab(.factory)
+            sidebar.selectTab(.factory)
+            detail.showTab(.factory)
         case "archives":
             sidebar.update(document)
             rail.setActiveTab(.archivedProjects)
@@ -239,7 +249,7 @@ final class WindowPreviewTests: XCTestCase {
         content.layer?.render(in: graphics.cgContext)
         graphics.flushGraphics()
         let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        try data.write(to: output.appendingPathComponent("\(mode.rawValue)-\(scene).png"))
+        try data.write(to: output.appendingPathComponent("\(mode.rawValue)-\(scene)\(suffix).png"))
         window.close()
     }
 

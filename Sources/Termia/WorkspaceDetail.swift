@@ -50,7 +50,8 @@ final class WorkspaceDetail: NSViewController {
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        view = NSView()
+        let pane = SplitPaneView()
+        view = pane
         sky.frame = view.bounds
         sky.autoresizingMask = [.width, .height]
         view.addSubview(sky)
@@ -60,8 +61,8 @@ final class WorkspaceDetail: NSViewController {
         // when the sidebar is collapsed, top bars reserve `headerInset` on the left
         // so traffic lights and the sidebar toggle sit inline with tabs and controls.
         NSLayoutConstraint.activate([
-            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.leadingAnchor.constraint(equalTo: pane.contentGuide.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: pane.contentGuide.trailingAnchor),
             panel.topAnchor.constraint(equalTo: view.topAnchor),
             panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])

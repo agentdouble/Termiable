@@ -30,6 +30,9 @@ public enum WorkspaceTheme {
     }
 
     /// Interface text uses the system font; terminal content and paths stay monospaced.
+    /// Every bar touching the window's top edge ends on the same line, across the sidebar and all pages.
+    public static let topBarHeight: CGFloat = 36
+
     public static func ui(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         NSFont.systemFont(ofSize: size, weight: weight)
     }

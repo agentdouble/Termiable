@@ -3,6 +3,9 @@ import AppKit
 /// Every left edge (header text, chevrons, footer icons) starts on `gutter`;
 /// every trailing action ends on `gutter` from the right.
 enum SidebarLayout {
+    static let minimumWidth: CGFloat = 150
+    static let defaultWidth: CGFloat = 184
+    static let maximumWidth: CGFloat = 380
     static let gutter: CGFloat = 12
     static let buttonSize: CGFloat = 24
     static let buttonGap: CGFloat = 4
@@ -43,10 +46,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     private var preferredAgentsHeight: CGFloat = SidebarAgentsPanel.defaultExpandedHeight
     private var agentsHeightConstraint: NSLayoutConstraint?
     private(set) var preferences = SidebarPreferences()
+    /// Where the column lays out: its texts never widen the sidebar.
+    private var content = NSLayoutGuide()
     private let scroll = NSScrollView()
     private let topDivider = NSView()
     private var contextView: NSView?
     private var contextHidesAgents = false
+    /// Where the tree was scrolled when a page took its place.
+    private var treeOrigin: NSPoint?
     private var selectionBeforeTab: AnyObject?
     private(set) var document = WorkspaceDocument()
     private(set) var activeConnectionID: UUID?
@@ -104,7 +111,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     }
 
     override func loadView() {
-        view = NSView()
+        let pane = SplitPaneView()
+        view = pane
+        content = pane.contentGuide
         let sky = SkyView(frame: view.bounds)
         sky.autoresizingMask = [.width, .height]
         view.addSubview(sky)
@@ -170,23 +179,23 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         // Align the sidebar's top hairline at y = 36 with the workspace tab strip's bottom border.
         NSLayoutConstraint.activate([
             topDivider.topAnchor.constraint(equalTo: view.topAnchor, constant: 35),
-            topDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            topDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             topDivider.heightAnchor.constraint(equalToConstant: 1),
             createControl.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 10),
-            createControl.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidebarLayout.gutter),
-            createControl.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SidebarLayout.gutter),
+            createControl.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: SidebarLayout.gutter),
+            createControl.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -SidebarLayout.gutter),
             createControl.heightAnchor.constraint(equalToConstant: 32),
             scroll.topAnchor.constraint(equalTo: createControl.bottomAnchor, constant: 8),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: agentsDivider.topAnchor),
-            agentsDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            agentsDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            agentsDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            agentsDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             agentsDivider.heightAnchor.constraint(equalToConstant: 7),
             agentsPanel.topAnchor.constraint(equalTo: agentsDivider.bottomAnchor),
-            agentsPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            agentsPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            agentsPanel.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            agentsPanel.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             agentsPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             agentsHeight,
         ])
@@ -202,6 +211,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         _ = view
         contextHidesAgents = context != nil && !keepsAgents
         if contextView !== context {
+            if contextView == nil { treeOrigin = scroll.contentView.bounds.origin }
             contextView?.removeFromSuperview()
             contextView = context
             if let context {
@@ -209,8 +219,8 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
                 view.addSubview(context)
                 NSLayoutConstraint.activate([
                     context.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
-                    context.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                    context.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                    context.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                    context.trailingAnchor.constraint(equalTo: content.trailingAnchor),
                     context.bottomAnchor.constraint(equalTo: agentsDivider.topAnchor),
                 ])
             }
@@ -218,6 +228,11 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             scroll.isHidden = context != nil
         }
         applyAgentsPanelHeight()
+        if context == nil, let origin = treeOrigin {
+            treeOrigin = nil
+            view.layoutSubtreeIfNeeded()
+            scrollTree(to: origin)
+        }
     }
 
     func setPreferredAgentsHeight(_ height: CGFloat) {
@@ -306,6 +321,9 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
         defer { isUpdating = false }
         let firstLoad = !hasLoaded
         hasLoaded = true
+        // A background refresh reloads the tree under the user: it must stay where they scrolled it.
+        let previousSelection = selection as AnyObject?
+        let previousOrigin = scroll.contentView.bounds.origin
 
         let previousMachines = machineNodes
         var nextMachines: [UUID: WorkspaceMachine] = [:]
@@ -398,6 +416,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             outline.expandItem(project)
         }
         selectRow(for: item, expanding: project)
+        if !firstLoad, item === previousSelection { scrollTree(to: previousOrigin) }
+    }
+
+    private func scrollTree(to origin: NSPoint) {
+        outline.layoutSubtreeIfNeeded()
+        let clip = scroll.contentView
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+        scroll.reflectScrolledClipView(clip)
     }
 
     private func refreshShortcuts() {

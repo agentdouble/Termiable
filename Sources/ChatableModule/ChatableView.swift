@@ -674,7 +674,7 @@ public final class ChatableView: NSView {
     private func buildLayout() {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
 
-        // Top header stack (topBar 38pt + optional activeWorkersBar)
+        // Top header stack (topBar + optional activeWorkersBar)
         topHeaderStack.orientation = .vertical
         topHeaderStack.alignment = .leading
         topHeaderStack.spacing = 0
@@ -1070,7 +1070,7 @@ public final class ChatableView: NSView {
             topHeaderStack.topAnchor.constraint(equalTo: topAnchor),
 
             topBar.widthAnchor.constraint(equalTo: topHeaderStack.widthAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 38),
+            topBar.heightAnchor.constraint(equalToConstant: WorkspaceTheme.topBarHeight),
             activeWorkersBar.widthAnchor.constraint(equalTo: topHeaderStack.widthAnchor),
 
             topDivider.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),

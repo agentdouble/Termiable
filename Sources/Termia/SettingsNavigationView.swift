@@ -16,7 +16,7 @@ final class SettingsNavigationView: NSView, NSSearchFieldDelegate {
         super.init(frame: frame)
         backButton.target = self
         backButton.action = #selector(goBack)
-        searchField.placeholderString = "Rechercher un réglage"
+        searchField.placeholderString = "Rechercher"
         searchField.setAccessibilityLabel("Rechercher un réglage")
         searchField.font = WorkspaceTheme.ui(12.5)
         searchField.delegate = self

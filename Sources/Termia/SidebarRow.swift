@@ -25,6 +25,8 @@ final class SidebarRow: NSTableCellView {
     private let accessories: NSStackView
     private var titleTrailing: NSLayoutConstraint?
     private var accessoriesTrailing: NSLayoutConstraint?
+    private var ctoTrailing: NSLayoutConstraint?
+    private static let readableTitleWidth: CGFloat = 60
     private let hoveredActionsInset: CGFloat
     private var isHovered = false
     private var hoverActions: [WorkspaceButton] = []
@@ -95,14 +97,17 @@ final class SidebarRow: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     /// Created with the first CTO only. It keeps one place, hovered or not, so a click never misses it.
+    /// In a row too narrow for the title and three buttons it only marks the project at rest; the menu offers the action.
     private func addCTOControl() -> SidebarCTOControl {
         let control = SidebarCTOControl()
         control.isRowHovered = isHovered
         control.onToggle = { [weak self] in self?.onToggleCTO?() }
         control.translatesAutoresizingMaskIntoConstraints = false
         addSubview(control)
+        let trailing = control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(hoveredActionsInset + 2))
+        ctoTrailing = trailing
         NSLayoutConstraint.activate([
-            control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(hoveredActionsInset + 2)),
+            trailing,
             control.centerYAnchor.constraint(equalTo: centerYAnchor),
             control.widthAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
             control.heightAnchor.constraint(equalToConstant: SidebarLayout.buttonSize),
@@ -135,6 +140,12 @@ final class SidebarRow: NSTableCellView {
         updateTrailingLayout()
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        let changesWidth = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if changesWidth, ctoControl != nil { updateTrailingLayout() }
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverTracking { removeTrackingArea(hoverTracking) }
@@ -164,7 +175,16 @@ final class SidebarRow: NSTableCellView {
                       signView.isHidden ? 0 : ActivitySignView.size].filter { $0 > 0 }
         accessories.isHidden = widths.isEmpty
         let actionsInset = hoveredActionsInset + (ctoMembership == nil ? 0 : SidebarLayout.buttonSize + 2)
-        let edge = isHovered ? actionsInset : SidebarLayout.gutter
+        let isMarked = ctoControl?.isMarked == true
+        let isNarrow = ctoMembership != nil && bounds.width > 0
+            && bounds.width - actionsInset - SidebarLayout.titleGap < Self.readableTitleWidth
+        ctoControl?.givesWayToActions = isNarrow && (isHovered || !isMarked)
+        let markInset = SidebarLayout.gutter - SidebarLayout.symbolInset
+        ctoTrailing?.constant = -(isNarrow ? markInset : hoveredActionsInset + 2)
+        let edge: CGFloat
+        if isHovered { edge = isNarrow ? hoveredActionsInset : actionsInset }
+        else if isNarrow, isMarked { edge = markInset + SidebarLayout.buttonSize + 2 }
+        else { edge = SidebarLayout.gutter }
         let accessoryEdge = isHovered ? edge + Self.gap : edge
         accessoriesTrailing?.constant = -accessoryEdge
         if widths.isEmpty {
@@ -173,7 +193,7 @@ final class SidebarRow: NSTableCellView {
             let content = widths.reduce(0, +) + CGFloat(widths.count - 1) * Self.gap
             titleTrailing?.constant = -(accessoryEdge + content + SidebarLayout.titleGap)
         }
-        if !isHovered, ctoControl?.isMarked == true, let titleTrailing {
+        if !isHovered, !isNarrow, isMarked, let titleTrailing {
             titleTrailing.constant = min(titleTrailing.constant, -(actionsInset + SidebarLayout.titleGap))
         }
     }

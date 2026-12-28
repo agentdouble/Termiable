@@ -161,7 +161,7 @@ public final class KanbanController: NSViewController {
             topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             topBar.topAnchor.constraint(equalTo: root.topAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 44),
+            topBar.heightAnchor.constraint(equalToConstant: WorkspaceTheme.topBarHeight),
             divider.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             divider.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),

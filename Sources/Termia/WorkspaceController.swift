@@ -13,6 +13,10 @@ final class WorkspaceController: NSSplitViewController {
     private var headerLeading: NSLayoutConstraint?
     private var headerCenterY: NSLayoutConstraint?
     private var sidebarCollapse: NSKeyValueObservation?
+    static let minimumDetailWidth: CGFloat = 390
+    let sidebarHandle = SidebarResizeHandle()
+    /// The width chosen by the user; the window may only borrow from it while it is too narrow.
+    private(set) lazy var sidebarWidth = sidebar.view.widthAnchor.constraint(equalToConstant: SidebarLayout.defaultWidth)
     let store: WorkspaceStore
     let codexTitles = CodexConversationStore()
     let agyTitles = AgyConversationStore()
@@ -77,14 +81,13 @@ final class WorkspaceController: NSSplitViewController {
         railItem.holdingPriority = .required
         addSplitViewItem(railItem)
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
-        sidebarItem.minimumThickness = 190
-        sidebarItem.maximumThickness = 380
-        sidebarItem.preferredThicknessFraction = 0.24
+        sidebarItem.minimumThickness = SidebarLayout.minimumWidth
+        sidebarItem.maximumThickness = SidebarLayout.maximumWidth
         sidebarItem.canCollapse = true
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
         addSplitViewItem(sidebarItem)
         let detailItem = NSSplitViewItem(viewController: detail)
-        detailItem.minimumThickness = 390
+        detailItem.minimumThickness = Self.minimumDetailWidth
         addSplitViewItem(detailItem)
         sidebarItem.isCollapsed = settings.sidebarCollapsed
         settings.onProjectsRootChanged = { [weak self] in
@@ -104,6 +107,7 @@ final class WorkspaceController: NSSplitViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         configureHeader()
+        configureSidebarWidth()
         configureWorktreeArchives()
         configureChromeTabs()
         configureKanban()
@@ -303,10 +307,11 @@ final class WorkspaceController: NSSplitViewController {
         NSLayoutConstraint.activate([leading, centerY])
         header.sidebarToggle.target = self
         header.sidebarToggle.action = #selector(toggleSidebar(_:))
-        // Also follows a collapse made by dragging the divider, and keeps the choice per channel.
+        // Also follows a collapse made by dragging the handle, and keeps the choice per channel.
         sidebarCollapse = sidebarSplitItem?.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
             guard let self else { return }
             header.update(sidebarCollapsed: item.isCollapsed)
+            sidebarHandle.isResizable = !item.isCollapsed
             detail.setSidebarCollapsed(item.isCollapsed)
             updateHeaderPlacement()
             if settings.sidebarCollapsed != item.isCollapsed { settings.sidebarCollapsed = item.isCollapsed }
@@ -342,7 +347,8 @@ final class WorkspaceController: NSSplitViewController {
 
     override func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect,
                             forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
-        dividerIndex == 0 ? .zero : proposedEffectiveRect
+        // The rail is fixed and `sidebarHandle` resizes the sidebar.
+        .zero
     }
 
     override func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {

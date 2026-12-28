@@ -101,6 +101,16 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
         set { defaults.set(newValue, forKey: "sidebarCollapsed") }
     }
 
+    var sidebarWidth: CGFloat {
+        get {
+            guard let width = defaults.object(forKey: "sidebarWidth") as? Double, width.isFinite else {
+                return SidebarLayout.defaultWidth
+            }
+            return min(max(width, SidebarLayout.minimumWidth), SidebarLayout.maximumWidth)
+        }
+        set { defaults.set(Double(newValue), forKey: "sidebarWidth") }
+    }
+
     var sidebarPreferences: SidebarPreferences {
         get { SidebarPreferences(defaults: defaults) }
         set {

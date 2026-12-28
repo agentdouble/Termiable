@@ -12,6 +12,8 @@ final class SidebarCTOControl: NSView {
     /// `nil` while no CTO is open.
     var membership: CTOScopeMembership? { didSet { sync() } }
     var isRowHovered = false { didSet { sync() } }
+    /// Set by a row too narrow to show it next to its other buttons.
+    var givesWayToActions = false { didSet { if oldValue != givesWayToActions { sync() } } }
 
     /// Whether the control stays visible without the pointer.
     var isMarked: Bool { membership == .attached || membership == .primary }
@@ -46,7 +48,7 @@ final class SidebarCTOControl: NSView {
     required init?(coder: NSCoder) { nil }
 
     private func sync() {
-        isHidden = membership == nil
+        isHidden = membership == nil || givesWayToActions
         guard let membership else { return }
         let title = Self.title(for: membership)
         button.isHidden = membership == .primary

@@ -214,7 +214,7 @@ public final class SoftwareFactoryController: NSViewController {
             topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             topBar.topAnchor.constraint(equalTo: root.topAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 44),
+            topBar.heightAnchor.constraint(equalToConstant: WorkspaceTheme.topBarHeight),
 
             topDivider.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
@@ -269,6 +269,11 @@ public final class SoftwareFactoryController: NSViewController {
         rebuildMachinePopup()
         rebuildProjectPopup()
         displayActiveSection()
+    }
+
+    public override func viewWillLayout() {
+        super.viewWillLayout()
+        sectionTabs.fit(in: view.bounds.width - 24)
     }
 
     // MARK: - Public API

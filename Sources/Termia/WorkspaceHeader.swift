@@ -4,7 +4,7 @@ import AppKit
 /// Floats above the split view so the New button in the sidebar never shifts vertically when switching machines.
 final class WorkspaceHeader: NSView {
     /// Height of the top bar shared by the sidebar header and the workspace tab strip.
-    static let bandHeight: CGFloat = 36
+    static let bandHeight = WorkspaceTheme.topBarHeight
     static let buttonHeight: CGFloat = 26
     /// From the last traffic light to the sidebar toggle.
     private static let lightsGap: CGFloat = 12

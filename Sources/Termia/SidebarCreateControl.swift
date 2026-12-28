@@ -2,7 +2,7 @@ import AppKit
 
 /// Split button at the top of the sidebar: a new session in one click, everything else behind the chevron.
 final class SidebarCreateControl: NSView {
-    let sessionButton = SidebarCreateSegment(title: "Nouvelle session", help: "Nouvelle session")
+    let sessionButton = SidebarCreateSegment(title: "Nouvelle session", shortTitle: "Session", help: "Nouvelle session")
     let menuButton = SidebarCreateSegment(title: "", help: "Créer autre chose")
 
     override init(frame: NSRect) {
@@ -26,7 +26,7 @@ final class SidebarCreateControl: NSView {
             separator.widthAnchor.constraint(equalToConstant: 1),
             separator.trailingAnchor.constraint(equalTo: menuButton.leadingAnchor),
             menuButton.trailingAnchor.constraint(equalTo: trailingAnchor),
-            menuButton.widthAnchor.constraint(equalToConstant: 28),
+            menuButton.widthAnchor.constraint(equalToConstant: 24),
         ])
     }
 
@@ -37,10 +37,13 @@ final class SidebarCreateSegment: NSButton {
     var accentColor: NSColor = WorkspaceTheme.accent { didSet { needsDisplay = true } }
     /// Drawn at the trailing edge while there is room for it.
     var shortcutLabel = "" { didSet { needsDisplay = true } }
+    /// Replaces the title rather than cutting it when the sidebar is narrow.
+    private let shortTitle: String?
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
-    init(title: String, help: String) {
+    init(title: String, shortTitle: String? = nil, help: String) {
+        self.shortTitle = shortTitle
         super.init(frame: .zero)
         self.title = title
         isBordered = false
@@ -68,6 +71,17 @@ final class SidebarCreateSegment: NSButton {
         hover = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
     }
 
+    private static let titleAttributes: [NSAttributedString.Key: Any] = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        return [.font: WorkspaceTheme.ui(12.5, weight: .medium), .foregroundColor: WorkspaceTheme.text, .paragraphStyle: paragraph]
+    }()
+
+    func displayedTitle(in width: CGFloat) -> String {
+        guard let shortTitle, (title as NSString).size(withAttributes: Self.titleAttributes).width > width else { return title }
+        return shortTitle
+    }
+
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() {
         NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 5, yRadius: 5).fill()
@@ -92,14 +106,10 @@ final class SidebarCreateSegment: NSButton {
         var x: CGFloat = 10
         if let plus = WorkspaceTheme.symbol("plus", size: 12, weight: .semibold, color: accentColor) {
             draw(plus, x: x)
-            x += plus.size.width + 7
+            x += plus.size.width + 6
         }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: WorkspaceTheme.ui(12.5, weight: .medium), .foregroundColor: WorkspaceTheme.text, .paragraphStyle: paragraph,
-        ]
-        let label = title as NSString
+        let attributes = Self.titleAttributes
+        let label = displayedTitle(in: bounds.width - x - 4) as NSString
         let size = label.size(withAttributes: attributes)
         label.draw(in: NSRect(x: x, y: ((bounds.height - size.height) / 2).rounded(),
                               width: max(0, bounds.width - x - 4), height: size.height), withAttributes: attributes)

@@ -3,6 +3,10 @@ import AppKit
 /// Mutually exclusive choices in one rounded pill: settings tabs, Day / Night, terminal theme.
 public final class SegmentedPill: NSView {
     public private(set) var buttons: [WorkspaceButton] = []
+    private let titles: [String]
+    /// Only the selected segment keeps its title; the others show their symbol, with the title as tooltip.
+    private var isCompact = false
+    private let fullWidth: CGFloat
     public var onChange: ((Int) -> Void)?
     public var selectedIndex: Int {
         didSet { syncSelectionState() }
@@ -10,32 +14,38 @@ public final class SegmentedPill: NSView {
 
     public init(_ items: [(title: String, symbol: String?)], selected: Int = 0, label: String) {
         selectedIndex = selected
+        titles = items.map(\.title)
+        let spacing: CGFloat = 2, inset: CGFloat = 3
+        buttons = items.enumerated().map { index, item in
+            let button = item.symbol.map { WorkspaceButton(symbol: $0, help: item.title, title: item.title) }
+                ?? WorkspaceButton(item.title)
+            button.outlined = false
+            button.tag = index
+            return button
+        }
+        fullWidth = buttons.map(\.intrinsicContentSize.width).reduce(0, +)
+            + CGFloat(max(0, items.count - 1)) * spacing + 2 * inset
         super.init(frame: .zero)
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
         layer?.borderWidth = 1
         layer?.cornerRadius = 6
         let stack = NSStackView()
-        stack.spacing = 2
-        for (index, item) in items.enumerated() {
-            let button = item.symbol.map { WorkspaceButton(symbol: $0, help: item.title, title: item.title) }
-                ?? WorkspaceButton(item.title)
-            button.outlined = false
-            button.tag = index
+        stack.spacing = spacing
+        for (button, item) in zip(buttons, items) {
             button.target = self
             button.action = #selector(choose(_:))
             button.setAccessibilityRole(.radioButton)
             button.setAccessibilityLabel(item.title)
-            buttons.append(button)
             stack.addArrangedSubview(button)
         }
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 3),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: inset),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -inset),
         ])
         setAccessibilityElement(false)
         setAccessibilityRole(.radioGroup)
@@ -50,7 +60,15 @@ public final class SegmentedPill: NSView {
             let isSelected = index == selectedIndex
             button.emphasized = isSelected
             button.setAccessibilityValue(isSelected ? 1 : 0)
+            let title = isCompact && !isSelected && button.symbolName != nil ? "" : titles[index]
+            if button.title != title { button.title = title }
         }
+    }
+
+    public func fit(in width: CGFloat) {
+        guard isCompact != (fullWidth > width) else { return }
+        isCompact.toggle()
+        syncSelectionState()
     }
 
     public override func keyDown(with event: NSEvent) {
