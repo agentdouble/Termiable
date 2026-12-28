@@ -815,7 +815,7 @@ final class CTOVoiceBarView: NSView {
         switch phase {
         case .error:
             phaseLabel.textColor = WorkspaceTheme.attention
-        case .userSpeaking, .assistantSpeaking:
+        case .userSpeaking, .dictationLocked, .assistantSpeaking:
             phaseLabel.textColor = WorkspaceTheme.accent
         default:
             phaseLabel.textColor = WorkspaceTheme.text
@@ -833,7 +833,7 @@ final class CTOVoiceBarView: NSView {
     func updateLevel(_ level: Float) {
         let color: NSColor
         switch currentPhase {
-        case .userSpeaking: color = WorkspaceTheme.accent
+        case .userSpeaking, .dictationLocked: color = WorkspaceTheme.accent
         case .assistantSpeaking: color = NSColor.systemGreen
         case .muted, .error: color = WorkspaceTheme.muted
         default: color = WorkspaceTheme.muted.withAlphaComponent(0.75)
@@ -862,7 +862,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     var onKeyCaptureActiveChanged: ((Bool) -> Void)?
     var onPreviewVoice: (() -> Void)?
     var canPreviewVoice = false
-    static let preferredSize = NSSize(width: 390, height: 405)
+    static let preferredSize = NSSize(width: 390, height: 442)
     var onInstallRuntime: ((@escaping @Sendable (String) -> Void, @escaping @Sendable (Bool, String) -> Void) -> Void)?
 
     private var preferences: CTOVoicePreferences
@@ -870,6 +870,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
 
     private let triggerPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let keyBindButton = WorkspaceButton("", emphasized: false)
+    private let doubleTapCheckbox = NSButton(checkboxWithTitle: "Double-appui pour dicter sans maintenir la touche", target: nil, action: nil)
     private let reviewPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let overlayCheckbox = NSButton(checkboxWithTitle: "Afficher l’overlay flottant sur tout l’écran", target: nil, action: nil)
     private let sttPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
@@ -917,6 +918,12 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         keyBindButton.target = self
         keyBindButton.action = #selector(toggleKeyCaptureTapped)
         keyBindButton.toolTip = "Cliquez puis appuyez sur la touche à maintenir pour parler (ex. Option droite, Fn, F5…)"
+
+        doubleTapCheckbox.target = self
+        doubleTapCheckbox.action = #selector(changed)
+        doubleTapCheckbox.font = WorkspaceTheme.ui(12)
+        doubleTapCheckbox.toolTip = "Ensuite, un appui envoie et un double-appui annule"
+        doubleTapCheckbox.setAccessibilityIdentifier("chatable.voice.doubleTap")
 
         for mode in CTOVoiceReviewMode.allCases {
             reviewPopup.addItem(withTitle: mode.title)
@@ -970,6 +977,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
             title,
             row("Déclenchement", triggerPopup),
             row("Touche PTT", keyBindButton),
+            doubleTapCheckbox,
             row("Envoi dictée", reviewPopup),
             overlayCheckbox,
             row("Transcription", sttPopup),
@@ -1082,6 +1090,8 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
 
         let isPTT = preferences.triggerMode == .pushToTalk
         keyBindButton.isEnabled = isPTT
+        doubleTapCheckbox.isEnabled = isPTT
+        doubleTapCheckbox.state = preferences.doubleTapToLock ? .on : .off
         keyBindButton.title = isCapturingKey ? "Appuyez sur une touche…" : preferences.pushToTalkKey.displayLabel
         silencePopup.isEnabled = !isPTT
 
@@ -1143,6 +1153,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         if let raw = reviewPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceReviewMode(rawValue: raw) {
             preferences.reviewMode = mode
         }
+        preferences.doubleTapToLock = (doubleTapCheckbox.state == .on)
         preferences.showFloatingOverlay = (overlayCheckbox.state == .on)
         if let raw = sttPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceSTTMode(rawValue: raw) {
             preferences.sttMode = mode

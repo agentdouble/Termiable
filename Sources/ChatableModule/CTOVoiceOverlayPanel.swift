@@ -111,7 +111,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
         switch phase {
         case .error:
             phaseLabel.textColor = WorkspaceTheme.attention
-        case .userSpeaking, .assistantSpeaking:
+        case .userSpeaking, .dictationLocked, .assistantSpeaking:
             phaseLabel.textColor = WorkspaceTheme.accent
         default:
             phaseLabel.textColor = WorkspaceTheme.text
@@ -133,7 +133,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
     public func updateLevel(_ level: Float) {
         let color: NSColor
         switch currentPhase {
-        case .userSpeaking: color = WorkspaceTheme.accent
+        case .userSpeaking, .dictationLocked: color = WorkspaceTheme.accent
         case .assistantSpeaking: color = NSColor.systemGreen
         case .muted, .error: color = WorkspaceTheme.muted
         default: color = WorkspaceTheme.muted.withAlphaComponent(0.75)

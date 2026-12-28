@@ -242,6 +242,8 @@ public enum CTOVoiceTTSMode: String, Codable, Equatable, CaseIterable, Sendable 
 public struct CTOVoicePreferences: Equatable, Sendable {
     public var triggerMode: CTOVoiceTriggerMode
     public var pushToTalkKey: CTOVoiceKeyBinding
+    /// A double tap on the Push-to-Talk key dictates hands-free.
+    public var doubleTapToLock: Bool
     public var reviewMode: CTOVoiceReviewMode
     public var showFloatingOverlay: Bool
     public var customVocabulary: String
@@ -256,6 +258,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     public init(
         triggerMode: CTOVoiceTriggerMode = .pushToTalk,
         pushToTalkKey: CTOVoiceKeyBinding = .rightOption,
+        doubleTapToLock: Bool = false,
         reviewMode: CTOVoiceReviewMode = .autoGrace,
         showFloatingOverlay: Bool = true,
         customVocabulary: String = "",
@@ -269,6 +272,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     ) {
         self.triggerMode = triggerMode
         self.pushToTalkKey = pushToTalkKey
+        self.doubleTapToLock = doubleTapToLock
         self.reviewMode = reviewMode
         self.showFloatingOverlay = showFloatingOverlay
         self.customVocabulary = customVocabulary
@@ -287,6 +291,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         static let prefsVersion = "termia.cto.voice.prefsVersion"
         static let triggerMode = "termia.cto.voice.triggerMode"
         static let pushToTalkKey = "termia.cto.voice.pushToTalkKey"
+        static let doubleTapToLock = "termia.cto.voice.doubleTapToLock"
         static let reviewMode = "termia.cto.voice.reviewMode"
         static let showFloatingOverlay = "termia.cto.voice.showFloatingOverlay"
         static let customVocabulary = "termia.cto.voice.customVocabulary"
@@ -351,6 +356,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         let prefs = CTOVoicePreferences(
             triggerMode: trigger,
             pushToTalkKey: pttKey,
+            doubleTapToLock: defaults.bool(forKey: Keys.doubleTapToLock),
             reviewMode: review,
             showFloatingOverlay: overlay,
             customVocabulary: customVocab,
@@ -378,6 +384,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         if let encoded = try? JSONEncoder().encode(pushToTalkKey) {
             defaults.set(encoded, forKey: Keys.pushToTalkKey)
         }
+        defaults.set(doubleTapToLock, forKey: Keys.doubleTapToLock)
         defaults.set(reviewMode.rawValue, forKey: Keys.reviewMode)
         defaults.set(showFloatingOverlay, forKey: Keys.showFloatingOverlay)
         defaults.set(customVocabulary, forKey: Keys.customVocabulary)
@@ -428,6 +435,7 @@ public enum CTOVoicePhase: Equatable, Sendable {
     case listening
     case readyToHold(String)
     case userSpeaking
+    case dictationLocked
     case transcribing
     case thinking
     case assistantSpeaking
@@ -446,6 +454,7 @@ public enum CTOVoicePhase: Equatable, Sendable {
         case .listening: return "À l’écoute…"
         case .readyToHold(let keyLabel): return "Maintenir \(keyLabel) pour parler"
         case .userSpeaking: return "Enregistrement…"
+        case .dictationLocked: return "Enregistrement mains libres…"
         case .transcribing: return "Transcription…"
         case .thinking: return "CTO réfléchit…"
         case .assistantSpeaking: return "CTO parle…"
