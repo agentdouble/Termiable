@@ -1443,7 +1443,7 @@ public final class ChatableView: NSView {
 
     private static func spacing(after role: ChatableMessage.Role, before next: ChatableMessage.Role?) -> CGFloat {
         switch (role, next) {
-        case (.workerCard, .workerCard): return 22
+        case (.workerCard, .workerCard): return 10
         case (.system, _): return 14
         case (.assistant, _), (_, .user): return 34
         default: return 24

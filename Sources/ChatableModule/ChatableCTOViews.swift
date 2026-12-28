@@ -16,8 +16,11 @@ final class CTOWorkerCardRowView: NSView {
 
     private(set) var worker: CTOWorkerRecord
     private(set) var machineAccentColor: NSColor
-    private static let textInset: CGFloat = 26
-    private let hoverSurface = NSView()
+    private static let leadingInset: CGFloat = 14
+    private static let textLeadingInset: CGFloat = 38
+    private static let trailingInset: CGFloat = 14
+    private static let verticalInset: CGFloat = 10
+    let cardSurface = NSView()
     private let machineAccentBar = NSView()
     private let sign = ActivitySignView()
     private let doneMark = NSImageView()
@@ -49,22 +52,23 @@ final class CTOWorkerCardRowView: NSView {
     required init?(coder: NSCoder) { nil }
 
     private func buildLayout() {
-        hoverSurface.translatesAutoresizingMaskIntoConstraints = false
-        hoverSurface.wantsLayer = true
-        hoverSurface.layer?.cornerRadius = 12
-        hoverSurface.layer?.cornerCurve = .continuous
-        hoverSurface.layer?.borderWidth = 1
-        addSubview(hoverSurface)
+        cardSurface.translatesAutoresizingMaskIntoConstraints = false
+        cardSurface.wantsLayer = true
+        cardSurface.layer?.cornerRadius = 11
+        cardSurface.layer?.cornerCurve = .continuous
+        cardSurface.layer?.borderWidth = 1
+        cardSurface.layer?.masksToBounds = true
+        addSubview(cardSurface)
 
         machineAccentBar.translatesAutoresizingMaskIntoConstraints = false
         machineAccentBar.wantsLayer = true
-        machineAccentBar.layer?.cornerRadius = 1.25
-        hoverSurface.addSubview(machineAccentBar)
+        machineAccentBar.layer?.cornerRadius = 1.5
+        cardSurface.addSubview(machineAccentBar)
 
         doneMark.image = WorkspaceTheme.symbol("checkmark", size: 11, weight: .semibold, color: .systemGreen)
         for mark in [sign, doneMark] {
             mark.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(mark)
+            cardSurface.addSubview(mark)
         }
 
         for label in [titleLabel, metaLabel] {
@@ -92,7 +96,7 @@ final class CTOWorkerCardRowView: NSView {
         actions.spacing = 2
         actions.detachesHiddenViews = true
         actions.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(actions)
+        cardSurface.addSubview(actions)
 
         proofStrip.onOpenURL = { [weak self] url in
             if let onOpenURL = self?.onOpenURL {
@@ -110,33 +114,33 @@ final class CTOWorkerCardRowView: NSView {
         text.setCustomSpacing(10, after: bodyLabel)
         text.detachesHiddenViews = true
         text.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(text, positioned: .below, relativeTo: actions)
+        cardSurface.addSubview(text, positioned: .below, relativeTo: actions)
 
         NSLayoutConstraint.activate([
-            hoverSurface.leadingAnchor.constraint(equalTo: leadingAnchor, constant: -10),
-            hoverSurface.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 10),
-            hoverSurface.topAnchor.constraint(equalTo: topAnchor, constant: -8),
-            hoverSurface.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 8),
+            cardSurface.leadingAnchor.constraint(equalTo: leadingAnchor),
+            cardSurface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            cardSurface.topAnchor.constraint(equalTo: topAnchor),
+            cardSurface.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            machineAccentBar.leadingAnchor.constraint(equalTo: hoverSurface.leadingAnchor, constant: 3.5),
-            machineAccentBar.topAnchor.constraint(equalTo: hoverSurface.topAnchor, constant: 10),
-            machineAccentBar.bottomAnchor.constraint(equalTo: hoverSurface.bottomAnchor, constant: -10),
-            machineAccentBar.widthAnchor.constraint(equalToConstant: 2.5),
+            machineAccentBar.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor, constant: 4.5),
+            machineAccentBar.topAnchor.constraint(equalTo: cardSurface.topAnchor, constant: Self.verticalInset),
+            machineAccentBar.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -Self.verticalInset),
+            machineAccentBar.widthAnchor.constraint(equalToConstant: 3),
 
-            sign.leadingAnchor.constraint(equalTo: leadingAnchor),
+            sign.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor, constant: Self.leadingInset),
             sign.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             doneMark.centerXAnchor.constraint(equalTo: sign.centerXAnchor),
             doneMark.centerYAnchor.constraint(equalTo: sign.centerYAnchor),
 
-            text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.textInset),
-            text.trailingAnchor.constraint(equalTo: trailingAnchor),
-            text.topAnchor.constraint(equalTo: topAnchor),
-            text.bottomAnchor.constraint(equalTo: bottomAnchor),
+            text.leadingAnchor.constraint(equalTo: cardSurface.leadingAnchor, constant: Self.textLeadingInset),
+            text.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor, constant: -Self.trailingInset),
+            text.topAnchor.constraint(equalTo: cardSurface.topAnchor, constant: Self.verticalInset),
+            text.bottomAnchor.constraint(equalTo: cardSurface.bottomAnchor, constant: -Self.verticalInset),
             metaLabel.widthAnchor.constraint(lessThanOrEqualTo: text.widthAnchor),
             proofStrip.widthAnchor.constraint(equalTo: text.widthAnchor),
 
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -8),
-            actions.trailingAnchor.constraint(equalTo: trailingAnchor),
+            actions.trailingAnchor.constraint(equalTo: cardSurface.trailingAnchor, constant: -10),
             actions.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
         ])
 
@@ -145,7 +149,7 @@ final class CTOWorkerCardRowView: NSView {
     }
 
     override func layout() {
-        let width = max(40, floor(bounds.width - Self.textInset))
+        let width = max(40, floor(bounds.width - Self.textLeadingInset - Self.trailingInset))
         for label in [noticeLabel, bodyLabel] where label.preferredMaxLayoutWidth != width { label.preferredMaxLayoutWidth = width }
         super.layout()
     }
@@ -228,28 +232,30 @@ final class CTOWorkerCardRowView: NSView {
 
     private func refreshHover() {
         WorkspaceTheme.fill(
-            hoverSurface,
+            cardSurface,
             color: WorkspaceMachineAccent.tintedSurface(
-                base: WorkspaceTheme.canvas,
+                base: WorkspaceTheme.sidebar,
                 accent: machineAccentColor,
-                nightFraction: isHovered ? 0.12 : 0.055,
-                dayFraction: isHovered ? 0.095 : 0.045
+                nightFraction: isHovered ? 0.14 : 0.07,
+                dayFraction: isHovered ? 0.11 : 0.055
             )
         )
         WorkspaceTheme.setBorder(
-            hoverSurface,
-            color: WorkspaceMachineAccent.tintedBorder(
-                accent: machineAccentColor,
-                nightAlpha: isHovered ? 0.44 : 0.22,
-                dayAlpha: isHovered ? 0.36 : 0.18
-            )
+            cardSurface,
+            color: worker.status == .error
+                ? WorkspaceTheme.attention.withAlphaComponent(0.55)
+                : WorkspaceMachineAccent.tintedBorder(
+                    accent: machineAccentColor,
+                    nightAlpha: isHovered ? 0.56 : 0.34,
+                    dayAlpha: isHovered ? 0.46 : 0.28
+                )
         )
         WorkspaceTheme.fill(
             machineAccentBar,
             color: WorkspaceMachineAccent.tintedBorder(
                 accent: machineAccentColor,
-                nightAlpha: isHovered ? 1.0 : 0.82,
-                dayAlpha: isHovered ? 1.0 : 0.85
+                nightAlpha: isHovered ? 1.0 : 0.88,
+                dayAlpha: isHovered ? 1.0 : 0.90
             )
         )
         // Faded rather than hidden: the room is kept, and VoiceOver still finds them.

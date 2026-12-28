@@ -236,6 +236,15 @@ final class MachinePresentationTests: XCTestCase {
         XCTAssertEqual(chat.activeWorkerCardRows[agentiaWorker.id]?.first?.machineAccentColor, agentiaColor)
         XCTAssertEqual(chat.activeWorkerCardRows[windowsWorker.id]?.first?.machineAccentColor, windowsColor)
 
+        // The rounded card surface must stay strictly inside the row bounds so its corners and border are never clipped.
+        let card = try XCTUnwrap(chat.activeWorkerCardRows[localWorker.id]?.first)
+        chat.frame = NSRect(x: 0, y: 0, width: 720, height: 480)
+        chat.layoutSubtreeIfNeeded()
+        XCTAssertEqual(card.cardSurface.frame, card.bounds)
+        XCTAssertGreaterThan(card.cardSurface.layer?.cornerRadius ?? 0, 0)
+        XCTAssertGreaterThan(card.cardSurface.layer?.borderWidth ?? 0, 0)
+        XCTAssertEqual(card.cardSurface.layer?.masksToBounds, true)
+
         let panel = SidebarAgentsPanel()
         panel.accentColorForItem = { item in
             WorkspaceMachineAccent.color(forConnectionID: item.connectionID, name: item.machineName, in: connections)
