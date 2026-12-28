@@ -1059,7 +1059,7 @@ final class ChatableCTOTests: XCTestCase {
             XCTAssertEqual(error as? CTOPeekabooError, .actionNotAllowedInViewOnly("click"))
         }
 
-        // 3. .control -> allows click with visible foreground cursor pre-move without duplicating --no-remote
+        // 3. .control -> allows background click without forcing --foreground or duplicating --no-remote
         chatView.setCTOScreenAccessMode(.control)
         let clickResult = try await controller.performControl("mimpli_cto_peekaboo", arguments: [
             "tab_id": tabIDStr,
@@ -1067,11 +1067,8 @@ final class ChatableCTOTests: XCTestCase {
         ])
         XCTAssertEqual(clickResult["exit_code"] as? Int, 0)
         XCTAssertEqual(clickResult["mode"] as? String, "control")
-        XCTAssertEqual(clickResult["args"] as? [String], ["click", "--on", "B1", "--no-remote", "--json", "--foreground"])
-        XCTAssertEqual(
-            clickResult["pre_move_args"] as? [String],
-            ["move", "--on", "B1", "--smooth", "--duration", "280ms", "--foreground", "--no-remote"]
-        )
+        XCTAssertEqual(clickResult["args"] as? [String], ["click", "--on", "B1", "--no-remote", "--json"])
+        XCTAssertNil(clickResult["pre_move_args"])
     }
 
     func testPushToTalkKeyBindingAndPreferencesPersistence() throws {

@@ -1213,7 +1213,7 @@ public enum CTOPromptBuilder {
               `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["see","--app","<App>","--json"]}'`
             - Agir : passe les arguments Peekaboo dans `"args"` (`click`, `type`, `press`, `drag`, `scroll`, `menu`, `window`, `app`, `dialog`, `paste`, etc.), par exemple :
               `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["click","--on","<element_id>","--json"]}'`
-              Pour les actions souris (`click`, `drag`, `move`, `scroll`), Termiable déplace automatiquement le curseur de façon fluide et visible au premier plan jusqu’à la cible (`--on <element_id>` ou `--at <x,y>` avec `--app`/`--window-id`/`--global`).
+              Termiable affiche un curseur virtuel à l’écran pour montrer tes actions sans déplacer la souris physique de l’utilisateur ; n’ajoute pas `--foreground` sauf si c’est indispensable (laisse Peekaboo travailler en arrière-plan par défaut).
             Inspecte toujours l’écran avec `see` avant d’agir, vérifie le résultat après, et demande confirmation avant toute action destructive ou irréversible.\(delegationSuffix)\(diagnosticSuffix)
             """
         }

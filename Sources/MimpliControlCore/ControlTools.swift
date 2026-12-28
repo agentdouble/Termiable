@@ -87,7 +87,7 @@ public enum ControlTools {
         tool("mimpli_cto_worker_remove", "Remove a non-running CTO headless worker from the tab's worker list.",
              ["tab_id": string(), "worker_id": string()],
              ["tab_id", "worker_id"], destructive: true),
-        tool("mimpli_cto_peekaboo", "Execute Peekaboo directly from the Termiable process for a local CTO tab so it inherits Termiable's macOS Screen Recording and Accessibility permissions. Enforces the CTO tab's screen access mode (off rejects, viewOnly allows read-only observation commands, control allows observation and UI actions), visibly moves the physical cursor in foreground for mouse actions (move, click, drag, scroll), and automatically appends --no-remote.",
+        tool("mimpli_cto_peekaboo", "Execute Peekaboo directly from the Termiable process for a local CTO tab so it inherits Termiable's macOS Screen Recording and Accessibility permissions. Enforces the CTO tab's screen access mode (off rejects, viewOnly allows read-only observation commands, control allows observation and UI actions), displays a non-intrusive virtual cursor overlay without moving the user's physical mouse (unless --foreground is explicitly requested), and automatically appends --no-remote.",
              ["tab_id": string(), "args": stringArray],
              ["tab_id", "args"]),
         tool("mimpli_tab_move", "Move a Terminal, Chrome, Chatable, File Explorer or Git Diff tab beside another tab, or merge into its group. Both tabs must belong to the same open session. Keeps their processes and ownership.",
