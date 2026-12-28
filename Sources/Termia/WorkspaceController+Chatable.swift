@@ -356,7 +356,7 @@ extension WorkspaceController {
         ]
     }
 
-    func controlCTOWorker(_ tool: String, args: [String: Any]) throws -> [String: Any] {
+    private func resolveCTOTab(args: [String: Any]) throws -> (UUID, ChatableView) {
         guard let tabID = controlID(args, "tab_id") else {
             throw ControlFailure("Missing tab_id.")
         }
@@ -375,6 +375,26 @@ extension WorkspaceController {
         guard chatView.state.mode == .cto else {
             throw ControlFailure("Tab \(tabID.uuidString) is not a CTO orchestrator tab.")
         }
+        return (tabID, chatView)
+    }
+
+    func controlCTOPeekaboo(args: [String: Any]) async throws -> [String: Any] {
+        let (tabID, chatView) = try resolveCTOTab(args: args)
+        guard !chatView.isRemoteTab else {
+            throw ControlFailure("L’accès à l’écran macOS via Peekaboo n’est disponible que pour un onglet CTO local.")
+        }
+        let peekabooArgs = (args["args"] as? [String]) ?? []
+        let mode = chatView.state.screenAccessMode
+        let directory = chatView.state.directory
+        let runner = ctoPeekabooRunner
+        return try await controlBackground {
+            let execution = try runner(peekabooArgs, mode, directory)
+            return execution.toControlDictionary(tabID: tabID)
+        }
+    }
+
+    func controlCTOWorker(_ tool: String, args: [String: Any]) throws -> [String: Any] {
+        let (tabID, chatView) = try resolveCTOTab(args: args)
 
         switch tool {
         case "mimpli_cto_worker_list":

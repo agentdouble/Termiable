@@ -25,6 +25,10 @@ extension WorkspaceController {
             guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
             return try controlCTOWorker(tool, args: args)
         }
+        if tool == "mimpli_cto_peekaboo" {
+            guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
+            return try await controlCTOPeekaboo(args: args)
+        }
         try controlCheckWritable()
         switch tool {
         case "mimpli_space_create":

@@ -26,7 +26,49 @@ public struct CTOPeekabooStatus: Equatable, Sendable {
     public let screenRecordingGranted: Bool
     public let accessibilityGranted: Bool
 
+    public init(
+        executablePath: String?,
+        screenRecordingGranted: Bool,
+        accessibilityGranted: Bool
+    ) {
+        self.executablePath = executablePath
+        self.screenRecordingGranted = screenRecordingGranted
+        self.accessibilityGranted = accessibilityGranted
+    }
+
     public var isInstalled: Bool { executablePath != nil }
+
+    public func missingPermissions(for mode: CTOScreenAccessMode) -> [String] {
+        guard mode != .off else { return [] }
+        var missing: [String] = []
+        if !screenRecordingGranted {
+            missing.append("screen_recording")
+        }
+        if !accessibilityGranted {
+            missing.append("accessibility")
+        }
+        return missing
+    }
+
+    public func diagnosticMessage(for mode: CTOScreenAccessMode) -> String? {
+        guard mode != .off else { return nil }
+        var parts: [String] = []
+        if !isInstalled {
+            parts.append("Peekaboo introuvable (brew install openclaw/tap/peekaboo)")
+        }
+        var missingLabels: [String] = []
+        if !screenRecordingGranted {
+            missingLabels.append("Enregistrement de l’écran")
+        }
+        if !accessibilityGranted {
+            missingLabels.append("Accessibilité")
+        }
+        if !missingLabels.isEmpty {
+            let list = missingLabels.joined(separator: " et ")
+            parts.append("Permission(s) macOS manquante(s) côté Termiable : \(list) (Réglages Système → Confidentialité et sécurité)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ; ")
+    }
 
     public static func inspect() -> CTOPeekabooStatus {
         let exe = UsageCommand.executable(named: "peekaboo")?.path ?? [
@@ -823,7 +865,7 @@ public enum CTOPromptBuilder {
         voiceMode: Bool = false,
         detailedReplies: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
-        peekabooPath: String? = nil,
+        peekabooStatus: CTOPeekabooStatus? = nil,
         workerDirective: String? = nil
     ) -> String {
         if includeFullSystemInstructions {
@@ -839,7 +881,7 @@ public enum CTOPromptBuilder {
                 voiceMode: voiceMode,
                 detailedReplies: detailedReplies,
                 screenAccessMode: screenAccessMode,
-                peekabooPath: peekabooPath,
+                peekabooStatus: peekabooStatus,
                 workerDirective: workerDirective
             )
             return """
@@ -853,7 +895,7 @@ public enum CTOPromptBuilder {
         var sections: [String] = []
         sections.append(contentsOf: responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode))
         sections.append("[Consigne] \(workerDisclosureRule)")
-        if !isRemoteSSH, let screenDirective = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
+        if !isRemoteSSH, let screenDirective = screenAccessDirective(mode: screenAccessMode, tabID: tabID, peekabooStatus: peekabooStatus) {
             sections.append(screenDirective)
         }
         if let workerDirective { sections.append(workerDirective) }
@@ -888,7 +930,7 @@ public enum CTOPromptBuilder {
         voiceMode: Bool = false,
         detailedReplies: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
-        peekabooPath: String? = nil,
+        peekabooStatus: CTOPeekabooStatus? = nil,
         workerDirective: String? = nil
     ) -> String {
         let projectLines: String
@@ -979,7 +1021,7 @@ public enum CTOPromptBuilder {
         let styleSection = "\n\n" + responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode).joined(separator: "\n\n")
         let workerSettingsSection = workerDirective.map { "\n\n\($0)" } ?? ""
         let screenSection: String
-        if !isRemoteSSH, let dir = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
+        if !isRemoteSSH, let dir = screenAccessDirective(mode: screenAccessMode, tabID: tabID, peekabooStatus: peekabooStatus) {
             screenSection = "\n\n\(dir)"
         } else {
             screenSection = ""
@@ -1009,28 +1051,50 @@ public enum CTOPromptBuilder {
         """
     }
 
-    public static func screenAccessDirective(mode: CTOScreenAccessMode, peekabooPath: String?) -> String? {
+    public static func screenAccessDirective(
+        mode: CTOScreenAccessMode,
+        tabID: UUID,
+        peekabooStatus: CTOPeekabooStatus? = nil
+    ) -> String? {
         guard mode != .off else { return nil }
-        let cmd = peekabooPath ?? "peekaboo"
+        let tab = tabID.uuidString
+        let diagnosticSuffix: String
+        if let diagnostic = peekabooStatus?.diagnosticMessage(for: mode) {
+            diagnosticSuffix = "\nAttention (diagnostic Termiable) : \(diagnostic)."
+        } else {
+            diagnosticSuffix = ""
+        }
         switch mode {
         case .off:
             return nil
         case .viewOnly:
             return """
-            [Accès écran macOS — Peekaboo (LECTURE SEULE)]
-            Tu es autorisé à observer l’écran et les fenêtres macOS de l’utilisateur via `\(cmd)` uniquement en lecture (ajoute toujours `--no-remote` pour hériter des permissions macOS de Termiable) :
-            - Lister apps/fenêtres/écrans : `\(cmd) app list --no-remote --json`, `\(cmd) window list --no-remote --json`, `\(cmd) screen --no-remote --json`
-            - Capturer et cartographier l’UI : `\(cmd) see --mode screen --no-remote --json` ou `\(cmd) see --app "<App>" --no-remote --json` (retourne capture + éléments d’accessibilité)
-            - Vérifier un état sans agir : `\(cmd) verify --no-remote`
-            INTERDIT en mode lecture seule : ne lance aucun `click`, `type`, `press`, `drag`, `scroll`, `menu`, ni modification de fenêtre ou d’app.
+            [Accès écran macOS — Peekaboo via Termiable (LECTURE SEULE)]
+            Tu es autorisé à observer l’écran et les fenêtres macOS de l’utilisateur uniquement en lecture, **en passant obligatoirement par Termiable via `mimpli call cto_peekaboo`** (n’invoque pas `peekaboo` directement depuis ton shell : Termiable l’exécute pour hériter de ses permissions macOS et ajoute `--no-remote` automatiquement) :
+            - Lister apps/fenêtres/écrans :
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["app","list","--json"]}'`
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["window","list","--json"]}'`
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["screen","--json"]}'`
+            - Capturer et cartographier l’UI :
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["see","--mode","screen","--json"]}'`
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["see","--app","<App>","--json"]}'`
+            - Vérifier un état ou les permissions sans agir :
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["verify","--app","<App>","--window-exists","--json"]}'`
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["permissions","--json"]}'`
+            INTERDIT en mode lecture seule (refusé par Termiable) : aucune action ou mutation (`click`, `type`, `press`, `drag`, `scroll`, `menu`, `dialog`, `hotkey`, `paste`, ni modification de fenêtre ou d’app).\(diagnosticSuffix)
             """
         case .control:
             return """
-            [Accès écran macOS — Peekaboo (VOIR + CONTRÔLER)]
-            Tu es autorisé à observer et piloter l’interface macOS de l’utilisateur via `\(cmd)` (ajoute toujours `--no-remote` pour hériter des permissions macOS de Termiable) :
-            - Observer : `\(cmd) app list --no-remote --json`, `\(cmd) window list --no-remote --json`, `\(cmd) see --mode screen --no-remote --json` ou `\(cmd) see --app "<App>" --no-remote --json` (retourne les IDs d’éléments UI)
-            - Agir : `\(cmd) click --no-remote`, `\(cmd) type --no-remote`, `\(cmd) press --no-remote`, `\(cmd) drag --no-remote`, `\(cmd) scroll --no-remote`, `\(cmd) menu --no-remote`, `\(cmd) window --no-remote`, `\(cmd) app --no-remote`, `\(cmd) dialog --no-remote`
-            Inspecte toujours l’écran avec `see --no-remote` avant d’agir, vérifie le résultat après, et demande confirmation avant toute action destructive ou irréversible.
+            [Accès écran macOS — Peekaboo via Termiable (VOIR + CONTRÔLER)]
+            Tu es autorisé à observer et piloter l’interface macOS de l’utilisateur **en passant obligatoirement par Termiable via `mimpli call cto_peekaboo`** (n’invoque pas `peekaboo` directement depuis ton shell : Termiable l’exécute pour hériter de ses permissions macOS et ajoute `--no-remote` automatiquement) :
+            - Observer :
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["app","list","--json"]}'`
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["window","list","--json"]}'`
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["see","--mode","screen","--json"]}'`
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["see","--app","<App>","--json"]}'`
+            - Agir : passe les arguments Peekaboo dans `"args"` (`click`, `type`, `press`, `drag`, `scroll`, `menu`, `window`, `app`, `dialog`, `paste`, etc.), par exemple :
+              `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["click","--on","<element_id>","--json"]}'`
+            Inspecte toujours l’écran avec `see` avant d’agir, vérifie le résultat après, et demande confirmation avant toute action destructive ou irréversible.\(diagnosticSuffix)
             """
         }
     }

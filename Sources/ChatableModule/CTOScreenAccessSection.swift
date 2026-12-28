@@ -16,9 +16,9 @@ final class CTOScreenAccessController: NSViewController {
     private let installLabel = WorkspaceTheme.label("brew install openclaw/tap/peekaboo", size: 11, color: WorkspaceTheme.attention)
     private let screenButton = WorkspaceButton("Autoriser…")
     private let accessibilityButton = WorkspaceButton("Autoriser…")
-    private lazy var installRow = CTOSettingsRow.make("Peekaboo absent", installLabel)
-    private lazy var screenRow = CTOSettingsRow.make("Enregistrement d’écran", screenButton)
-    private lazy var accessibilityRow = CTOSettingsRow.make("Accessibilité", accessibilityButton)
+    lazy var installRow = CTOSettingsRow.make("Peekaboo absent", installLabel)
+    lazy var screenRow = CTOSettingsRow.make("Enregistrement d’écran", screenButton)
+    lazy var accessibilityRow = CTOSettingsRow.make("Accessibilité", accessibilityButton)
 
     init(mode: CTOScreenAccessMode, status: CTOPeekabooStatus) {
         self.mode = mode
@@ -38,9 +38,10 @@ final class CTOScreenAccessController: NSViewController {
         installLabel.lineBreakMode = .byTruncatingMiddle
         screenButton.target = self
         screenButton.action = #selector(openScreenRecordingSettings)
-        screenButton.toolTip = "Relancer Termiable après l’activation"
+        screenButton.toolTip = "Autoriser Termiable dans Réglages Système → Enregistrement de l’écran, puis relancer Termiable"
         accessibilityButton.target = self
         accessibilityButton.action = #selector(openAccessibilitySettings)
+        accessibilityButton.toolTip = "Autoriser Termiable dans Réglages Système → Accessibilité"
 
         let stack = NSStackView(views: [CTOSettingsRow.title("Écran"), modeControl, installRow, screenRow, accessibilityRow])
         stack.orientation = .vertical
@@ -71,12 +72,13 @@ final class CTOScreenAccessController: NSViewController {
         modeControl.selectedSegment = Self.modes.firstIndex(of: mode) ?? 0
         installRow.isHidden = mode == .off || status.isInstalled
         screenRow.isHidden = mode == .off || status.screenRecordingGranted
-        accessibilityRow.isHidden = mode != .control || status.accessibilityGranted
+        accessibilityRow.isHidden = mode == .off || status.accessibilityGranted
         onLayoutChange?()
     }
 
     @objc private func modeChanged() {
         mode = Self.modes[max(0, modeControl.selectedSegment)]
+        status = CTOPeekabooStatus.inspect()
         if mode != .off && !status.screenRecordingGranted {
             CGRequestScreenCaptureAccess()
         }

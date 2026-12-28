@@ -71,6 +71,10 @@ final class WorkspaceController: NSSplitViewController {
     /// Test hook overriding destructive confirmation sheets for session/tab closing.
     var confirmClosePrompt: ((_ title: String, _ message: String, _ confirmTitle: String, _ onConfirm: @escaping () -> Void) -> Void)?
     var ctoWorkerStateChangedAt: [UUID: (state: SidebarAgentState, date: Date)] = [:]
+    /// Test hook overriding direct Peekaboo execution for `mimpli_cto_peekaboo`.
+    var ctoPeekabooRunner: @Sendable ([String], CTOScreenAccessMode, String) throws -> CTOPeekabooExecution = { args, mode, directory in
+        try CTOPeekabooBridge.run(args: args, mode: mode, workingDirectory: directory)
+    }
 
     init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), kanbanStore: KanbanStore? = nil) {
         self.settings = settings

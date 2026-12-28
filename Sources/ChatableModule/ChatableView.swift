@@ -49,7 +49,7 @@ public final class ChatableView: NSView {
     public private(set) var ctoOrchestrationGuide: (filename: String, content: String)?
     public private(set) var voiceEngine: CTOVoiceEngine?
     public private(set) var voiceOverlay: CTOVoiceOverlayController?
-    var isRemoteTab: Bool { connection != nil }
+    public var isRemoteTab: Bool { connection != nil }
     public var isVoiceModeActive: Bool { voiceEngine?.phase.isActive == true }
 
     public var programStatus: TerminalProgramStatus? {
@@ -506,7 +506,7 @@ public final class ChatableView: NSView {
             let needsSystemPrompt = state.conversationID(for: state.agent) == nil
                 || !ctoSystemPromptSentForAgents.contains(state.agent)
             ctoSystemPromptSentForAgents.insert(state.agent)
-            let peekabooPath = state.screenAccessMode == .off ? nil : CTOPeekabooStatus.inspect().executablePath
+            let peekabooStatus = state.screenAccessMode == .off ? nil : CTOPeekabooStatus.inspect()
             dispatchedPrompt = CTOPromptBuilder.wrapUserPrompt(
                 expandedPrompt,
                 tabID: state.id,
@@ -521,7 +521,7 @@ public final class ChatableView: NSView {
                 voiceMode: isVoiceModeActive,
                 detailedReplies: state.ctoDetailedReplies,
                 screenAccessMode: state.screenAccessMode,
-                peekabooPath: peekabooPath,
+                peekabooStatus: peekabooStatus,
                 workerDirective: ctoWorkerDirective
             )
         } else {

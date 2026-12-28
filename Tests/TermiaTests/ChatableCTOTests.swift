@@ -873,21 +873,25 @@ final class ChatableCTOTests: XCTestCase {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { wait0.fulfill() }
         wait(for: [wait0], timeout: 2)
 
-        // Enable read-only screen access -> injects read-only Peekaboo directive immediately on next turn
+        // Enable read-only screen access -> injects read-only Peekaboo RPC directive immediately on next turn
         view.setCTOScreenAccessMode(.viewOnly)
         XCTAssertEqual(view.state.screenAccessMode, .viewOnly)
         view.submit(prompt: "Regarde mon écran")
         XCTAssertTrue(client.turns[1].request.prompt.contains("LECTURE SEULE"))
-        XCTAssertTrue(client.turns[1].request.prompt.contains("see --mode screen"))
+        XCTAssertTrue(client.turns[1].request.prompt.contains("mimpli call cto_peekaboo"))
+        XCTAssertTrue(client.turns[1].request.prompt.contains(tab.id.uuidString))
+        XCTAssertTrue(client.turns[1].request.prompt.contains(#""args":["see","--mode","screen","--json"]"#))
         client.complete(index: 1, outcome: .success(ChatableTurnResult(conversationID: "c-screen", responseText: "Vu")))
         let wait1 = expectation(description: "turn 1 done")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { wait1.fulfill() }
         wait(for: [wait1], timeout: 2)
 
-        // Enable full control -> injects view + control Peekaboo directive
+        // Enable full control -> injects view + control Peekaboo RPC directive
         view.setCTOScreenAccessMode(.control)
         view.submit(prompt: "Clique sur Valider")
         XCTAssertTrue(client.turns[2].request.prompt.contains("VOIR + CONTRÔLER"))
+        XCTAssertTrue(client.turns[2].request.prompt.contains("mimpli call cto_peekaboo"))
+        XCTAssertTrue(client.turns[2].request.prompt.contains(tab.id.uuidString))
         XCTAssertTrue(client.turns[2].request.prompt.contains("click"))
 
         // Verify Peekaboo binary detection on this MacBook
@@ -957,6 +961,113 @@ final class ChatableCTOTests: XCTestCase {
         view.submit(prompt: "Prochaine étape ?")
         XCTAssertTrue(client.turns[2].request.prompt.contains("[Réponse courte]"))
         XCTAssertFalse(client.turns[2].request.prompt.contains("[Réponse détaillée active]"))
+    }
+
+    @MainActor func testWorkspaceControlCTOPeekabooEnforcesScreenAccessModes() async throws {
+        _ = NSApplication.shared
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let projRoot = root.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: projRoot, withIntermediateDirectories: true)
+
+        let fakeBin = root.appendingPathComponent("fake-peekaboo")
+        try "#!/bin/sh\nprintf '{\"ok\":true,\"args\":\"%s\"}\\n' \"$*\"\n".write(to: fakeBin, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin.path)
+
+        let suite = "Mimpli.CTOPeekabooControlTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+
+        for name in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+            try "export PATH=/usr/bin:/bin\n".write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        let originalZdotdir = ProcessInfo.processInfo.environment["ZDOTDIR"]
+        setenv("ZDOTDIR", root.path, 1)
+        defer {
+            if let originalZdotdir { setenv("ZDOTDIR", originalZdotdir, 1) } else { unsetenv("ZDOTDIR") }
+        }
+
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let controller = WorkspaceController(settings: settings, store: store)
+        let fakePath = fakeBin.path
+        controller.ctoPeekabooRunner = { args, mode, directory in
+            try CTOPeekabooBridge.run(
+                args: args,
+                mode: mode,
+                workingDirectory: directory,
+                statusProvider: {
+                    CTOPeekabooStatus(
+                        executablePath: fakePath,
+                        screenRecordingGranted: true,
+                        accessibilityGranted: true
+                    )
+                }
+            )
+        }
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        let attached = try await controller.performControl("mimpli_project_attach", arguments: ["path": projRoot.path])
+        let projectID = try XCTUnwrap(attached["id"] as? String)
+        let session = try await controller.performControl("mimpli_session_create", arguments: ["project_id": projectID])
+        let sessionID = try XCTUnwrap(session["id"] as? String)
+        let opened = try await controller.performControl("mimpli_chatable_open", arguments: [
+            "session_id": sessionID,
+            "directory": projRoot.path,
+            "agent": "agy",
+            "mode": "cto",
+        ])
+        let tabIDStr = try XCTUnwrap(opened["tab_id"] as? String)
+        let tabID = try XCTUnwrap(UUID(uuidString: tabIDStr))
+        let chatView = try XCTUnwrap(controller.chatableViews[tabID])
+
+        // 1. Default mode (.off) -> refused
+        do {
+            _ = try await controller.performControl("mimpli_cto_peekaboo", arguments: [
+                "tab_id": tabIDStr,
+                "args": ["see", "--mode", "screen", "--json"],
+            ])
+            XCTFail("Expected cto_peekaboo to fail when screenAccessMode is .off")
+        } catch {
+            XCTAssertEqual(error as? CTOPeekabooError, .accessDisabled)
+        }
+
+        // 2. .viewOnly -> allows read-only and appends --no-remote, rejects click
+        chatView.setCTOScreenAccessMode(.viewOnly)
+        let seeResult = try await controller.performControl("mimpli_cto_peekaboo", arguments: [
+            "tab_id": tabIDStr,
+            "args": ["see", "--mode", "screen", "--json"],
+        ])
+        XCTAssertEqual(seeResult["exit_code"] as? Int, 0)
+        XCTAssertEqual(seeResult["mode"] as? String, "viewOnly")
+        XCTAssertEqual(seeResult["args"] as? [String], ["see", "--mode", "screen", "--json", "--no-remote"])
+        XCTAssertTrue((seeResult["stdout"] as? String)?.contains("see --mode screen --json --no-remote") == true)
+        let perms = try XCTUnwrap(seeResult["permissions"] as? [String: Any])
+        XCTAssertEqual(perms["screen_recording"] as? Bool, true)
+        XCTAssertEqual(perms["accessibility"] as? Bool, true)
+
+        do {
+            _ = try await controller.performControl("mimpli_cto_peekaboo", arguments: [
+                "tab_id": tabIDStr,
+                "args": ["click", "--on", "B1"],
+            ])
+            XCTFail("Expected click to be rejected in .viewOnly mode")
+        } catch {
+            XCTAssertEqual(error as? CTOPeekabooError, .actionNotAllowedInViewOnly("click"))
+        }
+
+        // 3. .control -> allows click without duplicating --no-remote
+        chatView.setCTOScreenAccessMode(.control)
+        let clickResult = try await controller.performControl("mimpli_cto_peekaboo", arguments: [
+            "tab_id": tabIDStr,
+            "args": ["click", "--on", "B1", "--no-remote", "--json"],
+        ])
+        XCTAssertEqual(clickResult["exit_code"] as? Int, 0)
+        XCTAssertEqual(clickResult["mode"] as? String, "control")
+        XCTAssertEqual(clickResult["args"] as? [String], ["click", "--on", "B1", "--no-remote", "--json"])
     }
 
     func testPushToTalkKeyBindingAndPreferencesPersistence() throws {
