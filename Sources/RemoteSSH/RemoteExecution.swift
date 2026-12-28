@@ -118,15 +118,18 @@ public enum RemoteExecution {
     }
 
     /// Returns whether `connection` targets a Windows host.
+    /// Pass `directory` when available so `C:\...` targets are recognized immediately even before a probe.
     /// Set `detectIfNeeded: true` only when a network probe is acceptable.
     public static func isWindows(
         _ connection: SSHConnection,
+        directory: String? = nil,
         detectIfNeeded: Bool = false,
         cancellation: SubprocessCancellation? = nil
     ) -> Bool {
-        if !detectIfNeeded {
-            return effectivePlatform(for: connection) == .windows
+        if effectivePlatform(for: connection, directory: directory) == .windows {
+            return true
         }
+        guard detectIfNeeded else { return false }
         return (try? resolvePlatform(connection, cancellation: cancellation)) == .windows
     }
 

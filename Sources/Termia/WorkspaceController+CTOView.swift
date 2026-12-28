@@ -263,7 +263,7 @@ extension WorkspaceController {
         fallback: String?
     ) -> String? {
         if let matchedProject = document.projects
-            .filter({ $0.connectionID == worker.connectionID && (worker.directory == $0.path || worker.directory.hasPrefix($0.path + "/")) })
+            .filter({ $0.connectionID == worker.connectionID && RemotePath.contains(parent: $0.path, child: worker.directory) })
             .max(by: { $0.path.count < $1.path.count }) {
             return matchedProject.name
         }
@@ -271,7 +271,9 @@ extension WorkspaceController {
            let target = tab.ctoTargets?.first(where: { $0.id == targetID }) {
             return strippedMachinePrefix(target.label, machine: target.connectionName ?? worker.connectionName)
         }
-        let dirName = URL(fileURLWithPath: worker.directory).lastPathComponent
+        let dirName = worker.connectionID != nil
+            ? RemotePath.lastComponent(of: worker.directory)
+            : URL(fileURLWithPath: worker.directory).lastPathComponent
         if !dirName.isEmpty && dirName != "/" { return dirName }
         return fallback
     }
@@ -287,7 +289,7 @@ extension WorkspaceController {
         guard canSave, view.window?.attachedSheet == nil else { return nil }
         let project = directory.flatMap { directory in
             document.activeProjects
-                .filter { $0.connectionID == connectionID && (directory == $0.path || directory.hasPrefix($0.path + "/")) }
+                .filter { $0.connectionID == connectionID && RemotePath.contains(parent: $0.path, child: directory) }
                 .max { $0.path.count < $1.path.count }
         }
         if project == nil, let directory, let connection = document.connection(withID: connectionID) {

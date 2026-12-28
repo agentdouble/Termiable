@@ -1,0 +1,864 @@
+import AgentsCore
+import Foundation
+import RemoteSSH
+
+/// Pure PowerShell (`-EncodedCommand`) builders enabling full Chatable and CTO worker support
+/// on remote Windows OpenSSH hosts (PowerShell 5.1+ / 7+, no Python or POSIX shell required).
+public enum WindowsRemoteAgentSupport {
+    /// Detached worker script executed via WMI (`Win32_Process.Create`) so SSH disconnects
+    /// never kill running Windows agents. Streams child stdout/stderr unbuffered into
+    /// `stdout.jsonl` and `stderr.log` with `FileShare.ReadWrite` so the SSH tailer can read live.
+    static let workerScriptSource = #"""
+    param([Parameter(Mandatory=$true)][string]$RunDir)
+    $ProgressPreference = 'SilentlyContinue'
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [Console]::InputEncoding = $utf8NoBom
+    [Console]::OutputEncoding = $utf8NoBom
+    $OutputEncoding = $utf8NoBom
+
+    $configPath = Join-Path $RunDir 'config.json'
+    $promptPath = Join-Path $RunDir 'prompt.txt'
+    $stdoutPath = Join-Path $RunDir 'stdout.jsonl'
+    $stderrPath = Join-Path $RunDir 'stderr.log'
+    $metaPath = Join-Path $RunDir 'meta.json'
+    $donePath = Join-Path $RunDir 'done.json'
+
+    function Write-AtomicUtf8([string]$path, [string]$content) {
+        $tmp = $path + '.tmp'
+        [System.IO.File]::WriteAllText($tmp, $content, $utf8NoBom)
+        if (Test-Path -LiteralPath $path) {
+            [System.IO.File]::Delete($path)
+        }
+        [System.IO.File]::Move($tmp, $path)
+    }
+
+    function Write-Done([int]$rc, [bool]$cancelled = $false) {
+        $epoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $json = (@{ exit_code = $rc; cancelled = $cancelled; finished_at = $epoch } | ConvertTo-Json -Compress)
+        Write-AtomicUtf8 $donePath $json
+    }
+
+    function ConvertTo-Win32Arg([string]$arg) {
+        if ($null -eq $arg -or $arg.Length -eq 0) { return '""' }
+        if ($arg -notmatch '[\s"\\]') { return $arg }
+        $sb = [System.Text.StringBuilder]::new()
+        $null = $sb.Append('"')
+        $bsCount = 0
+        for ($i = 0; $i -lt $arg.Length; $i++) {
+            $ch = $arg[$i]
+            if ($ch -eq '\') {
+                $bsCount++
+            } elseif ($ch -eq '"') {
+                $null = $sb.Append('\', $bsCount * 2 + 1)
+                $null = $sb.Append('"')
+                $bsCount = 0
+            } else {
+                if ($bsCount -gt 0) {
+                    $null = $sb.Append('\', $bsCount)
+                    $bsCount = 0
+                }
+                $null = $sb.Append($ch)
+            }
+        }
+        if ($bsCount -gt 0) {
+            $null = $sb.Append('\', $bsCount * 2)
+        }
+        $null = $sb.Append('"')
+        return $sb.ToString()
+    }
+
+    $outStream = $null
+    $errStream = $null
+    try {
+        $cfg = [System.IO.File]::ReadAllText($configPath, $utf8NoBom) | ConvertFrom-Json
+        $prompt = [System.IO.File]::ReadAllText($promptPath, $utf8NoBom)
+        $agent = [string]$cfg.agent
+        $exe = [string]$cfg.exe
+        $target = [string]$cfg.target
+        $cid = if ($cfg.cid) { [string]$cfg.cid } else { '' }
+        $model = if ($cfg.model) { [string]$cfg.model } else { '' }
+        $effort = if ($cfg.effort) { [string]$cfg.effort } else { '' }
+        $images = @()
+        if ($cfg.images) { $images = @($cfg.images | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+        $addDirs = @()
+        if ($cfg.add_dirs) { $addDirs = @($cfg.add_dirs | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+        if ($cfg.path_env -and [string]$cfg.path_env) {
+            $env:PATH = [string]$cfg.path_env
+        }
+        $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'
+        if (-not $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE) {
+            $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'
+        }
+
+        $cliArgs = [System.Collections.Generic.List[string]]::new()
+        $useStdin = $false
+        if ($agent -eq 'agy') {
+            $cliArgs.Add('--output-format'); $cliArgs.Add('stream-json')
+            if ($cid) { $cliArgs.Add('--conversation'); $cliArgs.Add($cid) }
+            if ($model) { $cliArgs.Add('--model'); $cliArgs.Add($model) }
+            if ($effort) { $cliArgs.Add('--effort'); $cliArgs.Add($effort) }
+            foreach ($d in $addDirs) { $cliArgs.Add('--add-dir'); $cliArgs.Add($d) }
+            $cliArgs.Add('-p'); $cliArgs.Add($prompt)
+            $useStdin = $false
+        } elseif ($agent -eq 'claude') {
+            $cliArgs.Add('-p')
+            $cliArgs.Add('--output-format'); $cliArgs.Add('stream-json')
+            $cliArgs.Add('--verbose')
+            $cliArgs.Add('--include-partial-messages')
+            if ($cid) { $cliArgs.Add('--resume'); $cliArgs.Add($cid) }
+            if ($model) { $cliArgs.Add('--model'); $cliArgs.Add($model) }
+            if ($effort) { $cliArgs.Add('--effort'); $cliArgs.Add($effort) }
+            foreach ($d in $addDirs) { $cliArgs.Add('--add-dir'); $cliArgs.Add($d) }
+            $useStdin = $true
+        } elseif ($agent -eq 'codex') {
+            if ($cid) {
+                $cliArgs.Add('exec'); $cliArgs.Add('resume'); $cliArgs.Add($cid)
+                $cliArgs.Add('--json'); $cliArgs.Add('--skip-git-repo-check')
+            } else {
+                $cliArgs.Add('exec'); $cliArgs.Add('--json'); $cliArgs.Add('--skip-git-repo-check')
+                $cliArgs.Add('-C'); $cliArgs.Add($target)
+            }
+            if ($model) { $cliArgs.Add('-m'); $cliArgs.Add($model) }
+            if ($effort) { $cliArgs.Add('-c'); $cliArgs.Add(('model_reasoning_effort="' + $effort + '"')) }
+            foreach ($img in $images) { $cliArgs.Add('-i'); $cliArgs.Add($img) }
+            $cliArgs.Add('-')
+            $useStdin = $true
+        } else {
+            Write-Done 2 $false
+            exit 2
+        }
+
+        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+        $psi.WorkingDirectory = $target
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+
+        $escapedArgs = ($cliArgs | ForEach-Object { ConvertTo-Win32Arg $_ }) -join ' '
+        if ($exe -match '\.(cmd|bat)$') {
+            $psi.FileName = 'cmd.exe'
+            $psi.Arguments = '/d /c call ' + (ConvertTo-Win32Arg $exe) + ' ' + $escapedArgs
+        } elseif ($exe -match '\.ps1$') {
+            $psi.FileName = 'powershell.exe'
+            $psi.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-Win32Arg $exe) + ' ' + $escapedArgs
+        } else {
+            $psi.FileName = $exe
+            $psi.Arguments = $escapedArgs
+        }
+
+        $outStream = [System.IO.FileStream]::new($stdoutPath, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete, 1)
+        $errStream = [System.IO.FileStream]::new($stderrPath, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete, 1)
+
+        $proc = [System.Diagnostics.Process]::new()
+        $proc.StartInfo = $psi
+        $null = $proc.Start()
+
+        $metaJson = (@{
+            pid = $PID
+            child_pid = $proc.Id
+            started_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        } | ConvertTo-Json -Compress)
+        Write-AtomicUtf8 $metaPath $metaJson
+
+        if ($useStdin) {
+            $promptBytes = $utf8NoBom.GetBytes($prompt)
+            $proc.StandardInput.BaseStream.Write($promptBytes, 0, $promptBytes.Length)
+            $proc.StandardInput.BaseStream.Flush()
+        }
+        $proc.StandardInput.Close()
+
+        $outTask = $proc.StandardOutput.BaseStream.CopyToAsync($outStream, 4096)
+        $errTask = $proc.StandardError.BaseStream.CopyToAsync($errStream, 4096)
+
+        $proc.WaitForExit()
+        try { $outTask.Wait(5000) | Out-Null } catch {}
+        try { $errTask.Wait(5000) | Out-Null } catch {}
+        $outStream.Flush()
+        $errStream.Flush()
+        Write-Done $proc.ExitCode $false
+    } catch {
+        try {
+            $msgBytes = $utf8NoBom.GetBytes($_.Exception.Message + "`n")
+            if ($errStream) {
+                $errStream.Write($msgBytes, 0, $msgBytes.Length)
+                $errStream.Flush()
+            } else {
+                [System.IO.File]::AppendAllText($stderrPath, $_.Exception.Message + "`n", $utf8NoBom)
+            }
+        } catch {}
+        Write-Done 1 $false
+    } finally {
+        if ($outStream) { try { $outStream.Close() } catch {} }
+        if ($errStream) { try { $errStream.Close() } catch {} }
+    }
+    """#
+
+    /// Builds an idempotent detached runner & byte-offset tail command for Windows OpenSSH hosts.
+    public static func remoteRunCommand(
+        for request: ChatableTurnRequest,
+        remoteImagePaths: [String] = [],
+        runID: String = UUID().uuidString.lowercased(),
+        offset: Int64 = 0,
+        attachOnly: Bool = false
+    ) -> String {
+        let cid = request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let model = request.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let effort = request.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let imagesJSON = (try? String(data: JSONSerialization.data(withJSONObject: remoteImagePaths), encoding: .utf8)) ?? "[]"
+        let mode = attachOnly ? "attach" : "start"
+        let workerEncoded = Data(workerScriptSource.utf8).base64EncodedString()
+
+        let agentExpr = WindowsRemoteShell.literalExpression(request.agent.rawValue)
+        let dirExpr = WindowsRemoteShell.literalExpression(request.directory)
+        let cidExpr = WindowsRemoteShell.literalExpression(cid)
+        let imagesExpr = WindowsRemoteShell.literalExpression(imagesJSON)
+        let modelExpr = WindowsRemoteShell.literalExpression(model)
+        let effortExpr = WindowsRemoteShell.literalExpression(effort)
+        let runIDExpr = WindowsRemoteShell.literalExpression(runID)
+        let modeExpr = WindowsRemoteShell.literalExpression(mode)
+        let invalidRunMsg = WindowsRemoteShell.literalExpression("Identifiant de session distante invalide.")
+        let missingRunMsg = WindowsRemoteShell.literalExpression("La session distante n'existe plus sur cette machine.")
+        let unexpectedExitMsg = WindowsRemoteShell.literalExpression("Le processus distant s'est arrete de facon inattendue.")
+
+        let script = """
+        \(WindowsRemoteShell.resolvePathHelper)
+        \(WindowsRemoteShell.resolveAgentHelper)
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        $agent = \(agentExpr)
+        $directory = \(dirExpr)
+        $cid = \(cidExpr)
+        $imagesJson = \(imagesExpr)
+        $model = \(modelExpr)
+        $effort = \(effortExpr)
+        $runId = \(runIDExpr)
+        $offset = [int64]\(max(0, offset))
+        $attachOnly = ((\(modeExpr)) -eq 'attach')
+        $workerB64 = '\(workerEncoded)'
+
+        if ($runId -notmatch '^[a-z0-9-]+$') {
+            [Console]::Error.WriteLine(\(invalidRunMsg))
+            exit 2
+        }
+
+        $runsRoot = Join-Path $HOME '.local\\state\\termish\\chatable-runs'
+        New-Item -ItemType Directory -Path $runsRoot -Force -ErrorAction Stop | Out-Null
+        $runDir = Join-Path $runsRoot $runId
+
+        if (-not $attachOnly) {
+            $cutoff = (Get-Date).AddHours(-24)
+            try {
+                Get-ChildItem -LiteralPath $runsRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                    if ($_.Name -ne $runId) {
+                        $dm = Join-Path $_.FullName 'done.json'
+                        if ((Test-Path -LiteralPath $dm) -and ((Get-Item -LiteralPath $dm).LastWriteTime -lt $cutoff)) {
+                            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                }
+            } catch {}
+        }
+
+        $metaPath = Join-Path $runDir 'meta.json'
+        $donePath = Join-Path $runDir 'done.json'
+        $stdoutPath = Join-Path $runDir 'stdout.jsonl'
+        $stderrPath = Join-Path $runDir 'stderr.log'
+        $promptPath = Join-Path $runDir 'prompt.txt'
+        $lockPath = Join-Path $runDir 'started.lock'
+        $workerPath = Join-Path $runDir 'worker.ps1'
+        $configPath = Join-Path $runDir 'config.json'
+
+        $outRaw = [Console]::OpenStandardOutput()
+
+        function Write-StdoutBytes([byte[]]$bytes, [int]$count) {
+            if ($count -gt 0) {
+                $outRaw.Write($bytes, 0, $count)
+                $outRaw.Flush()
+            }
+        }
+
+        function Read-StderrTail {
+            try {
+                if (-not (Test-Path -LiteralPath $stderrPath)) { return '' }
+                $fs = [System.IO.FileStream]::new($stderrPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+                try {
+                    $len = $fs.Length
+                    $start = [Math]::Max([int64]0, $len - 16384)
+                    $null = $fs.Seek($start, [System.IO.SeekOrigin]::Begin)
+                    $buf = New-Object byte[] ($len - $start)
+                    $read = $fs.Read($buf, 0, $buf.Length)
+                    return $utf8NoBom.GetString($buf, 0, $read).Trim()
+                } finally {
+                    $fs.Close()
+                }
+            } catch {
+                return ''
+            }
+        }
+
+        function Emit-Done([int]$exitCode, [string]$stderrText = '', [bool]$missing = $false) {
+            $payload = (@{
+                __termia_remote_run_done__ = $true
+                exit_code = $exitCode
+                stderr = $stderrText
+                missing = $missing
+            } | ConvertTo-Json -Compress) + "`n"
+            $bytes = $utf8NoBom.GetBytes($payload)
+            Write-StdoutBytes $bytes $bytes.Length
+        }
+
+        if ($attachOnly) {
+            if (-not (Test-Path -LiteralPath $runDir -PathType Container)) {
+                Emit-Done 1 (\(missingRunMsg)) $true
+                exit 0
+            }
+        } else {
+            New-Item -ItemType Directory -Path $runDir -Force -ErrorAction Stop | Out-Null
+            $created = $false
+            try {
+                $lf = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+                $lf.Close()
+                $created = $true
+            } catch [System.IO.IOException] {
+                $created = $false
+            }
+
+            if ($created) {
+                $reader = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8NoBom)
+                $prompt = $reader.ReadToEnd()
+                $target = Resolve-TermiaPath $directory
+                if (-not (Test-Path -LiteralPath $target -PathType Container)) {
+                    Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue
+                    [Console]::Error.WriteLine(('Dossier introuvable : ' + $target))
+                    exit 1
+                }
+                $targetFull = (Get-Item -LiteralPath $target -Force -ErrorAction Stop).FullName
+                $exe = Resolve-TermiaAgent $agent
+                if (-not $exe) {
+                    Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue
+                    [Console]::Error.WriteLine(('La commande `' + $agent + '` est introuvable sur cette machine.'))
+                    exit 127
+                }
+                $images = @()
+                try {
+                    $parsedImages = $imagesJson | ConvertFrom-Json
+                    if ($parsedImages) { $images = @($parsedImages | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+                } catch {}
+                $addDirs = @($images | ForEach-Object { Split-Path -Parent $_ } | Where-Object { $_ } | Sort-Object -Unique)
+
+                [System.IO.File]::WriteAllText($promptPath, $prompt, $utf8NoBom)
+                if (-not (Test-Path -LiteralPath $stdoutPath)) { [System.IO.File]::WriteAllBytes($stdoutPath, [byte[]]@()) }
+                if (-not (Test-Path -LiteralPath $stderrPath)) { [System.IO.File]::WriteAllBytes($stderrPath, [byte[]]@()) }
+                $cfgJson = (@{
+                    agent = $agent
+                    exe = $exe
+                    target = $targetFull
+                    cid = $cid
+                    images = @($images)
+                    add_dirs = @($addDirs)
+                    model = $model
+                    effort = $effort
+                    path_env = $env:PATH
+                } | ConvertTo-Json -Compress -Depth 4)
+                [System.IO.File]::WriteAllText($configPath, $cfgJson, $utf8NoBom)
+                $workerText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($workerB64))
+                [System.IO.File]::WriteAllText($workerPath, $workerText, $utf8NoBom)
+
+                $cmdLine = 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $workerPath + '" "' + $runDir + '"'
+                $spawned = $false
+                try {
+                    $wmiRes = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine } -ErrorAction Stop
+                    if ($wmiRes.ReturnValue -eq 0) { $spawned = $true }
+                } catch {}
+                if (-not $spawned) {
+                    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $workerPath, $runDir) -WindowStyle Hidden | Out-Null
+                }
+
+                $deadline = (Get-Date).AddSeconds(8)
+                while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $metaPath) -and -not (Test-Path -LiteralPath $donePath)) {
+                    Start-Sleep -Milliseconds 30
+                }
+            }
+        }
+
+        $waitDeadline = (Get-Date).AddSeconds(8)
+        while (-not (Test-Path -LiteralPath $stdoutPath) -and -not (Test-Path -LiteralPath $donePath) -and (Get-Date) -lt $waitDeadline) {
+            Start-Sleep -Milliseconds 30
+        }
+
+        $fs = $null
+        $pos = $offset
+        $pending = [System.Collections.Generic.List[byte]]::new()
+        $chunkBuf = New-Object byte[] 65536
+        $lastAlive = Get-Date
+
+        function Drain-Stdout([bool]$final = $false) {
+            if ($null -eq $script:fs -and (Test-Path -LiteralPath $stdoutPath)) {
+                $script:fs = [System.IO.FileStream]::new($stdoutPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+            }
+            if ($null -ne $script:fs) {
+                while ($true) {
+                    $null = $script:fs.Seek($script:pos, [System.IO.SeekOrigin]::Begin)
+                    $read = $script:fs.Read($chunkBuf, 0, $chunkBuf.Length)
+                    if ($read -le 0) { break }
+                    $script:pos += $read
+                    for ($i = 0; $i -lt $read; $i++) {
+                        $b = $chunkBuf[$i]
+                        $pending.Add($b)
+                        if ($b -eq 10) {
+                            $arr = $pending.ToArray()
+                            $pending.Clear()
+                            Write-StdoutBytes $arr $arr.Length
+                        }
+                    }
+                }
+            }
+            if ($final -and $pending.Count -gt 0) {
+                $pending.Add(10)
+                $arr = $pending.ToArray()
+                $pending.Clear()
+                Write-StdoutBytes $arr $arr.Length
+            }
+        }
+
+        try {
+            while ($true) {
+                Drain-Stdout $false
+                if (Test-Path -LiteralPath $donePath) {
+                    Drain-Stdout $true
+                    $rc = 0
+                    try {
+                        $doneInfo = [System.IO.File]::ReadAllText($donePath, $utf8NoBom) | ConvertFrom-Json
+                        $rc = [int]$doneInfo.exit_code
+                    } catch {}
+                    Emit-Done $rc (Read-StderrTail) $false
+                    exit 0
+                }
+                $now = Get-Date
+                if (($now - $lastAlive).TotalSeconds -ge 1.0) {
+                    $lastAlive = $now
+                    if (Test-Path -LiteralPath $metaPath) {
+                        try {
+                            $meta = [System.IO.File]::ReadAllText($metaPath, $utf8NoBom) | ConvertFrom-Json
+                            $wpid = [int]$meta.pid
+                            if ($wpid -gt 0) {
+                                $alive = Get-Process -Id $wpid -ErrorAction SilentlyContinue
+                                if (-not $alive) {
+                                    Start-Sleep -Milliseconds 150
+                                    if (-not (Test-Path -LiteralPath $donePath)) {
+                                        Drain-Stdout $true
+                                        $errText = Read-StderrTail
+                                        if (-not $errText) { $errText = \(unexpectedExitMsg) }
+                                        Emit-Done 1 $errText $false
+                                        exit 0
+                                    }
+                                }
+                            }
+                        } catch {}
+                    }
+                }
+                Start-Sleep -Milliseconds 50
+            }
+        } finally {
+            if ($null -ne $script:fs) { try { $script:fs.Close() } catch {} }
+        }
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Cancels a detached Windows remote run by killing its process tree and writing `done.json`.
+    public static func remoteCancelCommand(runID: String) -> String {
+        let runIDExpr = WindowsRemoteShell.literalExpression(runID)
+        let script = """
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        $runId = \(runIDExpr)
+        if ($runId -notmatch '^[a-z0-9-]+$') { exit 0 }
+        $runDir = Join-Path (Join-Path $HOME '.local\\state\\termish\\chatable-runs') $runId
+        $metaPath = Join-Path $runDir 'meta.json'
+        $donePath = Join-Path $runDir 'done.json'
+        if (-not (Test-Path -LiteralPath $metaPath)) { exit 0 }
+        try {
+            $meta = [System.IO.File]::ReadAllText($metaPath, $utf8NoBom) | ConvertFrom-Json
+            foreach ($p in @($meta.child_pid, $meta.pid)) {
+                if ($p -and ([int]$p) -gt 0) {
+                    & taskkill.exe /PID ([int]$p) /T /F 2>$null | Out-Null
+                }
+            }
+        } catch {}
+        if (-not (Test-Path -LiteralPath $donePath)) {
+            try {
+                $tmp = $donePath + '.tmp'
+                $json = (@{ exit_code = 143; cancelled = $true; finished_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | ConvertTo-Json -Compress)
+                [System.IO.File]::WriteAllText($tmp, $json, $utf8NoBom)
+                [System.IO.File]::Move($tmp, $donePath)
+            } catch {}
+        }
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Uploads a binary attachment from stdin to `$HOME\.local\state\termish\chatable-attachments\<filename>`.
+    public static func uploadImageCommand(filename: String) -> String {
+        let nameExpr = WindowsRemoteShell.literalExpression(filename)
+        let script = """
+        $root = Join-Path $HOME '.local\\state\\termish\\chatable-attachments'
+        New-Item -ItemType Directory -Path $root -Force -ErrorAction Stop | Out-Null
+        $dest = Join-Path $root (\(nameExpr))
+        $inStream = [Console]::OpenStandardInput()
+        $outStream = [System.IO.File]::Open($dest, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write)
+        try {
+            $inStream.CopyTo($outStream)
+        } finally {
+            $outStream.Close()
+        }
+        [Console]::Out.WriteLine($dest)
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Resolves `requestedPath` strictly inside `rootDirectory` on Windows, returning JSON
+    /// `{"directory": "<canonical>", "relative_path": "<rel>"}` or `{"error": "...", "path": "..."}`.
+    public static func resolveRemoteScopeCommand(requestedPath: String?, rootDirectory: String) -> String {
+        let rootExpr = WindowsRemoteShell.literalExpression(rootDirectory)
+        let reqExpr = WindowsRemoteShell.literalExpression((requestedPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+        let script = """
+        \(WindowsRemoteShell.resolvePathHelper)
+        function Normalize-WinDir([string]$p) {
+            $full = [System.IO.Path]::GetFullPath($p)
+            while ($full.Length -gt 3 -and $full.EndsWith('\\')) {
+                $full = $full.Substring(0, $full.Length - 1)
+            }
+            return $full
+        }
+        $rootRaw = \(rootExpr)
+        $req = \(reqExpr)
+        $rootExpanded = Resolve-TermiaPath $rootRaw
+        if (-not (Test-Path -LiteralPath $rootExpanded -PathType Container)) {
+            [Console]::Out.WriteLine((@{ error = 'root_not_found'; path = $rootRaw } | ConvertTo-Json -Compress))
+            exit 0
+        }
+        $root = Normalize-WinDir (Get-Item -LiteralPath $rootExpanded -Force -ErrorAction Stop).FullName
+        if (-not $req -or $req -eq '.') {
+            $candidate = $root
+        } elseif ($req.StartsWith('~') -or $req.StartsWith('%') -or [System.IO.Path]::IsPathRooted($req)) {
+            $candidate = Resolve-TermiaPath $req
+        } else {
+            $candidate = Join-Path $root ($req -replace '/', '\\')
+        }
+        try {
+            $target = Normalize-WinDir $candidate
+        } catch {
+            [Console]::Out.WriteLine((@{ error = 'target_not_found'; path = $(if ($req) { $req } else { '.' }) } | ConvertTo-Json -Compress))
+            exit 0
+        }
+        $rootLower = $root.ToLowerInvariant()
+        $targetLower = $target.ToLowerInvariant()
+        $rootPrefix = if ($rootLower.EndsWith('\\')) { $rootLower } else { $rootLower + '\\' }
+        if ($targetLower -ne $rootLower -and -not $targetLower.StartsWith($rootPrefix)) {
+            [Console]::Out.WriteLine((@{ error = 'outside_root'; path = $(if ($req) { $req } else { $target }) } | ConvertTo-Json -Compress))
+            exit 0
+        }
+        if (-not (Test-Path -LiteralPath $target -PathType Container)) {
+            [Console]::Out.WriteLine((@{ error = 'target_not_found'; path = $(if ($req) { $req } else { '.' }) } | ConvertTo-Json -Compress))
+            exit 0
+        }
+        $targetReal = Normalize-WinDir (Get-Item -LiteralPath $target -Force -ErrorAction Stop).FullName
+        if ($targetReal.ToLowerInvariant() -eq $rootLower) {
+            $rel = '.'
+        } else {
+            $rel = $targetReal.Substring($rootPrefix.Length) -replace '\\\\', '/'
+        }
+        [Console]::Out.WriteLine((@{ directory = $targetReal; relative_path = $rel } | ConvertTo-Json -Compress))
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Discovers immediate project folders under `rootDirectory` on Windows, matching `[CTOProjectEntry]`.
+    public static func discoverRemoteProjectsCommand(rootDirectory: String, maxEntries: Int = 40) -> String {
+        let rootExpr = WindowsRemoteShell.literalExpression(rootDirectory)
+        let script = """
+        \(WindowsRemoteShell.resolvePathHelper)
+        $rootExpanded = Resolve-TermiaPath (\(rootExpr))
+        $limit = \(max(1, maxEntries))
+        $ignored = @('.git','.svn','.hg','node_modules','.build','dist','build','DerivedData','__pycache__','.venv','venv','.next','.nuxt','.turbo')
+        $entries = @()
+        if (Test-Path -LiteralPath $rootExpanded -PathType Container) {
+            $hasGit = [bool](Get-Command git -ErrorAction SilentlyContinue)
+            foreach ($dir in (Get-ChildItem -LiteralPath $rootExpanded -Directory -ErrorAction SilentlyContinue | Sort-Object { $_.Name.ToLowerInvariant() })) {
+                if ($entries.Count -ge $limit) { break }
+                if ($dir.Name.StartsWith('.') -or ($ignored -contains $dir.Name)) { continue }
+                $isGit = Test-Path -LiteralPath (Join-Path $dir.FullName '.git')
+                $branch = $null
+                if ($isGit -and $hasGit) {
+                    try {
+                        $b = (& git -C $dir.FullName rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+                        if ($LASTEXITCODE -eq 0 -and $b) { $branch = $b }
+                    } catch {}
+                }
+                $entries += @{ name = $dir.Name; relativePath = $dir.Name; isGitRepo = $isGit; gitBranch = $branch }
+            }
+        }
+        if ($entries.Count -eq 0) {
+            [Console]::Out.WriteLine('[]')
+        } else {
+            [Console]::Out.WriteLine((ConvertTo-Json -InputObject @($entries) -Compress -Depth 4))
+        }
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Loads `CTO.md` or `AGENTS.md` from a Windows CTO root directory.
+    public static func loadOrchestrationGuideCommand(rootDirectory: String, maxChars: Int = 3000) -> String {
+        let rootExpr = WindowsRemoteShell.literalExpression(rootDirectory)
+        let script = """
+        \(WindowsRemoteShell.resolvePathHelper)
+        $rootExpanded = Resolve-TermiaPath (\(rootExpr))
+        $limit = \(max(1, maxChars))
+        foreach ($name in @('CTO.md', 'AGENTS.md')) {
+            $path = Join-Path $rootExpanded $name
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                try {
+                    $text = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8).Trim()
+                    if ($text) {
+                        if ($text.Length -gt $limit) {
+                            $text = $text.Substring(0, $limit) + "`n... [tronque]"
+                        }
+                        [Console]::Out.WriteLine((@{ filename = $name; content = $text } | ConvertTo-Json -Compress))
+                        exit 0
+                    }
+                } catch {}
+            }
+        }
+        [Console]::Out.WriteLine('{}')
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Creates an isolated CTO Git worktree on Windows.
+    public static func createRemoteWorktreeCommand(
+        targetDirectory: String,
+        tabID: UUID,
+        workerID: UUID,
+        branch: String
+    ) -> String {
+        let targetExpr = WindowsRemoteShell.literalExpression(targetDirectory)
+        let branchExpr = WindowsRemoteShell.literalExpression(branch)
+        let tabStr = tabID.uuidString.lowercased()
+        let workerStr = workerID.uuidString.lowercased()
+        let script = """
+        \(WindowsRemoteShell.resolvePathHelper)
+        try {
+            if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+                throw 'Git est introuvable sur cette machine Windows.'
+            }
+            $target = Resolve-TermiaPath (\(targetExpr))
+            $branch = \(branchExpr)
+            function Invoke-CtoGit([string]$cwd, [string[]]$gargs) {
+                $out = & git -C $cwd @gargs 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                    $msg = ($out | Out-String).Trim()
+                    if (-not $msg) { $msg = 'git error' }
+                    throw $msg
+                }
+                return (($out | Out-String) -replace "`r`n$", '' -replace "`n$", '')
+            }
+            $repo = Invoke-CtoGit $target @('rev-parse', '--show-toplevel')
+            $commit = Invoke-CtoGit $repo @('rev-parse', '--verify', 'HEAD')
+            $prefix = Invoke-CtoGit $target @('rev-parse', '--show-prefix')
+            $dirty = -not [string]::IsNullOrWhiteSpace((Invoke-CtoGit $repo @('status', '--porcelain')))
+            $repoFull = [System.IO.Path]::GetFullPath($repo)
+            $root = Join-Path (Join-Path (Join-Path $HOME '.local\\share\\termish\\cto-worktrees') '\(tabStr)') '\(workerStr)'
+            New-Item -ItemType Directory -Path $root -Force -ErrorAction Stop | Out-Null
+            $dest = Join-Path $root (Split-Path -Leaf $repoFull)
+            $null = Invoke-CtoGit $repoFull @('worktree', 'add', '-b', $branch, '--', $dest, $commit)
+            $eff = $dest
+            if ($prefix) {
+                $rel = $prefix.TrimEnd('/').Replace('/', '\\')
+                if ($rel) { $eff = Join-Path $dest $rel }
+            }
+            [Console]::Out.WriteLine((@{ path = $eff; branch = $branch; source_has_changes = $dirty } | ConvertTo-Json -Compress))
+        } catch {
+            [Console]::Out.WriteLine((@{ error = $_.Exception.Message } | ConvertTo-Json -Compress))
+        }
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Probes which CLI agents are installed and signed in on a Windows SSH host,
+    /// returning the same JSON structure `{agent: [exitCode, output] | null}` as POSIX.
+    public static func agentAvailabilityCommand(statusCommands: [String: [String]]) -> String {
+        let jsonData = (try? JSONSerialization.data(withJSONObject: statusCommands)) ?? Data("{}".utf8)
+        let commandsExpr = WindowsRemoteShell.literalExpression(String(decoding: jsonData, as: UTF8.self))
+        let script = """
+        \(WindowsRemoteShell.resolveAgentHelper)
+        $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'
+        if (-not $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE) { $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1' }
+        $cmds = (\(commandsExpr)) | ConvertFrom-Json
+        $out = @{}
+        foreach ($prop in $cmds.PSObject.Properties) {
+            $agent = $prop.Name
+            $argList = @($prop.Value | ForEach-Object { [string]$_ })
+            $exe = Resolve-TermiaAgent $agent
+            if (-not $exe) {
+                $out[$agent] = $null
+                continue
+            }
+            try {
+                $res = (& $exe @argList 2>&1 | Out-String)
+                $rc = if ($null -eq $LASTEXITCODE) { 0 } else { [int]$LASTEXITCODE }
+                if ($res.Length -gt 4000) { $res = $res.Substring(0, 4000) }
+                $out[$agent] = @($rc, $res)
+            } catch {
+                $out[$agent] = @(0, '')
+            }
+        }
+        [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress -Depth 4))
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Reads agent configuration and model catalogs (`agy`, `claude`, `codex`) on Windows,
+    /// returning the same JSON shape as `ChatableAgentConfigResolver.loadRemote`.
+    public static func agentConfigCommand(for agent: SessionAgent) -> String {
+        let agentExpr = WindowsRemoteShell.literalExpression(agent.rawValue)
+        let script = """
+        \(WindowsRemoteShell.resolveAgentHelper)
+        $agent = \(agentExpr)
+        $out = @{ model = $null; effort = $null; models_raw = '' }
+        if ($agent -eq 'agy') {
+            $path = Join-Path $HOME '.gemini\\antigravity-cli\\settings.json'
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                try {
+                    $data = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                    if ($data.model) { $out['model'] = [string]$data.model }
+                    if ($data.effort) { $out['effort'] = [string]$data.effort }
+                } catch {}
+            }
+            $exe = Resolve-TermiaAgent 'agy'
+            if ($exe) {
+                try {
+                    $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'
+                    if (-not $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE) { $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1' }
+                    $rawModels = (& $exe models 2>$null | Out-String)
+                    if ($LASTEXITCODE -eq 0 -and $rawModels) { $out['models_raw'] = $rawModels }
+                } catch {}
+            }
+        } elseif ($agent -eq 'claude') {
+            $path = Join-Path $HOME '.claude\\settings.json'
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                try {
+                    $data = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                    if ($data.model) { $out['model'] = [string]$data.model }
+                    if ($data.effortLevel) { $out['effort'] = [string]$data.effortLevel }
+                    elseif ($data.reasoningEffort) { $out['effort'] = [string]$data.reasoningEffort }
+                } catch {}
+            }
+        } elseif ($agent -eq 'codex') {
+            $path = Join-Path $HOME '.codex\\config.toml'
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                try { $out['codex_toml'] = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) } catch {}
+            }
+            $cachePath = Join-Path $HOME '.codex\\models_cache.json'
+            if (Test-Path -LiteralPath $cachePath -PathType Leaf) {
+                try {
+                    $cache = [System.IO.File]::ReadAllText($cachePath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                    if ($cache.models) {
+                        $out['codex_models'] = @($cache.models | ForEach-Object {
+                            @{
+                                slug = $_.slug
+                                display_name = $_.display_name
+                                visibility = $_.visibility
+                                supported_reasoning_levels = $_.supported_reasoning_levels
+                            }
+                        })
+                    }
+                } catch {}
+            }
+        }
+        [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress -Depth 6))
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Reads actual used models for remote Windows worker conversations.
+    /// Uses `python3`/`python` with the shared reader when available (covers sqlite for `codex` & `agy`),
+    /// and falls back to pure PowerShell JSONL reading for `claude` if Python is not installed.
+    public static func workerModelReaderCommand(pythonScript: String, arguments: [String]) -> String {
+        let pyExpr = WindowsRemoteShell.literalExpression(pythonScript)
+        let argsJSON = (try? String(data: JSONSerialization.data(withJSONObject: arguments), encoding: .utf8)) ?? "[]"
+        let argsExpr = WindowsRemoteShell.literalExpression(argsJSON)
+        let script = """
+        $keys = @((\(argsExpr)) | ConvertFrom-Json)
+        $py = (Get-Command python3 -ErrorAction SilentlyContinue).Source
+        if (-not $py) { $py = (Get-Command python -ErrorAction SilentlyContinue).Source }
+        if ($py) {
+            try {
+                $pyCode = \(pyExpr)
+                $res = & $py -c $pyCode @keys 2>$null
+                if ($LASTEXITCODE -eq 0 -and $res) {
+                    [Console]::Out.WriteLine(($res | Out-String).Trim())
+                    exit 0
+                }
+            } catch {}
+        }
+        $out = @{}
+        foreach ($key in $keys) {
+            $parts = $key.Split(':', 2)
+            if ($parts.Length -ne 2 -or $parts[0] -ne 'claude') { continue }
+            $cid = $parts[1]
+            $pattern = Join-Path $HOME ('.claude\\projects\\*\\' + $cid + '.jsonl')
+            foreach ($file in (Get-Item -Path $pattern -ErrorAction SilentlyContinue)) {
+                try {
+                    $lines = [System.IO.File]::ReadAllLines($file.FullName, [System.Text.Encoding]::UTF8)
+                    for ($i = $lines.Length - 1; $i -ge 0; $i--) {
+                        if ($lines[$i] -notmatch '"assistant"') { continue }
+                        try {
+                            $entry = $lines[$i] | ConvertFrom-Json
+                            $m = $entry.message.model
+                            if ($entry.type -eq 'assistant' -and -not $entry.isSidechain -and $m -and $m -ne '<synthetic>') {
+                                $out[$key] = @{ model = [string]$m; effort = $entry.effort }
+                                break
+                            }
+                        } catch {}
+                    }
+                } catch {}
+            }
+        }
+        [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress -Depth 4))
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+
+    /// Scans files under a Windows directory for `@` file mentions in Chatable.
+    public static func scanFilesCommand(directory: String, maxFiles: Int = 1200) -> String {
+        let dirExpr = WindowsRemoteShell.literalExpression(directory)
+        let script = """
+        \(WindowsRemoteShell.resolvePathHelper)
+        $root = Resolve-TermiaPath (\(dirExpr))
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { exit 0 }
+        $rootFull = (Get-Item -LiteralPath $root -Force -ErrorAction Stop).FullName.TrimEnd('\\')
+        $limit = \(max(1, maxFiles))
+        $skip = @('.git','.build','node_modules','dist','build','__pycache__','.venv','.next','target')
+        $out = [System.Collections.Generic.List[string]]::new()
+        function Walk-Dir([string]$cur, [int]$depth) {
+            if ($out.Count -ge $limit) { return }
+            foreach ($f in (Get-ChildItem -LiteralPath $cur -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                if ($skip -contains $f.Name) { continue }
+                $rel = $f.FullName.Substring($rootFull.Length + 1) -replace '\\\\', '/'
+                $out.Add($rel)
+                if ($out.Count -ge $limit) { return }
+            }
+            if ($depth -ge 5) { return }
+            foreach ($d in (Get-ChildItem -LiteralPath $cur -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                if (($skip -contains $d.Name) -or ($d.Name.StartsWith('.') -and $d.Name -ne '.github')) { continue }
+                Walk-Dir $d.FullName ($depth + 1)
+                if ($out.Count -ge $limit) { return }
+            }
+        }
+        Walk-Dir $rootFull 0
+        foreach ($line in $out) { [Console]::Out.WriteLine($line) }
+        """
+        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+    }
+}

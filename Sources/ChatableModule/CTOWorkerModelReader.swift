@@ -17,12 +17,25 @@ enum CTOWorkerModelReader {
             let store = AgentSessionModelStore()
             return conversations.reduce(into: [:]) { $0[$1] = store.lastUse(agent: $1.agent, conversationID: $1.id) }
         }
-        if RemoteExecution.isWindows(connection) { return [:] }
         let known = conversations.filter { UUID(uuidString: $0.id) != nil }
         let arguments = known.map { "\($0.agent.rawValue):\($0.id.lowercased())" }
-        guard !arguments.isEmpty, let output = try? RemoteExecution.run(
-            connection, command: ShellQuote.command(["python3", "-c", remoteScript] + arguments), timeout: 20
-        ) else { return [:] }
+        guard !arguments.isEmpty else { return [:] }
+        let output: Data?
+        if RemoteExecution.isWindows(connection, detectIfNeeded: true) {
+            output = try? RemoteExecution.runRaw(
+                connection,
+                command: WindowsRemoteAgentSupport.workerModelReaderCommand(
+                    pythonScript: remoteScript,
+                    arguments: arguments
+                ),
+                timeout: 20
+            )
+        } else {
+            output = try? RemoteExecution.run(
+                connection, command: ShellQuote.command(["python3", "-c", remoteScript] + arguments), timeout: 20
+            )
+        }
+        guard let output else { return [:] }
         return parse(output, conversations: known)
     }
 

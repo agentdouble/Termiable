@@ -636,11 +636,119 @@ public enum CodexStreamEvent: Equatable, Sendable {
     }
 }
 
+// MARK: - AGY Stderr & Background-Task Transcript Recovery
+
+/// Parses live status lines emitted by `agy --output-format stream-json` on stderr.
+public enum ChatableAgyStderrEvent: Equatable, Sendable {
+    /// Emitted when the root agent has finished replying (`PLANNER_RESPONSE`) but `agy` print mode
+    /// keeps waiting because one or more background `run_command`/subagent steps are still `RUNNING`
+    /// (which also holds back stdout emission of the already-written reply behind the running step).
+    case waitingForBackgroundTasks(Int)
+
+    public static func parse(line raw: String) -> ChatableAgyStderrEvent? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let pattern = #"root agent idle;\s*waiting for (\d+) background task\(s\) to finish"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)),
+              match.numberOfRanges >= 2,
+              let countRange = Range(match.range(at: 1), in: trimmed),
+              let count = Int(trimmed[countRange]),
+              count > 0 else {
+            return nil
+        }
+        return .waitingForBackgroundTasks(count)
+    }
+
+    public var activityLabel: String {
+        switch self {
+        case .waitingForBackgroundTasks(let count):
+            return count == 1
+                ? "En attente d’une tâche en arrière-plan…"
+                : "En attente de \(count) tâches en arrière-plan…"
+        }
+    }
+}
+
+/// Reads an already-completed `PLANNER_RESPONSE` from `agy`'s local `transcript.jsonl` when
+/// `agy` print mode withholds stdout emission behind an earlier background step still in `RUNNING`.
+public enum ChatableAgyTranscriptRecovery {
+    public static func defaultBrainDirectory(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> URL {
+        home.appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true)
+    }
+
+    public static func transcriptURL(
+        forConversationID conversationID: String,
+        brainDirectory: URL = defaultBrainDirectory()
+    ) -> URL? {
+        let trimmed = conversationID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard UUID(uuidString: trimmed) != nil else { return nil }
+        return brainDirectory
+            .appendingPathComponent(trimmed, isDirectory: true)
+            .appendingPathComponent(".system_generated/logs/transcript.jsonl", isDirectory: false)
+    }
+
+    /// Returns the next `step_index` boundary before launching a turn, so recovery only reads
+    /// responses created during the current turn.
+    public static func baselineStepIndex(
+        forConversationID conversationID: String?,
+        brainDirectory: URL = defaultBrainDirectory()
+    ) -> Int {
+        guard let conversationID,
+              let url = transcriptURL(forConversationID: conversationID, brainDirectory: brainDirectory),
+              let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) else {
+            return 0
+        }
+        var maxStep = -1
+        for line in text.components(separatedBy: .newlines) where !line.isEmpty {
+            guard let lineData = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let stepIndex = obj["step_index"] as? Int else { continue }
+            if stepIndex > maxStep { maxStep = stepIndex }
+        }
+        return maxStep + 1
+    }
+
+    /// Extracts the latest non-empty `PLANNER_RESPONSE` content with `step_index >= minStepIndex`.
+    public static func latestPlannerResponse(
+        forConversationID conversationID: String,
+        minStepIndex: Int,
+        brainDirectory: URL = defaultBrainDirectory()
+    ) -> String? {
+        guard let url = transcriptURL(forConversationID: conversationID, brainDirectory: brainDirectory),
+              let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        var latest: (stepIndex: Int, content: String)?
+        for line in text.components(separatedBy: .newlines) where !line.isEmpty {
+            guard let lineData = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  (obj["type"] as? String) == "PLANNER_RESPONSE",
+                  let stepIndex = obj["step_index"] as? Int,
+                  stepIndex >= minStepIndex,
+                  let content = obj["content"] as? String else {
+                continue
+            }
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if latest == nil || stepIndex >= latest!.stepIndex {
+                latest = (stepIndex, content)
+            }
+        }
+        return latest?.content
+    }
+}
+
 // MARK: - Unified Local & SSH CLI Runner
 
 /// Executes `agy`, `claude`, or `codex` in streaming NDJSON mode locally or over SSH.
-/// Over SSH, each turn runs inside a detached remote worker (`setsid`) writing `stdout.jsonl`
-/// so closing the Mac or dropping SSH never kills the agent and automatically resumes streaming.
+/// Over SSH, each turn runs inside a detached remote worker (`setsid` on POSIX, WMI detached
+/// PowerShell worker on Windows) writing `stdout.jsonl` so closing the Mac or dropping SSH
+/// never kills the agent and automatically resumes streaming.
 public final class ChatableCLIClient: ChatableAgentRunning {
     public struct RemoteRunDoneSentinel: Equatable, Sendable {
         public let exitCode: Int32
@@ -654,33 +762,46 @@ public final class ChatableCLIClient: ChatableAgentRunning {
     private let resolveExecutable: @Sendable (SessionAgent) -> URL?
     private let baseEnvironment: @Sendable () -> [String: String]
     private let sshProcessFactory: SSHProcessFactory
+    private let usesCustomSSHFactory: Bool
     private let remoteCancelExecutor: RemoteCancelExecutor
     private let reconnectDelays: [TimeInterval]
+    private let agyBrainDirectory: URL
 
     public init(
         resolveExecutable: @escaping @Sendable (SessionAgent) -> URL? = { agent in
             UsageCommand.executable(named: agent.rawValue)
         },
         baseEnvironment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment },
-        sshProcessFactory: @escaping SSHProcessFactory = { connection, remoteCmd in
-            (URL(fileURLWithPath: "/usr/bin/ssh"), connection.arguments(interactive: false) + [remoteCmd])
-        },
-        remoteCancelExecutor: @escaping RemoteCancelExecutor = { connection, runID in
-            DispatchQueue.global(qos: .utility).async {
-                _ = try? RemoteExecution.run(
-                    connection,
-                    command: ChatableCLIClient.remoteCancelCommand(runID: runID),
-                    timeout: 8
-                )
-            }
-        },
-        reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15]
+        sshProcessFactory: SSHProcessFactory? = nil,
+        remoteCancelExecutor: RemoteCancelExecutor? = nil,
+        reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15],
+        agyBrainDirectory: URL = ChatableAgyTranscriptRecovery.defaultBrainDirectory()
     ) {
         self.resolveExecutable = resolveExecutable
         self.baseEnvironment = baseEnvironment
-        self.sshProcessFactory = sshProcessFactory
-        self.remoteCancelExecutor = remoteCancelExecutor
+        self.usesCustomSSHFactory = sshProcessFactory != nil
+        self.sshProcessFactory = sshProcessFactory ?? { connection, remoteCmd in
+            (URL(fileURLWithPath: "/usr/bin/ssh"), connection.arguments(interactive: false) + [remoteCmd])
+        }
+        self.remoteCancelExecutor = remoteCancelExecutor ?? { connection, runID in
+            DispatchQueue.global(qos: .utility).async {
+                if RemoteExecution.isWindows(connection) {
+                    _ = try? RemoteExecution.runRaw(
+                        connection,
+                        command: WindowsRemoteAgentSupport.remoteCancelCommand(runID: runID),
+                        timeout: 8
+                    )
+                } else {
+                    _ = try? RemoteExecution.run(
+                        connection,
+                        command: ChatableCLIClient.remoteCancelCommand(runID: runID),
+                        timeout: 8
+                    )
+                }
+            }
+        }
         self.reconnectDelays = reconnectDelays.isEmpty ? [1] : reconnectDelays
+        self.agyBrainDirectory = agyBrainDirectory
     }
 
     public static func enrichedEnvironment(
@@ -1146,6 +1267,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
     private static func uploadRemoteImages(
         _ localPaths: [String],
         to connection: SSHConnection,
+        isWindows: Bool = false,
         isCancelled: () -> Bool = { false }
     ) throws -> [String] {
         var uploaded: [String] = []
@@ -1155,21 +1277,31 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
             let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased()
             let remoteFilename = "\(UUID().uuidString.lowercased()).\(ext)"
-            let uploadScript = """
-            import os, sys
-            root = os.path.expanduser("~/.local/state/termish/chatable-attachments")
-            os.makedirs(root, mode=0o700, exist_ok=True)
-            dest = os.path.join(root, sys.argv[1])
-            with open(dest, "wb") as f:
-                f.write(sys.stdin.buffer.read())
-            print(dest)
-            """
-            let out = try RemoteExecution.run(
-                connection,
-                command: ShellQuote.command(["python3", "-c", uploadScript, remoteFilename]),
-                timeout: 30,
-                input: data
-            )
+            let out: Data
+            if isWindows {
+                out = try RemoteExecution.runRaw(
+                    connection,
+                    command: WindowsRemoteAgentSupport.uploadImageCommand(filename: remoteFilename),
+                    timeout: 30,
+                    input: data
+                )
+            } else {
+                let uploadScript = """
+                import os, sys
+                root = os.path.expanduser("~/.local/state/termish/chatable-attachments")
+                os.makedirs(root, mode=0o700, exist_ok=True)
+                dest = os.path.join(root, sys.argv[1])
+                with open(dest, "wb") as f:
+                    f.write(sys.stdin.buffer.read())
+                print(dest)
+                """
+                out = try RemoteExecution.run(
+                    connection,
+                    command: ShellQuote.command(["python3", "-c", uploadScript, remoteFilename]),
+                    timeout: 30,
+                    input: data
+                )
+            }
             let remotePath = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if !remotePath.isEmpty {
                 uploaded.append(remotePath)
@@ -1187,8 +1319,10 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         let executableResolver = resolveExecutable
         let envProvider = baseEnvironment
         let sshFactory = sshProcessFactory
+        let customSSH = usesCustomSSHFactory
         let cancelRemote = remoteCancelExecutor
         let backoffDelays = reconnectDelays
+        let brainDir = agyBrainDirectory
 
         DispatchQueue.global(qos: .userInitiated).async {
             let accumulator = ChatableStreamAccumulator(
@@ -1205,6 +1339,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
                     handle: handle,
                     accumulator: accumulator,
                     sshFactory: sshFactory,
+                    usesCustomSSHFactory: customSSH,
                     cancelRemote: cancelRemote,
                     reconnectDelays: backoffDelays,
                     onUpdate: onUpdate,
@@ -1219,6 +1354,8 @@ public final class ChatableCLIClient: ChatableAgentRunning {
                 accumulator: accumulator,
                 executableResolver: executableResolver,
                 envProvider: envProvider,
+                agyBrainDirectory: brainDir,
+                onUpdate: onUpdate,
                 onComplete: onComplete
             )
         }
@@ -1232,6 +1369,8 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         accumulator: ChatableStreamAccumulator,
         executableResolver: @Sendable (SessionAgent) -> URL?,
         envProvider: @Sendable () -> [String: String],
+        agyBrainDirectory: URL,
+        onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
         onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
     ) {
         defer { handle.markFinished() }
@@ -1245,6 +1384,12 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             onComplete(.failure("Dossier introuvable : \(request.directory)"))
             return
         }
+        let baselineStepIndex = request.agent == .agy
+            ? ChatableAgyTranscriptRecovery.baselineStepIndex(
+                forConversationID: request.conversationID,
+                brainDirectory: agyBrainDirectory
+            )
+            : 0
         let built = Self.localArguments(for: request)
         let process = Process()
         process.executableURL = executable
@@ -1300,11 +1445,48 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         }
 
         let stderrCollector = ChatableStderrCollector()
+        var pendingStderr = Data()
+        let isAgy = request.agent == .agy
+        let handleStderrLine: @Sendable (Data) -> Void = { lineData in
+            guard isAgy,
+                  let text = String(data: lineData, encoding: .utf8),
+                  let event = ChatableAgyStderrEvent.parse(line: text) else { return }
+            onUpdate(.activity(event.activityLabel))
+            // `agy` print mode withholds stdout emission of a completed PLANNER_RESPONSE
+            // while an earlier background `run_command` step is still RUNNING. Recover the
+            // reply directly from the local transcript so the user sees it immediately and
+            // does not lose it if they stop or run `/new`.
+            DispatchQueue.global(qos: .utility).async {
+                for attempt in 0..<4 {
+                    if handle.isCancelled { return }
+                    if let cid = accumulator.currentConversationID,
+                       let recovered = ChatableAgyTranscriptRecovery.latestPlannerResponse(
+                           forConversationID: cid,
+                           minStepIndex: baselineStepIndex,
+                           brainDirectory: agyBrainDirectory
+                       ) {
+                        accumulator.applyTranscriptFallback(recovered)
+                        onUpdate(.activity(event.activityLabel))
+                        return
+                    }
+                    if attempt < 3 {
+                        Thread.sleep(forTimeInterval: 0.15)
+                    }
+                }
+            }
+        }
         let stderrReader = StreamingPipeReader(
             pipe: stderrPipe,
             label: "com.agentdouble.termia.chatable.stderr"
         ) { chunk in
             stderrCollector.append(chunk)
+            guard isAgy else { return }
+            pendingStderr.append(chunk)
+            while let newline = pendingStderr.firstIndex(of: 0x0a) {
+                let lineData = Data(pendingStderr[..<newline])
+                pendingStderr.removeSubrange(...newline)
+                handleStderrLine(lineData)
+            }
         }
 
         var pending = Data()
@@ -1327,6 +1509,9 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         if !pending.isEmpty {
             accumulator.handleLine(pending)
         }
+        if isAgy && !pendingStderr.isEmpty {
+            handleStderrLine(pendingStderr)
+        }
 
         if handle.isCancelled {
             onComplete(.cancelled)
@@ -1343,6 +1528,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         handle: ChatableProcessTurnHandle,
         accumulator: ChatableStreamAccumulator,
         sshFactory: SSHProcessFactory,
+        usesCustomSSHFactory: Bool,
         cancelRemote: @escaping RemoteCancelExecutor,
         reconnectDelays: [TimeInterval],
         onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
@@ -1368,10 +1554,11 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             return
         }
 
-        if RemoteExecution.isWindows(valid) {
-            onComplete(.failure(WindowsRemoteShell.unsupportedFeatureMessage(for: "Les agents Chatable distants")))
-            return
-        }
+        let isWindows = RemoteExecution.isWindows(
+            valid,
+            directory: request.directory,
+            detectIfNeeded: !usesCustomSSHFactory
+        )
 
         let requestedRunID = request.runID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let isResumingExisting = (requestedRunID?.isEmpty == false)
@@ -1386,7 +1573,12 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             do {
                 if !request.imagePaths.isEmpty {
                     onUpdate(.activity("Envoi de l’image…"))
-                    remoteImages = try Self.uploadRemoteImages(request.imagePaths, to: valid, isCancelled: { handle.isCancelled })
+                    remoteImages = try Self.uploadRemoteImages(
+                        request.imagePaths,
+                        to: valid,
+                        isWindows: isWindows,
+                        isCancelled: { handle.isCancelled }
+                    )
                     onUpdate(.activity(nil))
                     if handle.isCancelled {
                         onComplete(.cancelled)
@@ -1423,13 +1615,21 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             }
 
             let attachOnly = isResumingExisting || remoteStarted
-            let remoteCmd = Self.remoteCommand(
-                for: request,
-                remoteImagePaths: remoteImages,
-                runID: runID,
-                offset: confirmedOffset,
-                attachOnly: attachOnly
-            )
+            let remoteCmd = isWindows
+                ? WindowsRemoteAgentSupport.remoteRunCommand(
+                    for: request,
+                    remoteImagePaths: remoteImages,
+                    runID: runID,
+                    offset: confirmedOffset,
+                    attachOnly: attachOnly
+                )
+                : Self.remoteCommand(
+                    for: request,
+                    remoteImagePaths: remoteImages,
+                    runID: runID,
+                    offset: confirmedOffset,
+                    attachOnly: attachOnly
+                )
             let launchSpec = sshFactory(valid, remoteCmd)
             let process = Process()
             process.executableURL = launchSpec.executableURL
@@ -1521,7 +1721,8 @@ public final class ChatableCLIClient: ChatableAgentRunning {
                 return
             }
 
-            let sshStderr = stderrCollector.text().trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawSSHStderr = stderrCollector.text().trimmingCharacters(in: .whitespacesAndNewlines)
+            let sshStderr = isWindows ? WindowsRemoteShell.cleanStderr(rawSSHStderr) : rawSSHStderr
             if RemoteReconnectPolicy.isPermanentFailureMessage(sshStderr) {
                 onComplete(.failure(sshStderr))
                 return
@@ -1546,12 +1747,14 @@ public final class ChatableCLIClient: ChatableAgentRunning {
     }
 }
 
-private final class ChatableStreamAccumulator {
+private final class ChatableStreamAccumulator: @unchecked Sendable {
+    private let lock = NSLock()
     private let agent: SessionAgent
     private let onUpdate: @Sendable (ChatableStreamUpdate) -> Void
 
     private var capturedConversationID: String?
     private var accumulatedText: String
+    private var pendingTranscriptFallbackEcho = ""
     private var finalResultSuccess: Bool?
     private var finalResultResponse: String?
     private var finalResultError: String?
@@ -1574,196 +1777,249 @@ private final class ChatableStreamAccumulator {
         self.onUpdate = onUpdate
     }
 
-    private func updateConversationID(_ cid: String?) {
-        guard let cid, !cid.isEmpty, capturedConversationID != cid else { return }
-        capturedConversationID = cid
-        onUpdate(.conversationID(cid))
+    var currentConversationID: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return capturedConversationID
     }
 
-    private func recordModel(_ model: String?) {
+    /// Surfaces a reply recovered from `agy`'s local `transcript.jsonl` while `agy` print mode
+    /// withholds stdout behind an active background task, and remembers it to deduplicate if `agy`
+    /// later emits the same text on stdout once the background task finishes.
+    func applyTranscriptFallback(_ recovered: String) {
+        let trimmed = recovered.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let updates: [ChatableStreamUpdate] = lock.withLock {
+            guard accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return []
+            }
+            accumulatedText = recovered
+            pendingTranscriptFallbackEcho = recovered
+            sawToolSinceLastText = true
+            return [.liveOutput(nil), .textDelta(recovered)]
+        }
+        for u in updates { onUpdate(u) }
+    }
+
+    private func consumeFallbackEcho(from delta: String) -> String {
+        guard !pendingTranscriptFallbackEcho.isEmpty else { return delta }
+        var remainingDelta = delta
+        while !pendingTranscriptFallbackEcho.isEmpty && !remainingDelta.isEmpty {
+            if remainingDelta.first == pendingTranscriptFallbackEcho.first {
+                remainingDelta.removeFirst()
+                pendingTranscriptFallbackEcho.removeFirst()
+            } else {
+                // Diverged from fallback text; stop suppressing.
+                pendingTranscriptFallbackEcho = ""
+                break
+            }
+        }
+        if pendingTranscriptFallbackEcho.isEmpty && remainingDelta == "\n" {
+            // `agy` appends a trailing newline to its delayed `PLANNER_RESPONSE` step_update.
+            return ""
+        }
+        return remainingDelta
+    }
+
+    private func updateConversationIDLocked(_ cid: String?, out: inout [ChatableStreamUpdate]) {
+        guard let cid, !cid.isEmpty, capturedConversationID != cid else { return }
+        capturedConversationID = cid
+        out.append(.conversationID(cid))
+    }
+
+    private func recordModelLocked(_ model: String?, out: inout [ChatableStreamUpdate]) {
         guard let model, model != "<synthetic>", model != reportedModel else { return }
         // Claude announces `claude-opus-5-6[1m]`, then answers as `claude-opus-5-6`.
         if let reportedModel, reportedModel.hasPrefix("\(model)[") { return }
         reportedModel = model
-        onUpdate(.model(model))
+        out.append(.model(model))
     }
 
-    private func recordUsage(_ next: ChatableUsageSummary?) {
+    private func recordUsageLocked(_ next: ChatableUsageSummary?, out: inout [ChatableStreamUpdate]) {
         guard let next, next.hasData else { return }
         capturedUsage = capturedUsage?.merged(with: next) ?? next
         if let merged = capturedUsage {
-            onUpdate(.usage(merged))
+            out.append(.usage(merged))
         }
     }
 
-    private func recordActivityLog(_ label: String?) {
+    private func recordActivityLogLocked(_ label: String?, out: inout [ChatableStreamUpdate]) {
         guard let label, !label.isEmpty, label != lastLoggedActivity else { return }
         lastLoggedActivity = label
-        onUpdate(.activityLog(label))
+        out.append(.activityLog(label))
     }
 
-    private func appendStreamedDelta(_ delta: String) {
+    private func appendStreamedDeltaLocked(_ rawDelta: String, out: inout [ChatableStreamUpdate]) {
+        let delta = consumeFallbackEcho(from: rawDelta)
+        guard !delta.isEmpty else { return }
         if sawToolSinceLastText && !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") && !delta.hasPrefix("\n") {
             accumulatedText.append("\n\n")
-            onUpdate(.textDelta("\n\n"))
+            out.append(.textDelta("\n\n"))
         }
         sawToolSinceLastText = false
         accumulatedText.append(delta)
-        onUpdate(.activity(nil))
-        onUpdate(.liveOutput(nil))
-        onUpdate(.textDelta(delta))
+        out.append(.activity(nil))
+        out.append(.liveOutput(nil))
+        out.append(.textDelta(delta))
     }
 
     func handleLine(_ lineData: Data) {
-        switch agent {
-        case .agy:
-            guard let parsed = ChatableAgyStreamEvent.parse(line: lineData) else { return }
-            switch parsed {
-            case .initialized(let cid, let model):
-                updateConversationID(cid)
-                recordModel(model)
-            case .textDelta(let delta, let cid):
-                updateConversationID(cid)
-                appendStreamedDelta(delta)
-            case .toolActive(let label, let cid):
-                updateConversationID(cid)
-                if !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                onUpdate(.activity(label))
-            case .toolDone(let label, let output, let cid):
-                updateConversationID(cid)
-                if !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                if let output, !output.isEmpty {
-                    onUpdate(.activity(label))
-                    onUpdate(.liveOutput(output))
-                } else {
-                    onUpdate(.activity(nil))
-                }
-            case .questionPrompts(let prompts, let cid):
-                updateConversationID(cid)
-                capturedPrompts = prompts
-                onUpdate(.questionPrompts(prompts))
-            case .usage(let usage, let cid):
-                updateConversationID(cid)
-                recordUsage(usage)
-            case .result(let cid, let status, let response, let error, let usage):
-                updateConversationID(cid)
-                recordUsage(usage)
-                finalResultSuccess = (status == "SUCCESS")
-                finalResultResponse = response
-                finalResultError = error
-            }
-
-        case .claude:
-            let events = ClaudeStreamEvent.parseAll(line: lineData)
-            for parsed in events {
+        let updates: [ChatableStreamUpdate] = lock.withLock {
+            var out: [ChatableStreamUpdate] = []
+            switch agent {
+            case .agy:
+                guard let parsed = ChatableAgyStreamEvent.parse(line: lineData) else { return [] }
                 switch parsed {
-                case .session(let sid):
-                    updateConversationID(sid)
-                case .model(let model):
-                    recordModel(model)
-                case .textDelta(let delta, let sid):
-                    updateConversationID(sid)
-                    claudeStreamedAnyDelta = true
-                    appendStreamedDelta(delta)
-                case .toolActivity(let label, let log, let sid):
-                    updateConversationID(sid)
-                    if label != nil, !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                    onUpdate(.activity(label))
-                    recordActivityLog(log)
-                case .toolOutput(let output, let sid):
-                    updateConversationID(sid)
+                case .initialized(let cid, let model):
+                    updateConversationIDLocked(cid, out: &out)
+                    recordModelLocked(model, out: &out)
+                case .textDelta(let delta, let cid):
+                    updateConversationIDLocked(cid, out: &out)
+                    appendStreamedDeltaLocked(delta, out: &out)
+                case .toolActive(let label, let cid):
+                    updateConversationIDLocked(cid, out: &out)
                     if !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                    onUpdate(.liveOutput(output))
-                case .questionPrompts(let prompts, let sid):
-                    updateConversationID(sid)
-                    capturedPrompts = prompts
-                    onUpdate(.questionPrompts(prompts))
-                case .assistantText(let text, let sid, let usage):
-                    updateConversationID(sid)
-                    recordUsage(usage)
-                    if !claudeStreamedAnyDelta && !text.isEmpty {
-                        if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
-                            accumulatedText.append("\n\n")
-                            onUpdate(.textDelta("\n\n"))
-                        }
-                        sawToolSinceLastText = false
-                        accumulatedText.append(text)
-                        onUpdate(.textDelta(text))
+                    out.append(.activity(label))
+                case .toolDone(let label, let output, let cid):
+                    updateConversationIDLocked(cid, out: &out)
+                    if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                    if let output, !output.isEmpty {
+                        out.append(.activity(label))
+                        out.append(.liveOutput(output))
+                    } else {
+                        out.append(.activity(nil))
                     }
-                case .result(let sid, let isError, let text, let error, let usage):
-                    updateConversationID(sid)
-                    recordUsage(usage)
-                    finalResultSuccess = !isError
-                    if !isError { finalResultResponse = text }
-                    if isError { finalResultError = error }
+                case .questionPrompts(let prompts, let cid):
+                    updateConversationIDLocked(cid, out: &out)
+                    capturedPrompts = prompts
+                    out.append(.questionPrompts(prompts))
+                case .usage(let usage, let cid):
+                    updateConversationIDLocked(cid, out: &out)
+                    recordUsageLocked(usage, out: &out)
+                case .result(let cid, let status, let response, let error, let usage):
+                    updateConversationIDLocked(cid, out: &out)
+                    recordUsageLocked(usage, out: &out)
+                    finalResultSuccess = (status == "SUCCESS")
+                    finalResultResponse = response
+                    finalResultError = error
                 }
-            }
 
-        case .codex:
-            guard let parsed = CodexStreamEvent.parse(line: lineData) else { return }
-            switch parsed {
-            case .threadStarted(let tid):
-                updateConversationID(tid)
-            case .text(let text):
-                if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
-                    accumulatedText.append("\n\n")
-                    onUpdate(.textDelta("\n\n"))
+            case .claude:
+                let events = ClaudeStreamEvent.parseAll(line: lineData)
+                for parsed in events {
+                    switch parsed {
+                    case .session(let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                    case .model(let model):
+                        recordModelLocked(model, out: &out)
+                    case .textDelta(let delta, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        claudeStreamedAnyDelta = true
+                        appendStreamedDeltaLocked(delta, out: &out)
+                    case .toolActivity(let label, let log, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        if label != nil, !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                        out.append(.activity(label))
+                        recordActivityLogLocked(log, out: &out)
+                    case .toolOutput(let output, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                        out.append(.liveOutput(output))
+                    case .questionPrompts(let prompts, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        capturedPrompts = prompts
+                        out.append(.questionPrompts(prompts))
+                    case .assistantText(let text, let sid, let usage):
+                        updateConversationIDLocked(sid, out: &out)
+                        recordUsageLocked(usage, out: &out)
+                        if !claudeStreamedAnyDelta && !text.isEmpty {
+                            if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
+                                accumulatedText.append("\n\n")
+                                out.append(.textDelta("\n\n"))
+                            }
+                            sawToolSinceLastText = false
+                            accumulatedText.append(text)
+                            out.append(.textDelta(text))
+                        }
+                    case .result(let sid, let isError, let text, let error, let usage):
+                        updateConversationIDLocked(sid, out: &out)
+                        recordUsageLocked(usage, out: &out)
+                        finalResultSuccess = !isError
+                        if !isError { finalResultResponse = text }
+                        if isError { finalResultError = error }
+                    }
                 }
-                accumulatedText.append(text)
-                onUpdate(.activity(nil))
-                onUpdate(.liveOutput(nil))
-                onUpdate(.textDelta(text))
-            case .toolActivity(let label, let log):
-                onUpdate(.activity(label))
-                recordActivityLog(log)
-            case .toolOutput(let output):
-                onUpdate(.liveOutput(output))
-            case .turnCompleted(let usage):
-                recordUsage(usage)
-                finalResultSuccess = true
-            case .turnFailed(let msg):
-                finalResultSuccess = false
-                finalResultError = msg
-            case .error(let msg):
-                if finalResultError == nil {
+
+            case .codex:
+                guard let parsed = CodexStreamEvent.parse(line: lineData) else { return [] }
+                switch parsed {
+                case .threadStarted(let tid):
+                    updateConversationIDLocked(tid, out: &out)
+                case .text(let text):
+                    if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
+                        accumulatedText.append("\n\n")
+                        out.append(.textDelta("\n\n"))
+                    }
+                    accumulatedText.append(text)
+                    out.append(.activity(nil))
+                    out.append(.liveOutput(nil))
+                    out.append(.textDelta(text))
+                case .toolActivity(let label, let log):
+                    out.append(.activity(label))
+                    recordActivityLogLocked(log, out: &out)
+                case .toolOutput(let output):
+                    out.append(.liveOutput(output))
+                case .turnCompleted(let usage):
+                    recordUsageLocked(usage, out: &out)
+                    finalResultSuccess = true
+                case .turnFailed(let msg):
+                    finalResultSuccess = false
                     finalResultError = msg
+                case .error(let msg):
+                    if finalResultError == nil {
+                        finalResultError = msg
+                    }
                 }
             }
+            return out
         }
+        for u in updates { onUpdate(u) }
     }
 
     func finish(exitCode: Int32, stderrText: String) -> ChatableTurnOutcome {
-        let succeeded = (finalResultSuccess == true) || (finalResultSuccess == nil && exitCode == 0)
-        if succeeded {
-            let finalText: String
-            if !accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                finalText = accumulatedText
-            } else if let response = finalResultResponse, !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                finalText = response
-            } else {
-                finalText = accumulatedText
+        lock.withLock {
+            let succeeded = (finalResultSuccess == true) || (finalResultSuccess == nil && exitCode == 0)
+            if succeeded {
+                let finalText: String
+                if !accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    finalText = accumulatedText
+                } else if let response = finalResultResponse, !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    finalText = response
+                } else {
+                    finalText = accumulatedText
+                }
+                let finalPrompts = !capturedPrompts.isEmpty
+                    ? capturedPrompts
+                    : ChatableQuestionDetector.detectFallbackChoices(in: finalText)
+                return .success(ChatableTurnResult(
+                    conversationID: capturedConversationID,
+                    responseText: finalText,
+                    usage: capturedUsage,
+                    promptChoices: finalPrompts
+                ))
             }
-            let finalPrompts = !capturedPrompts.isEmpty
-                ? capturedPrompts
-                : ChatableQuestionDetector.detectFallbackChoices(in: finalText)
-            return .success(ChatableTurnResult(
-                conversationID: capturedConversationID,
-                responseText: finalText,
-                usage: capturedUsage,
-                promptChoices: finalPrompts
-            ))
-        }
 
-        if let errorMessage = finalResultError, !errorMessage.isEmpty {
-            return .failure(errorMessage)
-        }
-        if !stderrText.isEmpty {
-            if agent == .agy && AgentUsageSnapshot.isAgySignInMessage(stderrText) {
-                return .failure("Session `agy` non connectée. Authentifie-toi dans un terminal avec `agy`.")
+            if let errorMessage = finalResultError, !errorMessage.isEmpty {
+                return .failure(errorMessage)
             }
-            return .failure(stderrText)
+            if !stderrText.isEmpty {
+                if agent == .agy && AgentUsageSnapshot.isAgySignInMessage(stderrText) {
+                    return .failure("Session `agy` non connectée. Authentifie-toi dans un terminal avec `agy`.")
+                }
+                return .failure(stderrText)
+            }
+            return .failure("`\(agent.rawValue)` s’est terminé avec le code \(exitCode).")
         }
-        return .failure("`\(agent.rawValue)` s’est terminé avec le code \(exitCode).")
     }
 }
 

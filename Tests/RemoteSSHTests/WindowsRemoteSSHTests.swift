@@ -89,6 +89,15 @@ final class WindowsRemoteSSHTests: XCTestCase {
         XCTAssertEqual(RemotePath.lastComponent(of: "C:\\"), "C:\\")
         XCTAssertEqual(RemotePath.lastComponent(of: "\\\\server\\share\\Repo"), "Repo")
         XCTAssertEqual(RemotePath.lastComponent(of: "/home/user/MyApp"), "MyApp")
+
+        XCTAssertTrue(RemotePath.contains(parent: "C:\\Users\\rekta\\Projects\\Jeu1", child: "C:\\Users\\rekta\\Projects\\Jeu1"))
+        XCTAssertTrue(RemotePath.contains(parent: "C:\\Users\\rekta\\Projects\\Jeu1", child: "c:\\users\\rekta\\projects\\jeu1\\Assets"))
+        XCTAssertTrue(RemotePath.contains(parent: "C:\\Users\\rekta\\Projects\\Jeu1\\", child: "C:/Users/rekta/Projects/Jeu1/GDD.md"))
+        XCTAssertFalse(RemotePath.contains(parent: "C:\\Users\\rekta\\Projects\\Jeu1", child: "C:\\Users\\rekta\\Projects\\Jeu10"))
+        XCTAssertFalse(RemotePath.contains(parent: "C:\\Users\\rekta\\Projects\\Jeu1", child: "C:\\Users\\rekta\\Projects\\Jeu1\\..\\Other"))
+        XCTAssertTrue(RemotePath.contains(parent: "/home/agentia/Projects/formable", child: "/home/agentia/Projects/formable/frontend"))
+        XCTAssertFalse(RemotePath.contains(parent: "/home/agentia/Projects/formable", child: "/home/agentia/Projects/formable2"))
+        XCTAssertFalse(RemotePath.contains(parent: "/home/agentia/Projects/formable", child: "/home/agentia/Projects/formable/../secret"))
     }
 
     func testFolderNameValidationForWindowsAndPOSIX() throws {
@@ -280,6 +289,12 @@ final class WindowsRemoteSSHTests: XCTestCase {
         let decodedWin = try XCTUnwrap(WindowsRemoteShell.decodeEncodedCommand(winCmd))
         XCTAssertTrue(decodedWin.contains("Set-Location -LiteralPath $target"))
         XCTAssertTrue(decodedWin.contains("Mimpli remote ready"))
+        XCTAssertTrue(decodedWin.contains("function global:claude"))
+        XCTAssertTrue(decodedWin.contains("function global:codex"))
+        XCTAssertTrue(decodedWin.contains("function global:agy"))
+        XCTAssertTrue(decodedWin.contains("7501;app=$appId"))
+        let curlyQuotes = CharacterSet(charactersIn: "\u{2018}\u{2019}\u{201A}\u{201B}")
+        XCTAssertNil(decodedWin.rangeOfCharacter(from: curlyQuotes))
         XCTAssertTrue(decodedWin.contains(Data("C:\\Users\\rekta\\Projects\\My App".utf8).base64EncodedString()))
 
         let posixConnection = SSHConnection(name: "Linux", host: "ovh3", platform: .posix)

@@ -214,7 +214,9 @@ public final class CTOWorkerManager: @unchecked Sendable {
         if options.computerUse && displayRelative == "Écran" {
             defaultName = "Écran"
         } else if displayRelative == "." {
-            defaultName = URL(fileURLWithPath: resolved.directory).lastPathComponent
+            defaultName = activeConnection != nil
+                ? RemotePath.lastComponent(of: resolved.directory)
+                : URL(fileURLWithPath: resolved.directory).lastPathComponent
         } else {
             defaultName = displayRelative
         }
@@ -316,7 +318,12 @@ public final class CTOWorkerManager: @unchecked Sendable {
         if let connID = options.connectionID {
             let matching = targets.filter { $0.connectionID == connID }
             if let req = options.path?.trimmingCharacters(in: .whitespacesAndNewlines), !req.isEmpty {
-                if let exact = matching.first(where: { req == $0.directory || req.hasPrefix($0.directory.hasSuffix("/") ? $0.directory : $0.directory + "/") || req == $0.label || req.hasPrefix($0.label + "/") }) {
+                if let exact = matching.first(where: {
+                    RemotePath.contains(parent: $0.directory, child: req)
+                        || req.caseInsensitiveCompare($0.label) == .orderedSame
+                        || req.lowercased().hasPrefix($0.label.lowercased() + "/")
+                        || req.lowercased().hasPrefix($0.label.lowercased() + "\\")
+                }) {
                     let sub = stripLabelPrefix(req, label: exact.label)
                     let conn = try resolveConnection(for: exact)
                     return (exact, exact.directory, sub, conn)
@@ -335,13 +342,13 @@ public final class CTOWorkerManager: @unchecked Sendable {
                     let conn = try resolveConnection(for: target)
                     return (target, target.directory, ".", conn)
                 }
-                if req.lowercased().hasPrefix(target.label.lowercased() + "/") {
+                if req.lowercased().hasPrefix(target.label.lowercased() + "/")
+                    || req.lowercased().hasPrefix(target.label.lowercased() + "\\") {
                     let sub = String(req.dropFirst(target.label.count + 1))
                     let conn = try resolveConnection(for: target)
                     return (target, target.directory, sub, conn)
                 }
-                let dirPrefix = target.directory.hasSuffix("/") ? target.directory : target.directory + "/"
-                if req == target.directory || req.hasPrefix(dirPrefix) {
+                if RemotePath.contains(parent: target.directory, child: req) {
                     let conn = try resolveConnection(for: target)
                     return (target, target.directory, req, conn)
                 }
@@ -363,7 +370,8 @@ public final class CTOWorkerManager: @unchecked Sendable {
 
     private func stripLabelPrefix(_ path: String, label: String) -> String {
         if path.caseInsensitiveCompare(label) == .orderedSame { return "." }
-        if path.lowercased().hasPrefix(label.lowercased() + "/") {
+        if path.lowercased().hasPrefix(label.lowercased() + "/")
+            || path.lowercased().hasPrefix(label.lowercased() + "\\") {
             return String(path.dropFirst(label.count + 1))
         }
         return path

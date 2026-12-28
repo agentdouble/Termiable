@@ -27,6 +27,23 @@ public enum WindowsRemoteShell {
     }
     """
 
+    /// Shared PowerShell helper resolving a CLI agent executable (`claude`, `agy`, `codex`)
+    /// preferring native `.exe` over `.cmd`/`.bat` and `.ps1` wrappers.
+    public static let resolveAgentHelper = """
+    function Resolve-TermiaAgent([string]$agentName) {
+        $all = @(Get-Command $agentName -CommandType Application,ExternalScript -All -ErrorAction SilentlyContinue | Where-Object { $_.Source })
+        $exe = $all | Where-Object { $_.Source -match '\\.exe$' } | Select-Object -First 1
+        if ($exe) { return $exe.Source }
+        $cmd = $all | Where-Object { $_.Source -match '\\.(cmd|bat)$' } | Select-Object -First 1
+        if ($cmd) { return $cmd.Source }
+        $ps1 = $all | Where-Object { $_.Source -match '\\.ps1$' } | Select-Object -First 1
+        if ($ps1) { return $ps1.Source }
+        $any = $all | Select-Object -First 1
+        if ($any) { return $any.Source }
+        return $null
+    }
+    """
+
     /// Embeds an arbitrary string inside PowerShell using Base64 UTF-8 decoding.
     /// Completely immune to quoting, Unicode curly quotes, `$` interpolation, backticks,
     /// and newlines in PowerShell 5.1+.
@@ -133,7 +150,8 @@ public enum WindowsRemoteShell {
     }
 
     /// Opens an interactive PowerShell session positioned in `directory` without requiring
-    /// `tmux` or POSIX `session.sh`.
+    /// `tmux` or POSIX `session.sh`. Defines lightweight agent wrappers (`claude`, `codex`, `agy`)
+    /// so interactive agents emit OSC 7501 status and appear in Termiable's Agents panel.
     public static func interactiveTerminalCommand(directory: String) -> String {
         let dirExpr = literalExpression(directory)
         let script = """
@@ -141,6 +159,25 @@ public enum WindowsRemoteShell {
         $env:TERM_PROGRAM = 'Mimpli'
         $env:COLORTERM = 'truecolor'
         \(resolvePathHelper)
+        \(resolveAgentHelper)
+        function Invoke-TermiaInteractiveAgent([string]$cmdName, [string]$appId, [object[]]$agentArgs) {
+            $exe = Resolve-TermiaAgent $cmdName
+            if (-not $exe) {
+                Write-Error ("La commande '" + $cmdName + "' est introuvable sur cette machine.")
+                return
+            }
+            $esc = [char]27
+            $bel = [char]7
+            [Console]::Write("$esc]7501;app=$appId:state=working$bel")
+            try {
+                & $exe @agentArgs
+            } finally {
+                [Console]::Write("$esc]7501;app=$appId:state=clear$bel")
+            }
+        }
+        function global:claude { Invoke-TermiaInteractiveAgent 'claude' 'claude' $args }
+        function global:codex { Invoke-TermiaInteractiveAgent 'codex' 'codex' $args }
+        function global:agy { Invoke-TermiaInteractiveAgent 'agy' 'antigravity' $args }
         $target = Resolve-TermiaPath (\(dirExpr))
         if (Test-Path -LiteralPath $target -PathType Container) {
             try { Set-Location -LiteralPath $target -ErrorAction Stop } catch {}

@@ -517,14 +517,23 @@ public enum CTOScopeResolver {
         rel = "." if target == root else os.path.relpath(target, root)
         print(json.dumps({"directory": target, "relative_path": rel}))
         """
-        if RemoteExecution.isWindows(connection) {
-            throw RemoteFailure(WindowsRemoteShell.unsupportedFeatureMessage(for: "La résolution distante CTO"))
+        let raw: Data
+        if RemoteExecution.isWindows(connection, directory: rootDirectory, detectIfNeeded: true) {
+            raw = try RemoteExecution.runRaw(
+                connection,
+                command: WindowsRemoteAgentSupport.resolveRemoteScopeCommand(
+                    requestedPath: trimmed,
+                    rootDirectory: rootDirectory
+                ),
+                timeout: 15
+            )
+        } else {
+            raw = try RemoteExecution.run(
+                connection,
+                command: ShellQuote.command(["python3", "-c", script, rootDirectory, trimmed]),
+                timeout: 15
+            )
         }
-        let raw = try RemoteExecution.run(
-            connection,
-            command: ShellQuote.command(["python3", "-c", script, rootDirectory, trimmed]),
-            timeout: 15
-        )
         guard let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
             throw CTOScopeError.targetNotFound(trimmed.isEmpty ? "." : trimmed)
         }
@@ -600,12 +609,24 @@ public enum CTOScopeResolver {
                 entries.append({"name": name, "relativePath": name, "isGitRepo": is_git, "gitBranch": branch})
         print(json.dumps(entries))
         """
-        guard !RemoteExecution.isWindows(connection),
-              let raw = try? RemoteExecution.run(
-            connection,
-            command: ShellQuote.command(["python3", "-c", script, rootDirectory, String(maxEntries)]),
-            timeout: 12
-        ),
+        let raw: Data?
+        if RemoteExecution.isWindows(connection, directory: rootDirectory, detectIfNeeded: true) {
+            raw = try? RemoteExecution.runRaw(
+                connection,
+                command: WindowsRemoteAgentSupport.discoverRemoteProjectsCommand(
+                    rootDirectory: rootDirectory,
+                    maxEntries: maxEntries
+                ),
+                timeout: 12
+            )
+        } else {
+            raw = try? RemoteExecution.run(
+                connection,
+                command: ShellQuote.command(["python3", "-c", script, rootDirectory, String(maxEntries)]),
+                timeout: 12
+            )
+        }
+        guard let raw,
               let decoded = try? JSONDecoder().decode([CTOProjectEntry].self, from: raw) else {
             return []
         }
@@ -716,16 +737,25 @@ public enum CTOScopeResolver {
         except Exception as exc:
             print(json.dumps({"error": str(exc)}))
         """
-        if RemoteExecution.isWindows(connection) {
-            throw CTOScopeError.worktreeCreationFailed(
-                WindowsRemoteShell.unsupportedFeatureMessage(for: "Les worktrees CTO distants")
+        let raw: Data
+        if RemoteExecution.isWindows(connection, directory: targetDirectory, detectIfNeeded: true) {
+            raw = try RemoteExecution.runRaw(
+                connection,
+                command: WindowsRemoteAgentSupport.createRemoteWorktreeCommand(
+                    targetDirectory: targetDirectory,
+                    tabID: tabID,
+                    workerID: workerID,
+                    branch: branch
+                ),
+                timeout: 45
+            )
+        } else {
+            raw = try RemoteExecution.run(
+                connection,
+                command: ShellQuote.command(["python3", "-c", script, targetDirectory, tabID.uuidString.lowercased(), workerID.uuidString.lowercased(), branch]),
+                timeout: 45
             )
         }
-        let raw = try RemoteExecution.run(
-            connection,
-            command: ShellQuote.command(["python3", "-c", script, targetDirectory, tabID.uuidString.lowercased(), workerID.uuidString.lowercased(), branch]),
-            timeout: 45
-        )
         guard let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
             throw CTOScopeError.worktreeCreationFailed("Réponse distante invalide.")
         }
@@ -794,12 +824,24 @@ public enum CTOScopeResolver {
                     pass
         print(json.dumps({}))
         """
-        guard !RemoteExecution.isWindows(connection),
-              let raw = try? RemoteExecution.run(
-            connection,
-            command: ShellQuote.command(["python3", "-c", script, rootDirectory, String(maxChars)]),
-            timeout: 8
-        ),
+        let raw: Data?
+        if RemoteExecution.isWindows(connection, directory: rootDirectory, detectIfNeeded: true) {
+            raw = try? RemoteExecution.runRaw(
+                connection,
+                command: WindowsRemoteAgentSupport.loadOrchestrationGuideCommand(
+                    rootDirectory: rootDirectory,
+                    maxChars: maxChars
+                ),
+                timeout: 8
+            )
+        } else {
+            raw = try? RemoteExecution.run(
+                connection,
+                command: ShellQuote.command(["python3", "-c", script, rootDirectory, String(maxChars)]),
+                timeout: 8
+            )
+        }
+        guard let raw,
               let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
               let filename = dict["filename"] as? String,
               let content = dict["content"] as? String,
@@ -1083,7 +1125,7 @@ public enum CTOPromptBuilder {
             - Arrêter un agent en cours :
               `mimpli call cto_worker_stop '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>"}'`
 
-            IMPORTANT : `cto_worker_spawn` et `cto_worker_send` lancent les agents en arrière-plan et reviennent tout de suite. N’attends pas dans une boucle `sleep` : informe l’utilisateur de ce que tu as lancé. Termiable te réveillera automatiquement avec le résultat dès qu’un agent termine.
+            IMPORTANT : `cto_worker_spawn` et `cto_worker_send` lancent les agents en arrière-plan (en local comme en SSH macOS/Linux/Windows) et reviennent tout de suite. N’attends pas dans une boucle `sleep` et ne lance jamais de tâche longue en arrière-plan via ton propre outil shell/`ssh` (cela bloque la fin de ton tour) : délègue toujours via `cto_worker_spawn`, puis informe l’utilisateur. Termiable te réveillera automatiquement avec le résultat dès qu’un agent termine.
             """
         }
 

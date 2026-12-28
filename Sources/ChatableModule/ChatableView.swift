@@ -1184,7 +1184,7 @@ public final class ChatableView: NSView {
         let isEmpty = transcript.messages.isEmpty
         emptyStateView.isHidden = !isEmpty
         transcriptView.isHidden = isEmpty
-        resetButton.isEnabled = !isEmpty || isRunning || !(ctoManager?.workers.isEmpty ?? true)
+        resetButton.isEnabled = !isEmpty || isRunning
 
         guard isEmpty else { return }
         emptyTitle.stringValue = state.mode == .cto ? "Que veux-tu faire avancer ?" : state.folderName
@@ -2172,7 +2172,6 @@ public final class ChatableView: NSView {
 
     @objc func resetTapped() {
         stopCurrentTurn()
-        stopAllWorkers()
         activeWorkerPopover?.close()
         archiveCurrentConversation()
         let droppedQueuedAttachments = queuedPrompts.flatMap(\.attachments)
@@ -2185,13 +2184,34 @@ public final class ChatableView: NSView {
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
         ctoSystemPromptSentForAgents.removeAll()
-        ctoManager?.replaceWorkers([])
-        transcript = ChatableTranscriptDocument()
+        ctoCompletionDebounceWork?.cancel()
+        ctoCompletionDebounceWork = nil
+        pendingCTOWorkerCompletions.removeAll()
+        voiceEngine?.cancelCurrentReply()
+        voiceEngine?.setCTOThinking(false)
+        // In CTO mode, `/new` starts a fresh orchestrator conversation while preserving
+        // active and recent workers so running tasks stay attached, visible, and resumable.
+        let preservedWorkers: [CTOWorkerRecord]
+        if state.mode == .cto {
+            preservedWorkers = ctoManager?.workers ?? transcript.ctoWorkers ?? []
+        } else {
+            stopAllWorkers()
+            ctoManager?.replaceWorkers([])
+            preservedWorkers = []
+        }
+        transcript = ChatableTranscriptDocument(
+            ctoWorkers: preservedWorkers.isEmpty ? nil : preservedWorkers
+        )
         saveTranscript()
         state.conversationIDs = [:]
         state.title = nil
         refreshUsageIndicator()
         setAgentState(.idle)
+        if state.mode == .cto {
+            syncWorkerViews(preservedWorkers)
+            onStatusChanged?(programStatus)
+            onWorkersChanged?(preservedWorkers)
+        }
         onStateChanged?(state)
         transcriptView.followsEnd = true
         rebuildTranscript()
@@ -2294,7 +2314,7 @@ public final class ChatableView: NSView {
                 }
             }
         }
-        resetButton.isEnabled = !transcript.messages.isEmpty || isRunning || !workers.isEmpty
+        resetButton.isEnabled = !transcript.messages.isEmpty || isRunning
         if let inspector = activeWorkerInspector,
            let latest = workers.first(where: { $0.id == inspector.worker.id }) {
             inspector.update(worker: latest)

@@ -122,7 +122,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var folderName: String {
         let trimmed = directory.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "Chatable" }
-        let name = URL(fileURLWithPath: trimmed).lastPathComponent
+        let name = RemotePath.lastComponent(of: trimmed)
         return name.isEmpty || name == "/" ? trimmed : name
     }
 

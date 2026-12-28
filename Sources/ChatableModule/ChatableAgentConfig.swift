@@ -169,12 +169,21 @@ public enum ChatableAgentConfigResolver {
                 pass
         print(json.dumps(out))
         """
-        guard !RemoteExecution.isWindows(connection),
-              let raw = try? RemoteExecution.run(
-            connection,
-            command: ShellQuote.command(["python3", "-c", script, agent.rawValue]),
-            timeout: 10
-        ),
+        let raw: Data?
+        if RemoteExecution.isWindows(connection, detectIfNeeded: true) {
+            raw = try? RemoteExecution.runRaw(
+                connection,
+                command: WindowsRemoteAgentSupport.agentConfigCommand(for: agent),
+                timeout: 12
+            )
+        } else {
+            raw = try? RemoteExecution.run(
+                connection,
+                command: ShellQuote.command(["python3", "-c", script, agent.rawValue]),
+                timeout: 10
+            )
+        }
+        guard let raw,
               let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
             let fallbackModels: [ChatableModelOption]
             if agent == .claude {

@@ -1,4 +1,5 @@
 import Foundation
+import RemoteSSH
 
 /// Scope of the CTO view: the enabled projects stand side by side, without any folder of its own around them.
 enum CTOProjectScope {
@@ -57,17 +58,25 @@ enum CTOProjectScope {
 
     private static func cleaned(_ path: String?) -> String? {
         var value = (path ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        while value.hasPrefix("./") { value.removeFirst(2) }
-        while value.count > 1, value.hasSuffix("/") { value.removeLast() }
+        while value.hasPrefix("./") || value.hasPrefix(".\\") { value.removeFirst(2) }
+        while value.count > 1, (value.hasSuffix("/") || (value.hasSuffix("\\") && value.count > 3)) {
+            value.removeLast()
+        }
         return value.isEmpty || value == "." ? nil : value
     }
 
-    private static func isAbsolute(_ path: String) -> Bool { path.hasPrefix("/") || path.hasPrefix("~") }
+    private static func isAbsolute(_ path: String) -> Bool {
+        path.hasPrefix("/") || path.hasPrefix("~") || RemotePath.isWindowsPath(path)
+    }
 
     private static func subpath(of request: String, under name: String) -> String? {
         if request.caseInsensitiveCompare(name) == .orderedSame { return "." }
-        guard request.lowercased().hasPrefix(name.lowercased() + "/") else { return nil }
-        return String(request.dropFirst(name.count + 1))
+        let lowerReq = request.lowercased()
+        let lowerName = name.lowercased()
+        if lowerReq.hasPrefix(lowerName + "/") || lowerReq.hasPrefix(lowerName + "\\") {
+            return String(request.dropFirst(name.count + 1))
+        }
+        return nil
     }
 
     // MARK: Prompt
@@ -98,7 +107,7 @@ enum CTOProjectScope {
 public extension CTOScopeTarget {
     /// Last component of the folder, without its machine.
     var folderName: String {
-        let name = URL(fileURLWithPath: location.path).lastPathComponent
+        let name = isRemote ? RemotePath.lastComponent(of: location.path) : URL(fileURLWithPath: location.path).lastPathComponent
         return name.isEmpty ? directory : name
     }
 
@@ -114,12 +123,16 @@ public extension CTOScopeTarget {
 extension CTOScopeTarget {
     /// A remote path is compared as written: only its machine can resolve links.
     func contains(_ path: String) -> Bool {
+        if isRemote {
+            return RemotePath.contains(parent: location.path, child: path)
+        }
+        if RemotePath.isWindowsPath(path) {
+            return false
+        }
         func canonical(_ path: String) -> String {
-            guard !isRemote else { return path }
-            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath).resolvingSymlinksInPath().standardizedFileURL.path
+            URL(fileURLWithPath: (path as NSString).expandingTildeInPath).resolvingSymlinksInPath().standardizedFileURL.path
         }
         let root = canonical(location.path), candidate = canonical(path)
-        guard !isRemote || !candidate.split(separator: "/").contains("..") else { return false }
         return candidate == root || candidate.hasPrefix(root == "/" ? root : root + "/")
     }
 }

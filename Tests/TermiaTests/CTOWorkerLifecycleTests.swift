@@ -164,6 +164,71 @@ final class CTOWorkerLifecycleTests: XCTestCase {
         XCTAssertEqual(manager.worker(id: worker.id)?.lifecycle, .closed)
     }
 
+    // MARK: /new preserves active and recent workers
+
+    func testNewConversationInCTOPreservesRunningAndRecentWorkersAndReattachesToNextTurn() throws {
+        let (view, client, store) = try makeView()
+
+        // Spawn three workers: one stays running, one finishes (closed), one errors (attention).
+        let runningWorker = try view.ctoSpawnWorker(.init(name: "Jeu1 · Blender", path: "app", prompt: "Crée l’arène", agent: .claude))
+        let closedWorker = try view.ctoSpawnWorker(.init(name: "Lumiable · identité", path: "bin", prompt: "Configure Lumi", agent: .agy))
+        let erroredWorker = try view.ctoSpawnWorker(.init(name: "Tests · lint", path: "app", prompt: "Lance lint", agent: .codex))
+        XCTAssertEqual(client.turns.count, 3)
+
+        client.turns[1].onComplete(.success(.init(conversationID: "closed-conv-1", responseText: "Identité configurée.")))
+        client.turns[2].onComplete(.failure("Timeout réseau"))
+        settle()
+
+        // Have an active conversation message in CTO before running /new.
+        view.submit(prompt: "Où en sont les agents ?")
+        XCTAssertEqual(client.turns.count, 4)
+        client.turns[3].onComplete(.success(.init(conversationID: "cto-old-conv", responseText: "En cours.")))
+        settle()
+        XCTAssertEqual(view.state.conversationID(for: .claude), "cto-old-conv")
+
+        // Run `/new` in CTO.
+        view.submit(prompt: "/new")
+        settle()
+
+        // Conversation is fresh, previous conversation was archived, but NO worker was killed or lost.
+        XCTAssertTrue(view.transcript.messages.isEmpty)
+        XCTAssertNil(view.state.conversationID(for: .claude))
+        XCTAssertFalse(client.turns[0].handle.cancelled, "Running worker must NOT be cancelled on /new")
+        XCTAssertEqual(view.ctoListWorkers().count, 3)
+        XCTAssertEqual(view.ctoListWorkers().first(where: { $0.id == runningWorker.id })?.status, .running)
+        XCTAssertEqual(view.ctoListWorkers().first(where: { $0.id == closedWorker.id })?.lifecycle, .closed)
+        XCTAssertEqual(view.ctoListWorkers().first(where: { $0.id == erroredWorker.id })?.lifecycle, .attention)
+        XCTAssertEqual(store.load().ctoWorkers?.count, 3, "Preserved workers must remain persisted on disk after /new")
+        XCTAssertFalse(view.activeWorkersBar.isHidden, "Active workers bar must remain visible after /new")
+        XCTAssertEqual(view.activeWorkersBar.cards.map(\.worker.id), [runningWorker.id, erroredWorker.id])
+        XCTAssertFalse(view.closedWorkersButton.isHidden, "Recent closed workers must remain accessible after /new")
+
+        // Next user prompt in the fresh CTO conversation includes all preserved workers in its roster.
+        let turnsBeforeFreshPrompt = client.turns.count
+        view.submit(prompt: "Fais le point sur mes agents")
+        XCTAssertEqual(client.turns.count, turnsBeforeFreshPrompt + 1)
+        let freshTurn = try XCTUnwrap(client.turns.last)
+        let freshPrompt = freshTurn.request.prompt
+        XCTAssertTrue(freshPrompt.contains(runningWorker.id.uuidString))
+        XCTAssertTrue(freshPrompt.contains(closedWorker.id.uuidString))
+        XCTAssertTrue(freshPrompt.contains(erroredWorker.id.uuidString))
+        freshTurn.onComplete(.success(.init(conversationID: "cto-new-conv", responseText: "Tout est suivi.")))
+        settle()
+
+        // Resuming a preserved closed worker from the new CTO session keeps its conversation ID.
+        let resumed = try view.ctoSendToWorker(id: closedWorker.id, prompt: "Ajoute un test")
+        XCTAssertEqual(resumed.status, .running)
+        XCTAssertEqual(client.turns.last?.request.conversationID, "closed-conv-1")
+
+        // When the worker that was already running before `/new` finishes, it still updates and notifies the new CTO session.
+        view.ctoCompletionDebounceInterval = 0.02
+        client.turns[0].onComplete(.success(.init(conversationID: "run-conv-1", responseText: "Arène prête.")))
+        XCTAssertTrue(waitUntil(2.0) {
+            view.ctoListWorkers().first(where: { $0.id == runningWorker.id })?.status == .done
+                && view.transcript.messages.contains(where: { $0.role == .system && $0.text.contains("Jeu1 · Blender") })
+        }, "Running worker finishing after /new must report back to the new CTO session")
+    }
+
     // MARK: Persistence
 
     func testWorkersSavedBeforeClosingExistedAreSortedCorrectly() throws {

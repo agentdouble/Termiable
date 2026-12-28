@@ -1,5 +1,6 @@
 import AppKit
-import ChatableModule
+@testable import ChatableModule
+import RemoteSSH
 import TerminalCore
 import XCTest
 @testable import Termia
@@ -236,5 +237,103 @@ final class CTOSidebarAgentsTests: XCTestCase {
         XCTAssertTrue(controller.isSelected(loadedA))
         XCTAssertEqual(loadedA.selectedChatableTabID, ctoTab.id)
         XCTAssertEqual(chat.focusedWorkerID, worker.id)
+    }
+
+    func testNewInCTOKeepsWorkersVisibleInSidebarAndWindowsRemoteWorkerIsReferenced() throws {
+        _ = NSApplication.shared
+        let root = try makeRoot()
+        let winConn = SSHConnection(
+            name: "windows",
+            host: "windows.invalid",
+            user: "rekta",
+            projectsRoot: "~/Projects",
+            platform: .windows
+        )
+        let winProject = WorkspaceProject(path: "C:\\Users\\rekta\\Projects\\Jeu1", connectionID: winConn.id)
+        let localProject = WorkspaceProject(path: root.appendingPathComponent("app").path)
+        let session = SessionRecord(title: "Terminal")
+        localProject.sessions = [session]
+        var doc = WorkspaceDocument()
+        doc.connections = [winConn]
+        doc.projects = [localProject, winProject]
+        doc.selectedSessionID = session.id
+
+        let suite = "Mimpli.CTOSidebarWinAndNew.\(UUID())"
+        suites.append(suite)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        try store.save(doc)
+
+        let controller = WorkspaceController(settings: settings, store: store)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        defer {
+            controller.stopAll()
+            window.close()
+        }
+        controller.loadProjects()
+        window.layoutIfNeeded()
+
+        controller.openCTO()
+        let chat = try XCTUnwrap(controller.detail.cto.chat)
+        let client = CTOAgentsStubClient()
+        chat.agentClient = client
+        chat.ctoCompletionDebounceInterval = 60
+        chat.ctoManager?.resolveRemoteFolder = { requested, rootDir, _ in
+            guard let req = requested, !req.isEmpty, req != "." else {
+                return (rootDir, ".")
+            }
+            return (rootDir + "\\" + req.replacingOccurrences(of: "/", with: "\\"), req)
+        }
+        for project in controller.document.projects {
+            controller.toggleCTOScope(of: project)
+        }
+
+        // Spawn a Windows SSH worker targeting windows:Jeu1.
+        let winTarget = try XCTUnwrap(chat.state.ctoTargets?.first(where: { $0.connectionID == winConn.id }))
+        let winWorker = try chat.ctoSpawnWorker(.init(
+            name: "Jeu1 · prototype Battlerite",
+            path: ".",
+            prompt: "Crée le prototype",
+            agent: .claude,
+            targetID: winTarget.id
+        ))
+        window.layoutIfNeeded()
+
+        // Verify the Windows worker is referenced in the sidebar Agents panel with machine + project name.
+        let itemsBeforeNew = controller.sidebar.agentsPanel.visibleRowItems
+        let winRowBefore = try XCTUnwrap(itemsBeforeNew.first(where: { $0.id == winWorker.id }))
+        XCTAssertEqual(winRowBefore.title, "Jeu1 · prototype Battlerite")
+        XCTAssertEqual(winRowBefore.machineName, "windows")
+        XCTAssertEqual(winRowBefore.connectionID, winConn.id)
+        XCTAssertEqual(winRowBefore.projectName, "Jeu1")
+        XCTAssertEqual(winRowBefore.state, .working)
+        XCTAssertTrue(winRowBefore.isCTOWorker)
+
+        // Now run `/new` in CTO: the Windows worker must remain alive and listed in the sidebar Agents panel.
+        chat.submit(prompt: "/new")
+        settle()
+        window.layoutIfNeeded()
+
+        let itemsAfterNew = controller.sidebar.agentsPanel.visibleRowItems
+        let winRowAfter = try XCTUnwrap(itemsAfterNew.first(where: { $0.id == winWorker.id }),
+                                        "Windows CTO worker must stay visible in Agents sidebar after /new")
+        XCTAssertEqual(winRowAfter.state, .working)
+        XCTAssertEqual(winRowAfter.machineName, "windows")
+        XCTAssertEqual(winRowAfter.projectName, "Jeu1")
+
+        // Leave CTO and click the preserved worker row -> navigates back to CTO and focuses it.
+        controller.showProjects()
+        let renderedRow = try XCTUnwrap(controller.sidebar.agentsPanel.rowViews.first { $0.item.id == winWorker.id })
+        XCTAssertTrue(renderedRow.accessibilityPerformPress())
+        window.layoutIfNeeded()
+        XCTAssertEqual(controller.activeTab, .cto)
+        XCTAssertEqual(chat.focusedWorkerID, winWorker.id)
     }
 }

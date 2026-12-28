@@ -227,4 +227,33 @@ public enum RemotePath {
 
         return URL(fileURLWithPath: path).lastPathComponent
     }
+
+    /// Returns true when `child` equals `parent` or resides inside `parent` on POSIX or Windows.
+    /// Rejects traversal segments (`..`) and handles `/` vs `\` and case-insensitivity on Windows.
+    public static func contains(parent rawParent: String, child rawChild: String, windows: Bool? = nil) -> Bool {
+        let p = rawParent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let c = rawChild.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty, !c.isEmpty else { return false }
+        let useWindows = windows ?? (isWindowsPath(p) || isWindowsPath(c))
+        if useWindows {
+            var normP = p.replacingOccurrences(of: "/", with: "\\")
+            var normC = c.replacingOccurrences(of: "/", with: "\\")
+            if normC.split(separator: "\\").contains("..") { return false }
+            while normP.count > 3 && normP.hasSuffix("\\") { normP.removeLast() }
+            while normC.count > 3 && normC.hasSuffix("\\") { normC.removeLast() }
+            let lowP = normP.lowercased()
+            let lowC = normC.lowercased()
+            if lowC == lowP { return true }
+            let prefix = lowP.hasSuffix("\\") ? lowP : lowP + "\\"
+            return lowC.hasPrefix(prefix)
+        }
+        var normP = p
+        var normC = c
+        if normC.split(separator: "/").contains("..") { return false }
+        while normP.count > 1 && normP.hasSuffix("/") { normP.removeLast() }
+        while normC.count > 1 && normC.hasSuffix("/") { normC.removeLast() }
+        if normC == normP { return true }
+        let prefix = normP == "/" ? "/" : normP + "/"
+        return normC.hasPrefix(prefix)
+    }
 }

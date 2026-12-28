@@ -26,7 +26,15 @@ enum ChatableAgentAvailability {
     }
 
     private static func remote(_ connection: SSHConnection) -> Set<SessionAgent> {
-        if RemoteExecution.isWindows(connection) { return [] }
+        let commands = Dictionary(uniqueKeysWithValues: statusCommands.map { ($0.key.rawValue, $0.value) })
+        if RemoteExecution.isWindows(connection, detectIfNeeded: true) {
+            guard let output = try? RemoteExecution.runRaw(
+                connection,
+                command: WindowsRemoteAgentSupport.agentAvailabilityCommand(statusCommands: commands),
+                timeout: 25
+            ) else { return [] }
+            return parseRemote(output)
+        }
         let script = """
         import json, shutil, subprocess, sys
         out = {}
@@ -42,7 +50,6 @@ enum ChatableAgentAvailability {
                 out[agent] = [0, ""]
         print(json.dumps(out))
         """
-        let commands = Dictionary(uniqueKeysWithValues: statusCommands.map { ($0.key.rawValue, $0.value) })
         guard let argument = try? JSONSerialization.data(withJSONObject: commands),
               let output = try? RemoteExecution.run(
                   connection, command: ShellQuote.command(["python3", "-c", script, String(decoding: argument, as: UTF8.self)]), timeout: 25

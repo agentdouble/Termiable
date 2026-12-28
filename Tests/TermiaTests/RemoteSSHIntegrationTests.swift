@@ -180,6 +180,21 @@ final class RemoteSSHIntegrationTests: XCTestCase {
         let slashFolder = try RemoteExecution.folders(connection, at: forwardSlashPath)
         XCTAssertEqual(slashFolder.path, homeFolder.path)
 
+        // CTO remote scope resolution, project discovery, and remote agent config read cleanly on Windows.
+        let resolvedHome = try CTOScopeResolver.resolveRemote(requestedPath: ".", rootDirectory: homeFolder.path, connection: connection)
+        XCTAssertEqual(resolvedHome.directory.lowercased(), homeFolder.path.lowercased())
+        XCTAssertEqual(resolvedHome.relativePath, ".")
+        if let firstSub = homeFolder.directories.first {
+            let resolvedSub = try CTOScopeResolver.resolveRemote(requestedPath: firstSub.name, rootDirectory: homeFolder.path, connection: connection)
+            XCTAssertEqual(resolvedSub.directory.lowercased(), firstSub.path.lowercased())
+            XCTAssertEqual(resolvedSub.relativePath.lowercased(), firstSub.name.lowercased())
+        }
+        XCTAssertThrowsError(try CTOScopeResolver.resolveRemote(requestedPath: "..", rootDirectory: homeFolder.path, connection: connection))
+        let discoveredProjects = CTOScopeResolver.discoverRemoteProjects(in: homeFolder.path, connection: connection, maxEntries: 10)
+        XCTAssertFalse(discoveredProjects.isEmpty)
+        let claudeConfig = ChatableAgentConfigResolver.loadRemote(for: .claude, connection: connection)
+        XCTAssertFalse(claudeConfig.isFallback, "Windows remote Claude config discovery should succeed")
+
         // Interactive PowerShell terminal opens in target directory, emits readiness title, and exits cleanly.
         let paneID = UUID()
         let command = RemoteExecution.terminalCommand(for: connection, directory: homeFolder.path, paneID: paneID)
