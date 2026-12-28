@@ -10,6 +10,8 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     public var onFocusCTO: (() -> Void)?
     public var onHideOverlay: (() -> Void)?
     public var onDraftEditingChanged: ((Bool) -> Void)?
+    /// A draft starts or stops counting down to its automatic sending.
+    public var onCountdownChanged: ((Bool) -> Void)?
 
     public private(set) var hasPendingDraft = false
     public private(set) var isUserEditingDraft = false
@@ -42,7 +44,11 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private var moveObserver: NSObjectProtocol?
 
     private var graceTimer: Timer?
-    private var graceDeadline: Date?
+    private var graceDeadline: Date? {
+        didSet {
+            if (oldValue == nil) != (graceDeadline == nil) { onCountdownChanged?(graceDeadline != nil) }
+        }
+    }
     private var graceTotalDuration: TimeInterval = 2.5
 
     private static let anchorDefaultsKey = "termia.cto.voice.overlayAnchor"

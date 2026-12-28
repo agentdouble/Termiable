@@ -506,6 +506,14 @@ public struct CTOVADStateMachine: Sendable {
         cooldownUntil = now + postAssistantCooldown
     }
 
+    /// The user spoke over CTO: the sentence has already begun, and there is no echo to wait for.
+    public mutating func beginSpeech(at now: TimeInterval) {
+        cooldownUntil = 0
+        isSpeechActive = true
+        speechStartedAt = now
+        lastSpeechAt = now
+    }
+
     public mutating func process(
         probability: Float,
         at now: TimeInterval,

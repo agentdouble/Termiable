@@ -34,8 +34,9 @@ public struct CTOSpeechFeed: Sendable {
 
 /// Speaks sentences one after the other without gaps: the next one is generated while the current one plays.
 /// Used from the main queue only.
-final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+final class CTOSpeechPlayer: NSObject, CTOSpeechOutput, AVSpeechSynthesizerDelegate, @unchecked Sendable {
     var onSpeakingChanged: ((Bool) -> Void)?
+    var onDrained: (() -> Void)?
     var volume: Float {
         get { playerNode.volume }
         set { playerNode.volume = newValue }
@@ -49,6 +50,8 @@ final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
 
     /// Enough speech ahead to stay smooth, little enough to stop generating soon after an interruption.
     private static let maximumBufferedSeconds = 12.0
+    /// Without any progress for that long, the voice is stuck and the system one takes over.
+    private static let stallTimeout: TimeInterval = 45
 
     private let daemon: CTOVoiceDaemonClient
     private let appleSynthesizer = AVSpeechSynthesizer()
@@ -60,7 +63,10 @@ final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
     private var queue: [Item] = []
     private var generation = 0
     private var isSynthesizing = false
-    private var isAppleSpeaking = false
+    /// Sentence being generated, until its first sound.
+    private var unheardItem: Item?
+    private var appleUtterance: AVSpeechUtterance?
+    private var progress = 0
     private var scheduledBuffers = 0
     private var bufferedSeconds = 0.0
     private var isSpeaking = false
@@ -91,27 +97,57 @@ final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
         guard !sentences.isEmpty else { return }
         queue += sentences.map { Item(text: $0, mode: preferences.ttsMode, preferences: preferences) }
         pump()
+        watchForStall()
+    }
+
+    func canSpeak(with preferences: CTOVoicePreferences) -> Bool {
+        preferences.ttsMode == .appleNative || !daemon.isStarting
+    }
+
+    private var isBusy: Bool { !queue.isEmpty || isSynthesizing || appleUtterance != nil || scheduledBuffers > 0 }
+
+    /// A voice that never answers would keep every other reply waiting.
+    private func watchForStall() {
+        let (observed, current) = (progress, generation)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.stallTimeout) { [weak self] in
+            guard let self, self.generation == current, self.isBusy else { return }
+            guard self.progress == observed, !self.appleSynthesizer.isSpeaking else { return self.watchForStall() }
+            let remaining = [self.unheardItem].compactMap { $0 } + self.queue
+            self.reset()
+            self.queue = remaining.map { Item(text: $0.text, mode: .appleNative, preferences: $0.preferences) }
+            self.pump()
+            self.watchForStall()
+        }
     }
 
     func stop() {
+        reset()
+        setSpeaking(false)
+    }
+
+    private func reset() {
         generation += 1
         queue.removeAll()
         if isSynthesizing { daemon.cancelSpeech() }
         isSynthesizing = false
-        isAppleSpeaking = false
+        unheardItem = nil
+        appleUtterance = nil
         scheduledBuffers = 0
         bufferedSeconds = 0
         if connectedFormat != nil { playerNode.stop() }
         if audioEngine.isRunning { audioEngine.stop() }
         if appleSynthesizer.isSpeaking { appleSynthesizer.stopSpeaking(at: .immediate) }
-        setSpeaking(false)
     }
 
     /// Starts whatever can start now. Called after every event that may unblock the queue.
     func pump() {
-        guard !isSynthesizing, !isAppleSpeaking else { return }
+        progress += 1
+        guard !isSynthesizing, appleUtterance == nil else { return }
         guard var item = queue.first else {
-            if scheduledBuffers == 0 { setSpeaking(false) }
+            if scheduledBuffers == 0 {
+                setSpeaking(false)
+                onDrained?()
+            }
             return
         }
         // The models are still loading: wait for the chosen voice rather than answer with the system one.
@@ -148,6 +184,7 @@ final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
 
     private func synthesize(_ item: Item) {
         isSynthesizing = true
+        unheardItem = item
         let current = generation
         let preferences = item.preferences
         let isFrench = preferences.isFrench
@@ -171,13 +208,17 @@ final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
             onChunk: { [weak self] pcm, sampleRate in
                 DispatchQueue.main.async {
                     guard let self, self.generation == current else { return }
-                    if self.play(pcm, sampleRate: sampleRate, rate: playbackRate) { progress.played = true }
+                    if self.play(pcm, sampleRate: sampleRate, rate: playbackRate) {
+                        progress.played = true
+                        self.unheardItem = nil
+                    }
                 }
             },
             completion: { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self, self.generation == current else { return }
                     self.isSynthesizing = false
+                    self.unheardItem = nil
                     if !progress.played {
                         self.queue.insert(Item(text: item.text, mode: .appleNative, preferences: preferences), at: 0)
                     }
@@ -202,6 +243,7 @@ final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
         speedUnit.rate = rate
         let seconds = Double(buffer.frameLength) / sampleRate
         let current = generation
+        progress += 1
         scheduledBuffers += 1
         bufferedSeconds += seconds
         playerNode.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
@@ -237,7 +279,7 @@ final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
         let utterance = AVSpeechUtterance(string: item.text)
         utterance.voice = Self.bestAppleVoice(french: item.preferences.isFrench)
         utterance.rate = Float(min(0.62, max(0.42, Double(AVSpeechUtteranceDefaultSpeechRate) * item.preferences.speechSpeed)))
-        isAppleSpeaking = true
+        appleUtterance = utterance
         setSpeaking(true)
         appleSynthesizer.speak(utterance)
     }
@@ -252,9 +294,10 @@ final class CTOSpeechPlayer: NSObject, AVSpeechSynthesizerDelegate, @unchecked S
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let finished = ObjectIdentifier(utterance)
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isAppleSpeaking else { return }
-            self.isAppleSpeaking = false
+            guard let self, let current = self.appleUtterance, ObjectIdentifier(current) == finished else { return }
+            self.appleUtterance = nil
             self.pump()
         }
     }

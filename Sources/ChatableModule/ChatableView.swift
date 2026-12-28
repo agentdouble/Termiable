@@ -1627,7 +1627,7 @@ public final class ChatableView: NSView {
             setAgentState(.error)
 
         case .cancelled:
-            voiceEngine?.interruptAssistantSpeech()
+            voiceEngine?.cancelCurrentReply()
             if streamingBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 transcript.messages.remove(at: index)
             } else {
@@ -2642,6 +2642,9 @@ public final class ChatableView: NSView {
         }
         overlay.onDraftEditingChanged = { [weak self] editing in
             self?.voiceEngine?.isSuspendingHotkeys = editing
+        }
+        overlay.onCountdownChanged = { [weak self] isCounting in
+            self?.voiceEngine?.isDraftAboutToBeSent = isCounting
         }
         overlay.onInterruptSpeech = { [weak self] in
             self?.voiceEngine?.interruptAssistantSpeech()

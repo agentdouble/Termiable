@@ -728,6 +728,8 @@ final class ChatableCTOTests: XCTestCase {
             changes.append((speaking, Date()))
             if !speaking { settled.fulfill() }
         }
+        var drained = 0
+        player.onDrained = { if !changes.isEmpty { drained += 1 } }
         let preferences = CTOVoicePreferences()
         XCTAssertTrue(daemon.start(pythonPath: pythonPath))
         // Asked before the models are ready: it must wait for them, not fall back to the system voice.
@@ -735,6 +737,7 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertTrue(changes.isEmpty)
         wait(for: [settled], timeout: 40)
         XCTAssertEqual(changes.map(\.speaking), [true, false], "No silence between the two sentences")
+        XCTAssertEqual(drained, 1, "The next reply may start")
         XCTAssertGreaterThan(changes[1].at.timeIntervalSince(changes[0].at), 2)
 
         settled = expectation(description: "stopped")
