@@ -74,6 +74,7 @@ public final class ChatableView: NSView {
     private let folderBadge = NSStackView()
     private let folderIcon = NSImageView()
     private let folderLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
+    public let screenAccessButton = WorkspaceButton(symbol: "display", help: "Accès écran macOS (Peekaboo)")
     public let voiceModeButton = WorkspaceButton(symbol: "waveform", help: "Mode vocal local (parler avec CTO)")
     public let historyButton = WorkspaceButton(symbol: "clock.arrow.circlepath", help: "Historique des discussions du dossier")
     public let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal")
@@ -137,6 +138,7 @@ public final class ChatableView: NSView {
     private weak var activeWorkerInspector: CTOWorkerInspectorController?
     private var activeVoiceSettingsPopover: NSPopover?
     private var activeScopePopover: NSPopover?
+    private var activeScreenAccessPopover: NSPopover?
     private var activeWorkerCardRows: [UUID: [CTOWorkerCardRowView]] = [:]
 
     public init(
@@ -470,6 +472,7 @@ public final class ChatableView: NSView {
             let needsSystemPrompt = state.conversationID(for: state.agent) == nil
                 || !ctoSystemPromptSentForAgents.contains(state.agent)
             ctoSystemPromptSentForAgents.insert(state.agent)
+            let peekabooPath = state.screenAccessMode == .off ? nil : CTOPeekabooStatus.inspect().executablePath
             dispatchedPrompt = CTOPromptBuilder.wrapUserPrompt(
                 expandedPrompt,
                 tabID: state.id,
@@ -480,7 +483,9 @@ public final class ChatableView: NSView {
                 isRemoteSSH: connection != nil,
                 includeFullSystemInstructions: needsSystemPrompt,
                 orchestrationGuide: ctoOrchestrationGuide,
-                voiceMode: isVoiceModeActive
+                voiceMode: isVoiceModeActive,
+                screenAccessMode: state.screenAccessMode,
+                peekabooPath: peekabooPath
             )
         } else {
             dispatchedPrompt = expandedPrompt
@@ -774,6 +779,11 @@ public final class ChatableView: NSView {
         leftStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(leftStack)
 
+        screenAccessButton.setAccessibilityIdentifier("chatable.cto.screenAccess")
+        screenAccessButton.target = self
+        screenAccessButton.action = #selector(screenAccessTapped)
+        screenAccessButton.isHidden = state.mode != .cto || connection != nil
+
         voiceModeButton.setAccessibilityIdentifier("chatable.voice.toggle")
         voiceModeButton.target = self
         voiceModeButton.action = #selector(toggleVoiceModeTapped)
@@ -791,7 +801,7 @@ public final class ChatableView: NSView {
         resetButton.target = self
         resetButton.action = #selector(resetTapped)
 
-        let rightStack = NSStackView(views: [voiceModeButton, historyButton, openTerminalButton, resetButton])
+        let rightStack = NSStackView(views: [screenAccessButton, voiceModeButton, historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 6
@@ -1188,7 +1198,9 @@ public final class ChatableView: NSView {
 
     private func syncHeader() {
         ctoModeBadge.isHidden = state.mode != .cto
+        screenAccessButton.isHidden = state.mode != .cto || connection != nil
         voiceModeButton.isHidden = state.mode != .cto
+        updateScreenAccessButtonAppearance()
         updateVoiceButtonAppearance()
         selectAgentInPopup(state.agent)
         syncModelAndEffortSelectors()
@@ -2582,6 +2594,52 @@ public final class ChatableView: NSView {
         onStateChanged?(state)
         syncHeader()
         refreshEmptyState()
+    }
+
+    // MARK: - CTO Screen Access (Peekaboo)
+
+    @objc private func screenAccessTapped() {
+        guard state.mode == .cto, connection == nil else { return }
+        activeScreenAccessPopover?.close()
+        let controller = CTOScreenAccessPopoverController(
+            mode: state.screenAccessMode,
+            status: CTOPeekabooStatus.inspect()
+        )
+        controller.onSelectMode = { [weak self] mode in
+            self?.setCTOScreenAccessMode(mode)
+        }
+        let popover = NSPopover()
+        popover.contentViewController = controller
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentSize = NSSize(width: 340, height: 210)
+        popover.show(relativeTo: screenAccessButton.bounds, of: screenAccessButton, preferredEdge: .minY)
+        activeScreenAccessPopover = popover
+    }
+
+    public func setCTOScreenAccessMode(_ mode: CTOScreenAccessMode) {
+        guard state.mode == .cto, state.screenAccessMode != mode else { return }
+        state.screenAccessMode = mode
+        onStateChanged?(state)
+        updateScreenAccessButtonAppearance()
+    }
+
+    private func updateScreenAccessButtonAppearance() {
+        screenAccessButton.wantsLayer = true
+        switch state.screenAccessMode {
+        case .off:
+            screenAccessButton.contentTintColor = WorkspaceTheme.muted
+            screenAccessButton.toolTip = "Accès écran macOS (Peekaboo) : désactivé"
+            screenAccessButton.layer?.backgroundColor = NSColor.clear.cgColor
+        case .viewOnly:
+            screenAccessButton.contentTintColor = WorkspaceTheme.accent
+            screenAccessButton.toolTip = "Accès écran macOS (Peekaboo) : lecture seule"
+            WorkspaceTheme.fill(screenAccessButton, color: WorkspaceTheme.accent.withAlphaComponent(0.16))
+        case .control:
+            screenAccessButton.contentTintColor = WorkspaceTheme.attention
+            screenAccessButton.toolTip = "Accès écran macOS (Peekaboo) : voir + contrôler actif"
+            WorkspaceTheme.fill(screenAccessButton, color: WorkspaceTheme.attention.withAlphaComponent(0.18))
+        }
     }
 
     // MARK: - Local Voice Mode (CTO)

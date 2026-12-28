@@ -1316,3 +1316,148 @@ final class CTOScopePopoverController: NSViewController {
         refresh()
     }
 }
+
+// MARK: - CTO Screen Access (Peekaboo) Popover
+
+final class CTOScreenAccessPopoverController: NSViewController {
+    var onSelectMode: ((CTOScreenAccessMode) -> Void)?
+
+    private var mode: CTOScreenAccessMode
+    private var status: CTOPeekabooStatus
+
+    private let modeControl = NSSegmentedControl(labels: ["Off", "Voir", "Contrôler"], trackingMode: .selectOne, target: nil, action: nil)
+    private let binaryLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
+    private let screenPermLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.text, weight: .regular)
+    private let screenPermButton = WorkspaceButton("Autoriser…", emphasized: false)
+    private let axPermLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.text, weight: .regular)
+    private let axPermButton = WorkspaceButton("Autoriser…", emphasized: false)
+    private let refreshButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Vérifier les permissions", symbolSize: 11)
+
+    init(mode: CTOScreenAccessMode, status: CTOPeekabooStatus) {
+        self.mode = mode
+        self.status = status
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func loadView() {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 210))
+        WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
+        view = root
+
+        let title = WorkspaceTheme.label("Écran macOS (Peekaboo)", size: 13.5, color: WorkspaceTheme.text, weight: .semibold)
+        refreshButton.target = self
+        refreshButton.action = #selector(refreshStatusTapped)
+        let headerRow = NSStackView(views: [title, NSView(), refreshButton])
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+
+        modeControl.target = self
+        modeControl.action = #selector(modeChanged)
+        modeControl.segmentStyle = .rounded
+
+        binaryLabel.lineBreakMode = .byTruncatingMiddle
+
+        let divider = NSView()
+        WorkspaceTheme.fill(divider, color: WorkspaceTheme.border)
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+
+        screenPermButton.target = self
+        screenPermButton.action = #selector(openScreenRecordingSettings)
+        let screenRow = NSStackView(views: [screenPermLabel, NSView(), screenPermButton])
+        screenRow.orientation = .horizontal
+        screenRow.alignment = .centerY
+
+        axPermButton.target = self
+        axPermButton.action = #selector(openAccessibilitySettings)
+        let axRow = NSStackView(views: [axPermLabel, NSView(), axPermButton])
+        axRow.orientation = .horizontal
+        axRow.alignment = .centerY
+
+        let stack = NSStackView(views: [headerRow, modeControl, binaryLabel, divider, screenRow, axRow])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -12),
+            headerRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            modeControl.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            divider.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            screenRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            axRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            refreshButton.widthAnchor.constraint(equalToConstant: 24),
+            refreshButton.heightAnchor.constraint(equalToConstant: 24),
+        ])
+
+        render()
+    }
+
+    private func render() {
+        switch mode {
+        case .off: modeControl.selectedSegment = 0
+        case .viewOnly: modeControl.selectedSegment = 1
+        case .control: modeControl.selectedSegment = 2
+        }
+
+        if let exe = status.executablePath {
+            binaryLabel.stringValue = "Peekaboo prêt · \(exe)"
+            binaryLabel.textColor = WorkspaceTheme.muted
+        } else {
+            binaryLabel.stringValue = "Peekaboo introuvable (brew install openclaw/tap/peekaboo)"
+            binaryLabel.textColor = WorkspaceTheme.attention
+        }
+
+        screenPermLabel.stringValue = status.screenRecordingGranted
+            ? "● Enregistrement d’écran : autorisé"
+            : "○ Enregistrement d’écran : requis"
+        screenPermLabel.textColor = status.screenRecordingGranted ? WorkspaceTheme.text : WorkspaceTheme.attention
+        screenPermButton.isHidden = status.screenRecordingGranted
+
+        axPermLabel.stringValue = status.accessibilityGranted
+            ? "● Accessibilité : autorisé"
+            : "○ Accessibilité : requis pour contrôler"
+        axPermLabel.textColor = status.accessibilityGranted ? WorkspaceTheme.text : WorkspaceTheme.muted
+        axPermButton.isHidden = status.accessibilityGranted
+    }
+
+    @objc private func modeChanged() {
+        let next: CTOScreenAccessMode
+        switch modeControl.selectedSegment {
+        case 1: next = .viewOnly
+        case 2: next = .control
+        default: next = .off
+        }
+        mode = next
+        if next != .off && !status.screenRecordingGranted {
+            CGRequestScreenCaptureAccess()
+        }
+        onSelectMode?(next)
+        render()
+    }
+
+    @objc private func refreshStatusTapped() {
+        status = CTOPeekabooStatus.inspect()
+        render()
+    }
+
+    @objc private func openScreenRecordingSettings() {
+        CGRequestScreenCaptureAccess()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

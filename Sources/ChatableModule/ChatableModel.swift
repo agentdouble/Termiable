@@ -25,6 +25,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var effortOverrides: [String: String]
     /// Additional authorized local or remote SSH folders that a CTO tab can dispatch workers to.
     public var ctoTargets: [CTOScopeTarget]?
+    /// Screen perception/control level granted to CTO via Peekaboo on macOS.
+    public var screenAccessMode: CTOScreenAccessMode
 
     public init(
         id: UUID = UUID(),
@@ -35,7 +37,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         conversationIDs: [String: String] = [:],
         modelOverrides: [String: String] = [:],
         effortOverrides: [String: String] = [:],
-        ctoTargets: [CTOScopeTarget]? = nil
+        ctoTargets: [CTOScopeTarget]? = nil,
+        screenAccessMode: CTOScreenAccessMode = .off
     ) {
         self.id = id
         self.directory = directory
@@ -46,10 +49,11 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         self.modelOverrides = modelOverrides
         self.effortOverrides = effortOverrides
         self.ctoTargets = ctoTargets
+        self.screenAccessMode = screenAccessMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets
+        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, screenAccessMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -63,6 +67,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         modelOverrides = try container.decodeIfPresent([String: String].self, forKey: .modelOverrides) ?? [:]
         effortOverrides = try container.decodeIfPresent([String: String].self, forKey: .effortOverrides) ?? [:]
         ctoTargets = try container.decodeIfPresent([CTOScopeTarget].self, forKey: .ctoTargets)
+        screenAccessMode = try container.decodeIfPresent(CTOScreenAccessMode.self, forKey: .screenAccessMode) ?? .off
     }
 
     public func modelOverride(for agent: SessionAgent) -> String? {

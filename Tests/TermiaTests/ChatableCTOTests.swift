@@ -724,4 +724,47 @@ final class ChatableCTOTests: XCTestCase {
         view.removeCTOTarget(id: remoteTarget.id)
         XCTAssertEqual(view.state.ctoTargets?.count, 1)
     }
+
+    @MainActor func testCTOScreenAccessModeInjectsPeekabooDirectivesAndDetectsBinary() throws {
+        _ = NSApplication.shared
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let client = ManualCTOAgentClient()
+        let tab = ChatableTabState(directory: root.path, agent: .agy, mode: .cto)
+        let store = ChatableTranscriptStore(url: root.appendingPathComponent("transcript.json"))
+        let view = ChatableView(state: tab, connection: nil, transcriptStore: store, agentClient: client)
+
+        XCTAssertEqual(view.state.screenAccessMode, .off)
+        XCTAssertFalse(view.screenAccessButton.isHidden)
+
+        // Turn 0 with screen access off -> no Peekaboo directive
+        view.submit(prompt: "Salut")
+        XCTAssertFalse(client.turns[0].request.prompt.contains("Peekaboo"))
+        client.complete(index: 0, outcome: .success(ChatableTurnResult(conversationID: "c-screen", responseText: "OK")))
+        let wait0 = expectation(description: "turn 0 done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { wait0.fulfill() }
+        wait(for: [wait0], timeout: 2)
+
+        // Enable read-only screen access -> injects read-only Peekaboo directive immediately on next turn
+        view.setCTOScreenAccessMode(.viewOnly)
+        XCTAssertEqual(view.state.screenAccessMode, .viewOnly)
+        view.submit(prompt: "Regarde mon écran")
+        XCTAssertTrue(client.turns[1].request.prompt.contains("LECTURE SEULE"))
+        XCTAssertTrue(client.turns[1].request.prompt.contains("see --mode screen"))
+        client.complete(index: 1, outcome: .success(ChatableTurnResult(conversationID: "c-screen", responseText: "Vu")))
+        let wait1 = expectation(description: "turn 1 done")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { wait1.fulfill() }
+        wait(for: [wait1], timeout: 2)
+
+        // Enable full control -> injects view + control Peekaboo directive
+        view.setCTOScreenAccessMode(.control)
+        view.submit(prompt: "Clique sur Valider")
+        XCTAssertTrue(client.turns[2].request.prompt.contains("VOIR + CONTRÔLER"))
+        XCTAssertTrue(client.turns[2].request.prompt.contains("click"))
+
+        // Verify Peekaboo binary detection on this MacBook
+        let status = CTOPeekabooStatus.inspect()
+        XCTAssertTrue(status.isInstalled, "Expected /opt/homebrew/bin/peekaboo to be installed")
+    }
 }

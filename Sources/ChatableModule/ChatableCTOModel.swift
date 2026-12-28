@@ -1,9 +1,45 @@
 import AgentsCore
+import ApplicationServices
 import AppUI
+import CoreGraphics
 import Foundation
 import RemoteSSH
 
 // MARK: - CTO Headless Worker & Scope Target Models
+
+public enum CTOScreenAccessMode: String, Codable, Equatable, CaseIterable, Sendable {
+    case off
+    case viewOnly
+    case control
+
+    public var title: String {
+        switch self {
+        case .off: return "Désactivé"
+        case .viewOnly: return "Voir l’écran"
+        case .control: return "Voir + Contrôler"
+        }
+    }
+}
+
+public struct CTOPeekabooStatus: Equatable, Sendable {
+    public let executablePath: String?
+    public let screenRecordingGranted: Bool
+    public let accessibilityGranted: Bool
+
+    public var isInstalled: Bool { executablePath != nil }
+
+    public static func inspect() -> CTOPeekabooStatus {
+        let exe = UsageCommand.executable(named: "peekaboo")?.path ?? [
+            "/opt/homebrew/bin/peekaboo",
+            "/usr/local/bin/peekaboo",
+        ].first { FileManager.default.isExecutableFile(atPath: $0) }
+        return CTOPeekabooStatus(
+            executablePath: exe,
+            screenRecordingGranted: CGPreflightScreenCaptureAccess(),
+            accessibilityGranted: AXIsProcessTrusted()
+        )
+    }
+}
 
 /// An authorized local or remote SSH folder explicitly assigned to a CTO orchestrator tab.
 public struct CTOScopeTarget: Codable, Equatable, Identifiable, Sendable {
@@ -737,7 +773,9 @@ public enum CTOPromptBuilder {
         isRemoteSSH: Bool,
         includeFullSystemInstructions: Bool,
         orchestrationGuide: (filename: String, content: String)? = nil,
-        voiceMode: Bool = false
+        voiceMode: Bool = false,
+        screenAccessMode: CTOScreenAccessMode = .off,
+        peekabooPath: String? = nil
     ) -> String {
         if includeFullSystemInstructions {
             let instructions = systemInstructions(
@@ -748,7 +786,9 @@ public enum CTOPromptBuilder {
                 workers: workers,
                 isRemoteSSH: isRemoteSSH,
                 orchestrationGuide: orchestrationGuide,
-                voiceMode: voiceMode
+                voiceMode: voiceMode,
+                screenAccessMode: screenAccessMode,
+                peekabooPath: peekabooPath
             )
             return """
             \(instructions)
@@ -761,6 +801,9 @@ public enum CTOPromptBuilder {
         var sections: [String] = []
         if voiceMode {
             sections.append(voiceConversationalDirective)
+        }
+        if !isRemoteSSH, let screenDirective = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
+            sections.append(screenDirective)
         }
         if !targets.isEmpty {
             sections.append("[Dossiers supplémentaires autorisés (locaux & SSH)]\n\(formatTargetsList(targets))")
@@ -785,7 +828,9 @@ public enum CTOPromptBuilder {
         workers: [CTOWorkerRecord],
         isRemoteSSH: Bool,
         orchestrationGuide: (filename: String, content: String)? = nil,
-        voiceMode: Bool = false
+        voiceMode: Bool = false,
+        screenAccessMode: CTOScreenAccessMode = .off,
+        peekabooPath: String? = nil
     ) -> String {
         let projectLines: String
         if projects.isEmpty {
@@ -861,6 +906,12 @@ public enum CTOPromptBuilder {
             """
         }
         let voiceSection = voiceMode ? "\n\n\(voiceConversationalDirective)" : ""
+        let screenSection: String
+        if !isRemoteSSH, let dir = screenAccessDirective(mode: screenAccessMode, peekabooPath: peekabooPath) {
+            screenSection = "\n\n\(dir)"
+        } else {
+            screenSection = ""
+        }
 
         return """
         [Contexte CTO — Orchestrateur Termiable]
@@ -881,8 +932,34 @@ public enum CTOPromptBuilder {
         5. Quand Termiable te transmet un événement de fin d’agent, synthétise clairement le résultat à l’utilisateur (ce qui a été fait, vérifications, éventuelles erreurs ou actions restantes).
         6. Réponds en français, de façon concise et directe.
 
-        \(toolingSection)\(voiceSection)
+        \(toolingSection)\(screenSection)\(voiceSection)
         """
+    }
+
+    public static func screenAccessDirective(mode: CTOScreenAccessMode, peekabooPath: String?) -> String? {
+        guard mode != .off else { return nil }
+        let cmd = peekabooPath ?? "peekaboo"
+        switch mode {
+        case .off:
+            return nil
+        case .viewOnly:
+            return """
+            [Accès écran macOS — Peekaboo (LECTURE SEULE)]
+            Tu es autorisé à observer l’écran et les fenêtres macOS de l’utilisateur via `\(cmd)` uniquement en lecture :
+            - Lister apps/fenêtres/écrans : `\(cmd) app list --json`, `\(cmd) window list --json`, `\(cmd) screen --json`
+            - Capturer et cartographier l’UI : `\(cmd) see --mode screen --json` ou `\(cmd) see --app "<App>" --json` (retourne capture + éléments d’accessibilité)
+            - Vérifier un état sans agir : `\(cmd) verify`
+            INTERDIT en mode lecture seule : ne lance aucun `click`, `type`, `press`, `drag`, `scroll`, `menu`, ni modification de fenêtre ou d’app.
+            """
+        case .control:
+            return """
+            [Accès écran macOS — Peekaboo (VOIR + CONTRÔLER)]
+            Tu es autorisé à observer et piloter l’interface macOS de l’utilisateur via `\(cmd)` :
+            - Observer : `\(cmd) app list --json`, `\(cmd) window list --json`, `\(cmd) see --mode screen --json` ou `\(cmd) see --app "<App>" --json` (retourne les IDs d’éléments UI)
+            - Agir : `\(cmd) click`, `\(cmd) type`, `\(cmd) press`, `\(cmd) drag`, `\(cmd) scroll`, `\(cmd) menu`, `\(cmd) window`, `\(cmd) app`, `\(cmd) dialog`
+            Inspecte toujours l’écran avec `see` avant d’agir, vérifie le résultat après, et demande confirmation avant toute action destructive ou irréversible.
+            """
+        }
     }
 
     public static func workerCompletionPrompt(
