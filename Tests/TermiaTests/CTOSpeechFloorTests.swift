@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import ChatableModule
 
@@ -301,5 +302,100 @@ final class CTOSpeechFloorTests: XCTestCase {
             XCTAssertNotNil(time)
             XCTAssertLessThan(time ?? 9, 2.8)
         }
+    }
+
+    // MARK: TTS audio level & animated speaking bars
+
+    func testSpeechPlayerNormalizedLevelMeasuresRealPCM() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
+
+        let silent = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+        silent.frameLength = 512
+        XCTAssertEqual(CTOSpeechPlayer.normalizedLevel(from: silent), 0)
+
+        let speech = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+        speech.frameLength = 512
+        let ptr = try XCTUnwrap(speech.floatChannelData?[0])
+        for i in 0..<512 {
+            ptr[i] = 0.14 * sin(Float(i) * 0.2)
+        }
+        let level = CTOSpeechPlayer.normalizedLevel(from: speech)
+        XCTAssertGreaterThan(level, 0.35)
+        XCTAssertLessThanOrEqual(level, 1.0)
+
+        XCTAssertGreaterThan(CTOSpeechPlayer.appleUtterancePulseLevel(wordLength: 10),
+                             CTOSpeechPlayer.appleUtterancePulseLevel(wordLength: 2))
+    }
+
+    func testVoiceEngineForwardsSpeechOutputLevelWhileAssistantSpeaks() {
+        let tab = FakeVoiceTab(preferences, floor: floor, router: router)
+        defer { tab.engine.stop() }
+        var received: [Float] = []
+        tab.engine.onSpeechLevelChanged = { received.append($0) }
+
+        // Ignored while CTO is not speaking.
+        tab.voice.emitLevel(0.8)
+        XCTAssertTrue(received.isEmpty)
+
+        tab.reply("Bonjour.")
+        settle()
+        tab.voice.startSound()
+        tab.voice.emitLevel(0.85)
+        XCTAssertGreaterThan(received.last ?? 0, 0.4)
+
+        tab.voice.finish()
+        XCTAssertEqual(received.last, 0)
+    }
+
+    @MainActor func testVoiceBarAndOverlayAnimateSmoothlyWhenCTOSpeaks() {
+        _ = NSApplication.shared
+        let bar = CTOVoiceBarView()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 620, height: 60),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.contentView = bar
+        bar.layoutSubtreeIfNeeded()
+
+        // Resting state
+        bar.update(phase: .listening, isMuted: false)
+        XCTAssertEqual(bar.levelMeter.mode, .idle)
+        XCTAssertTrue(bar.levelMeter.barHeights.allSatisfy { $0 <= 4.0 })
+
+        // CTO speaks (even before an external PCM level arrives, organic modulation is alive)
+        bar.update(phase: .assistantSpeaking, isMuted: false)
+        XCTAssertEqual(bar.levelMeter.mode, .assistantSpeaking)
+        XCTAssertTrue(bar.levelMeter.isAnimating)
+        let firstPose = bar.levelMeter.barHeights
+        XCTAssertTrue(firstPose.contains { $0 > 5.0 })
+
+        bar.levelMeter.advance(dt: 0.12)
+        let secondPose = bar.levelMeter.barHeights
+        XCTAssertNotEqual(firstPose, secondPose, "Bars should flow organically over time")
+
+        // Real TTS level scales the wave; microphone levels do not hijack it
+        bar.updateSpeechLevel(0.95)
+        bar.levelMeter.advance(dt: 0.08)
+        let loudMax = bar.levelMeter.barHeights.max() ?? 0
+        XCTAssertGreaterThan(loudMax, 9.0)
+        bar.updateLevel(0.0) // Mic silence must not flatten CTO's speech bars
+        XCTAssertEqual(bar.levelMeter.mode, .assistantSpeaking)
+
+        // Overlay shows compact animated speaking bars during .assistantSpeaking
+        let overlay = CTOVoiceOverlayController()
+        defer { overlay.hide() }
+        overlay.update(phase: .assistantSpeaking, isMuted: false)
+        XCTAssertEqual(overlay.icon.symbolName, "speaker.wave.2.fill")
+        XCTAssertFalse(overlay.icon.speakingMeter.isHidden)
+        XCTAssertEqual(overlay.icon.speakingMeter.mode, .assistantSpeaking)
+        overlay.updateSpeechLevel(0.85)
+        XCTAssertTrue(overlay.icon.speakingMeter.barHeights.contains { $0 > 5.0 })
+
+        // Leaving .assistantSpeaking hides the speaking meter and returns bar to idle
+        overlay.update(phase: .listening, isMuted: false)
+        XCTAssertTrue(overlay.icon.speakingMeter.isHidden)
+        bar.update(phase: .listening, isMuted: false)
+        XCTAssertEqual(bar.levelMeter.mode, .idle)
+        window.contentView = nil
     }
 }

@@ -52,12 +52,15 @@ final class CTOVoiceOverlayBackdrop: NSView {
 
 /// State of the voice mode as one icon. While recording, a halo follows the microphone level;
 /// a ring around it means the recording goes on without holding the key.
+/// While CTO speaks, animated audio bars replace the static speaker glyph.
 final class CTOVoicePhaseIconView: NSView {
     private let halo = NSView()
     private let ring = NSView()
     private let imageView = NSImageView()
+    let speakingMeter = CTOVoiceLevelMeterView(style: .compact)
     private(set) var symbolName = ""
     private var isRecording = false
+    private var isAssistantSpeaking = false
     private var shown: (phase: CTOVoicePhase, isReviewing: Bool)?
 
     override init(frame: NSRect) {
@@ -79,6 +82,10 @@ final class CTOVoicePhaseIconView: NSView {
         imageView.frame = bounds
         imageView.imageScaling = .scaleNone
         addSubview(imageView)
+        speakingMeter.translatesAutoresizingMaskIntoConstraints = true
+        speakingMeter.frame = bounds
+        speakingMeter.isHidden = true
+        addSubview(speakingMeter)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
     }
@@ -94,6 +101,7 @@ final class CTOVoicePhaseIconView: NSView {
         shown = (phase, isReviewing)
         let color: NSColor
         isRecording = false
+        isAssistantSpeaking = false
         if isReviewing {
             (symbolName, color) = ("pencil", WorkspaceTheme.text)
         } else {
@@ -101,7 +109,9 @@ final class CTOVoicePhaseIconView: NSView {
             case .userSpeaking, .dictationLocked:
                 (symbolName, color) = ("mic.fill", WorkspaceTheme.accent)
                 isRecording = true
-            case .assistantSpeaking: (symbolName, color) = ("speaker.wave.2.fill", WorkspaceTheme.text)
+            case .assistantSpeaking:
+                (symbolName, color) = ("speaker.wave.2.fill", CTOVoiceLevelMeterView.assistantSpeakingColor)
+                isAssistantSpeaking = true
             case .muted: (symbolName, color) = ("mic.slash.fill", WorkspaceTheme.muted)
             case .error: (symbolName, color) = ("exclamationmark.triangle.fill", WorkspaceTheme.attention)
             case .starting, .transcribing, .thinking: (symbolName, color) = ("ellipsis", WorkspaceTheme.text)
@@ -111,17 +121,32 @@ final class CTOVoicePhaseIconView: NSView {
         imageView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 11.5, weight: .medium))
         imageView.contentTintColor = color
-        halo.isHidden = !isRecording
+        imageView.isHidden = isAssistantSpeaking
+        speakingMeter.isHidden = !isAssistantSpeaking
+        speakingMeter.setMode(
+            isAssistantSpeaking ? .assistantSpeaking : .idle,
+            color: CTOVoiceLevelMeterView.assistantSpeakingColor
+        )
+        WorkspaceTheme.fill(halo, color: isAssistantSpeaking ? CTOVoiceLevelMeterView.assistantSpeakingColor : WorkspaceTheme.accent)
+        halo.isHidden = !(isRecording || isAssistantSpeaking)
+        halo.alphaValue = isAssistantSpeaking ? 0.14 : 0.16
         ring.isHidden = isReviewing || phase != .dictationLocked
         let label = isReviewing ? "Texte à relire" : phase.displayLabel
         toolTip = label
         setAccessibilityLabel(label)
-        updateLevel(0)
+        if isRecording { updateLevel(0) }
     }
 
     func updateLevel(_ level: Float) {
         guard isRecording else { return }
         halo.alphaValue = CGFloat(0.16 + max(0, min(1, level)) * 0.34)
+    }
+
+    func updateSpeechLevel(_ level: Float) {
+        guard isAssistantSpeaking else { return }
+        let clamped = max(0, min(1, level))
+        speakingMeter.update(level: clamped, activeColor: CTOVoiceLevelMeterView.assistantSpeakingColor)
+        halo.alphaValue = CGFloat(0.12 + clamped * 0.24)
     }
 }
 

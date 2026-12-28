@@ -308,6 +308,10 @@ final class ChatTranscriptScrollTests: XCTestCase {
             view.ctoVoiceBar.updateTranscript("Et pense à prévenir l’équipe quand la migration sera terminée")
             view.ctoVoiceBar.updateLevel(0.8)
             try write(view, "conversation-vocale")
+            view.ctoVoiceBar.update(phase: .assistantSpeaking, isMuted: false)
+            view.ctoVoiceBar.updateTranscript("")
+            view.ctoVoiceBar.updateSpeechLevel(0.82)
+            try write(view, "conversation-vocale-cto-parle")
             view.ctoVoiceBar.isHidden = true
 
             view.ctoCompletionDebounceInterval = 60

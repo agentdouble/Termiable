@@ -4,6 +4,8 @@ import Foundation
 protocol CTOSpeechOutput: AnyObject {
     /// Sound starts or stops being heard.
     var onSpeakingChanged: ((Bool) -> Void)? { get set }
+    /// Real-time normalized playback energy (`0...1`) while speech is audible.
+    var onAudioLevelChanged: ((Float) -> Void)? { get set }
     /// Everything given to `enqueue` has been read.
     var onDrained: (() -> Void)? { get set }
     /// False while the voice is still loading.

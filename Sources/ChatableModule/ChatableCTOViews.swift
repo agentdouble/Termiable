@@ -264,46 +264,270 @@ final class CTOWorkerCardRowView: NSView {
 // MARK: - Local Voice Bar & Settings Popover
 
 final class CTOVoiceLevelMeterView: NSView {
-    private let bars: [NSView]
-    private var heightConstraints: [NSLayoutConstraint] = []
+    enum Style {
+        case standard
+        case compact
 
-    override init(frame: NSRect) {
-        bars = (0..<5).map { _ in NSView() }
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        let stack = NSStackView(views: bars)
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 2.5
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 24),
-            heightAnchor.constraint(equalToConstant: 18),
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-        for bar in bars {
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            bar.wantsLayer = true
-            bar.layer?.cornerRadius = 1.5
-            WorkspaceTheme.fill(bar, color: WorkspaceTheme.accent)
-            let h = bar.heightAnchor.constraint(equalToConstant: 4)
-            heightConstraints.append(h)
-            NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalToConstant: 3), h])
+        var barCount: Int { self == .standard ? 5 : 4 }
+        var barWidth: CGFloat { self == .standard ? 3.0 : 2.4 }
+        var spacing: CGFloat { self == .standard ? 2.5 : 2.0 }
+        var size: NSSize { self == .standard ? NSSize(width: 26, height: 18) : NSSize(width: 20, height: 20) }
+        var minHeight: CGFloat { self == .standard ? 3.5 : 3.0 }
+        var maxHeight: CGFloat { self == .standard ? 16.5 : 13.5 }
+        var weights: [CGFloat] {
+            self == .standard ? [0.54, 0.86, 1.0, 0.84, 0.52] : [0.66, 1.0, 0.94, 0.64]
         }
+        var opacities: [Float] {
+            self == .standard ? [0.74, 0.92, 1.0, 0.92, 0.74] : [0.78, 1.0, 1.0, 0.78]
+        }
+    }
+
+    enum Mode: Equatable {
+        case idle
+        case recording
+        case assistantSpeaking
+    }
+
+    /// Distinct luminous teal for CTO speech, contrasting clearly with solar orange recording.
+    static let assistantSpeakingColor = WorkspaceTheme.color(0x2dd4bf, day: 0x0d9488)
+
+    private let style: Style
+    private var barLayers: [CALayer] = []
+    private var currentHeights: [CGFloat]
+    private var activeColor: NSColor = WorkspaceTheme.muted
+    private(set) var mode: Mode = .idle
+    private var targetLevel: Float = 0
+    private var lastExternalLevelAt: TimeInterval = 0
+    private var phaseTime: Double = 0.65
+    private var animationTimer: Timer?
+
+    var barHeights: [CGFloat] { currentHeights }
+    var isAnimating: Bool { animationTimer != nil }
+
+    init(style: Style = .standard) {
+        self.style = style
+        self.currentHeights = Array(repeating: style.minHeight, count: style.barCount)
+        super.init(frame: NSRect(origin: .zero, size: style.size))
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        let rootLayer = layer ?? CALayer()
+        for idx in 0..<style.barCount {
+            let bar = CALayer()
+            bar.cornerRadius = style.barWidth / 2
+            bar.cornerCurve = .continuous
+            bar.opacity = style.opacities[idx]
+            rootLayer.addSublayer(bar)
+            barLayers.append(bar)
+        }
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: style.size.width),
+            heightAnchor.constraint(equalToConstant: style.size.height),
+        ])
+        applyColors()
+        layoutBars()
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func update(level: Float, activeColor: NSColor) {
-        let clamped = max(0, min(1, level))
-        let weights: [Float] = [0.55, 0.85, 1.0, 0.8, 0.5]
-        for (idx, bar) in bars.enumerated() {
-            WorkspaceTheme.fill(bar, color: activeColor)
-            let h = CGFloat(4 + clamped * weights[idx] * 13)
-            heightConstraints[idx].constant = h
+    deinit {
+        stopTimer()
+    }
+
+    override func layout() {
+        super.layout()
+        layoutBars()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            stopTimer()
+        } else if mode != .idle {
+            startTimerIfNeeded()
         }
+    }
+
+    func setMode(_ newMode: Mode, color: NSColor) {
+        let modeChanged = mode != newMode
+        mode = newMode
+        activeColor = color
+        applyColors()
+        if modeChanged {
+            if newMode != .assistantSpeaking {
+                lastExternalLevelAt = 0
+            }
+            if newMode == .assistantSpeaking {
+                // Start mid-wave so the very first frame already reads as live speech.
+                phaseTime = 0.9
+                stepAnimation(dt: 0.04, immediate: true)
+            } else if newMode == .idle {
+                targetLevel = 0
+                stepAnimation(dt: 0.04, immediate: true)
+            }
+        }
+        syncTimer()
+    }
+
+    func update(level: Float, activeColor: NSColor? = nil) {
+        if let activeColor {
+            self.activeColor = activeColor
+            applyColors()
+        }
+        let clamped = max(0, min(1, level))
+        targetLevel = clamped
+        if clamped > 0.005 {
+            lastExternalLevelAt = ProcessInfo.processInfo.systemUptime
+        }
+        if animationTimer == nil {
+            stepAnimation(dt: 1.0 / 60.0, immediate: true)
+        }
+        syncTimer()
+    }
+
+    /// Advances the internal wave by `dt` seconds. Exposed for deterministic animation tests.
+    func advance(dt: TimeInterval) {
+        stepAnimation(dt: dt, immediate: false)
+    }
+
+    private func syncTimer() {
+        let needsMotion = mode != .idle || currentHeights.contains { abs($0 - style.minHeight) > 0.15 }
+        if needsMotion && window != nil {
+            startTimerIfNeeded()
+        } else if !needsMotion {
+            stopTimer()
+        }
+    }
+
+    private func startTimerIfNeeded() {
+        guard animationTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            self?.stepAnimation(dt: 1.0 / 60.0, immediate: false)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        animationTimer = timer
+    }
+
+    private func stopTimer() {
+        animationTimer?.invalidate()
+        animationTimer = nil
+    }
+
+    private func stepAnimation(dt: TimeInterval, immediate: Bool) {
+        phaseTime += dt
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let now = ProcessInfo.processInfo.systemUptime
+        let targets = computeTargetHeights(at: phaseTime, now: now, reduceMotion: reduceMotion)
+
+        var stillMoving = false
+        for idx in 0..<style.barCount {
+            let target = targets[idx]
+            if immediate {
+                currentHeights[idx] = target
+            } else {
+                let current = currentHeights[idx]
+                let rate: CGFloat
+                switch mode {
+                case .recording: rate = target >= current ? 0.42 : 0.28
+                case .assistantSpeaking: rate = target >= current ? 0.28 : 0.18
+                case .idle: rate = 0.24
+                }
+                let next = current + (target - current) * rate
+                currentHeights[idx] = abs(next - target) < 0.05 ? target : next
+            }
+            if abs(currentHeights[idx] - style.minHeight) > 0.15 {
+                stillMoving = true
+            }
+        }
+        layoutBars()
+        if mode == .idle && !stillMoving {
+            stopTimer()
+        }
+    }
+
+    private func computeTargetHeights(at t: Double, now: TimeInterval, reduceMotion: Bool) -> [CGFloat] {
+        let span = style.maxHeight - style.minHeight
+        switch mode {
+        case .idle:
+            let ambient = CGFloat(targetLevel)
+            guard ambient > 0.02 else {
+                return Array(repeating: style.minHeight, count: style.barCount)
+            }
+            return (0..<style.barCount).map { idx in
+                style.minHeight + ambient * style.weights[idx] * span * 0.42
+            }
+
+        case .recording:
+            let level = CGFloat(targetLevel)
+            return (0..<style.barCount).map { idx in
+                let ripple: CGFloat
+                if reduceMotion || level < 0.04 {
+                    ripple = 1
+                } else {
+                    ripple = 0.90 + 0.14 * CGFloat(sin(t * 11.0 + Double(idx) * 1.15))
+                }
+                let energy = min(1, max(0, level * style.weights[idx] * ripple))
+                return style.minHeight + energy * span
+            }
+
+        case .assistantSpeaking:
+            let hasLiveLevel = targetLevel > 0.01 && (now - lastExternalLevelAt) < 0.45
+            if reduceMotion {
+                let amplitude = hasLiveLevel ? max(0.32, CGFloat(targetLevel)) : 0.52
+                return (0..<style.barCount).map { idx in
+                    style.minHeight + amplitude * style.weights[idx] * span
+                }
+            }
+            // Organic speech cadence fallback when Apple native TTS (no PCM stream) is active.
+            let speechCadence = CGFloat(0.56 + 0.26 * sin(t * 3.9) + 0.14 * sin(t * 6.7 + 1.2))
+            let envelope: CGFloat = hasLiveLevel
+                ? max(0.24, min(1.0, CGFloat(targetLevel) * 1.05))
+                : max(0.28, min(0.95, speechCadence))
+
+            return (0..<style.barCount).map { idx in
+                // Travelling dual-harmonic wave so neighboring bars flow fluidly rather than moving in lockstep.
+                let i = Double(idx)
+                let primary = sin(t * 7.4 - i * 0.92)
+                let secondary = sin(t * 11.8 + i * 1.48)
+                let wave = CGFloat(0.62 + 0.25 * primary + 0.13 * secondary)
+                let centerWeight = 0.42 + 0.58 * style.weights[idx]
+                let normalized = min(1, max(0.08, envelope * wave * centerWeight))
+                return style.minHeight + normalized * span
+            }
+        }
+    }
+
+    private func applyColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let cg = activeColor.cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for bar in barLayers {
+                bar.backgroundColor = cg
+            }
+            CATransaction.commit()
+        }
+    }
+
+    private func layoutBars() {
+        let totalWidth = CGFloat(style.barCount) * style.barWidth + CGFloat(max(0, style.barCount - 1)) * style.spacing
+        let startX = (bounds.width - totalWidth) / 2
+        let midY = bounds.midY
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (idx, bar) in barLayers.enumerated() {
+            let h = currentHeights[idx]
+            let x = startX + CGFloat(idx) * (style.barWidth + style.spacing)
+            bar.frame = CGRect(x: x, y: midY - h / 2, width: style.barWidth, height: h)
+        }
+        CATransaction.commit()
     }
 }
 
@@ -315,7 +539,7 @@ final class CTOVoiceBarView: NSView {
     var onOpenSettings: ((NSView) -> Void)?
     var onClose: (() -> Void)?
 
-    private let levelMeter = CTOVoiceLevelMeterView()
+    let levelMeter = CTOVoiceLevelMeterView()
     private let phaseLabel = WorkspaceTheme.label("À l’écoute…", size: 13, color: WorkspaceTheme.text, weight: .medium)
     private let transcriptLabel = WorkspaceTheme.label("", size: 13, color: WorkspaceTheme.muted, weight: .regular)
     private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", title: "Couper", symbolSize: 11)
@@ -395,15 +619,20 @@ final class CTOVoiceBarView: NSView {
         switch phase {
         case .error:
             phaseLabel.textColor = WorkspaceTheme.attention
-        case .userSpeaking, .dictationLocked, .assistantSpeaking:
+        case .userSpeaking, .dictationLocked:
             phaseLabel.textColor = WorkspaceTheme.accent
+        case .assistantSpeaking:
+            phaseLabel.textColor = CTOVoiceLevelMeterView.assistantSpeakingColor
         default:
             phaseLabel.textColor = WorkspaceTheme.text
         }
         interruptButton.isHidden = phase != .assistantSpeaking
         muteButton.image = WorkspaceTheme.symbol(isMuted ? "mic.slash.fill" : "mic.fill", size: 12, weight: .medium, color: isMuted ? WorkspaceTheme.attention : WorkspaceTheme.text)
         muteButton.toolTip = isMuted ? "Reprendre le micro" : "Mettre le micro en pause"
-        updateLevel(0)
+        levelMeter.setMode(meterMode(for: phase), color: meterColor(for: phase))
+        if phase != .assistantSpeaking {
+            levelMeter.update(level: 0)
+        }
     }
 
     func updateTranscript(_ text: String) {
@@ -411,14 +640,30 @@ final class CTOVoiceBarView: NSView {
     }
 
     func updateLevel(_ level: Float) {
-        let color: NSColor
-        switch currentPhase {
-        case .userSpeaking, .dictationLocked: color = WorkspaceTheme.accent
-        case .assistantSpeaking: color = NSColor.systemGreen
-        case .muted, .error: color = WorkspaceTheme.muted
-        default: color = WorkspaceTheme.muted.withAlphaComponent(0.75)
+        guard currentPhase != .assistantSpeaking else { return }
+        levelMeter.update(level: level, activeColor: meterColor(for: currentPhase))
+    }
+
+    func updateSpeechLevel(_ level: Float) {
+        guard currentPhase == .assistantSpeaking else { return }
+        levelMeter.update(level: level, activeColor: CTOVoiceLevelMeterView.assistantSpeakingColor)
+    }
+
+    private func meterMode(for phase: CTOVoicePhase) -> CTOVoiceLevelMeterView.Mode {
+        switch phase {
+        case .userSpeaking, .dictationLocked: return .recording
+        case .assistantSpeaking: return .assistantSpeaking
+        default: return .idle
         }
-        levelMeter.update(level: level, activeColor: color)
+    }
+
+    private func meterColor(for phase: CTOVoicePhase) -> NSColor {
+        switch phase {
+        case .userSpeaking, .dictationLocked: return WorkspaceTheme.accent
+        case .assistantSpeaking: return CTOVoiceLevelMeterView.assistantSpeakingColor
+        case .muted, .error: return WorkspaceTheme.muted
+        default: return WorkspaceTheme.muted.withAlphaComponent(0.75)
+        }
     }
 
     func updateOverlayActive(_ active: Bool) {

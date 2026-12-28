@@ -133,6 +133,8 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
 
     public func updateLevel(_ level: Float) { icon.updateLevel(level) }
 
+    public func updateSpeechLevel(_ level: Float) { icon.updateSpeechLevel(level) }
+
     public func updateLiveTranscript(_ text: String) {
         guard !hasPendingDraft else { return }
         transcript = text.trimmingCharacters(in: .whitespacesAndNewlines)

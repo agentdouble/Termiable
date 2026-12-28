@@ -10,6 +10,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     public var onPhaseChanged: ((CTOVoicePhase) -> Void)?
     public var onLiveTranscriptChanged: ((String) -> Void)?
     public var onAudioLevelChanged: ((Float) -> Void)?
+    public var onSpeechLevelChanged: ((Float) -> Void)?
     public var onCapabilitiesChanged: ((CTOVoiceCapabilities) -> Void)?
     public var onUtteranceReady: ((String) -> Void)?
     /// Fired when a finalized utterance is ready for optional user editing (in `.autoGrace` or `.manual` review mode).
@@ -92,6 +93,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private var configurationObserver: NSObjectProtocol?
     private var appleSpeechAuthorized = false
     private var smoothedLevel: Float = 0
+    private var smoothedSpeechLevel: Float = 0
 
     private let lock = NSLock()
     private var vadMachine: CTOVADStateMachine
@@ -135,6 +137,9 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         vadMachine = CTOVADStateMachine(silenceDuration: preferences.silenceDuration)
         daemon.onCapabilitiesChanged = { [weak self] in self?.handleCapabilities($0) }
         daemon.onVADResult = { [weak self] probability, _ in self?.handleVADProbability(probability) }
+        self.speechOutput.onAudioLevelChanged = { [weak self] level in
+            self?.handleSpeechOutputLevel(level)
+        }
     }
 
     deinit { stop() }
@@ -197,10 +202,12 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         isMuted = false
         isCTOThinking = false
         transcriptionsInProgress = 0
+        smoothedSpeechLevel = 0
         phase = .off
         DispatchQueue.main.async { [weak self] in
             self?.onLiveTranscriptChanged?("")
             self?.onAudioLevelChanged?(0)
+            self?.onSpeechLevelChanged?(0)
         }
     }
 
@@ -354,12 +361,32 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         switch event {
         case .speaking(let speaking):
             lock.withLock { isAssistantSpeaking = speaking }
+            if !speaking {
+                smoothedSpeechLevel = 0
+                onSpeechLevelChanged?(0)
+            }
             refreshIdlePhase()
         case .roomVoice(let audible):
             handleRoomVoiceChanged(audible)
         case .cut(let reply):
             if reply == replyID { speechFeed.silence() }
         }
+    }
+
+    private func handleSpeechOutputLevel(_ rawLevel: Float) {
+        let clamped = max(0, min(1, rawLevel))
+        let isSpeaking = lock.withLock { isAssistantSpeaking }
+        guard isSpeaking else {
+            if smoothedSpeechLevel > 0 {
+                smoothedSpeechLevel = 0
+                onSpeechLevelChanged?(0)
+            }
+            return
+        }
+        // Snappy attack so syllables pop immediately, gentler release for liquid motion.
+        let alpha: Float = clamped >= smoothedSpeechLevel ? 0.6 : 0.35
+        smoothedSpeechLevel = smoothedSpeechLevel * (1 - alpha) + clamped * alpha
+        onSpeechLevelChanged?(smoothedSpeechLevel)
     }
 
     private func handleRoomVoiceChanged(_ audible: Bool) {

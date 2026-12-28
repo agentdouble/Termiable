@@ -4,6 +4,7 @@ import XCTest
 /// Reads nothing aloud: records what each tab was asked to say, and when it was silenced.
 final class FakeVoice: CTOSpeechOutput {
     var onSpeakingChanged: ((Bool) -> Void)?
+    var onAudioLevelChanged: ((Float) -> Void)?
     var onDrained: (() -> Void)?
     var isLoaded = true
     private(set) var asked: [String] = []
@@ -34,9 +35,14 @@ final class FakeVoice: CTOSpeechOutput {
         onDrained?()
     }
 
+    func emitLevel(_ level: Float) {
+        onAudioLevelChanged?(level)
+    }
+
     private func setPlaying(_ playing: Bool) {
         guard isPlaying != playing else { return }
         isPlaying = playing
+        if !playing { onAudioLevelChanged?(0) }
         onSpeakingChanged?(playing)
     }
 }

@@ -2757,6 +2757,10 @@ public final class ChatableView: NSView {
             self?.ctoVoiceBar.updateLevel(level)
             self?.voiceOverlay?.updateLevel(level)
         }
+        engine.onSpeechLevelChanged = { [weak self] level in
+            self?.ctoVoiceBar.updateSpeechLevel(level)
+            self?.voiceOverlay?.updateSpeechLevel(level)
+        }
         engine.onUtteranceReady = { [weak self] spokenText in
             guard let self else { return }
             self.submit(prompt: spokenText)
