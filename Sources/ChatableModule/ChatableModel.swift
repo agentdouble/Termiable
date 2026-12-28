@@ -468,6 +468,26 @@ public struct ChatableQueuedPrompt: Equatable, Identifiable, Sendable {
         self.text = text
         self.attachments = attachments
     }
+
+    /// Clean single-line human preview shown above the composer while this prompt waits in the queue.
+    public var previewText: String {
+        let normalized = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        if !normalized.isEmpty {
+            return normalized
+        }
+        switch attachments.count {
+        case 0:
+            return ""
+        case 1:
+            let filename = attachments[0].filename.trimmingCharacters(in: .whitespacesAndNewlines)
+            return filename.isEmpty ? "Image jointe" : filename
+        default:
+            return "\(attachments.count) images jointes"
+        }
+    }
 }
 
 /// One user or assistant message inside a Chatable tab transcript.

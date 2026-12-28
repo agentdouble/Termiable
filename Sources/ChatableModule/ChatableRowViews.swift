@@ -243,35 +243,75 @@ final class ChatableQueuedPromptRowView: NSView {
     var onEdit: (() -> Void)?
     var onRemove: (() -> Void)?
 
-    init(index: Int, item: ChatableQueuedPrompt) {
+    init(item: ChatableQueuedPrompt) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
-        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
-        layer?.borderWidth = 1
-        layer?.cornerRadius = 7
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.messageFill)
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
+        setAccessibilityElement(true)
+        setAccessibilityIdentifier("chatable.queuedPrompt")
 
-        let badge = WorkspaceTheme.label("Fichier \(index)", size: 10.5, color: WorkspaceTheme.accent, weight: .semibold)
-        badge.setContentHuggingPriority(.required, for: .horizontal)
+        let hasText = !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let previewText = item.previewText
+        let leadingSymbol = hasText ? "arrow.turn.down.right" : "photo"
+        let leadingIcon = NSImageView()
+        leadingIcon.image = WorkspaceTheme.symbol(leadingSymbol, size: 10.5, weight: .medium, color: WorkspaceTheme.muted)
+        leadingIcon.setContentHuggingPriority(.required, for: .horizontal)
+        leadingIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let previewSource = item.text.isEmpty ? "Image jointe (\(item.attachments.count))" : item.text
-        let singleLine = previewSource.replacingOccurrences(of: "\n", with: " ")
-        let previewLabel = WorkspaceTheme.label(singleLine, size: 11.5, color: WorkspaceTheme.text, weight: .regular)
+        let previewLabel = WorkspaceTheme.label(previewText, size: 12, color: WorkspaceTheme.text, weight: .regular)
         previewLabel.lineBreakMode = .byTruncatingTail
+        previewLabel.maximumNumberOfLines = 1
+        previewLabel.setContentHuggingPriority(.init(1), for: .horizontal)
         previewLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        previewLabel.setAccessibilityIdentifier("chatable.queuedPrompt.preview")
+        if !previewText.isEmpty {
+            previewLabel.toolTip = hasText ? item.text.trimmingCharacters(in: .whitespacesAndNewlines) : previewText
+            toolTip = previewLabel.toolTip
+        }
 
         let editBtn = WorkspaceButton(symbol: "arrow.up.left", help: "Modifier ce message", symbolSize: 10)
+        editBtn.setAccessibilityIdentifier("chatable.queuedPrompt.edit")
         editBtn.target = self
         editBtn.action = #selector(editTapped)
         editBtn.setContentHuggingPriority(.required, for: .horizontal)
 
         let removeBtn = WorkspaceButton(symbol: "xmark", help: "Retirer de la file", symbolSize: 10)
+        removeBtn.setAccessibilityIdentifier("chatable.queuedPrompt.remove")
         removeBtn.target = self
         removeBtn.action = #selector(removeTapped)
         removeBtn.setContentHuggingPriority(.required, for: .horizontal)
 
-        let row = NSStackView(views: [badge, previewLabel, editBtn, removeBtn])
+        let actionsStack = NSStackView(views: [editBtn, removeBtn])
+        actionsStack.orientation = .horizontal
+        actionsStack.alignment = .centerY
+        actionsStack.spacing = 2
+        actionsStack.setContentHuggingPriority(.required, for: .horizontal)
+
+        var rowViews: [NSView] = [leadingIcon, previewLabel]
+        if hasText && !item.attachments.isEmpty {
+            let attachmentBadge = NSStackView()
+            attachmentBadge.orientation = .horizontal
+            attachmentBadge.alignment = .centerY
+            attachmentBadge.spacing = 3
+            attachmentBadge.setContentHuggingPriority(.required, for: .horizontal)
+            let photoIcon = NSImageView()
+            photoIcon.image = WorkspaceTheme.symbol("photo", size: 10.5, weight: .regular, color: WorkspaceTheme.muted)
+            attachmentBadge.addArrangedSubview(photoIcon)
+            if item.attachments.count > 1 {
+                let countLabel = WorkspaceTheme.label("\(item.attachments.count)", size: 10.5, color: WorkspaceTheme.muted, weight: .medium)
+                attachmentBadge.addArrangedSubview(countLabel)
+            }
+            attachmentBadge.toolTip = item.attachments.count == 1
+                ? "1 image jointe"
+                : "\(item.attachments.count) images jointes"
+            rowViews.append(attachmentBadge)
+        }
+        rowViews.append(actionsStack)
+
+        let row = NSStackView(views: rowViews)
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
@@ -279,9 +319,9 @@ final class ChatableQueuedPromptRowView: NSView {
         addSubview(row)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 26),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            heightAnchor.constraint(equalToConstant: 28),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }

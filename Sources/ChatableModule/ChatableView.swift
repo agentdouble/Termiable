@@ -1698,8 +1698,8 @@ public final class ChatableView: NSView {
             view.removeFromSuperview()
         }
         queueStrip.isHidden = queuedPrompts.isEmpty
-        for (idx, item) in queuedPrompts.enumerated() {
-            let row = ChatableQueuedPromptRowView(index: idx + 1, item: item)
+        for item in queuedPrompts {
+            let row = ChatableQueuedPromptRowView(item: item)
             row.onEdit = { [weak self] in self?.editQueuedPrompt(id: item.id) }
             row.onRemove = { [weak self] in self?.removeQueuedPrompt(id: item.id) }
             queueStrip.addArrangedSubview(row)

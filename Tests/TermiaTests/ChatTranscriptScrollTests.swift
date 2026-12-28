@@ -291,6 +291,15 @@ final class ChatTranscriptScrollTests: XCTestCase {
             client.turns[1].onUpdate(.liveOutput("func resumeAfterWake() async"))
             settle()
             try write(view, "conversation-en-cours")
+            view.enqueuePrompt(text: "Pense aussi à vérifier la compatibilité du mode sombre sur l’en-tête")
+            view.enqueuePrompt(
+                text: "Compare avec la maquette validée",
+                attachments: [ChatableImageAttachment(filename: "maquette.png", localPath: "/tmp/maquette.png")]
+            )
+            try write(view, "conversation-file-attente")
+            for queued in view.queuedPrompts {
+                view.removeQueuedPrompt(id: queued.id)
+            }
             window.setContentSize(NSSize(width: 460, height: 760))
             try write(view, "conversation-etroite")
             window.setContentSize(NSSize(width: 1040, height: 860))

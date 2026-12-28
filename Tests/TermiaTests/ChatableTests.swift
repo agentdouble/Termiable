@@ -1249,4 +1249,77 @@ final class ChatableTests: XCTestCase {
         XCTAssertEqual(resumedRunner.handles[1].detachCount, 0)
         XCTAssertNil(store.load().activeRemoteRun)
     }
+
+    @MainActor
+    func testQueuedPromptPreviewAndRowAvoidGenericFileLabels() throws {
+        _ = NSApplication.shared
+
+        let multiline = ChatableQueuedPrompt(text: "  Vérifie le déploiement\n\t et les logs   prod ")
+        XCTAssertEqual(multiline.previewText, "Vérifie le déploiement et les logs prod")
+
+        let singleImage = ChatableQueuedPrompt(
+            text: "",
+            attachments: [ChatableImageAttachment(filename: "maquette-composer.png", localPath: "/tmp/maquette.png")]
+        )
+        XCTAssertEqual(singleImage.previewText, "maquette-composer.png")
+
+        let anonymousImage = ChatableQueuedPrompt(
+            text: "   ",
+            attachments: [ChatableImageAttachment(filename: " ", localPath: "/tmp/a.png")]
+        )
+        XCTAssertEqual(anonymousImage.previewText, "Image jointe")
+
+        let multipleImages = ChatableQueuedPrompt(
+            text: "",
+            attachments: [
+                ChatableImageAttachment(filename: "a.png", localPath: "/tmp/a.png"),
+                ChatableImageAttachment(filename: "b.png", localPath: "/tmp/b.png"),
+            ]
+        )
+        XCTAssertEqual(multipleImages.previewText, "2 images jointes")
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        final class IdleRunner: ChatableAgentRunning {
+            final class Handle: ChatableTurnHandle { func cancel() {} }
+            func runTurn(
+                _ request: ChatableTurnRequest,
+                onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
+                onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
+            ) -> ChatableTurnHandle { Handle() }
+        }
+
+        let store = ChatableTranscriptStore(url: tempDir.appendingPathComponent("tab.json"))
+        let view = ChatableView(
+            state: ChatableTabState(directory: tempDir.path, agent: .claude, mode: .cto),
+            connection: nil,
+            transcriptStore: store,
+            agentClient: IdleRunner()
+        )
+        view.submit(prompt: "Tour en cours")
+        view.enqueuePrompt(text: "Vérifie aussi\nles migrations SQL")
+        view.enqueuePrompt(
+            text: "",
+            attachments: [ChatableImageAttachment(filename: "capture-header.png", localPath: "/tmp/capture-header.png")]
+        )
+
+        func collectAllLabels(in root: NSView) -> [NSTextField] {
+            var result: [NSTextField] = []
+            for child in root.subviews {
+                if let label = child as? NSTextField { result.append(label) }
+                result.append(contentsOf: collectAllLabels(in: child))
+            }
+            return result
+        }
+
+        let previewLabels = collectAllLabels(in: view)
+            .filter { $0.accessibilityIdentifier() == "chatable.queuedPrompt.preview" }
+            .map(\.stringValue)
+        XCTAssertEqual(previewLabels, ["Vérifie aussi les migrations SQL", "capture-header.png"])
+
+        let allTexts = collectAllLabels(in: view).map(\.stringValue)
+        XCTAssertFalse(allTexts.contains(where: { $0.hasPrefix("Fichier ") || $0.hasPrefix("File ") || $0.hasPrefix("Fil ") }))
+    }
 }
