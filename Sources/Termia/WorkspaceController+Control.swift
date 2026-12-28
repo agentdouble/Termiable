@@ -19,6 +19,17 @@ extension WorkspaceController {
             return ["pane_id": pane.id.uuidString, "running": pane.terminal.isRunning,
                     "text": pane.terminal.readText(lines: args["lines"] as? Int ?? 100)]
         }
+        if tool == "mimpli_cto_state" {
+            return try controlCTOState(args: args)
+        }
+        if tool == "mimpli_cto_send" || tool == "mimpli_cto_stop" || tool == "mimpli_cto_project_toggle" {
+            guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
+            switch tool {
+            case "mimpli_cto_send": return try controlCTOSend(args: args)
+            case "mimpli_cto_stop": return try controlCTOStop(args: args)
+            default: return try controlCTOProjectToggle(args: args)
+            }
+        }
         if tool == "mimpli_cto_worker_list" || tool == "mimpli_cto_worker_read"
             || tool == "mimpli_cto_worker_spawn" || tool == "mimpli_cto_worker_send"
             || tool == "mimpli_cto_worker_stop" || tool == "mimpli_cto_worker_remove" {

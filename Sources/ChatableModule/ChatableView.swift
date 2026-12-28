@@ -56,6 +56,10 @@ public final class ChatableView: NSView {
     public private(set) var voiceOverlay: CTOVoiceOverlayController?
     public var isRemoteTab: Bool { connection != nil }
     public var isVoiceModeActive: Bool { voiceEngine?.phase.isActive == true }
+    public var liveStreamingMessageID: UUID? { isRunning ? activeAssistantMessageID : nil }
+    public var liveStreamingText: String { isRunning ? streamingBuffer : "" }
+    public var liveStreamingActivity: String? { isRunning ? streamingActivity : nil }
+    public var liveStreamingActivities: [String] { isRunning ? streamingActivities : [] }
 
     public var programStatus: TerminalProgramStatus? {
         if agentState != .idle {

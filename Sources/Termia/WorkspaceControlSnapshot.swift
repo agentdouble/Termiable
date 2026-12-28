@@ -56,8 +56,14 @@ extension WorkspaceController {
             "projects_root": settings.projectsRoot,
             "selection": selectionValue,
             "cto": document.cto.map { cto in
-                ["tab_id": cto.conversation.id.uuidString, "title": cto.conversation.tabTitle,
-                 "cto_workers_count": chatableViews[cto.conversation.id]?.ctoListWorkers().count ?? 0,
+                let liveView = chatableViews[cto.conversation.id]
+                let workers = liveView?.ctoListWorkers() ?? []
+                return ["tab_id": cto.conversation.id.uuidString, "title": cto.conversation.tabTitle,
+                 "agent": cto.conversation.agent.rawValue,
+                 "running": liveView?.isRunning ?? false,
+                 "cto_workers_count": workers.count,
+                 "active_workers_count": workers.filter { $0.lifecycle == .active }.count,
+                 "attention_workers_count": workers.filter { $0.lifecycle == .attention }.count,
                  "projects": (cto.conversation.ctoTargets ?? []).map {
                      ["target_id": $0.id.uuidString, "name": $0.label, "path": $0.directory,
                       "connection_id": optional($0.connectionID)] as [String: Any]

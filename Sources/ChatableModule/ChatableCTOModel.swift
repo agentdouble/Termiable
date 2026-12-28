@@ -336,6 +336,8 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
             "lifecycle": lifecycle.rawValue,
             "resumable": isResumable,
             "turn_count": turns.count,
+            "created_at": ISO8601DateFormatter().string(from: createdAt),
+            "updated_at": ISO8601DateFormatter().string(from: updatedAt),
         ]
         if let model = usedModel ?? model { dict["model"] = model }
         if let effort = usedEffort ?? effort { dict["effort"] = effort }

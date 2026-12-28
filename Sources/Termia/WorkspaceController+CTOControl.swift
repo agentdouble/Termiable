@@ -1,0 +1,226 @@
+import AppKit
+import ChatableModule
+import Foundation
+import MimpliControlCore
+import SpacesModule
+
+extension WorkspaceController {
+    private func resolveRemoteCTOTab(args: [String: Any]) throws -> (UUID, ChatableView) {
+        if let tabID = controlID(args, "tab_id") {
+            let chatView: ChatableView
+            if let existing = chatableViews[tabID] {
+                chatView = existing
+            } else if tabID == document.cto?.conversation.id {
+                chatView = ctoChatView()
+            } else if let record = (document.sessions + document.projects.flatMap(\.sessions)).first(where: {
+                $0.chatableTabs?.contains(where: { $0.id == tabID }) == true
+            }), let run = runs[record.id],
+               let tab = record.chatableTabs?.first(where: { $0.id == tabID }) {
+                chatView = chatableView(for: tab, in: run)
+            } else {
+                throw ControlFailure("Unknown or closed CTO tab ID. Refresh mimpli_state.")
+            }
+            guard chatView.state.mode == .cto else {
+                throw ControlFailure("Tab \(tabID.uuidString) is not a CTO orchestrator tab.")
+            }
+            return (tabID, chatView)
+        }
+        let view = ctoChatView()
+        return (view.state.id, view)
+    }
+
+    func controlCTOState(args: [String: Any]) throws -> [String: Any] {
+        let (tabID, chatView) = try resolveRemoteCTOTab(args: args)
+        let limit = max(1, min(200, (args["limit"] as? Int) ?? 80))
+        let formatter = ISO8601DateFormatter()
+        let workers = chatView.ctoListWorkers()
+        let streamingID = chatView.liveStreamingMessageID
+        let streamingText = chatView.liveStreamingText
+        let streamingActivities = chatView.liveStreamingActivities
+
+        let slice = Array(chatView.transcript.messages.suffix(limit))
+        let messages: [[String: Any]] = slice.map { message in
+            let isStreaming = (streamingID == message.id)
+            let rawText = isStreaming && !streamingText.isEmpty ? streamingText : message.text
+            let text = Self.truncatedRemoteText(rawText, limit: 24_000)
+            let activities = isStreaming && !streamingActivities.isEmpty ? streamingActivities : message.activities
+            var entry: [String: Any] = [
+                "id": message.id.uuidString,
+                "role": message.role.rawValue,
+                "text": text,
+                "activities": Array(activities.suffix(20)),
+                "created_at": formatter.string(from: message.createdAt),
+                "is_streaming": isStreaming,
+            ]
+            if let agent = message.agent {
+                entry["agent"] = agent.rawValue
+            }
+            if let error = message.error, !error.isEmpty {
+                entry["error"] = error
+            }
+            if let workerID = message.workerID {
+                entry["worker_id"] = workerID.uuidString
+            }
+            if !message.promptChoices.isEmpty {
+                entry["prompt_choices"] = message.promptChoices.map { prompt -> [String: Any] in
+                    var dict: [String: Any] = [
+                        "options": prompt.options.map { option in
+                            [
+                                "label": option.label,
+                                "value": option.value,
+                                "recommended": option.isRecommended,
+                            ] as [String: Any]
+                        },
+                    ]
+                    if let question = prompt.question, !question.isEmpty {
+                        dict["question"] = question
+                    }
+                    return dict
+                }
+            }
+            return entry
+        }
+
+        let sections = ctoProjectSectionsPayload()
+        let enabledCount = sections.reduce(0) { sum, section in
+            let rows = (section["rows"] as? [[String: Any]]) ?? []
+            return sum + rows.filter { ($0["enabled"] as? Bool) == true }.count
+        }
+
+        var result: [String: Any] = [
+            "tab_id": tabID.uuidString,
+            "title": chatView.state.tabTitle,
+            "agent": chatView.state.agent.rawValue,
+            "running": chatView.isRunning,
+            "detailed_replies": chatView.state.ctoDetailedReplies,
+            "queued_prompts": chatView.queuedPrompts.map(\.text),
+            "enabled_projects_count": enabledCount,
+            "active_workers_count": workers.filter { $0.lifecycle == .active }.count,
+            "attention_workers_count": workers.filter { $0.lifecycle == .attention }.count,
+            "closed_workers_count": workers.filter { $0.lifecycle == .closed }.count,
+            "messages": messages,
+            "workers": workers.map { $0.toControlDictionary(includeTranscript: false) },
+            "project_sections": sections,
+        ]
+        if let model = chatView.state.modelOverride(for: chatView.state.agent) {
+            result["model"] = model
+        }
+        if let effort = chatView.state.effortOverride(for: chatView.state.agent) {
+            result["effort"] = effort
+        }
+        if let activity = chatView.liveStreamingActivity, !activity.isEmpty {
+            result["streaming_activity"] = activity
+        }
+        return result
+    }
+
+    func controlCTOSend(args: [String: Any]) throws -> [String: Any] {
+        let prompt = ((args["prompt"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else {
+            throw ControlFailure("Le message CTO ne peut pas être vide.")
+        }
+        let (tabID, chatView) = try resolveRemoteCTOTab(args: args)
+        chatView.submit(prompt: prompt)
+        return [
+            "tab_id": tabID.uuidString,
+            "accepted": true,
+            "running": chatView.isRunning,
+            "queued_count": chatView.queuedPrompts.count,
+        ]
+    }
+
+    func controlCTOStop(args: [String: Any]) throws -> [String: Any] {
+        let (tabID, chatView) = try resolveRemoteCTOTab(args: args)
+        chatView.stopCurrentTurn()
+        return [
+            "tab_id": tabID.uuidString,
+            "running": chatView.isRunning,
+        ]
+    }
+
+    func controlCTOProjectToggle(args: [String: Any]) throws -> [String: Any] {
+        guard canSave else {
+            throw ControlFailure("This workspace is read-only.")
+        }
+        _ = ctoChatView()
+        let desiredEnabled = args["enabled"] as? Bool
+        let targetID = controlID(args, "target_id")
+        let requestedPath = (args["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requestedConnectionID = controlID(args, "connection_id")
+
+        let allRows = document.ctoSections.flatMap(\.rows)
+        let resolvedTarget: CTOScopeTarget?
+        if let targetID, let matched = allRows.first(where: { $0.target.id == targetID }) {
+            resolvedTarget = matched.target
+        } else if let requestedPath, !requestedPath.isEmpty {
+            let probe = CTOScopeTarget(
+                directory: requestedPath,
+                connectionID: requestedConnectionID,
+                connectionName: document.connection(withID: requestedConnectionID)?.name
+            )
+            if let matched = allRows.first(where: { $0.target.isSameFolder(as: probe) }) {
+                resolvedTarget = matched.target
+            } else {
+                if let connID = requestedConnectionID, document.connection(withID: connID) == nil {
+                    throw ControlFailure("Unknown SSH connection ID.")
+                }
+                resolvedTarget = probe
+            }
+        } else {
+            resolvedTarget = nil
+        }
+
+        guard let target = resolvedTarget else {
+            throw ControlFailure("Projet ou dossier CTO introuvable. Actualise l’état CTO.")
+        }
+
+        let currentlyEnabled = document.cto?.isEnabled(target) == true
+        let nextEnabled = desiredEnabled ?? !currentlyEnabled
+        if nextEnabled != currentlyEnabled {
+            toggleCTOFolder(target)
+        }
+
+        let sections = ctoProjectSectionsPayload()
+        let enabledCount = sections.reduce(0) { sum, section in
+            let rows = (section["rows"] as? [[String: Any]]) ?? []
+            return sum + rows.filter { ($0["enabled"] as? Bool) == true }.count
+        }
+
+        return [
+            "target_id": target.id.uuidString,
+            "label": target.label,
+            "path": target.directory,
+            "enabled": document.cto?.isEnabled(target) == true,
+            "enabled_projects_count": enabledCount,
+            "project_sections": sections,
+        ]
+    }
+
+    private func ctoProjectSectionsPayload() -> [[String: Any]] {
+        document.ctoSections.map { section in
+            [
+                "connection_id": section.connectionID?.uuidString as Any? ?? NSNull(),
+                "title": section.title,
+                "is_local": section.connectionID == nil,
+                "is_available": section.isAvailable,
+                "rows": section.rows.map { row in
+                    [
+                        "target_id": row.target.id.uuidString,
+                        "name": row.target.nameWithoutMachine,
+                        "label": row.target.label,
+                        "path": row.target.directory,
+                        "connection_id": row.target.connectionID?.uuidString as Any? ?? NSNull(),
+                        "connection_name": row.target.connectionName as Any? ?? NSNull(),
+                        "enabled": row.isEnabled,
+                        "is_project": row.isProject,
+                    ] as [String: Any]
+                },
+            ]
+        }
+    }
+
+    private static func truncatedRemoteText(_ text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(limit)) + "\n… [tronqué]"
+    }
+}
