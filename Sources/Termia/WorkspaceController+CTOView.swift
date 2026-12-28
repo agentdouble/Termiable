@@ -51,6 +51,10 @@ extension WorkspaceController {
             guard let self, !isShuttingDown else { return }
             refreshSidebarAgents()
         }
+        view.onWorkersChanged = { [weak self] _ in
+            guard let self, !isShuttingDown else { return }
+            refreshSidebarAgents()
+        }
         view.onOpenInTerminal = { [weak self] state in
             guard let self, let run = openSessionForCTO(directory: nil, connectionID: nil) else { return }
             openTerminalFromChatable(state, in: run)
@@ -71,6 +75,88 @@ extension WorkspaceController {
         }
         chatableViews[id] = view
         return view
+    }
+
+    /// Opens the CTO tab owning `workerID` and reveals/inspects that worker's card.
+    func openCTOWorker(tabID: UUID, workerID: UUID) {
+        guard view.window?.attachedSheet == nil else { return }
+        if tabID == document.cto?.conversation.id {
+            openCTO()
+            if let chat = detail.cto.chat {
+                _ = chat.focusWorkerCard(id: workerID)
+            }
+            refreshSidebarAgents()
+            return
+        }
+        guard selectChatableTab(tabID) else { return }
+        if let chat = chatableViews[tabID] {
+            _ = chat.focusWorkerCard(id: workerID)
+        }
+        refreshSidebarAgents()
+    }
+
+    /// Open workers (active or needing attention) from a CTO tab, formatted for the sidebar Agents list.
+    func ctoWorkerAgentItems(
+        for tab: ChatableTabState,
+        sessionID: UUID,
+        isTabVisible: Bool,
+        defaultProjectName: String?,
+        seenWorkerIDs: inout Set<UUID>
+    ) -> [SidebarAgentItem] {
+        guard tab.mode == .cto, let chatView = chatableViews[tab.id] else { return [] }
+        let inspectedID = isTabVisible ? chatView.inspectedWorkerID : nil
+        return chatView.ctoListWorkers().compactMap { worker -> SidebarAgentItem? in
+            guard worker.lifecycle != .closed, seenWorkerIDs.insert(worker.id).inserted else { return nil }
+            let state = SidebarAgentState(ctoWorkerStatus: worker.status)
+            let changedAt: Date
+            if let cached = ctoWorkerStateChangedAt[worker.id], cached.state == state {
+                changedAt = cached.date
+            } else {
+                let timestamp = worker.updatedAt
+                ctoWorkerStateChangedAt[worker.id] = (state, timestamp)
+                changedAt = timestamp
+            }
+            let projectName = ctoWorkerProjectName(for: worker, in: tab, fallback: defaultProjectName)
+            return SidebarAgentItem(
+                id: worker.id,
+                sessionID: sessionID,
+                agent: worker.agent,
+                title: worker.name,
+                subtitle: worker.worktreeBranch,
+                machineName: worker.connectionName,
+                connectionID: worker.connectionID,
+                state: state,
+                stateChangedAt: changedAt,
+                isSelected: inspectedID == worker.id,
+                projectName: projectName,
+                ctoTabID: tab.id
+            )
+        }
+    }
+
+    private func ctoWorkerProjectName(
+        for worker: CTOWorkerRecord,
+        in tab: ChatableTabState,
+        fallback: String?
+    ) -> String? {
+        if let matchedProject = document.projects
+            .filter({ $0.connectionID == worker.connectionID && (worker.directory == $0.path || worker.directory.hasPrefix($0.path + "/")) })
+            .max(by: { $0.path.count < $1.path.count }) {
+            return matchedProject.name
+        }
+        if let targetID = worker.targetID,
+           let target = tab.ctoTargets?.first(where: { $0.id == targetID }) {
+            return strippedMachinePrefix(target.label, machine: target.connectionName ?? worker.connectionName)
+        }
+        let dirName = URL(fileURLWithPath: worker.directory).lastPathComponent
+        if !dirName.isEmpty && dirName != "/" { return dirName }
+        return fallback
+    }
+
+    private func strippedMachinePrefix(_ label: String, machine: String?) -> String {
+        guard let machine, !machine.isEmpty else { return label }
+        let prefix = "\(machine):"
+        return label.hasPrefix(prefix) ? String(label.dropFirst(prefix.count)) : label
     }
 
     /// The CTO view belongs to no session: what leaves it opens one, in the project it is about when there is one.

@@ -81,11 +81,14 @@ extension WorkspaceController {
     @discardableResult
     func closeGitDiff(_ id: UUID) -> Bool {
         guard let record = gitDiffRecord(id), view.window?.attachedSheet == nil else { return false }
+        let nextTab = prepareNeighborSelection(beforeClosing: id, in: record)
+        let wasSelected = record.gitDiffSelected == true
         gitDiffs[record.id]?.stopMonitoring()
         record.gitDiffSelected = nil
         record.gitDiff?.isOpen = false
+        applyNeighborSelection(nextTab, in: record)
         saveGitDiffState()
-        if isSelected(record) { render(focus: true) }
+        if isSelected(record) { render(focus: wasSelected) }
         return true
     }
 

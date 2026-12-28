@@ -10,6 +10,9 @@ struct DockDrag: Codable {
 final class SessionDockView: NSView {
     var onSelect: ((UUID) -> Void)?
     var onClose: ((UUID) -> Void)?
+    var onCloseOthers: ((UUID, [UUID]) -> Void)?
+    var onCloseToRight: ((UUID, [UUID]) -> Void)?
+    var canCloseBatch: (([UUID], UUID) -> Bool)?
     var onOpenInFinder: ((UUID) -> Void)?
     var onNewTerminal: ((UUID) -> Void)?
     var onNewChatable: ((UUID) -> Void)?
@@ -54,6 +57,11 @@ final class SessionDockView: NSView {
     required init?(coder: NSCoder) { nil }
     deinit { if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) } }
 
+    var tabBars: [SessionTabBar] {
+        guard let model else { return [] }
+        return model.root.groups.compactMap { groups[$0.id]?.bar }
+    }
+
     func update(session: UUID, layout: SessionDockLayout, items: [SessionTabBar.Item], browserAvailable: Bool,
                 content: (UUID) -> NSView?) {
         let rebuild = sessionID != session || structure != layout.root.structure
@@ -71,6 +79,11 @@ final class SessionDockView: NSView {
             pane.bar.browserAvailable = browserAvailable
             pane.bar.onSelect = { [weak self] in self?.onSelect?($0) }
             pane.bar.onClose = { [weak self] in self?.onClose?($0) }
+            pane.bar.onCloseOthers = { [weak self] anchor, candidates in self?.onCloseOthers?(anchor, candidates) }
+            pane.bar.onCloseToRight = { [weak self] anchor, candidates in self?.onCloseToRight?(anchor, candidates) }
+            pane.bar.canCloseBatch = { [weak self] candidates, anchor in
+                self?.canCloseBatch?(candidates, anchor) ?? !candidates.isEmpty
+            }
             pane.bar.onOpenInFinder = { [weak self] in self?.onOpenInFinder?($0) }
             pane.bar.onNewTerminal = { [weak self] in self?.onNewTerminal?(group.id) }
             pane.bar.onNewChatable = { [weak self] in self?.onNewChatable?(group.id) }

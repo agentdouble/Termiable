@@ -54,12 +54,15 @@ extension WorkspaceController {
     @discardableResult
     func closeFileExplorer(_ id: UUID) -> Bool {
         guard let record = explorerRecord(id), view.window?.attachedSheet == nil else { return false }
+        let nextTab = prepareNeighborSelection(beforeClosing: id, in: record)
+        let wasSelected = record.fileExplorerSelected == true
         // Closing the workspace tab preserves buffers and recovery, like leaving a session.
         fileExplorers[record.id]?.checkpoint()
         record.fileExplorerSelected = nil
         record.fileExplorer?.isOpen = false
+        applyNeighborSelection(nextTab, in: record)
         saveExplorerState()
-        if isSelected(record) { render(focus: true) }
+        if isSelected(record) { render(focus: wasSelected) }
         return true
     }
     private func explorerRecord(_ id: UUID) -> SessionRecord? {

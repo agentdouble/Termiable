@@ -27,7 +27,17 @@ extension WorkspaceController {
 
     func configureDock() {
         detail.dock.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
-        detail.dock.onClose = { [weak self] id in self?.closeTerminalTab(id) }
+        detail.dock.onClose = { [weak self] id in self?.requestCloseTab(id) }
+        detail.dock.onCloseOthers = { [weak self] anchor, candidates in
+            self?.requestCloseTabs(candidates, keeping: anchor)
+        }
+        detail.dock.onCloseToRight = { [weak self] anchor, candidates in
+            self?.requestCloseTabs(candidates, keeping: anchor)
+        }
+        detail.dock.canCloseBatch = { [weak self] candidates, anchor in
+            guard let self, let run = selectedRun else { return false }
+            return canCloseBatchTargets(candidates, keeping: anchor, in: run)
+        }
         detail.dock.onOpenInFinder = { [weak self] id in
             guard let self, let run = selectedRun else { return }
             openInFinder(tabID: id, in: run)
@@ -90,7 +100,7 @@ extension WorkspaceController {
         return layout
     }
 
-    private func selectDockTab(_ tab: UUID, in run: WorkspaceSession) {
+    func selectDockTab(_ tab: UUID, in run: WorkspaceSession) {
         if run.record.gitDiff?.id == tab, run.record.gitDiff?.isOpen == true {
             run.record.gitDiffSelected = true
             run.record.fileExplorerSelected = nil
@@ -130,7 +140,7 @@ extension WorkspaceController {
 
     func showDock(in run: WorkspaceSession, focus: Bool) {
         let layout = dockLayout(for: run)
-        let terminals = run.terminalTabs.map { SessionTabBar.Item(id: $0.id, title: $0.title, canClose: run.terminalTabs.count > 1) }
+        let terminals = run.terminalTabs.map { SessionTabBar.Item(id: $0.id, title: $0.title, canClose: true) }
         let browsers = (run.record.chromeTabs ?? []).map {
             SessionTabBar.Item(id: $0.id, title: $0.title, symbol: "globe",
                                needsAttention: ChromiumEngine.shared.needsAttention($0.id))

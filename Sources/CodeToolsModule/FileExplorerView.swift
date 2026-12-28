@@ -226,8 +226,9 @@ public final class FileExplorerView: NSView, NSOutlineViewDataSource, NSOutlineV
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "s": save(side ? sideDocument : selected); return true
             case "w":
-                if side { closeSide() } else if let selected { close(selected) }
-                return true
+                if side { closeSide(); return true }
+                if let selected { close(selected); return true }
+                return super.performKeyEquivalent(with: event)
             case "f":
                 let active = side ? secondary : editor
                 active.focus(); return active.textView.performKeyEquivalent(with: event)

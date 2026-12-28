@@ -1,3 +1,4 @@
+import AgentsCore
 import AppKit
 import AppUI
 
@@ -73,10 +74,48 @@ extension ChatableView {
         popover.contentViewController = controller
         popover.behavior = .transient
         popover.contentSize = CTOWorkerInspectorController.size
+        let delegate = CTOWorkerPopoverCloseDelegate { [weak self] in
+            guard let self else { return }
+            if self.activeWorkerPopover === popover {
+                self.activeWorkerPopover = nil
+                self.activeWorkerInspector = nil
+                self.workerPopoverDelegate = nil
+                if self.focusedWorkerID != nil {
+                    self.focusedWorkerID = nil
+                    self.onWorkersChanged?(self.ctoListWorkers())
+                }
+            }
+        }
+        popover.delegate = delegate
         // Anchored to the tab, not to the card: the card leaves the bar when its worker finishes.
         popover.show(relativeTo: convert(anchor.bounds, from: anchor), of: self, preferredEdge: .minY)
         activeWorkerPopover = popover
         activeWorkerInspector = controller
+        workerPopoverDelegate = delegate
+        focusedWorkerID = worker.id
+    }
+
+    /// Scrolls the CTO view to `id`'s worker card and opens its inspector when mounted in a window.
+    @discardableResult
+    public func focusWorkerCard(id: UUID) -> Bool {
+        guard let worker = ctoManager?.worker(id: id) else { return false }
+        focusedWorkerID = id
+        layoutSubtreeIfNeeded()
+        let activeCard = activeWorkersBar.cards.first(where: { $0.worker.id == id })
+        if let activeCard {
+            activeCard.scrollToVisible(activeCard.bounds)
+        }
+        let inlineCard = activeWorkerCardRows[id]?.last
+        if let inlineCard {
+            isPinnedToBottom = false
+            inlineCard.scrollToVisible(inlineCard.bounds.insetBy(dx: 0, dy: -24))
+            updateScrollToBottomButtonVisibility()
+        }
+        let anchor: NSView? = activeCard ?? inlineCard ?? (worker.lifecycle == .closed ? closedWorkersButton : nil)
+        if let anchor, window != nil {
+            presentWorkerInspector(for: worker, relativeTo: anchor)
+        }
+        return true
     }
 
     private func relaunchFromInterface(_ id: UUID, followUp: String = "") {
@@ -87,4 +126,40 @@ extension ChatableView {
             NSAlert(error: error).beginSheetModal(for: window)
         }
     }
+}
+
+struct WorkerSidebarSignature: Equatable {
+    let id: UUID
+    let name: String
+    let agent: SessionAgent
+    let status: CTOWorkerStatus
+    let lifecycle: CTOWorkerLifecycle
+    let directory: String
+    let relativePath: String
+    let targetID: UUID?
+    let connectionID: UUID?
+    let connectionName: String?
+
+    static func open(from workers: [CTOWorkerRecord]) -> [WorkerSidebarSignature] {
+        workers.open.map {
+            WorkerSidebarSignature(
+                id: $0.id,
+                name: $0.name,
+                agent: $0.agent,
+                status: $0.status,
+                lifecycle: $0.lifecycle,
+                directory: $0.directory,
+                relativePath: $0.relativePath,
+                targetID: $0.targetID,
+                connectionID: $0.connectionID,
+                connectionName: $0.connectionName
+            )
+        }
+    }
+}
+
+private final class CTOWorkerPopoverCloseDelegate: NSObject, NSPopoverDelegate {
+    private let onClose: () -> Void
+    init(onClose: @escaping () -> Void) { self.onClose = onClose }
+    func popoverDidClose(_ notification: Notification) { onClose() }
 }

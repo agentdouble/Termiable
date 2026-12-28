@@ -68,6 +68,9 @@ final class WorkspaceController: NSSplitViewController {
     let kanbanFactoryState: KanbanFactoryWorkspaceState
     var openFolderInFinder: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var openExternalURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// Test hook overriding destructive confirmation sheets for session/tab closing.
+    var confirmClosePrompt: ((_ title: String, _ message: String, _ confirmTitle: String, _ onConfirm: @escaping () -> Void) -> Void)?
+    var ctoWorkerStateChangedAt: [UUID: (state: SidebarAgentState, date: Date)] = [:]
 
     init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), kanbanStore: KanbanStore? = nil) {
         self.settings = settings
@@ -146,6 +149,7 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onAddProject = { [weak self] space, connection in self?.addProject(in: space, on: connection) }
         sidebar.onAttachProject = { [weak self] space, connection in self?.attachProject(in: space, on: connection) }
         sidebar.onNewSpace = { [weak self] connection in self?.newSpace(on: connection) }
+        sidebar.onNewTerminal = { [weak self] in self?.newTerminal() }
         sidebar.onCreateSession = { [weak self] in self?.newSession() }
         sidebar.shortcut = { [weak self] action in self?.settings.shortcut(for: action) }
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
@@ -199,6 +203,14 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onSelectAgent = { [weak self] sessionID, paneID in
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }
+        sidebar.onSelectAgentItem = { [weak self] item in
+            guard let self else { return }
+            if let ctoTabID = item.ctoTabID {
+                openCTOWorker(tabID: ctoTabID, workerID: item.id)
+            } else {
+                openAgentPane(sessionID: item.sessionID, paneID: item.id)
+            }
+        }
         rail.onProjects = { [weak self] in self?.showProjects() }
         rail.onSelectMachine = { [weak self] connectionID in self?.selectMachine(connectionID) }
         rail.onNewSpaceForMachine = { [weak self] connection in self?.newSpace(on: connection) }
@@ -221,7 +233,17 @@ final class WorkspaceController: NSSplitViewController {
         detail.terminalTabs.onNewCTO = { [weak self] in self?.newChatableTab(mode: .cto) }
         detail.terminalTabs.onNewChrome = { [weak self] in self?.newChromeTab() }
         detail.terminalTabs.onSelect = { [weak self] id in self?.selectTerminalTab(id) }
-        detail.terminalTabs.onClose = { [weak self] id in self?.closeTerminalTab(id) }
+        detail.terminalTabs.onClose = { [weak self] id in self?.requestCloseTab(id) }
+        detail.terminalTabs.onCloseOthers = { [weak self] anchor, candidates in
+            self?.requestCloseTabs(candidates, keeping: anchor)
+        }
+        detail.terminalTabs.onCloseToRight = { [weak self] anchor, candidates in
+            self?.requestCloseTabs(candidates, keeping: anchor)
+        }
+        detail.terminalTabs.canCloseBatch = { [weak self] candidates, anchor in
+            guard let self, let run = selectedRun else { return false }
+            return canCloseBatchTargets(candidates, keeping: anchor, in: run)
+        }
         detail.terminalTabs.onOpenInFinder = { [weak self] id in
             guard let self, let run = selectedRun else { return }
             openInFinder(tabID: id, in: run)
@@ -492,6 +514,7 @@ final class WorkspaceController: NSSplitViewController {
 
     func sidebarAgentItems() -> [SidebarAgentItem] {
         var items: [SidebarAgentItem] = []
+        var seenCTOWorkerIDs = Set<UUID>()
         let activeSessionID: UUID? = (activeTab == nil && composer == nil)
             ? (sidebar.selection as? SessionRecord)?.id
             : nil
@@ -542,16 +565,37 @@ final class WorkspaceController: NSSplitViewController {
             }
 
             for tab in run.record.chatableTabs ?? [] {
+                let isTabSelected = isActiveSession && activeTargetID == tab.id
+                let chatView = chatableViews[tab.id]
+                let inspectingWorker = isTabSelected && chatView?.inspectedWorkerID != nil
                 items.append(sidebarAgentItem(for: tab, sessionID: run.record.id, title: run.sidebarAgentTitle(for: tab),
                                               connection: run.connection,
-                                              isSelected: isActiveSession && activeTargetID == tab.id))
+                                              isSelected: isTabSelected && !inspectingWorker))
+                if tab.mode == .cto {
+                    items.append(contentsOf: ctoWorkerAgentItems(
+                        for: tab,
+                        sessionID: run.record.id,
+                        isTabVisible: isTabSelected,
+                        defaultProjectName: run.project?.name,
+                        seenWorkerIDs: &seenCTOWorkerIDs
+                    ))
+                }
             }
         }
         // The dedicated CTO belongs to no session; it shows up once it was opened.
-        if let tab = document.cto?.conversation, chatableViews[tab.id] != nil {
+        if let tab = document.cto?.conversation, let chatView = chatableViews[tab.id] {
+            let inspectingWorker = isShowingCTO && chatView.inspectedWorkerID != nil
             items.append(sidebarAgentItem(for: tab, sessionID: tab.id, title: tab.tabTitle, connection: nil,
-                                          isSelected: isShowingCTO))
+                                          isSelected: isShowingCTO && !inspectingWorker))
+            items.append(contentsOf: ctoWorkerAgentItems(
+                for: tab,
+                sessionID: tab.id,
+                isTabVisible: isShowingCTO,
+                defaultProjectName: nil,
+                seenWorkerIDs: &seenCTOWorkerIDs
+            ))
         }
+        ctoWorkerStateChangedAt = ctoWorkerStateChangedAt.filter { seenCTOWorkerIDs.contains($0.key) }
         return items
     }
 

@@ -92,9 +92,17 @@ public struct SessionDockLayout: Codable, Equatable {
         let cleaned = root.mapGroups { original in
             var group = original
             if !groupIDs.insert(group.id).inserted { group.id = UUID() }
+            let oldSelectedIndex = original.tabs.firstIndex(of: group.selected)
             group.tabs = group.tabs.filter { available.contains($0) && seen.insert($0).inserted }
             guard let first = group.tabs.first else { return nil }
-            if !group.tabs.contains(group.selected) { group.selected = first }
+            if !group.tabs.contains(group.selected) {
+                if let oldSelectedIndex {
+                    let survivingBefore = original.tabs.prefix(oldSelectedIndex).filter { group.tabs.contains($0) }.count
+                    group.selected = group.tabs[min(survivingBefore, group.tabs.count - 1)]
+                } else {
+                    group.selected = first
+                }
+            }
             return group
         }
         guard let cleaned else { self = SessionDockLayout(tabs: tabs, selected: selected); return }
@@ -173,5 +181,31 @@ public struct SessionDockLayout: Codable, Equatable {
     public mutating func resize(_ splitID: UUID, fraction: Double) {
         guard fraction.isFinite else { return }
         root = root.resizing(splitID, fraction: max(0.05, min(0.95, fraction)))
+    }
+
+    /// Chooses the surviving neighbor tab when `removed` tabs close, keeping the
+    /// current selection untouched if it is not among the closing tabs.
+    public func neighboringTab(afterClosing removed: Set<UUID>, activeTab: UUID) -> UUID? {
+        if !removed.contains(activeTab) { return activeTab }
+        let groups = root.groups
+        if let groupIndex = groups.firstIndex(where: { $0.tabs.contains(activeTab) }) {
+            let group = groups[groupIndex]
+            let remaining = group.tabs.filter { !removed.contains($0) }
+            if !remaining.isEmpty {
+                let oldIndex = group.tabs.firstIndex(of: activeTab) ?? 0
+                let survivingBefore = group.tabs.prefix(oldIndex).filter { !removed.contains($0) }.count
+                return remaining[min(survivingBefore, remaining.count - 1)]
+            }
+            let survivingGroups = groups.filter { $0.tabs.contains { !removed.contains($0) } }
+            guard !survivingGroups.isEmpty else { return nil }
+            let groupsBefore = groups.prefix(groupIndex).filter { $0.tabs.contains { !removed.contains($0) } }.count
+            let neighborGroup = survivingGroups[min(groupsBefore, survivingGroups.count - 1)]
+            if !removed.contains(neighborGroup.selected) { return neighborGroup.selected }
+            let neighborRemaining = neighborGroup.tabs.filter { !removed.contains($0) }
+            let oldSelectedIndex = neighborGroup.tabs.firstIndex(of: neighborGroup.selected) ?? 0
+            let before = neighborGroup.tabs.prefix(oldSelectedIndex).filter { !removed.contains($0) }.count
+            return neighborRemaining[min(before, neighborRemaining.count - 1)]
+        }
+        return groups.flatMap(\.tabs).first { !removed.contains($0) }
     }
 }

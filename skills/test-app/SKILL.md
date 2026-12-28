@@ -43,10 +43,11 @@ Pour une cible entière, `swift test --filter TerminalCoreTests`. `swift test` s
 Pour un changement d’interface, produire les images puis les regarder, en clair et en sombre :
 
 ```bash
-out="$(mktemp -d)" && mkdir "$out/cto" "$out/window" "$out/sf"
+out="$(mktemp -d)" && mkdir "$out/cto" "$out/window" "$out/sf" "$out/tabs"
 CTO_SNAPSHOT_DIR="$out/cto" swift test --filter CTOWorkerLifecycleTests
 TERMISH_PREVIEW_DIR="$out/window" swift test --filter 'WindowPreviewTests|GitDiffTests|FileExplorerTests'
 TERMISH_SF_PREVIEW_DIR="$out/sf" swift test --filter SoftwareFactoryHubTests
+TERMISH_TAB_PREVIEW_DIR="$out/tabs" swift test --filter TabClosingTests
 ```
 
 Le dossier de sortie doit exister, sinon les tests échouent. Une vue sans rendu reçoit son propre test de capture, sur le modèle de `CTOWorkerLifecycleTests.testRenderSnapshots`. Supprimer `"$out"` après relecture et ne commiter aucune image.
@@ -89,10 +90,10 @@ Ne jamais inscrire d’hôte, de clé ou de jeton dans le dépôt.
 | Machines distantes : erreurs SSH (clé d’hôte modifiée/inconnue, auth refusée, hôte injoignable) et reconnexion | Automatique + manuel | `ConnectionsSettingsTests`, `RemoteReconnectTests`, `RemoteSSHIntegrationTests` (opt-in) | Classification et `StrictHostKeyChecking=yes` vérifiés par doublures ; mise en veille réelle macOS à confirmer à la main |
 | Espaces (création local/SSH, renommage, déplacement, retrait) | Automatique | `SSHMachineSpacesTests`, `WorkspaceDocumentTests`, `WorkspaceMoveTests`, `WorkspaceControlTests`, `RemoteConnectionLifecycleTests` | — |
 | Projets (création, dossier existant, renommage, archivage/restauration, retrait local et SSH hors ligne) | Automatique | `WorkspaceDocumentTests`, `ArchivedProjectsTests`, `WorkspaceControlTests`, `RemoteConnectionLifecycleTests`, `WorktreeArchiveControllerTests` | — |
-| Sessions et terminaux (création, suppression, splits, onglets, reprise locale, titres/états d’agents, moteur VT/PTY) | Automatique | `TerminalCoreTests`, `TerminalModuleTests`, `TerminalSessionTests`, `LocalTerminalRestoreTests`, `SessionTabTests`, `SessionDockTests`, `TerminalSplitViewTests`, `SessionConversationTitleTests`, `AgentConversationResumeTests`, `RemoteConnectionLifecycleTests` | `testRealAGYNegotiates…KittyShiftTab` échoue si `agy` demande la confiance du dossier |
+| Sessions et terminaux (création, Nouveau terminal `⌘T`, suppression, splits, onglets et fermeture directe, reprise locale, titres/états d’agents, moteur VT/PTY) | Automatique | `TerminalCoreTests`, `TerminalModuleTests`, `TerminalSessionTests`, `LocalTerminalRestoreTests`, `SessionTabTests`, `SessionDockTests`, `TabClosingTests`, `NewTerminalCreationTests`, `TerminalSplitViewTests`, `SessionConversationTitleTests`, `AgentConversationResumeTests`, `RemoteConnectionLifecycleTests` | `testRealAGYNegotiates…KittyShiftTab` échoue si `agy` demande la confiance du dossier |
 | Worktrees isolés et archives (création, archivage, vidage local/orphelin) | Automatique + manuel | `GitWorktreeTests`, `WorktreeArchiveTests`, `WorktreeArchiveControllerTests`, `RemoteConnectionLifecycleTests`, `WorktreeArchiveRemoteTests` (opt-in) | Nettoyage d’archive distante sur vrai hôte SSH opt-in |
 | Vue CTO et cibles supplémentaires (activation, dossiers locaux/SSH, oubli, périmètre) | Automatique | `CTOViewTests`, `CTOScopeSidebarTests`, `RemoteConnectionLifecycleTests` | — |
-| Workers CTO (lancement, envoi, arrêt, clôture, suppression, relance, grille dynamique) | Automatique | `CTOWorkerLifecycleTests`, `CTOWorkerSettingsTests`, `ChatableCTOTests`, `RemoteConnectionLifecycleTests` | Exécution réelle d’un CLI agent distant opt-in |
+| Workers CTO (lancement, envoi, arrêt, clôture, suppression, relance, grille dynamique, vue Agents latérale) | Automatique | `CTOWorkerLifecycleTests`, `CTOWorkerSettingsTests`, `CTOWorkerModelTests`, `CTOSidebarAgentsTests`, `ChatableCTOTests`, `RemoteConnectionLifecycleTests` | Exécution réelle d’un CLI agent distant opt-in |
 | Mode vocal CTO (micro, dictée, VAD/barge-in, overlay flottant, voix) | Automatique + manuel | `CTODictationRouterTests`, `CTOPushToTalkGestureTests`, `CTOSpeechFloorTests`, `ChatableCTOTests` | Micro réel, audio haut-parleurs, transparence overlay et autorisations macOS nécessitent un contrôle manuel |
 | Chatable (onglets directs, pièces jointes, file d’attente, historique) | Automatique + manuel | `ChatableTests`, `ChatableModuleTests` | L’action UI « Effacer l’historique de ce dossier » n’a pas encore de test UI dédié |
 | Kanban (création, édition, déplacement, filtres, pause, suppression, vidage idées) | Automatique + manuel | `KanbanTests`, `KanbanClearIdeasTests`, `KanbanModuleTests`, `RemoteKanbanSSHTests`, `RemoteConnectionLifecycleTests` | Synchronisation Kanban SSH sur serveur réel opt-in |
@@ -103,7 +104,7 @@ Ne jamais inscrire d’hôte, de clé ou de jeton dans le dépôt.
 | Réglages (recherche, apparence, barre latérale, raccourcis et réinitialisation, dossier projets) | Automatique | `SettingsSearchTests`, `InterfaceAppearanceTests`, `TerminalAppearanceTests`, `ShortcutTests`, `RemoteConnectionLifecycleTests` | — |
 | Pilotage CLI/MCP (`mimpli`) et skills embarqués | Automatique | `WorkspaceControlTests`, `MimpliControlCoreTests`, `SkillInstallerTests` | — |
 | Quotas des agents et accès écran (Peekaboo) | Automatique + manuel | `AgentUsageTests`, `ClaudeUsageCredentialsTests`, `UsageCommandTests` | Autorisations macOS (Enregistrement d’écran, Accessibilité) et renouvellement OAuth réel à vérifier à la main |
-| Fenêtre, rail, barre latérale, glisser-déposer et rendus clair/sombre | Automatique + manuel | `WorkspaceWindowTests`, `SidebarHoverTests`, `SidebarDisclosureTests`, `SidebarDraggingTests`, `SidebarAgentsPanelTests`, `SidebarCreateControlTests`, `WindowPreviewTests` (opt-in) | Relecture visuelle humaine des PNG générés en clair et en sombre |
+| Fenêtre, rail, barre latérale, glisser-déposer et rendus clair/sombre | Automatique + manuel | `WorkspaceWindowTests`, `SidebarWidthTests`, `SidebarHoverTests`, `SidebarDisclosureTests`, `SidebarDraggingTests`, `SidebarAgentsPanelTests`, `CTOSidebarAgentsTests`, `SidebarCreateControlTests`, `TabClosingTests` (opt-in), `WindowPreviewTests` (opt-in) | Relecture visuelle humaine des PNG générés en clair et en sombre |
 | Applications Windows et Linux | Non couvert (macOS) | — | Voir `Windows/TESTING.md` et `Linux/TESTING.md` sur leurs OS dédiés |
 
 ## Avant un commit

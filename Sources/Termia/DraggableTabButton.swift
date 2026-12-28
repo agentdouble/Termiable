@@ -3,9 +3,23 @@ import AppKit
 final class DraggableTabButton: NSButton, NSDraggingSource {
     var dragPayload: DockDrag?
     var makeMenu: (() -> NSMenu?)?
+    var onMiddleClick: (() -> Void)?
+    private var trackingMiddleClick = false
 
     override func menu(for event: NSEvent) -> NSMenu? {
         makeMenu?() ?? super.menu(for: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseDown(with: event); return }
+        trackingMiddleClick = true
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        let shouldFire = trackingMiddleClick && bounds.contains(convert(event.locationInWindow, from: nil))
+        trackingMiddleClick = false
+        if shouldFire { onMiddleClick?() }
     }
 
     override func mouseDown(with event: NSEvent) {

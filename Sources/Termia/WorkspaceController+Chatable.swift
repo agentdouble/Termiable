@@ -102,6 +102,10 @@ extension WorkspaceController {
                 showDock(in: run, focus: false)
             }
         }
+        view.onWorkersChanged = { [weak self] _ in
+            guard let self, !isShuttingDown else { return }
+            refreshSidebarAgents()
+        }
         view.onOpenInTerminal = { [weak self, weak run] currentState in
             guard let self, let run else { return }
             openTerminalFromChatable(currentState, in: run)
@@ -121,6 +125,12 @@ extension WorkspaceController {
             _ = self.selectChatableTab(tab.id)
         }
         chatableViews[tab.id] = view
+        if tab.mode == .cto, !view.ctoListWorkers().isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !isShuttingDown else { return }
+                refreshSidebarAgents()
+            }
+        }
         return view
     }
 
@@ -224,6 +234,21 @@ extension WorkspaceController {
     @discardableResult
     func closeChatableTab(_ id: UUID) -> Bool {
         guard let record = chatableRecord(id), view.window?.attachedSheet == nil else { return false }
+        let nextTab = prepareNeighborSelection(beforeClosing: id, in: record)
+        let wasSelected = record.selectedChatableTabID == id
+        removeChatableTabStorage(id, from: record)
+        applyNeighborSelection(nextTab, in: record)
+        if let run = runs[record.id] {
+            _ = run.refreshAgentMetadata()
+        }
+        sidebar.refresh(record)
+        refreshSidebarAgents()
+        saveChatableState()
+        if isSelected(record) { render(focus: wasSelected) }
+        return true
+    }
+
+    func removeChatableTabStorage(_ id: UUID, from record: SessionRecord) {
         if let view = chatableViews.removeValue(forKey: id) {
             view.stopCurrentTurn()
             view.stopAllWorkers()
@@ -238,16 +263,7 @@ extension WorkspaceController {
         transcriptStore.remove(preservingAttachmentsIn: archive)
         record.chatableTabs?.removeAll { $0.id == id }
         if record.chatableTabs?.isEmpty == true { record.chatableTabs = nil }
-        let wasSelected = record.selectedChatableTabID == id
-        if wasSelected { record.selectedChatableTabID = nil }
-        if let run = runs[record.id] {
-            _ = run.refreshAgentMetadata()
-        }
-        sidebar.refresh(record)
-        refreshSidebarAgents()
-        saveChatableState()
-        if isSelected(record) { render(focus: wasSelected) }
-        return true
+        if record.selectedChatableTabID == id { record.selectedChatableTabID = nil }
     }
 
     func closeChatableTabs(in record: SessionRecord) {

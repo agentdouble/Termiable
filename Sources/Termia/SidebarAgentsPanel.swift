@@ -2,7 +2,7 @@ import AppKit
 import TerminalCore
 
 enum SidebarAgentState: Equatable {
-    case approval, blocked, error, done, working, idle
+    case approval, blocked, error, done, working, paused, idle
 
     init(programState: TerminalProgramStatus.State, needsApproval: Bool = false) {
         if needsApproval {
@@ -18,15 +18,25 @@ enum SidebarAgentState: Equatable {
         }
     }
 
+    init(ctoWorkerStatus: CTOWorkerStatus) {
+        switch ctoWorkerStatus {
+        case .running: self = .working
+        case .error: self = .error
+        case .cancelled: self = .paused
+        case .done: self = .done
+        }
+    }
+
     var sign: ActivitySign {
         switch self {
         case .approval, .blocked, .error, .done: return .waiting
         case .working: return .working
+        case .paused: return .paused
         case .idle: return .none
         }
     }
 
-    /// Agents that need the user come first, then the ones at work, then the idle ones.
+    /// Agents that need the user come first, then the ones at work, then paused and idle ones.
     var sortPriority: Int {
         switch self {
         case .approval: return 0
@@ -34,7 +44,8 @@ enum SidebarAgentState: Equatable {
         case .error: return 2
         case .done: return 3
         case .working: return 4
-        case .idle: return 5
+        case .paused: return 5
+        case .idle: return 6
         }
     }
 
@@ -46,6 +57,7 @@ enum SidebarAgentState: Equatable {
         case .error: return "Erreur"
         case .done: return "Réponse terminée"
         case .working: return "Au travail"
+        case .paused: return "Arrêté"
         case .idle: return "Inactif"
         }
     }
@@ -62,6 +74,10 @@ struct SidebarAgentItem: Equatable {
     let state: SidebarAgentState
     let stateChangedAt: Date
     let isSelected: Bool
+    var projectName: String? = nil
+    var ctoTabID: UUID? = nil
+
+    var isCTOWorker: Bool { ctoTabID != nil }
 }
 
 /// Flat list of the running agents, waiting ones first, under a header that folds it.
@@ -74,6 +90,7 @@ final class SidebarAgentsPanel: NSView {
     private static let bottomInset: CGFloat = 6
 
     var onSelectAgent: ((UUID, UUID) -> Void)?
+    var onSelectItem: ((SidebarAgentItem) -> Void)?
     var onCollapsedChanged: ((Bool) -> Void)?
     var accentColorForConnection: ((UUID?) -> NSColor)?
 
@@ -84,7 +101,7 @@ final class SidebarAgentsPanel: NSView {
     private let scrollView = NSScrollView()
     private let documentView = SidebarAgentsFlippedView()
     private let listStack = NSStackView()
-    private var rowViews: [SidebarAgentRowView] = []
+    private(set) var rowViews: [SidebarAgentRowView] = []
 
     var visibleRowItems: [SidebarAgentItem] { isCollapsed ? [] : rowViews.map(\.item) }
 
@@ -184,7 +201,13 @@ final class SidebarAgentsPanel: NSView {
         for item in Self.ordered(items) {
             let accent = accentColorForConnection?(item.connectionID) ?? WorkspaceTheme.spark
             let row = SidebarAgentRowView(item: item, accentColor: accent)
-            row.onSelect = { [weak self] in self?.onSelectAgent?(item.sessionID, item.id) }
+            row.onSelect = { [weak self] in
+                if let onSelectItem = self?.onSelectItem {
+                    onSelectItem(item)
+                } else {
+                    self?.onSelectAgent?(item.sessionID, item.id)
+                }
+            }
             row.translatesAutoresizingMaskIntoConstraints = false
             listStack.addArrangedSubview(row)
             NSLayoutConstraint.activate([
@@ -260,7 +283,7 @@ final class SidebarAgentsHeader: NSButton {
     }
 }
 
-private final class SidebarAgentRowView: NSView {
+final class SidebarAgentRowView: NSView {
     let item: SidebarAgentItem
     var onSelect: (() -> Void)?
     private let accentColor: NSColor
@@ -277,11 +300,43 @@ private final class SidebarAgentRowView: NSView {
         icon.imageScaling = .scaleProportionallyDown
         if SessionAgentIcons.isTemplate(item.agent) { icon.contentTintColor = .labelColor }
         let title = WorkspaceTheme.label(item.title, size: 12.5, weight: item.isSelected ? .medium : .regular)
+        title.maximumNumberOfLines = 1
+        title.cell?.usesSingleLineMode = true
+        let projectSuffix: String? = item.projectName.flatMap { name -> String? in
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !item.title.localizedCaseInsensitiveContains(trimmed) else { return nil }
+            return trimmed
+        }
+        if let projectSuffix {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            let attributed = NSMutableAttributedString(string: item.title, attributes: [
+                .font: WorkspaceTheme.ui(12.5, weight: item.isSelected ? .medium : .regular),
+                .foregroundColor: WorkspaceTheme.text,
+                .paragraphStyle: paragraph,
+            ])
+            attributed.append(NSAttributedString(string: " · \(projectSuffix)", attributes: [
+                .font: WorkspaceTheme.ui(12, weight: .regular),
+                .foregroundColor: WorkspaceTheme.muted,
+                .paragraphStyle: paragraph,
+            ]))
+            title.attributedStringValue = attributed
+        }
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let sign = ActivitySignView(item.state.sign)
 
-        for child in [icon, title, sign] as [NSView] {
+        let trailingStack = NSStackView()
+        trailingStack.orientation = .horizontal
+        trailingStack.alignment = .centerY
+        trailingStack.spacing = 5
+        trailingStack.detachesHiddenViews = true
+        if item.isCTOWorker {
+            trailingStack.addArrangedSubview(SidebarAgentCTOBadge())
+        }
+        trailingStack.addArrangedSubview(sign)
+
+        for child in [icon, title, trailingStack] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
             child.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
@@ -291,15 +346,18 @@ private final class SidebarAgentRowView: NSView {
             icon.widthAnchor.constraint(equalToConstant: 15),
             icon.heightAnchor.constraint(equalToConstant: 15),
             title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: SidebarLayout.titleGap),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: sign.leadingAnchor, constant: -SidebarLayout.titleGap),
-            sign.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor, constant: -SidebarLayout.titleGap),
+            trailingStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarLayout.gutter),
         ])
 
-        let origin = [item.agent.title, item.machineName].compactMap { $0 }.joined(separator: " · ")
-        toolTip = [item.title, origin, item.subtitle, item.state.statusLabel].compactMap { $0 }.joined(separator: "\n")
+        let displayTitle = projectSuffix.map { "\(item.title) · \($0)" } ?? item.title
+        let origin = [item.isCTOWorker ? "CTO" : nil, item.agent.title, item.machineName]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+        toolTip = [displayTitle, origin, item.subtitle, item.state.statusLabel].compactMap { $0 }.joined(separator: "\n")
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel([item.title, origin, item.state.statusLabel].joined(separator: ", "))
+        setAccessibilityLabel([displayTitle, origin, item.state.statusLabel].joined(separator: ", "))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -335,4 +393,34 @@ private final class SidebarAgentRowView: NSView {
                          xRadius: 1, yRadius: 1).fill()
         }
     }
+}
+
+private final class SidebarAgentCTOBadge: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        layer?.borderWidth = 1
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
+        let label = NSTextField(labelWithString: "CTO")
+        label.font = WorkspaceTheme.mono(9, weight: .semibold)
+        label.textColor = WorkspaceTheme.muted
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setAccessibilityElement(false)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 15),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
 }

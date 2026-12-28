@@ -16,6 +16,12 @@ extension ProjectSidebar {
     func creationMenu() -> NSMenu {
         let machine = activeConnectionID.flatMap { machineNode(for: $0) }
         let menu = makeMenu()
+        let terminal = add("Nouveau terminal", #selector(createTerminal(_:)), to: menu, for: nil)
+        if let shortcut = shortcut?(.newTerminal) {
+            terminal.keyEquivalent = shortcut.key
+            terminal.keyEquivalentModifierMask = shortcut.modifiers
+        }
+        menu.addItem(.separator())
         let project = addNewProjectItem(to: menu, in: machine)
         if let shortcut = shortcut?(.addProject) {
             project.keyEquivalent = shortcut.key
@@ -164,6 +170,8 @@ extension ProjectSidebar {
     }
 
     @objc private func createSpace(_ sender: NSMenuItem) { onNewSpace?(destination(of: sender).connection) }
+
+    @objc private func createTerminal(_ sender: NSMenuItem) { onNewTerminal?() }
 
     @objc private func newSession(_ sender: NSMenuItem) {
         if let project = sender.representedObject as? WorkspaceProject { onNewSession?(project) }

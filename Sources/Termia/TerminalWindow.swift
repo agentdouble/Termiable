@@ -106,6 +106,10 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
+    @objc func closeActiveTab(_ sender: Any?) {
+        window?.performClose(sender)
+    }
+
     func windowWillClose(_ notification: Notification) {
         stop()
         onClose?()

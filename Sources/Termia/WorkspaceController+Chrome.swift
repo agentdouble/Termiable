@@ -110,10 +110,12 @@ extension WorkspaceController {
     }
     private func forgetChromeTab(_ id: UUID) -> Bool {
         guard let record = (document.sessions + document.projects.flatMap(\.sessions)).first(where: { $0.chromeTabs?.contains(where: { $0.id == id }) == true }) else { return false }
+        let nextTab = prepareNeighborSelection(beforeClosing: id, in: record)
         record.chromeTabs?.removeAll { $0.id == id }
         let wasSelected = record.selectedChromeTabID == id
         if wasSelected { record.selectedChromeTabID = nil }
         chromeViews.removeValue(forKey: id)?.removeFromSuperview()
+        applyNeighborSelection(nextTab, in: record)
         saveChromeTabs()
         sidebar.refresh(record)
         refreshSidebarAgents()

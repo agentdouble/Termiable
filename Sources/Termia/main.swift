@@ -168,8 +168,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let shell = add("Fichier")
         addShortcut(.openCTO, to: shell, selector: #selector(openCTO(_:)), target: self)
         addShortcut(.newSession, to: shell, selector: #selector(newSession(_:)), target: self)
+        addShortcut(.newTerminal, to: shell, selector: #selector(newTerminal(_:)), target: self)
         addShortcut(.addProject, to: shell, selector: #selector(addProject(_:)), target: self)
-        shell.addItem(withTitle: "Nouveau terminal hors projet", action: #selector(newTerminal(_:)), keyEquivalent: "").target = self
         shell.addItem(withTitle: "Nouvel espace", action: #selector(newSpace(_:)), keyEquivalent: "").target = self
         addShortcut(.newShell, to: shell, selector: #selector(newWindow(_:)), target: self)
         shell.addItem(.separator())
@@ -177,6 +177,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         addShortcut(.splitDown, to: shell, selector: #selector(TerminalSplitView.splitDown(_:)))
         addShortcut(.closePane, to: shell, selector: #selector(TerminalSplitView.closePane(_:)))
         shell.addItem(.separator())
+        addShortcut(.closeTab, to: shell, selector: #selector(WorkspaceController.closeActiveTab(_:)))
         addShortcut(.closeWindow, to: shell, selector: #selector(NSWindow.performClose(_:)))
 
         let edit = add("Édition")

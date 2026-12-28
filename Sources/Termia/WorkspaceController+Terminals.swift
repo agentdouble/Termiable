@@ -31,7 +31,13 @@ extension WorkspaceController {
         }
     }
 
-    func newTerminal() { newSession(in: nil) }
+    func newTerminal() {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        leaveTab(restoreSelection: false)
+        let record = SessionRecord(title: defaultTitle(in: nil))
+        record.directory = NSHomeDirectory()
+        open(record, in: nil, workspace: nil)
+    }
 
     func newIsolatedSession(in project: WorkspaceProject) {
         guard canSave, view.window?.attachedSheet == nil, !preparingWorktrees.contains(project.id) else { return }
@@ -96,13 +102,16 @@ extension WorkspaceController {
     }
 
     private func open(_ record: SessionRecord, in project: WorkspaceProject?, workspace: IsolatedWorkspace?) {
+        let previousSelectedSessionID = document.selectedSessionID
         if let project { project.sessions.append(record) }
         else { document.sessions.append(record) }
+        document.selectedSessionID = record.id
         do {
             try store.save(document)
         } catch {
             if let project { project.sessions.removeLast() }
             else { document.sessions.removeLast() }
+            document.selectedSessionID = previousSelectedSessionID
             if let workspace {
                 showError("La session n’a pas pu être enregistrée", GitWorktree.Failure(message: "\(error.localizedDescription)\nLa copie isolée est conservée dans \(workspace.path)."))
             } else { showError("La session n’a pas pu être enregistrée", error) }
@@ -114,18 +123,16 @@ extension WorkspaceController {
     }
 
     func confirmSessionDeletion(_ record: SessionRecord) {
-        guard canSave, let window = view.window, window.attachedSheet == nil else { return }
-        let alert = NSAlert()
-        alert.messageText = "Supprimer la session « \(record.displayTitle) » ?"
-        alert.informativeText = record.workspace == nil
+        guard canSave else { return }
+        let message = record.workspace == nil
             ? "Ses terminaux et ses agents seront arrêtés. Les fichiers du projet restent sur le disque."
             : "Ses terminaux et ses agents seront arrêtés, et sa copie isolée sera archivée."
-        let delete = alert.addButton(withTitle: "Supprimer la session")
-        delete.hasDestructiveAction = true
-        delete.keyEquivalent = ""
-        alert.addCancelButton()
-        alert.beginSheetModal(for: window) { [weak self] response in
-            if response == .alertFirstButtonReturn { self?.deleteSession(record) }
+        presentDestructiveConfirmation(
+            title: "Supprimer la session « \(record.displayTitle) » ?",
+            message: message,
+            confirmTitle: "Supprimer la session"
+        ) { [weak self] in
+            self?.deleteSession(record)
         }
     }
 
@@ -297,6 +304,7 @@ extension WorkspaceController {
     }
 
     func finishClosingTab(_ id: UUID, in run: WorkspaceSession) {
+        let nextTab = prepareNeighborSelection(beforeClosing: id, in: run.record)
         let removed = run.removeTab(id)
         guard !removed.isEmpty else { return }
         for pane in removed {
@@ -307,6 +315,7 @@ extension WorkspaceController {
             pane.terminal.onExit = nil
             pane.terminal.stop()
         }
+        applyNeighborSelection(nextTab, in: run.record)
         refresh(run.record, focus: true)
     }
 

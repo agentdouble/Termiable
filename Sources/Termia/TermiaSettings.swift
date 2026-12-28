@@ -1,7 +1,7 @@
 import AppKit
 
 enum ShortcutAction: String, CaseIterable {
-    case openCTO, newSession, addProject, newShell, splitRight, splitDown, closePane, showProjects, closeWindow, minimizeWindow
+    case openCTO, newSession, newTerminal, addProject, newShell, splitRight, splitDown, closePane, showProjects, closeTab, closeWindow, minimizeWindow
     case agent1, agent2, agent3, agent4, agent5, agent6, agent7, agent8, agent9
 
     static let agentActions: [ShortcutAction] = [.agent1, .agent2, .agent3, .agent4, .agent5,
@@ -12,12 +12,14 @@ enum ShortcutAction: String, CaseIterable {
         switch self {
         case .openCTO: return "Parler à CTO"
         case .newSession: return "Nouvelle session"
+        case .newTerminal: return "Nouveau terminal"
         case .addProject: return "Nouveau projet"
         case .newShell: return "Nouvelle fenêtre shell"
         case .splitRight: return "Diviser à droite"
         case .splitDown: return "Diviser en bas"
         case .closePane: return "Fermer le panneau"
         case .showProjects: return "Afficher les projets"
+        case .closeTab: return "Fermer l’onglet"
         case .closeWindow: return "Fermer la fenêtre"
         case .minimizeWindow: return "Réduire la fenêtre"
         case .agent1, .agent2, .agent3, .agent4, .agent5, .agent6, .agent7, .agent8, .agent9:
@@ -29,13 +31,15 @@ enum ShortcutAction: String, CaseIterable {
         switch self {
         case .openCTO: return Shortcut("j")
         case .newSession: return Shortcut("n")
+        case .newTerminal: return Shortcut("t")
         case .addProject: return Shortcut("o")
         case .newShell: return Shortcut("n", [.command, .shift])
         case .splitRight: return Shortcut("d")
         case .splitDown: return Shortcut("d", [.command, .shift])
         case .closePane: return Shortcut("k", [.command, .shift])
         case .showProjects: return Shortcut("0")
-        case .closeWindow: return Shortcut("w")
+        case .closeTab: return Shortcut("w")
+        case .closeWindow: return Shortcut("w", [.command, .shift])
         case .minimizeWindow: return Shortcut("m")
         case .agent1, .agent2, .agent3, .agent4, .agent5, .agent6, .agent7, .agent8, .agent9:
             return Shortcut(String(agentNumber!))
@@ -43,6 +47,7 @@ enum ShortcutAction: String, CaseIterable {
     }
 
     var isPaneAction: Bool { self == .splitRight || self == .splitDown || self == .closePane }
+    var yieldsToSavedShortcut: Bool { isPaneAction || agentNumber != nil || self == .newTerminal || self == .closeTab }
 }
 
 final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettingsControlling {
@@ -163,7 +168,7 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
     func shortcut(for action: ShortcutAction) -> Shortcut? {
         if let saved = shortcuts[action.rawValue] { return saved }
         let suggested = action.defaultShortcut
-        if action.isPaneAction || action.agentNumber != nil, shortcuts.values.contains(suggested) { return nil }
+        if action.yieldsToSavedShortcut, shortcuts.values.contains(suggested) { return nil }
         return suggested
     }
 

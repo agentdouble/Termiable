@@ -66,8 +66,8 @@ final class SidebarHoverTests: XCTestCase {
                         "Archiver le projet", "Retirer le projet…"])
         isPreparing = true
         XCTAssertFalse(sidebar.optionsMenu(for: project).items[1].isEnabled)
-        XCTAssertEqual(sidebar.creationMenu().items.map(\.title),
-                       ["Nouveau projet…", "Ajouter un dossier existant…", "Nouvel espace…"])
+        XCTAssertEqual(sidebar.creationMenu().items.filter { !$0.isSeparatorItem }.map(\.title),
+                       ["Nouveau terminal", "Nouveau projet…", "Ajouter un dossier existant…", "Nouvel espace…"])
     }
 
     func testFoldedProjectShowsAWaitingDotThenItsSessionCount() throws {

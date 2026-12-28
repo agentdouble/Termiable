@@ -11,6 +11,8 @@ public final class ChatableView: NSView {
 
     public var onStateChanged: ((ChatableTabState) -> Void)?
     public var onStatusChanged: ((TerminalProgramStatus?) -> Void)?
+    /// Fired whenever the open CTO workers list or a worker's sidebar-relevant state changes.
+    public var onWorkersChanged: (([CTOWorkerRecord]) -> Void)?
     public var onOpenInTerminal: ((ChatableTabState) -> Void)?
     public var onOpenWorkerInChatable: ((CTOWorkerRecord) -> Void)?
     public var onOpenWorkerInTerminal: ((CTOWorkerRecord) -> Void)?
@@ -41,7 +43,7 @@ public final class ChatableView: NSView {
     public private(set) var agentStateChangedAt = Date()
     public private(set) var pendingAttachments: [ChatableImageAttachment] = []
     public private(set) var queuedPrompts: [ChatableQueuedPrompt] = []
-    public private(set) var isPinnedToBottom = true
+    public internal(set) var isPinnedToBottom = true
     public private(set) var ctoManager: CTOWorkerManager?
     public private(set) var ctoProjects: [CTOProjectEntry] = []
     public private(set) var ctoOrchestrationGuide: (filename: String, content: String)?
@@ -63,6 +65,14 @@ public final class ChatableView: NSView {
     public var needsAttention: Bool {
         agentState == .done || agentState == .error
     }
+
+    /// True while this tab has an active agent turn or any running CTO worker.
+    public var hasActiveWork: Bool {
+        isRunning || (ctoManager?.runningCount ?? 0) > 0
+    }
+
+    public internal(set) var focusedWorkerID: UUID?
+    public var inspectedWorkerID: UUID? { activeWorkerInspector?.worker.id ?? focusedWorkerID }
 
     private let topHeaderStack = NSStackView()
     private let topBar = NSView()
@@ -146,11 +156,13 @@ public final class ChatableView: NSView {
     private var ctoLastRunningCount = 0
     var activeWorkerPopover: NSPopover?
     weak var activeWorkerInspector: CTOWorkerInspectorController?
+    var workerPopoverDelegate: NSObject?
     private var activeVoiceSettingsPopover: NSPopover?
     private var activeScopePopover: NSPopover?
     var activeSettingsPopover: NSPopover?
     var activeClosedWorkersPopover: NSPopover?
-    private var activeWorkerCardRows: [UUID: [CTOWorkerCardRowView]] = [:]
+    var activeWorkerCardRows: [UUID: [CTOWorkerCardRowView]] = [:]
+    private var lastReportedWorkerSignature: [WorkerSidebarSignature] = []
 
     public init(
         state: ChatableTabState,
@@ -1458,7 +1470,7 @@ public final class ChatableView: NSView {
         updateScrollToBottomButtonVisibility()
     }
 
-    private func updateScrollToBottomButtonVisibility() {
+    func updateScrollToBottomButtonVisibility() {
         let hasOverflow = documentView.bounds.height > scrollView.contentView.bounds.height + 24
         scrollToBottomButton.isHidden = isPinnedToBottom || transcript.messages.isEmpty || !hasOverflow
     }
@@ -2245,6 +2257,7 @@ public final class ChatableView: NSView {
             self?.handleCTOWorkerFinished(worker)
         }
         ctoManager = manager
+        lastReportedWorkerSignature = WorkerSidebarSignature.open(from: manager.workers)
         syncWorkerViews(manager.workers)
         if !manager.workers.isEmpty {
             transcript.ctoWorkers = manager.workers
@@ -2318,6 +2331,11 @@ public final class ChatableView: NSView {
             onStatusChanged?(programStatus)
         } else {
             ctoLastRunningCount = runningNow
+        }
+        let signature = WorkerSidebarSignature.open(from: workers)
+        if signature != lastReportedWorkerSignature {
+            lastReportedWorkerSignature = signature
+            onWorkersChanged?(workers)
         }
     }
 

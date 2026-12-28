@@ -68,6 +68,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onAddProject: ((WorkspaceSpace?, SSHConnection?) -> Void)?
     var onAttachProject: ((WorkspaceSpace?, SSHConnection?) -> Void)?
     var onNewSpace: ((SSHConnection?) -> Void)?
+    var onNewTerminal: (() -> Void)?
     var onCreateSession: (() -> Void)?
     var shortcut: ((ShortcutAction) -> Shortcut?)? { didSet { refreshShortcuts() } }
     var onRemoveProject: ((WorkspaceProject) -> Void)?
@@ -94,6 +95,7 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onOpenSessionInFinder: ((SessionRecord) -> Void)?
     var onOpenProjectInFinder: ((WorkspaceProject) -> Void)?
     var onSelectAgent: ((UUID, UUID) -> Void)?
+    var onSelectAgentItem: ((SidebarAgentItem) -> Void)?
     var onAgentsHeightChanged: ((CGFloat) -> Void)?
     var onAgentsCollapsedChanged: ((Bool) -> Void)?
 
@@ -153,6 +155,14 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
 
         agentsPanel.onSelectAgent = { [weak self] sessionID, paneID in
             self?.onSelectAgent?(sessionID, paneID)
+        }
+        agentsPanel.onSelectItem = { [weak self] item in
+            guard let self else { return }
+            if let onSelectAgentItem {
+                onSelectAgentItem(item)
+            } else {
+                onSelectAgent?(item.sessionID, item.id)
+            }
         }
         agentsPanel.accentColorForConnection = { [weak self] connectionID in
             guard let self, let connectionID else { return WorkspaceTheme.spark }
