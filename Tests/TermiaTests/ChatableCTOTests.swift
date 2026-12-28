@@ -495,4 +495,233 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertTrue(script.contains(#""mode": "cto""#))
         XCTAssertTrue(script.contains("7503;"))
     }
+
+    func testVADStateMachineDetectsUtteranceRejectsBlipsAndRespectsCooldown() {
+        var vad = CTOVADStateMachine(speechThreshold: 0.45, silenceDuration: 1.0, minimumSpeechDuration: 0.25, postAssistantCooldown: 0.4)
+
+        // Short noise blip (0.1s) should not emit speechEnded
+        XCTAssertEqual(vad.process(probability: 0.8, at: 1.0, gated: false), .speechStarted)
+        XCTAssertNil(vad.process(probability: 0.8, at: 1.1, gated: false))
+        XCTAssertNil(vad.process(probability: 0.1, at: 2.2, gated: false))
+
+        // Real utterance (0.6s) followed by 1.0s silence -> emits speechEnded
+        XCTAssertEqual(vad.process(probability: 0.9, at: 3.0, gated: false), .speechStarted)
+        XCTAssertNil(vad.process(probability: 0.85, at: 3.6, gated: false))
+        XCTAssertNil(vad.process(probability: 0.1, at: 4.2, gated: false))
+        if case .speechEnded(let duration) = vad.process(probability: 0.05, at: 4.65, gated: false) {
+            XCTAssertEqual(duration, 0.6, accuracy: 0.01)
+        } else {
+            XCTFail("Expected speechEnded after silenceDuration")
+        }
+
+        // Echo cooldown after assistant stops speaking
+        vad.noteAssistantStoppedSpeaking(at: 10.0)
+        XCTAssertNil(vad.process(probability: 0.95, at: 10.2, gated: false))
+        XCTAssertEqual(vad.process(probability: 0.95, at: 10.5, gated: false), .speechStarted)
+    }
+
+    func testSpeechTextCleanerStripsMarkdownCodeAndSplitsNaturalSentences() {
+        let md = """
+        ## Résultat
+        J'ai lancé **Claude** sur `test1` ([voir](https://example.com)).
+
+        ```cto-action
+        {"action":"spawn","name":"test1","path":"test1","prompt":"Fix"}
+        ```
+
+        - Tout compile proprement !
+        - Tu veux que je regarde `test2` ?
+        """
+        let sentences = CTOSpeechTextCleaner.sentences(from: md)
+        XCTAssertEqual(sentences.count, 3)
+        XCTAssertFalse(sentences.joined(separator: " ").contains("cto-action"))
+        XCTAssertFalse(sentences.joined(separator: " ").contains("https://"))
+        XCTAssertTrue(sentences[0].contains("Claude"))
+        XCTAssertTrue(sentences[1].contains("Tout compile proprement"))
+        XCTAssertTrue(sentences[2].contains("test2"))
+    }
+
+    func testOrchestrationGuideLoadsAgentsMDAndVoicePromptStaysConcise() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try "Toujours utiliser Claude pour frontend et Codex pour backend.\n".write(
+            to: root.appendingPathComponent("AGENTS.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let guide = try XCTUnwrap(CTOScopeResolver.loadLocalOrchestrationGuide(in: root.path))
+        XCTAssertEqual(guide.filename, "AGENTS.md")
+        XCTAssertTrue(guide.content.contains("Claude pour frontend"))
+
+        let prompt = CTOPromptBuilder.wrapUserPrompt(
+            "Lance le refactor",
+            tabID: UUID(),
+            rootDirectory: root.path,
+            projects: [],
+            workers: [],
+            isRemoteSSH: false,
+            includeFullSystemInstructions: true,
+            orchestrationGuide: guide,
+            voiceMode: true
+        )
+        XCTAssertTrue(prompt.contains("Consignes locales du dossier (`AGENTS.md`)"))
+        XCTAssertTrue(prompt.contains("Claude pour frontend"))
+        XCTAssertTrue(prompt.contains("[Mode Vocal actif]"))
+        XCTAssertTrue(prompt.contains("1 à 3 phrases"))
+    }
+
+    @MainActor func testSpawningWorkerInsertsLiveInlineCardInCTOChatTranscript() throws {
+        _ = NSApplication.shared
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("test1"), withIntermediateDirectories: true)
+
+        let client = ManualCTOAgentClient()
+        let tab = ChatableTabState(directory: root.path, agent: .agy, mode: .cto)
+        let store = ChatableTranscriptStore(url: root.appendingPathComponent("transcript.json"))
+        let view = ChatableView(state: tab, connection: nil, transcriptStore: store, agentClient: client)
+
+        XCTAssertFalse(view.voiceModeButton.isHidden)
+        let worker = try view.ctoSpawnWorker(CTOWorkerSpawnOptions(
+            name: "test1 · UI",
+            path: "test1",
+            prompt: "Ajuste le bouton",
+            agent: .claude
+        ))
+        let cardMessage = view.transcript.messages.first { $0.role == .workerCard && $0.workerID == worker.id }
+        XCTAssertNotNil(cardMessage)
+    }
+
+    func testLocalVoiceDaemonRoundTripsKokoroTTSSileroVADAndWhisperTurbo() throws {
+        let pythonPath = CTOVoiceDaemonClient.defaultVenvPythonPath()
+        guard FileManager.default.isExecutableFile(atPath: pythonPath) else {
+            throw XCTSkip("Environnement vocal local non installé.")
+        }
+
+        let daemon = CTOVoiceDaemonClient()
+        defer { daemon.stop() }
+
+        let readyExp = expectation(description: "voice daemon ready")
+        var readyCaps = CTOVoiceCapabilities()
+        daemon.onCapabilitiesChanged = { caps in
+            if caps.daemonConnected {
+                readyCaps = caps
+                readyExp.fulfill()
+            }
+        }
+
+        XCTAssertTrue(daemon.start(pythonPath: pythonPath))
+        wait(for: [readyExp], timeout: 20)
+        XCTAssertTrue(readyCaps.sileroVAD)
+        XCTAssertTrue(readyCaps.kokoro)
+        XCTAssertTrue(readyCaps.whisperTurbo)
+
+        // 1. Synthesize natural French speech with Kokoro 82M
+        let ttsExp = expectation(description: "kokoro tts")
+        final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { value = v } }
+        let generatedWav = Box<URL?>(nil)
+        daemon.synthesize(text: "Bonjour, les agents sont prêts.", voice: "ff_siwis", lang: "fr-fr", speed: 1.05) { result in
+            if case .success(let pair) = result {
+                generatedWav.value = pair.0
+                XCTAssertGreaterThan(pair.1, 0.4)
+            } else {
+                XCTFail("Kokoro TTS failed: \(result)")
+            }
+            ttsExp.fulfill()
+        }
+        wait(for: [ttsExp], timeout: 15)
+        let wavURL = try XCTUnwrap(generatedWav.value)
+        defer { try? FileManager.default.removeItem(at: wavURL) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wavURL.path))
+
+        // 2. Transcribe Kokoro's spoken WAV locally with Whisper Turbo
+        let sttExp = expectation(description: "whisper turbo transcribe")
+        let transcribedText = Box<String>("")
+        daemon.transcribe(wavURL: wavURL, language: "fr") { result in
+            if case .success(let text) = result {
+                transcribedText.value = text
+            } else {
+                XCTFail("Whisper Turbo failed: \(result)")
+            }
+            sttExp.fulfill()
+        }
+        wait(for: [sttExp], timeout: 45)
+        XCTAssertTrue(transcribedText.value.lowercased().contains("bonjour"), "Expected 'bonjour' in transcript: \(transcribedText.value)")
+    }
+
+    @MainActor func testCTOConfigurableLocalAndRemoteTargetsScopeWorkersAndPrompt() throws {
+        _ = NSApplication.shared
+        let primary = try makeTempWorkspace()
+        let secondary = try makeTempWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: primary)
+            try? FileManager.default.removeItem(at: secondary)
+        }
+        let sub = secondary.appendingPathComponent("api", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+
+        let client = ManualCTOAgentClient()
+        let tab = ChatableTabState(directory: primary.path, agent: .agy, mode: .cto)
+        let store = ChatableTranscriptStore(url: primary.appendingPathComponent("transcript.json"))
+        let view = ChatableView(state: tab, connection: nil, transcriptStore: store, agentClient: client)
+
+        let localTarget = CTOScopeTarget(label: "backend-extra", directory: secondary.path)
+        let remoteConnID = UUID()
+        let remoteTarget = CTOScopeTarget(
+            label: "radis:formable",
+            directory: "/Users/radis/Projets/formable",
+            connectionID: remoteConnID,
+            connectionName: "radis"
+        )
+        view.addCTOTarget(localTarget)
+        view.addCTOTarget(remoteTarget)
+        XCTAssertEqual(view.state.ctoTargets?.count, 2)
+
+        // Prompt includes both local and remote SSH configured targets
+        view.submit(prompt: "Liste les projets")
+        XCTAssertEqual(client.turns.count, 1)
+        XCTAssertTrue(client.turns[0].request.prompt.contains(localTarget.id.uuidString))
+        XCTAssertTrue(client.turns[0].request.prompt.contains("radis:formable"))
+        XCTAssertTrue(client.turns[0].request.prompt.contains("/Users/radis/Projets/formable"))
+
+        // Spawning by explicit target_id resolves inside secondary folder
+        let w1 = try view.ctoSpawnWorker(CTOWorkerSpawnOptions(
+            name: "extra api",
+            path: "api",
+            prompt: "Inspecte l'API",
+            agent: .claude,
+            targetID: localTarget.id
+        ))
+        XCTAssertEqual(w1.directory, sub.path)
+        XCTAssertEqual(w1.targetID, localTarget.id)
+        XCTAssertEqual(w1.relativePath, "backend-extra/api")
+
+        // Spawning by target label prefix also resolves cleanly
+        let w2 = try view.ctoSpawnWorker(CTOWorkerSpawnOptions(
+            name: "extra root",
+            path: "backend-extra/api",
+            prompt: "Audit",
+            agent: .codex
+        ))
+        XCTAssertEqual(w2.directory, sub.path)
+        XCTAssertEqual(w2.targetID, localTarget.id)
+
+        // Traversal outside secondary target is still strictly rejected
+        XCTAssertThrowsError(try view.ctoSpawnWorker(CTOWorkerSpawnOptions(
+            name: "escape",
+            path: "../",
+            prompt: "Bad",
+            agent: .claude,
+            targetID: localTarget.id
+        )))
+
+        // Changing primary directory updates manager root cleanly
+        view.setCTODirectory(secondary.path)
+        XCTAssertEqual(view.state.directory, secondary.path)
+        XCTAssertEqual(view.ctoManager?.rootDirectory, secondary.path)
+
+        view.removeCTOTarget(id: remoteTarget.id)
+        XCTAssertEqual(view.state.ctoTargets?.count, 1)
+    }
 }

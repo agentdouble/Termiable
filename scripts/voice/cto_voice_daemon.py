@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Persistent local NDJSON voice daemon for Termiable CTO mode.
+
+Provides three local on-device capabilities over stdin/stdout NDJSON:
+1. Silero VAD (ONNX, 16 kHz mono Int16 PCM chunks -> speech probability)
+2. Kokoro 82M TTS (kokoro-onnx, natural French & English voices -> WAV)
+3. Whisper Turbo segment STT (mlx-whisper, mlx-community/whisper-large-v3-turbo)
+"""
+
+import base64
+import json
+import os
+import sys
+import tempfile
+import traceback
+import uuid
+
+import numpy as np
+
+MODELS_DIR = os.path.expanduser(
+    os.environ.get("TERMISH_VOICE_MODELS", "~/.local/share/termish/voice-models/kokoro")
+)
+KOKORO_MODEL = os.path.join(MODELS_DIR, "kokoro-v1.0.onnx")
+KOKORO_VOICES = os.path.join(MODELS_DIR, "voices-v1.0.bin")
+WHISPER_REPO = os.environ.get(
+    "TERMISH_WHISPER_MODEL", "mlx-community/whisper-large-v3-turbo"
+)
+TTS_TMP_DIR = os.path.join(tempfile.gettempdir(), "termish-cto-tts")
+os.makedirs(TTS_TMP_DIR, exist_ok=True)
+
+
+def emit(payload: dict) -> None:
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+class SileroVADEngine:
+    def __init__(self) -> None:
+        self.available = False
+        self.error = None
+        self._model = None
+        self._remainder = np.zeros(0, dtype=np.float32)
+        try:
+            import torch  # noqa: F401
+        except Exception:
+            pass
+        try:
+            from silero_vad import load_silero_vad
+
+            self._model = load_silero_vad(onnx=True)
+            self.available = True
+        except Exception as exc:
+            self.error = str(exc)
+
+    def reset(self) -> None:
+        self._remainder = np.zeros(0, dtype=np.float32)
+        if self._model is not None and hasattr(self._model, "reset_states"):
+            try:
+                self._model.reset_states()
+            except Exception:
+                pass
+
+    def process_pcm16(self, pcm_bytes: bytes, threshold: float = 0.45) -> dict:
+        if not self.available or self._model is None:
+            return {"available": False, "prob": 0.0, "speech": False}
+        samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+        if self._remainder.size > 0:
+            samples = np.concatenate([self._remainder, samples])
+
+        frame_size = 512
+        max_prob = 0.0
+        offset = 0
+        # silero_vad ONNX wrapper accepts torch.Tensor OR numpy depending on version
+        while offset + frame_size <= samples.size:
+            chunk = samples[offset : offset + frame_size]
+            offset += frame_size
+            prob = self._infer_frame(chunk)
+            if prob > max_prob:
+                max_prob = prob
+        self._remainder = samples[offset:]
+        return {
+            "available": True,
+            "prob": round(float(max_prob), 4),
+            "speech": bool(max_prob >= threshold),
+        }
+
+    def _infer_frame(self, chunk: np.ndarray) -> float:
+        try:
+            import torch
+
+            tensor = torch.from_numpy(chunk)
+            val = self._model(tensor, 16000)
+            return float(val.item() if hasattr(val, "item") else val)
+        except Exception:
+            val = self._model(chunk, 16000)
+            return float(val.item() if hasattr(val, "item") else val)
+
+
+class KokoroTTSEngine:
+    def __init__(self) -> None:
+        self.available = False
+        self.error = None
+        self._kokoro = None
+        self.voices = []
+        if not (os.path.isfile(KOKORO_MODEL) and os.path.isfile(KOKORO_VOICES)):
+            self.error = "Modèles Kokoro 82M non téléchargés."
+            return
+        try:
+            from kokoro_onnx import Kokoro
+
+            self._kokoro = Kokoro(KOKORO_MODEL, KOKORO_VOICES)
+            self.voices = sorted(list(self._kokoro.get_voices()))
+            self.available = True
+        except Exception as exc:
+            self.error = str(exc)
+
+    def synthesize(self, text: str, voice: str = "ff_siwis", lang: str = "fr-fr", speed: float = 1.05) -> tuple[str, float]:
+        if not self.available or self._kokoro is None:
+            raise RuntimeError(self.error or "Kokoro indisponible")
+        import soundfile as sf
+
+        chosen_voice = voice if (not self.voices or voice in self.voices) else (
+            "ff_siwis" if "ff_siwis" in self.voices else self.voices[0]
+        )
+        # Infer Kokoro language code from voice prefix if mismatched
+        effective_lang = lang
+        if chosen_voice.startswith("ff_"):
+            effective_lang = "fr-fr"
+        elif chosen_voice.startswith("af_") or chosen_voice.startswith("am_"):
+            effective_lang = "en-us"
+        elif chosen_voice.startswith("bf_") or chosen_voice.startswith("bm_"):
+            effective_lang = "en-gb"
+
+        samples, sample_rate = self._kokoro.create(
+            text, voice=chosen_voice, speed=float(speed), lang=effective_lang
+        )
+        wav_path = os.path.join(TTS_TMP_DIR, f"{uuid.uuid4().hex}.wav")
+        sf.write(wav_path, samples, sample_rate, subtype="PCM_16")
+        duration = float(len(samples)) / float(sample_rate) if sample_rate > 0 else 0.0
+        return wav_path, duration
+
+
+class WhisperTurboEngine:
+    def __init__(self) -> None:
+        self.available = False
+        self.error = None
+        try:
+            import mlx_whisper  # noqa: F401
+
+            self.available = True
+        except Exception as exc:
+            self.error = str(exc)
+
+    def transcribe(self, wav_path: str, language: str = "fr") -> str:
+        if not self.available:
+            raise RuntimeError(self.error or "mlx-whisper indisponible")
+        import mlx_whisper
+
+        kwargs = {"path_or_hf_repo": WHISPER_REPO}
+        if language:
+            kwargs["language"] = language
+        result = mlx_whisper.transcribe(wav_path, **kwargs)
+        return (result.get("text") or "").strip()
+
+
+def main() -> int:
+    vad = SileroVADEngine()
+    tts = KokoroTTSEngine()
+    whisper = WhisperTurboEngine()
+
+    emit(
+        {
+            "event": "ready",
+            "silero_vad": vad.available,
+            "silero_error": vad.error,
+            "kokoro": tts.available,
+            "kokoro_error": tts.error,
+            "kokoro_voices": [v for v in tts.voices if v.startswith(("ff_", "af_", "am_", "bf_", "bm_"))][:12],
+            "whisper_turbo": whisper.available,
+            "whisper_error": whisper.error,
+        }
+    )
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        op = msg.get("op")
+        req_id = msg.get("id")
+
+        if op == "shutdown":
+            emit({"event": "bye"})
+            return 0
+        elif op == "status":
+            emit(
+                {
+                    "event": "status",
+                    "id": req_id,
+                    "silero_vad": vad.available,
+                    "kokoro": tts.available,
+                    "whisper_turbo": whisper.available,
+                }
+            )
+        elif op == "vad_reset":
+            vad.reset()
+        elif op == "vad":
+            try:
+                pcm = base64.b64decode(msg.get("pcm_b64") or "")
+                threshold = float(msg.get("threshold", 0.45))
+                res = vad.process_pcm16(pcm, threshold=threshold)
+                res["event"] = "vad"
+                if req_id:
+                    res["id"] = req_id
+                emit(res)
+            except Exception as exc:
+                emit({"event": "error", "id": req_id, "op": "vad", "error": str(exc)})
+        elif op == "tts":
+            try:
+                text = (msg.get("text") or "").strip()
+                if not text:
+                    emit({"event": "tts_ready", "id": req_id, "wav_path": "", "duration": 0.0})
+                    continue
+                voice = msg.get("voice") or "ff_siwis"
+                lang = msg.get("lang") or "fr-fr"
+                speed = float(msg.get("speed", 1.05))
+                wav_path, duration = tts.synthesize(text, voice=voice, lang=lang, speed=speed)
+                emit(
+                    {
+                        "event": "tts_ready",
+                        "id": req_id,
+                        "wav_path": wav_path,
+                        "duration": round(duration, 3),
+                    }
+                )
+            except Exception as exc:
+                emit(
+                    {
+                        "event": "tts_error",
+                        "id": req_id,
+                        "error": str(exc),
+                        "trace": traceback.format_exc(limit=3),
+                    }
+                )
+        elif op == "transcribe":
+            try:
+                wav_path = msg.get("wav_path") or ""
+                language = msg.get("language") or "fr"
+                text = whisper.transcribe(wav_path, language=language)
+                emit({"event": "transcript", "id": req_id, "text": text})
+            except Exception as exc:
+                emit({"event": "transcript_error", "id": req_id, "error": str(exc)})
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

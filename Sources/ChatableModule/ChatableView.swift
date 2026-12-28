@@ -17,6 +17,10 @@ public final class ChatableView: NSView {
     public var onOpenURL: ((URL) -> Void)?
     /// Optional provider supplying MimpliControl environment variables (`MIMPLI_CONTROL_CONFIG`, `PATH`, etc.) for local CTO runs.
     public var controlEnvironmentProvider: (() -> [String: String])?
+    /// Providers for CTO folder/remote SSH scope management.
+    public var availableConnectionsProvider: (() -> [SSHConnection])?
+    public var availableProjectsProvider: (() -> [(name: String, path: String, connectionID: UUID?, connectionName: String?)])?
+    public var onPickRemoteFolder: ((SSHConnection, @escaping (String) -> Void) -> Void)?
     /// Debounce interval before waking CTO when one or more headless workers finish.
     public var ctoCompletionDebounceInterval: TimeInterval = 0.35
 
@@ -38,6 +42,9 @@ public final class ChatableView: NSView {
     public private(set) var isPinnedToBottom = true
     public private(set) var ctoManager: CTOWorkerManager?
     public private(set) var ctoProjects: [CTOProjectEntry] = []
+    public private(set) var ctoOrchestrationGuide: (filename: String, content: String)?
+    public private(set) var voiceEngine: CTOVoiceEngine?
+    public var isVoiceModeActive: Bool { voiceEngine?.phase.isActive == true }
 
     public var programStatus: TerminalProgramStatus? {
         if agentState != .idle {
@@ -67,6 +74,7 @@ public final class ChatableView: NSView {
     private let folderBadge = NSStackView()
     private let folderIcon = NSImageView()
     private let folderLabel = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
+    public let voiceModeButton = WorkspaceButton(symbol: "waveform", help: "Mode vocal local (parler avec CTO)")
     public let historyButton = WorkspaceButton(symbol: "clock.arrow.circlepath", help: "Historique des discussions du dossier")
     public let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal")
     public let resetButton = WorkspaceButton(symbol: "arrow.counterclockwise", help: "Nouvelle discussion", title: "Nouveau")
@@ -82,6 +90,8 @@ public final class ChatableView: NSView {
     private let emptyAgentChips = NSStackView()
 
     private let composerOuter = NSView()
+    private let composerOuterStack = NSStackView()
+    private let ctoVoiceBar = CTOVoiceBarView()
     private let composerFrame = NSView()
     private let composerContentStack = NSStackView()
     private let queueStrip = NSStackView()
@@ -125,6 +135,9 @@ public final class ChatableView: NSView {
     private var ctoLastRunningCount = 0
     private var activeWorkerPopover: NSPopover?
     private weak var activeWorkerInspector: CTOWorkerInspectorController?
+    private var activeVoiceSettingsPopover: NSPopover?
+    private var activeScopePopover: NSPopover?
+    private var activeWorkerCardRows: [UUID: [CTOWorkerCardRowView]] = [:]
 
     public init(
         state: ChatableTabState,
@@ -167,6 +180,7 @@ public final class ChatableView: NSView {
         }
         appearanceObservation?.invalidate()
         ctoCompletionDebounceWork?.cancel()
+        voiceEngine?.stop()
         ctoManager?.detachAll()
         activeHandle?.detach()
     }
@@ -231,6 +245,7 @@ public final class ChatableView: NSView {
         ctoCompletionDebounceWork?.cancel()
         ctoCompletionDebounceWork = nil
         pendingCTOWorkerCompletions.removeAll()
+        voiceEngine?.stop()
         ctoManager?.stopAll()
     }
 
@@ -285,6 +300,7 @@ public final class ChatableView: NSView {
         streamingPromptChoices = []
         isRunning = true
         isPinnedToBottom = true
+        voiceEngine?.setCTOThinking(true)
         updateScrollToBottomButtonVisibility()
         setAgentState(.working)
         rebuildTranscript(scrollToBottom: true)
@@ -448,6 +464,9 @@ public final class ChatableView: NSView {
             if ctoProjects.isEmpty && connection == nil {
                 ctoProjects = CTOScopeResolver.discoverLocalProjects(in: state.directory)
             }
+            if ctoOrchestrationGuide == nil && connection == nil {
+                ctoOrchestrationGuide = CTOScopeResolver.loadLocalOrchestrationGuide(in: state.directory)
+            }
             let needsSystemPrompt = state.conversationID(for: state.agent) == nil
                 || !ctoSystemPromptSentForAgents.contains(state.agent)
             ctoSystemPromptSentForAgents.insert(state.agent)
@@ -456,9 +475,12 @@ public final class ChatableView: NSView {
                 tabID: state.id,
                 rootDirectory: state.directory,
                 projects: ctoProjects,
+                targets: state.ctoTargets ?? [],
                 workers: ctoManager?.workers ?? [],
                 isRemoteSSH: connection != nil,
-                includeFullSystemInstructions: needsSystemPrompt
+                includeFullSystemInstructions: needsSystemPrompt,
+                orchestrationGuide: ctoOrchestrationGuide,
+                voiceMode: isVoiceModeActive
             )
         } else {
             dispatchedPrompt = expandedPrompt
@@ -497,6 +519,7 @@ public final class ChatableView: NSView {
         streamingPromptChoices = []
         isRunning = true
         isPinnedToBottom = true
+        voiceEngine?.setCTOThinking(true)
         updateScrollToBottomButtonVisibility()
         setAgentState(.working)
 
@@ -716,6 +739,11 @@ public final class ChatableView: NSView {
         folderBadge.addArrangedSubview(folderIcon)
         folderBadge.addArrangedSubview(folderLabel)
         folderBadge.translatesAutoresizingMaskIntoConstraints = false
+        if state.mode == .cto {
+            let click = NSClickGestureRecognizer(target: self, action: #selector(ctoFolderScopeTapped))
+            folderBadge.addGestureRecognizer(click)
+            folderBadge.setAccessibilityIdentifier("chatable.cto.scopeButton")
+        }
 
         statusDot.translatesAutoresizingMaskIntoConstraints = false
         statusDot.wantsLayer = true
@@ -746,6 +774,11 @@ public final class ChatableView: NSView {
         leftStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(leftStack)
 
+        voiceModeButton.setAccessibilityIdentifier("chatable.voice.toggle")
+        voiceModeButton.target = self
+        voiceModeButton.action = #selector(toggleVoiceModeTapped)
+        voiceModeButton.isHidden = state.mode != .cto
+
         historyButton.setAccessibilityIdentifier("chatable.history")
         historyButton.target = self
         historyButton.action = #selector(historyTapped)
@@ -758,10 +791,11 @@ public final class ChatableView: NSView {
         resetButton.target = self
         resetButton.action = #selector(resetTapped)
 
-        let rightStack = NSStackView(views: [historyButton, openTerminalButton, resetButton])
+        let rightStack = NSStackView(views: [voiceModeButton, historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 6
+        rightStack.detachesHiddenViews = true
         rightStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(rightStack)
 
@@ -852,7 +886,21 @@ public final class ChatableView: NSView {
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
         composerFrame.layer?.borderWidth = 1
         composerFrame.layer?.cornerRadius = 10
-        composerOuter.addSubview(composerFrame)
+
+        ctoVoiceBar.isHidden = true
+        ctoVoiceBar.onToggleMute = { [weak self] in self?.voiceEngine?.toggleMute() }
+        ctoVoiceBar.onInterruptSpeech = { [weak self] in self?.voiceEngine?.interruptAssistantSpeech() }
+        ctoVoiceBar.onOpenSettings = { [weak self] anchor in self?.presentVoiceSettings(relativeTo: anchor) }
+        ctoVoiceBar.onClose = { [weak self] in self?.setVoiceModeEnabled(false) }
+
+        composerOuterStack.orientation = .vertical
+        composerOuterStack.alignment = .leading
+        composerOuterStack.spacing = 8
+        composerOuterStack.detachesHiddenViews = true
+        composerOuterStack.translatesAutoresizingMaskIntoConstraints = false
+        composerOuterStack.addArrangedSubview(ctoVoiceBar)
+        composerOuterStack.addArrangedSubview(composerFrame)
+        composerOuter.addSubview(composerOuterStack)
 
         inputView.frame = NSRect(x: 0, y: 0, width: 420, height: 36)
         inputView.autoresizingMask = [.width]
@@ -1022,8 +1070,8 @@ public final class ChatableView: NSView {
         let transcriptPreferredWidth = transcriptStack.widthAnchor.constraint(equalTo: documentView.widthAnchor, constant: -48)
         transcriptPreferredWidth.priority = .init(450)
 
-        let composerMaxWidth = composerFrame.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxColumnWidth)
-        let composerPreferredWidth = composerFrame.widthAnchor.constraint(equalTo: composerOuter.widthAnchor, constant: -48)
+        let composerMaxWidth = composerOuterStack.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxColumnWidth)
+        let composerPreferredWidth = composerOuterStack.widthAnchor.constraint(equalTo: composerOuter.widthAnchor, constant: -48)
         composerPreferredWidth.priority = .init(450)
 
         NSLayoutConstraint.activate([
@@ -1079,13 +1127,15 @@ public final class ChatableView: NSView {
             composerDivider.topAnchor.constraint(equalTo: composerOuter.topAnchor),
             composerDivider.heightAnchor.constraint(equalToConstant: 1),
 
-            composerFrame.centerXAnchor.constraint(equalTo: composerOuter.centerXAnchor),
-            composerFrame.leadingAnchor.constraint(greaterThanOrEqualTo: composerOuter.leadingAnchor, constant: 24),
-            composerFrame.trailingAnchor.constraint(lessThanOrEqualTo: composerOuter.trailingAnchor, constant: -24),
+            composerOuterStack.centerXAnchor.constraint(equalTo: composerOuter.centerXAnchor),
+            composerOuterStack.leadingAnchor.constraint(greaterThanOrEqualTo: composerOuter.leadingAnchor, constant: 24),
+            composerOuterStack.trailingAnchor.constraint(lessThanOrEqualTo: composerOuter.trailingAnchor, constant: -24),
             composerMaxWidth,
             composerPreferredWidth,
-            composerFrame.topAnchor.constraint(equalTo: composerOuter.topAnchor, constant: 10),
-            composerFrame.bottomAnchor.constraint(equalTo: composerOuter.bottomAnchor, constant: -14),
+            composerOuterStack.topAnchor.constraint(equalTo: composerOuter.topAnchor, constant: 10),
+            composerOuterStack.bottomAnchor.constraint(equalTo: composerOuter.bottomAnchor, constant: -14),
+            ctoVoiceBar.widthAnchor.constraint(equalTo: composerOuterStack.widthAnchor),
+            composerFrame.widthAnchor.constraint(equalTo: composerOuterStack.widthAnchor),
 
             scrollToBottomButton.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -20),
             scrollToBottomButton.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -12),
@@ -1138,14 +1188,22 @@ public final class ChatableView: NSView {
 
     private func syncHeader() {
         ctoModeBadge.isHidden = state.mode != .cto
+        voiceModeButton.isHidden = state.mode != .cto
+        updateVoiceButtonAppearance()
         selectAgentInPopup(state.agent)
         syncModelAndEffortSelectors()
+        let extraTargets = state.ctoTargets ?? []
+        let extraSuffix = (state.mode == .cto && !extraTargets.isEmpty) ? " (+\(extraTargets.count))" : ""
         if let connection {
-            folderLabel.stringValue = "\(connection.name) · \(state.folderName)"
-            folderBadge.toolTip = "\(connection.name): \(state.directory)"
+            folderLabel.stringValue = "\(connection.name) · \(state.folderName)\(extraSuffix)"
+            folderBadge.toolTip = state.mode == .cto
+                ? "\(connection.name): \(state.directory) — Cliquer pour configurer les dossiers locaux & SSH"
+                : "\(connection.name): \(state.directory)"
         } else {
-            folderLabel.stringValue = state.folderName
-            folderBadge.toolTip = state.directory
+            folderLabel.stringValue = "\(state.folderName)\(extraSuffix)"
+            folderBadge.toolTip = state.mode == .cto
+                ? "\(state.directory) — Cliquer pour configurer les dossiers locaux & SSH"
+                : state.directory
         }
         inputView.placeholderText = state.mode == .cto
             ? "Confier une tâche à CTO (\(state.agent.title))…"
@@ -1245,18 +1303,22 @@ public final class ChatableView: NSView {
             emptyProjectsRow.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        if state.mode == .cto && !ctoProjects.isEmpty {
+        let configuredTargets = state.ctoTargets ?? []
+        if state.mode == .cto && (!ctoProjects.isEmpty || !configuredTargets.isEmpty) {
             emptyProjectsRow.isHidden = false
-            let shown = ctoProjects.prefix(6)
-            for project in shown {
+            var pills: [(label: String, isRemote: Bool)] = ctoProjects.prefix(5).map { ($0.name, false) }
+            for target in configuredTargets.prefix(4) {
+                pills.append((target.label, target.isRemote))
+            }
+            for item in pills {
                 let pill = NSView()
                 pill.translatesAutoresizingMaskIntoConstraints = false
                 pill.wantsLayer = true
                 pill.layer?.cornerRadius = 10
                 pill.layer?.borderWidth = 1
                 WorkspaceTheme.fill(pill, color: WorkspaceTheme.sidebar)
-                WorkspaceTheme.setBorder(pill, color: WorkspaceTheme.border)
-                let label = WorkspaceTheme.label(project.name, size: 11, color: WorkspaceTheme.muted, weight: .medium)
+                WorkspaceTheme.setBorder(pill, color: item.isRemote ? WorkspaceTheme.accent.withAlphaComponent(0.4) : WorkspaceTheme.border)
+                let label = WorkspaceTheme.label(item.label, size: 11, color: item.isRemote ? WorkspaceTheme.accent : WorkspaceTheme.muted, weight: .medium)
                 label.translatesAutoresizingMaskIntoConstraints = false
                 pill.addSubview(label)
                 NSLayoutConstraint.activate([
@@ -1267,8 +1329,9 @@ public final class ChatableView: NSView {
                 ])
                 emptyProjectsRow.addArrangedSubview(pill)
             }
-            if ctoProjects.count > shown.count {
-                let more = WorkspaceTheme.label("+\(ctoProjects.count - shown.count)", size: 11, color: WorkspaceTheme.muted, weight: .medium)
+            let totalCount = ctoProjects.count + configuredTargets.count
+            if totalCount > pills.count {
+                let more = WorkspaceTheme.label("+\(totalCount - pills.count)", size: 11, color: WorkspaceTheme.muted, weight: .medium)
                 emptyProjectsRow.addArrangedSubview(more)
             }
         } else {
@@ -1297,6 +1360,7 @@ public final class ChatableView: NSView {
         WorkspaceTheme.fill(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.14))
         WorkspaceTheme.setBorder(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
         ctoWorkersStrip.refreshThemeColors()
+        ctoVoiceBar.refreshThemeColors()
         WorkspaceTheme.fill(composerOuter, color: WorkspaceTheme.canvas)
         WorkspaceTheme.fill(composerFrame, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
@@ -1359,6 +1423,7 @@ public final class ChatableView: NSView {
 
     private func rebuildTranscript(scrollToBottom: Bool) {
         activeStreamRow = nil
+        activeWorkerCardRows.removeAll()
         for view in transcriptStack.arrangedSubviews {
             transcriptStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -1366,6 +1431,28 @@ public final class ChatableView: NSView {
 
         let lastMessageID = transcript.messages.last?.id
         for message in transcript.messages {
+            if message.role == .workerCard,
+               let workerID = message.workerID,
+               let worker = ctoManager?.worker(id: workerID) {
+                let cardRow = CTOWorkerCardRowView(worker: worker)
+                cardRow.onInspect = { [weak self] latest, anchor in
+                    self?.presentWorkerInspector(for: latest, relativeTo: anchor)
+                }
+                cardRow.onStop = { [weak self] id in
+                    _ = try? self?.ctoStopWorker(id: id)
+                }
+                cardRow.onOpenInChatable = { [weak self] latest in
+                    self?.onOpenWorkerInChatable?(latest)
+                }
+                cardRow.onOpenInTerminal = { [weak self] latest in
+                    self?.onOpenWorkerInTerminal?(latest)
+                }
+                transcriptStack.addArrangedSubview(cardRow)
+                cardRow.widthAnchor.constraint(equalTo: transcriptStack.widthAnchor).isActive = true
+                activeWorkerCardRows[workerID, default: []].append(cardRow)
+                continue
+            }
+
             let isStreamingThis = isRunning && message.id == activeAssistantMessageID
             let displayMessage: ChatableMessage
             if isStreamingThis {
@@ -1629,6 +1716,11 @@ public final class ChatableView: NSView {
 
         if state.mode == .cto, let text = completedResponseText {
             executeCTOActionDirectives(in: text)
+        }
+
+        voiceEngine?.setCTOThinking(false)
+        if state.mode == .cto, isVoiceModeActive, let text = completedResponseText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            voiceEngine?.speakAssistantResponse(text)
         }
 
         if shouldDequeueNext, !queuedPrompts.isEmpty {
@@ -2196,6 +2288,10 @@ public final class ChatableView: NSView {
             agentClient: agentClient,
             initialWorkers: transcript.ctoWorkers ?? []
         )
+        manager.targets = state.ctoTargets ?? []
+        manager.connectionResolver = { [weak self] connID in
+            self?.availableConnectionsProvider?().first(where: { $0.id == connID })
+        }
         manager.onWorkersChanged = { [weak self] workers, persist in
             self?.handleCTOWorkersChanged(workers, persist: persist)
         }
@@ -2217,14 +2313,18 @@ public final class ChatableView: NSView {
         let conn = connection
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let discovered: [CTOProjectEntry]
+            let guide: (filename: String, content: String)?
             if let conn {
                 discovered = CTOScopeResolver.discoverRemoteProjects(in: dir, connection: conn)
+                guide = CTOScopeResolver.loadRemoteOrchestrationGuide(in: dir, connection: conn)
             } else {
                 discovered = CTOScopeResolver.discoverLocalProjects(in: dir)
+                guide = CTOScopeResolver.loadLocalOrchestrationGuide(in: dir)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.ctoProjects = discovered
+                self.ctoOrchestrationGuide = guide
                 self.refreshEmptyState()
             }
         }
@@ -2243,6 +2343,13 @@ public final class ChatableView: NSView {
             saveTranscript()
         }
         ctoWorkersStrip.update(workers: workers)
+        for worker in workers {
+            if let cards = activeWorkerCardRows[worker.id] {
+                for card in cards {
+                    card.update(worker: worker)
+                }
+            }
+        }
         resetButton.isEnabled = !transcript.messages.isEmpty || isRunning || !workers.isEmpty
         if let inspector = activeWorkerInspector,
            let latest = workers.first(where: { $0.id == inspector.worker.id }) {
@@ -2298,7 +2405,8 @@ public final class ChatableView: NSView {
         let wakeupPrompt = CTOPromptBuilder.workerCompletionPrompt(
             completedWorkers: batch,
             allWorkers: ctoManager?.workers ?? batch,
-            tabID: state.id
+            tabID: state.id,
+            voiceMode: isVoiceModeActive
         )
 
         activeAssistantMessageID = assistantMessage.id
@@ -2309,6 +2417,7 @@ public final class ChatableView: NSView {
         streamingPromptChoices = []
         isRunning = true
         isPinnedToBottom = true
+        voiceEngine?.setCTOThinking(true)
         updateScrollToBottomButtonVisibility()
         setAgentState(.working)
         rebuildTranscript(scrollToBottom: true)
@@ -2343,29 +2452,28 @@ public final class ChatableView: NSView {
     }
 
     private func executeCTOActionDirectives(in responseText: String) {
-        guard let manager = ctoManager else { return }
+        guard ctoManager != nil else { return }
         let directives = CTOActionBlockParser.parse(from: responseText)
         guard !directives.isEmpty else { return }
         var notes: [String] = []
         for directive in directives {
             do {
                 switch directive {
-                case .spawn(let name, let path, let prompt, let agent, let model, let effort, let isolated):
-                    let worker = try manager.spawnWorker(CTOWorkerSpawnOptions(
+                case .spawn(let name, let path, let prompt, let agent, let model, let effort, let isolated, let targetID):
+                    _ = try ctoSpawnWorker(CTOWorkerSpawnOptions(
                         name: name,
                         path: path,
                         prompt: prompt,
                         agent: agent ?? state.agent,
                         model: model,
                         effort: effort,
-                        isolated: isolated
+                        isolated: isolated,
+                        targetID: targetID
                     ))
-                    notes.append("Agent lancé : \(worker.name) (\(worker.agent.title))")
                 case .send(let workerID, let prompt):
-                    let worker = try manager.sendToWorker(id: workerID, prompt: prompt)
-                    notes.append("Agent repris : \(worker.name)")
+                    _ = try ctoSendToWorker(id: workerID, prompt: prompt)
                 case .stop(let workerID):
-                    let worker = try manager.stopWorker(id: workerID)
+                    let worker = try ctoStopWorker(id: workerID)
                     notes.append("Agent arrêté : \(worker.name)")
                 }
             } catch {
@@ -2377,6 +2485,181 @@ public final class ChatableView: NSView {
             saveTranscript()
             rebuildTranscript(scrollToBottom: isPinnedToBottom)
         }
+    }
+
+    private func insertInlineWorkerCard(for worker: CTOWorkerRecord) {
+        let cardMessage = ChatableMessage(
+            role: .workerCard,
+            agent: worker.agent,
+            text: worker.name,
+            workerID: worker.id
+        )
+        if isRunning, let activeID = activeAssistantMessageID,
+           let idx = transcript.messages.firstIndex(where: { $0.id == activeID }) {
+            transcript.messages.insert(cardMessage, at: idx)
+        } else {
+            transcript.messages.append(cardMessage)
+        }
+        saveTranscript()
+        rebuildTranscript(scrollToBottom: isPinnedToBottom)
+    }
+
+    // MARK: - CTO Folder & Remote SSH Scope Configuration
+
+    @objc private func ctoFolderScopeTapped() {
+        guard state.mode == .cto else { return }
+        activeScopePopover?.close()
+        let connections = availableConnectionsProvider?() ?? []
+        let projects = (availableProjectsProvider?() ?? []).map {
+            CTOScopePopoverController.ExistingProjectOption(
+                name: $0.name,
+                path: $0.path,
+                connectionID: $0.connectionID,
+                connectionName: $0.connectionName
+            )
+        }
+        let controller = CTOScopePopoverController(
+            primaryDirectory: state.directory,
+            primaryConnectionName: connection?.name,
+            targets: state.ctoTargets ?? [],
+            connections: connections,
+            existingProjects: projects
+        )
+        controller.onChangePrimaryLocalDirectory = { [weak self] newPath in
+            self?.setCTODirectory(newPath)
+        }
+        controller.onAddTarget = { [weak self] target in
+            self?.addCTOTarget(target)
+        }
+        controller.onRemoveTarget = { [weak self] targetID in
+            self?.removeCTOTarget(id: targetID)
+        }
+        controller.onPickRemoteFolder = { [weak self] conn, done in
+            self?.activeScopePopover?.close()
+            self?.onPickRemoteFolder?(conn, done)
+        }
+        let popover = NSPopover()
+        popover.contentViewController = controller
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentSize = NSSize(width: 420, height: 320)
+        popover.show(relativeTo: folderBadge.bounds, of: folderBadge, preferredEdge: .minY)
+        activeScopePopover = popover
+    }
+
+    public func setCTODirectory(_ newDirectory: String) {
+        let trimmed = newDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard state.mode == .cto, !trimmed.isEmpty, state.directory != trimmed else { return }
+        state.directory = trimmed
+        ctoManager?.rootDirectory = trimmed
+        ctoProjects = []
+        ctoOrchestrationGuide = nil
+        ctoSystemPromptSentForAgents.removeAll()
+        onStateChanged?(state)
+        syncHeader()
+        discoverCTOProjectsAsync()
+        refreshEmptyState()
+    }
+
+    public func addCTOTarget(_ target: CTOScopeTarget) {
+        guard state.mode == .cto else { return }
+        var current = state.ctoTargets ?? []
+        guard !current.contains(where: { $0.connectionID == target.connectionID && $0.directory == target.directory }) else { return }
+        current.append(target)
+        state.ctoTargets = current
+        ctoManager?.targets = current
+        onStateChanged?(state)
+        syncHeader()
+        refreshEmptyState()
+    }
+
+    public func removeCTOTarget(id: UUID) {
+        guard state.mode == .cto else { return }
+        var current = state.ctoTargets ?? []
+        current.removeAll { $0.id == id }
+        state.ctoTargets = current.isEmpty ? nil : current
+        ctoManager?.targets = current
+        onStateChanged?(state)
+        syncHeader()
+        refreshEmptyState()
+    }
+
+    // MARK: - Local Voice Mode (CTO)
+
+    @objc private func toggleVoiceModeTapped() {
+        setVoiceModeEnabled(!isVoiceModeActive)
+    }
+
+    public func setVoiceModeEnabled(_ enabled: Bool) {
+        guard state.mode == .cto else { return }
+        if enabled {
+            let engine = voiceEngine ?? makeVoiceEngine()
+            voiceEngine = engine
+            ctoVoiceBar.isHidden = false
+            engine.start()
+            engine.setCTOThinking(isRunning)
+            updateVoiceButtonAppearance()
+        } else {
+            activeVoiceSettingsPopover?.close()
+            voiceEngine?.stop()
+            ctoVoiceBar.isHidden = true
+            updateVoiceButtonAppearance()
+        }
+    }
+
+    private func makeVoiceEngine() -> CTOVoiceEngine {
+        let engine = CTOVoiceEngine()
+        engine.onPhaseChanged = { [weak self, weak engine] phase in
+            guard let self, let engine else { return }
+            self.ctoVoiceBar.update(phase: phase, isMuted: engine.isMuted)
+            if !phase.isActive {
+                self.ctoVoiceBar.isHidden = true
+            }
+            self.updateVoiceButtonAppearance()
+        }
+        engine.onLiveTranscriptChanged = { [weak self] text in
+            self?.ctoVoiceBar.updateTranscript(text)
+        }
+        engine.onAudioLevelChanged = { [weak self] level in
+            self?.ctoVoiceBar.updateLevel(level)
+        }
+        engine.onUtteranceReady = { [weak self] spokenText in
+            guard let self else { return }
+            self.submit(prompt: spokenText)
+        }
+        return engine
+    }
+
+    private func updateVoiceButtonAppearance() {
+        let active = isVoiceModeActive
+        voiceModeButton.contentTintColor = active ? WorkspaceTheme.accent : WorkspaceTheme.muted
+        voiceModeButton.toolTip = active ? "Désactiver le mode vocal local" : "Activer le mode vocal local"
+        voiceModeButton.wantsLayer = true
+        if active {
+            WorkspaceTheme.fill(voiceModeButton, color: WorkspaceTheme.accent.withAlphaComponent(0.16))
+        } else {
+            voiceModeButton.layer?.backgroundColor = NSColor.clear.cgColor
+        }
+    }
+
+    private func presentVoiceSettings(relativeTo anchor: NSView) {
+        activeVoiceSettingsPopover?.close()
+        let engine = voiceEngine ?? makeVoiceEngine()
+        voiceEngine = engine
+        let controller = CTOVoiceSettingsController(preferences: engine.preferences, capabilities: engine.capabilities)
+        controller.onPreferencesChanged = { [weak engine] updated in
+            engine?.updatePreferences(updated)
+        }
+        controller.onInstallRuntime = { [weak engine] onProgress, onComplete in
+            engine?.installLocalRuntime(onProgress: onProgress, onComplete: onComplete)
+        }
+        let popover = NSPopover()
+        popover.contentViewController = controller
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentSize = NSSize(width: 340, height: 245)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        activeVoiceSettingsPopover = popover
     }
 
     private func presentWorkerInspector(for worker: CTOWorkerRecord, relativeTo anchor: NSView) {
@@ -2414,7 +2697,9 @@ public final class ChatableView: NSView {
         guard let manager = ctoManager else {
             throw CTOWorkerError.workerNotFound(state.id)
         }
-        return try manager.spawnWorker(options)
+        let worker = try manager.spawnWorker(options)
+        insertInlineWorkerCard(for: worker)
+        return worker
     }
 
     @discardableResult
@@ -2422,7 +2707,9 @@ public final class ChatableView: NSView {
         guard let manager = ctoManager else {
             throw CTOWorkerError.workerNotFound(id)
         }
-        return try manager.sendToWorker(id: id, prompt: prompt)
+        let worker = try manager.sendToWorker(id: id, prompt: prompt)
+        insertInlineWorkerCard(for: worker)
+        return worker
     }
 
     public func ctoListWorkers() -> [CTOWorkerRecord] {

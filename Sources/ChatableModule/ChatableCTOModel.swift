@@ -3,7 +3,51 @@ import AppUI
 import Foundation
 import RemoteSSH
 
-// MARK: - CTO Headless Worker Models
+// MARK: - CTO Headless Worker & Scope Target Models
+
+/// An authorized local or remote SSH folder explicitly assigned to a CTO orchestrator tab.
+public struct CTOScopeTarget: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var label: String
+    public var directory: String
+    public var connectionID: UUID?
+    public var connectionName: String?
+
+    public init(
+        id: UUID = UUID(),
+        label: String? = nil,
+        directory: String,
+        connectionID: UUID? = nil,
+        connectionName: String? = nil
+    ) {
+        self.id = id
+        let trimmedDir = directory.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.directory = trimmedDir
+        self.connectionID = connectionID
+        self.connectionName = connectionName
+        let cleanedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleanedLabel, !cleanedLabel.isEmpty {
+            self.label = cleanedLabel
+        } else {
+            let base = URL(fileURLWithPath: trimmedDir).lastPathComponent
+            let folder = base.isEmpty || base == "/" ? trimmedDir : base
+            if let connName = connectionName, !connName.isEmpty {
+                self.label = "\(connName):\(folder)"
+            } else {
+                self.label = folder
+            }
+        }
+    }
+
+    public var isRemote: Bool { connectionID != nil }
+
+    public var displaySubtitle: String {
+        if let conn = connectionName, !conn.isEmpty {
+            return "\(conn) · \(directory)"
+        }
+        return directory
+    }
+}
 
 public enum CTOWorkerStatus: String, Codable, Equatable, Sendable {
     case running
@@ -48,6 +92,9 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
     public var effort: String?
     public var relativePath: String
     public var directory: String
+    public var targetID: UUID?
+    public var connectionID: UUID?
+    public var connectionName: String?
     public var worktreePath: String?
     public var worktreeBranch: String?
     public var conversationID: String?
@@ -69,6 +116,9 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         effort: String? = nil,
         relativePath: String,
         directory: String,
+        targetID: UUID? = nil,
+        connectionID: UUID? = nil,
+        connectionName: String? = nil,
         worktreePath: String? = nil,
         worktreeBranch: String? = nil,
         conversationID: String? = nil,
@@ -89,6 +139,9 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         self.effort = effort
         self.relativePath = relativePath
         self.directory = directory
+        self.targetID = targetID
+        self.connectionID = connectionID
+        self.connectionName = connectionName
         self.worktreePath = worktreePath
         self.worktreeBranch = worktreeBranch
         self.conversationID = conversationID
@@ -125,6 +178,9 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         ]
         if let model { dict["model"] = model }
         if let effort { dict["effort"] = effort }
+        if let targetID { dict["target_id"] = targetID.uuidString }
+        if let connectionID { dict["connection_id"] = connectionID.uuidString }
+        if let connectionName { dict["machine"] = connectionName }
         if let worktreePath { dict["worktree_path"] = worktreePath }
         if let worktreeBranch { dict["worktree_branch"] = worktreeBranch }
         if let conversationID { dict["conversation_id"] = conversationID }
@@ -522,6 +578,58 @@ public enum CTOScopeResolver {
         return (true, branch.isEmpty ? nil : branch)
     }
 
+    /// Loads an optional `CTO.md` or `AGENTS.md` orchestration guide from the CTO root folder (max 3000 chars).
+    public static func loadLocalOrchestrationGuide(in rootDirectory: String, maxChars: Int = 3000) -> (filename: String, content: String)? {
+        let expanded = (rootDirectory as NSString).expandingTildeInPath
+        let rootURL = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().standardizedFileURL
+        for filename in ["CTO.md", "AGENTS.md"] {
+            let fileURL = rootURL.appendingPathComponent(filename)
+            guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let bounded = trimmed.count > maxChars ? String(trimmed.prefix(maxChars)) + "\n… [tronqué]" : trimmed
+            return (filename, bounded)
+        }
+        return nil
+    }
+
+    public static func loadRemoteOrchestrationGuide(
+        in rootDirectory: String,
+        connection: SSHConnection,
+        maxChars: Int = 3000
+    ) -> (filename: String, content: String)? {
+        let script = """
+        import json, os, sys
+        root = os.path.realpath(os.path.expanduser(sys.argv[1]))
+        limit = int(sys.argv[2])
+        for name in ("CTO.md", "AGENTS.md"):
+            path = os.path.join(root, name)
+            if os.path.isfile(path):
+                try:
+                    text = open(path, "r", encoding="utf-8", errors="replace").read().strip()
+                    if text:
+                        if len(text) > limit:
+                            text = text[:limit] + "\\n… [tronqué]"
+                        print(json.dumps({"filename": name, "content": text}))
+                        raise SystemExit(0)
+                except OSError:
+                    pass
+        print(json.dumps({}))
+        """
+        guard let raw = try? RemoteExecution.run(
+            connection,
+            command: ShellQuote.command(["python3", "-c", script, rootDirectory, String(maxChars)]),
+            timeout: 8
+        ),
+              let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              let filename = dict["filename"] as? String,
+              let content = dict["content"] as? String,
+              !content.isEmpty else {
+            return nil
+        }
+        return (filename, content)
+    }
+
     public static func sanitizedBranchSlug(_ raw: String) -> String {
         let lowered = raw.lowercased()
         var out = ""
@@ -543,7 +651,7 @@ public enum CTOScopeResolver {
 // MARK: - CTO Orchestrator Prompt Builder & SSH Action Parser
 
 public enum CTOActionDirective: Equatable, Sendable {
-    case spawn(name: String, path: String, prompt: String, agent: SessionAgent?, model: String?, effort: String?, isolated: Bool)
+    case spawn(name: String, path: String, prompt: String, agent: SessionAgent?, model: String?, effort: String?, isolated: Bool, targetID: UUID? = nil)
     case send(workerID: UUID, prompt: String)
     case stop(workerID: UUID)
 }
@@ -582,6 +690,7 @@ public enum CTOActionBlockParser {
                     let model = (obj["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                     let effort = (obj["effort"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                     let isolated = (obj["isolated"] as? Bool) ?? false
+                    let targetID = (obj["target_id"] as? String).flatMap(UUID.init(uuidString:))
                     directives.append(.spawn(
                         name: name,
                         path: path.isEmpty ? "." : path,
@@ -589,7 +698,8 @@ public enum CTOActionBlockParser {
                         agent: agent,
                         model: model?.isEmpty == true ? nil : model,
                         effort: effort?.isEmpty == true ? nil : effort,
-                        isolated: isolated
+                        isolated: isolated,
+                        targetID: targetID
                     ))
                 case "send":
                     guard let idRaw = obj["worker_id"] as? String,
@@ -611,22 +721,34 @@ public enum CTOActionBlockParser {
 }
 
 public enum CTOPromptBuilder {
+    private static let voiceConversationalDirective = """
+    [Mode Vocal actif]
+    L’utilisateur te parle et t’écoute à l’oral comme dans une vraie conversation.
+    Réponds de façon très courte, naturelle et directe (1 à 3 phrases maximum), sans markdown lourd, sans blocs de code ni listes longues. Va droit à l’essentiel.
+    """
+
     public static func wrapUserPrompt(
         _ userPrompt: String,
         tabID: UUID,
         rootDirectory: String,
         projects: [CTOProjectEntry],
+        targets: [CTOScopeTarget] = [],
         workers: [CTOWorkerRecord],
         isRemoteSSH: Bool,
-        includeFullSystemInstructions: Bool
+        includeFullSystemInstructions: Bool,
+        orchestrationGuide: (filename: String, content: String)? = nil,
+        voiceMode: Bool = false
     ) -> String {
         if includeFullSystemInstructions {
             let instructions = systemInstructions(
                 tabID: tabID,
                 rootDirectory: rootDirectory,
                 projects: projects,
+                targets: targets,
                 workers: workers,
-                isRemoteSSH: isRemoteSSH
+                isRemoteSSH: isRemoteSSH,
+                orchestrationGuide: orchestrationGuide,
+                voiceMode: voiceMode
             )
             return """
             \(instructions)
@@ -636,24 +758,34 @@ public enum CTOPromptBuilder {
             """
         }
 
-        // On follow-up turns, only attach a lightweight worker roster reminder if workers exist so CTO always has exact IDs.
-        guard !workers.isEmpty else { return userPrompt }
-        let roster = formatWorkerRoster(workers)
-        return """
-        [État actuel des agents CTO (tab_id=\(tabID.uuidString))]
-        \(roster)
-
-        [Message utilisateur]
-        \(userPrompt)
-        """
+        var sections: [String] = []
+        if voiceMode {
+            sections.append(voiceConversationalDirective)
+        }
+        if !targets.isEmpty {
+            sections.append("[Dossiers supplémentaires autorisés (locaux & SSH)]\n\(formatTargetsList(targets))")
+        }
+        if !workers.isEmpty {
+            let roster = formatWorkerRoster(workers)
+            sections.append("""
+            [État actuel des agents CTO (tab_id=\(tabID.uuidString))]
+            \(roster)
+            """)
+        }
+        guard !sections.isEmpty else { return userPrompt }
+        sections.append("[Message utilisateur]\n\(userPrompt)")
+        return sections.joined(separator: "\n\n")
     }
 
     public static func systemInstructions(
         tabID: UUID,
         rootDirectory: String,
         projects: [CTOProjectEntry],
+        targets: [CTOScopeTarget] = [],
         workers: [CTOWorkerRecord],
-        isRemoteSSH: Bool
+        isRemoteSSH: Bool,
+        orchestrationGuide: (filename: String, content: String)? = nil,
+        voiceMode: Bool = false
     ) -> String {
         let projectLines: String
         if projects.isEmpty {
@@ -698,7 +830,7 @@ public enum CTOPromptBuilder {
             Tu disposes de la commande locale `mimpli` (déjà configurée dans ton environnement) pour piloter tes agents headless dans Termiable (tab_id exact : `\(tabID.uuidString)`) :
             - Lancer un agent headless (non bloquant, retourne immédiatement le `worker_id`) :
               `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche","path":"test1","agent":"claude","prompt":"Instructions complètes..."}'`
-              Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle).
+              Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle), `"target_id":"<UUID>"` (pour cibler un dossier local ou distant SSH supplémentaire configuré dans CTO).
             - Reprendre un agent existant pour un changement ou une suite (réutilise sa conversation exacte) :
               `mimpli call cto_worker_send '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>","prompt":"Ajustement demandé..."}'`
             - Lister tes agents et leurs statuts :
@@ -712,16 +844,34 @@ public enum CTOPromptBuilder {
             """
         }
 
+        var targetsSection = ""
+        if !targets.isEmpty {
+            targetsSection = """
+
+            Dossiers supplémentaires autorisés (locaux et distants SSH — passe `"target_id"` dans `cto_worker_spawn`) :
+            \(formatTargetsList(targets))
+            """
+        }
+        var guideSection = ""
+        if let guide = orchestrationGuide {
+            guideSection = """
+
+            Consignes locales du dossier (`\(guide.filename)`) :
+            \(guide.content)
+            """
+        }
+        let voiceSection = voiceMode ? "\n\n\(voiceConversationalDirective)" : ""
+
         return """
         [Contexte CTO — Orchestrateur Termiable]
         Tu es **CTO**, l’agent orchestrateur unique auquel parle l’utilisateur.
-        Périmètre strict autorisé : `\(rootDirectory)` et ses sous-dossiers uniquement. Ne sors jamais de ce dossier.
+        Périmètre strict autorisé : `\(rootDirectory)` (et ses sous-dossiers) ainsi que les éventuels dossiers supplémentaires listés ci-dessous. Ne sors jamais de ces dossiers autorisés.
 
-        Projets / sous-dossiers détectés :
-        \(projectLines)
+        Projets / sous-dossiers détectés dans le dossier principal :
+        \(projectLines)\(targetsSection)
 
         Agents workers existants :
-        \(workerSection)
+        \(workerSection)\(guideSection)
 
         Règles d’orchestration :
         1. L’utilisateur ne parle qu’à toi. Délègue les modifications de code, analyses longues et tâches par projet à des agents headless plutôt que tout modifier toi-même.
@@ -731,14 +881,15 @@ public enum CTOPromptBuilder {
         5. Quand Termiable te transmet un événement de fin d’agent, synthétise clairement le résultat à l’utilisateur (ce qui a été fait, vérifications, éventuelles erreurs ou actions restantes).
         6. Réponds en français, de façon concise et directe.
 
-        \(toolingSection)
+        \(toolingSection)\(voiceSection)
         """
     }
 
     public static func workerCompletionPrompt(
         completedWorkers: [CTOWorkerRecord],
         allWorkers: [CTOWorkerRecord],
-        tabID: UUID
+        tabID: UUID,
+        voiceMode: Bool = false
     ) -> String {
         let running = allWorkers.filter { $0.status == .running }
         let runningSummary = running.isEmpty
@@ -767,14 +918,25 @@ public enum CTOPromptBuilder {
             return lines.joined(separator: "\n")
         }.joined(separator: "\n\n")
 
+        let closingInstruction = voiceMode
+            ? "\(voiceConversationalDirective)\nAnnonce le résultat à l’oral en 1 à 2 phrases courtes et naturelles. Ne relance un agent que si nécessaire."
+            : "Transmets un compte-rendu clair et concis à l’utilisateur. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
+
         return """
         [Événement CTO — Fin d’exécution d’agent(s) (tab_id=\(tabID.uuidString))]
         \(runningSummary)
 
         \(reports)
 
-        Transmets un compte-rendu clair et concis à l’utilisateur. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours.
+        \(closingInstruction)
         """
+    }
+
+    public static func formatTargetsList(_ targets: [CTOScopeTarget]) -> String {
+        targets.map { t in
+            let whereStr = t.isRemote ? "SSH `\(t.connectionName ?? "distant")`" : "local"
+            return "- target_id=`\(t.id.uuidString)` · **\(t.label)** (\(whereStr) · `\(t.directory)`)"
+        }.joined(separator: "\n")
     }
 
     public static func formatWorkerRoster(_ workers: [CTOWorkerRecord]) -> String {
@@ -794,5 +956,63 @@ public enum CTOPromptBuilder {
             }
             return "- " + parts.joined(separator: " · ")
         }.joined(separator: "\n")
+    }
+}
+
+// MARK: - Speech Text Cleaner (Markdown -> Natural Spoken Sentences)
+
+public enum CTOSpeechTextCleaner {
+    /// Converts an assistant Markdown response into short, natural spoken sentences suitable for Kokoro 82M / Apple TTS.
+    public static func sentences(from markdown: String) -> [String] {
+        var text = markdown
+        // 1. Strip fenced code blocks (including ```cto-action```)
+        text = replacingRegex(text, pattern: #"```[\s\S]*?```"#, with: " ")
+        // 2. Replace Markdown links [label](url) with just label
+        text = replacingRegex(text, pattern: #"\[([^\]]+)\]\([^\)]+\)"#, with: "$1")
+        // 3. Remove bare URLs
+        text = replacingRegex(text, pattern: #"https?://\S+"#, with: "")
+        // 4. Remove inline code backticks while keeping content
+        text = text.replacingOccurrences(of: "`", with: "")
+        // 5. Remove markdown headings, bold/italic markers, blockquotes, horizontal rules, bullet prefixes
+        text = replacingRegex(text, pattern: #"(?m)^\s{0,3}(?:#{1,6}\s+|>\s+|[-*•]\s+|\d+[.)]\s+|---+|\*\*\*+)"#, with: "")
+        text = text.replacingOccurrences(of: "**", with: "")
+        text = text.replacingOccurrences(of: "__", with: "")
+        text = text.replacingOccurrences(of: "~~", with: "")
+        // 6. Normalize newlines into sentence breaks and collapse whitespace
+        text = replacingRegex(text, pattern: #"\n{2,}"#, with: ". ")
+        text = text.replacingOccurrences(of: "\n", with: " ")
+        text = replacingRegex(text, pattern: #"\s+"#, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return [] }
+
+        // Split on sentence boundaries while keeping natural cadence
+        var result: [String] = []
+        var current = ""
+        let chars = Array(text)
+        for idx in chars.indices {
+            let ch = chars[idx]
+            current.append(ch)
+            let isBoundary = ch == "." || ch == "!" || ch == "?" || ch == "…"
+            let nextIsSpaceOrEnd = (idx + 1 >= chars.count) || chars[idx + 1] == " "
+            if isBoundary && nextIsSpaceOrEnd && current.trimmingCharacters(in: .whitespacesAndNewlines).count >= 12 {
+                let cleaned = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { result.append(cleaned) }
+                current = ""
+            }
+        }
+        let remainder = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remainder.isEmpty {
+            result.append(remainder)
+        }
+        return result
+    }
+
+    private static func replacingRegex(_ input: String, pattern: String, with template: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return input }
+        return regex.stringByReplacingMatches(
+            in: input,
+            options: [],
+            range: NSRange(location: 0, length: (input as NSString).length),
+            withTemplate: template
+        )
     }
 }

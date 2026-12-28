@@ -34,6 +34,36 @@ extension WorkspaceController {
             }
             return env
         }
+        view.availableConnectionsProvider = { [weak self] in
+            self?.document.connections ?? []
+        }
+        view.availableProjectsProvider = { [weak self] in
+            guard let self else { return [] }
+            let connMap = Dictionary(uniqueKeysWithValues: self.document.connections.map { ($0.id, $0.name) })
+            return self.document.projects
+                .filter { $0.archivedAt == nil }
+                .map { project in
+                    (
+                        name: project.name,
+                        path: project.path,
+                        connectionID: project.connectionID,
+                        connectionName: project.connectionID.flatMap { connMap[$0] }
+                    )
+                }
+        }
+        view.onPickRemoteFolder = { [weak self] conn, completion in
+            guard let self, let window = self.view.window, window.attachedSheet == nil else { return }
+            let picker = RemoteFolderPicker(connection: conn)
+            self.remoteFolderPicker = picker
+            picker.onChoose = { [weak self] chosenPath in
+                self?.remoteFolderPicker = nil
+                completion(chosenPath)
+            }
+            picker.onClose = { [weak self] in
+                self?.remoteFolderPicker = nil
+            }
+            picker.present(on: window)
+        }
         view.onStateChanged = { [weak self, weak run, weak record = run.record] updated in
             guard let self, let record, !isShuttingDown,
                   let idx = record.chatableTabs?.firstIndex(where: { $0.id == updated.id }) else { return }
@@ -338,7 +368,9 @@ extension WorkspaceController {
                 agent: agent,
                 model: args["model"] as? String,
                 effort: args["effort"] as? String,
-                isolated: (args["isolated"] as? Bool) ?? false
+                isolated: (args["isolated"] as? Bool) ?? false,
+                targetID: controlID(args, "target_id"),
+                connectionID: controlID(args, "connection_id")
             )
             let worker = try chatView.ctoSpawnWorker(options)
             var result = worker.toControlDictionary(includeTranscript: false)

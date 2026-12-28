@@ -7,6 +7,8 @@ public enum CTOWorkerError: LocalizedError, Equatable {
     case workerNotFound(UUID)
     case workerAlreadyRunning(String)
     case cannotRemoveRunningWorker(String)
+    case targetNotFound(UUID)
+    case missingSSHConnection(String)
 
     public var errorDescription: String? {
         switch self {
@@ -18,6 +20,10 @@ public enum CTOWorkerError: LocalizedError, Equatable {
             return "L’agent « \(name) » est déjà en cours d’exécution. Attends sa fin ou arrête-le avant d’envoyer une nouvelle consigne."
         case .cannotRemoveRunningWorker(let name):
             return "Arrête d’abord l’agent « \(name) » avant de le supprimer."
+        case .targetNotFound(let id):
+            return "Dossier cible CTO introuvable : \(id.uuidString)"
+        case .missingSSHConnection(let name):
+            return "Connexion SSH introuvable dans Termiable : \(name)"
         }
     }
 }
@@ -30,6 +36,8 @@ public struct CTOWorkerSpawnOptions: Sendable {
     public let model: String?
     public let effort: String?
     public let isolated: Bool
+    public let targetID: UUID?
+    public let connectionID: UUID?
 
     public init(
         name: String? = nil,
@@ -38,7 +46,9 @@ public struct CTOWorkerSpawnOptions: Sendable {
         agent: SessionAgent = .agy,
         model: String? = nil,
         effort: String? = nil,
-        isolated: Bool = false
+        isolated: Bool = false,
+        targetID: UUID? = nil,
+        connectionID: UUID? = nil
     ) {
         self.name = name
         self.path = path
@@ -47,6 +57,8 @@ public struct CTOWorkerSpawnOptions: Sendable {
         self.model = model
         self.effort = effort
         self.isolated = isolated
+        self.targetID = targetID
+        self.connectionID = connectionID
     }
 }
 
@@ -54,8 +66,10 @@ public struct CTOWorkerSpawnOptions: Sendable {
 /// Always accessed on the main thread (matching AppKit / WorkspaceController lifecycle).
 public final class CTOWorkerManager: @unchecked Sendable {
     public let tabID: UUID
-    public let rootDirectory: String
+    public var rootDirectory: String
     public let connection: SSHConnection?
+    public var targets: [CTOScopeTarget] = []
+    public var connectionResolver: ((UUID) -> SSHConnection?)?
     public var agentClient: ChatableAgentRunning
 
     public private(set) var workers: [CTOWorkerRecord] = []
@@ -121,38 +135,49 @@ public final class CTOWorkerManager: @unchecked Sendable {
         let prompt = options.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { throw CTOWorkerError.emptyPrompt }
 
+        let targetResolution = try resolveTargetAndPath(options)
+        let activeConnection = targetResolution.connection
+        let activeRoot = targetResolution.rootDirectory
+        let requestedSubpath = targetResolution.subpath
+
         let resolved: (directory: String, relativePath: String)
-        if let connection {
+        if let activeConnection {
             resolved = try CTOScopeResolver.resolveRemote(
-                requestedPath: options.path,
-                rootDirectory: rootDirectory,
-                connection: connection
+                requestedPath: requestedSubpath,
+                rootDirectory: activeRoot,
+                connection: activeConnection
             )
         } else {
             resolved = try CTOScopeResolver.resolveLocal(
-                requestedPath: options.path,
-                rootDirectory: rootDirectory
+                requestedPath: requestedSubpath,
+                rootDirectory: activeRoot
             )
         }
 
         let workerID = UUID()
         let cleanedName = options.name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let defaultName = resolved.relativePath == "."
+        let displayRelative: String
+        if let target = targetResolution.target {
+            displayRelative = resolved.relativePath == "." ? target.label : "\(target.label)/\(resolved.relativePath)"
+        } else {
+            displayRelative = resolved.relativePath
+        }
+        let defaultName = displayRelative == "."
             ? URL(fileURLWithPath: resolved.directory).lastPathComponent
-            : resolved.relativePath
+            : displayRelative
         let displayName = (cleanedName?.isEmpty == false) ? cleanedName! : defaultName
 
         var worktreePath: String?
         var worktreeBranch: String?
         if options.isolated {
             let wt: CTOWorktreeInfo
-            if let connection {
+            if let activeConnection {
                 wt = try CTOScopeResolver.createRemoteWorktree(
                     targetDirectory: resolved.directory,
                     tabID: tabID,
                     workerID: workerID,
                     slug: displayName,
-                    connection: connection
+                    connection: activeConnection
                 )
             } else {
                 wt = try CTOScopeResolver.createLocalWorktree(
@@ -173,8 +198,11 @@ public final class CTOWorkerManager: @unchecked Sendable {
             agent: options.agent,
             model: options.model?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             effort: options.effort?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
-            relativePath: resolved.relativePath,
+            relativePath: displayRelative,
             directory: resolved.directory,
+            targetID: targetResolution.target?.id,
+            connectionID: activeConnection?.id,
+            connectionName: activeConnection?.name,
             worktreePath: worktreePath,
             worktreeBranch: worktreeBranch,
             conversationID: nil,
@@ -190,6 +218,78 @@ public final class CTOWorkerManager: @unchecked Sendable {
         notifyChanged(persist: true)
         launchTurn(for: workerID, turnID: turn.id, prompt: prompt)
         return record
+    }
+
+    private func resolveTargetAndPath(_ options: CTOWorkerSpawnOptions) throws -> (
+        target: CTOScopeTarget?,
+        rootDirectory: String,
+        subpath: String?,
+        connection: SSHConnection?
+    ) {
+        // 1. Explicit target_id
+        if let targetID = options.targetID {
+            guard let target = targets.first(where: { $0.id == targetID }) else {
+                throw CTOWorkerError.targetNotFound(targetID)
+            }
+            let conn = try resolveConnection(for: target)
+            return (target, target.directory, options.path, conn)
+        }
+
+        // 2. Explicit connection_id matching one of the configured targets
+        if let connID = options.connectionID {
+            let matching = targets.filter { $0.connectionID == connID }
+            if let req = options.path?.trimmingCharacters(in: .whitespacesAndNewlines), !req.isEmpty {
+                if let exact = matching.first(where: { req == $0.directory || req.hasPrefix($0.directory.hasSuffix("/") ? $0.directory : $0.directory + "/") || req == $0.label || req.hasPrefix($0.label + "/") }) {
+                    let sub = stripLabelPrefix(req, label: exact.label)
+                    let conn = try resolveConnection(for: exact)
+                    return (exact, exact.directory, sub, conn)
+                }
+            }
+            if let first = matching.first {
+                let conn = try resolveConnection(for: first)
+                return (first, first.directory, options.path, conn)
+            }
+        }
+
+        // 3. Path matches a configured target's label or directory prefix
+        if let req = options.path?.trimmingCharacters(in: .whitespacesAndNewlines), !req.isEmpty {
+            for target in targets {
+                if req.caseInsensitiveCompare(target.label) == .orderedSame {
+                    let conn = try resolveConnection(for: target)
+                    return (target, target.directory, ".", conn)
+                }
+                if req.lowercased().hasPrefix(target.label.lowercased() + "/") {
+                    let sub = String(req.dropFirst(target.label.count + 1))
+                    let conn = try resolveConnection(for: target)
+                    return (target, target.directory, sub, conn)
+                }
+                let dirPrefix = target.directory.hasSuffix("/") ? target.directory : target.directory + "/"
+                if req == target.directory || req.hasPrefix(dirPrefix) {
+                    let conn = try resolveConnection(for: target)
+                    return (target, target.directory, req, conn)
+                }
+            }
+        }
+
+        // 4. Default: primary CTO folder
+        return (nil, rootDirectory, options.path, connection)
+    }
+
+    private func resolveConnection(for target: CTOScopeTarget) throws -> SSHConnection? {
+        guard let connID = target.connectionID else { return nil }
+        if let conn = connection, conn.id == connID { return conn }
+        guard let resolved = connectionResolver?(connID) else {
+            throw CTOWorkerError.missingSSHConnection(target.connectionName ?? connID.uuidString)
+        }
+        return resolved
+    }
+
+    private func stripLabelPrefix(_ path: String, label: String) -> String {
+        if path.caseInsensitiveCompare(label) == .orderedSame { return "." }
+        if path.lowercased().hasPrefix(label.lowercased() + "/") {
+            return String(path.dropFirst(label.count + 1))
+        }
+        return path
     }
 
     /// Resumes an existing worker using its preserved CLI conversation ID and working directory/worktree.
@@ -266,12 +366,19 @@ public final class CTOWorkerManager: @unchecked Sendable {
         streamingBuffers[workerID] = ""
         streamingActivities[workerID] = []
 
+        let workerConnection: SSHConnection?
+        if let cid = worker.connectionID {
+            workerConnection = (connection?.id == cid ? connection : connectionResolver?(cid)) ?? connection
+        } else {
+            workerConnection = nil
+        }
+
         let request = ChatableTurnRequest(
             agent: worker.agent,
             prompt: prompt,
             conversationID: worker.conversationID,
             directory: worker.effectiveDirectory,
-            connection: connection,
+            connection: workerConnection,
             model: worker.model,
             effort: worker.effort
         )

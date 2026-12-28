@@ -23,6 +23,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var modelOverrides: [String: String]
     /// Per-agent explicit reasoning effort overrides (`nil` = agent's own configured default).
     public var effortOverrides: [String: String]
+    /// Additional authorized local or remote SSH folders that a CTO tab can dispatch workers to.
+    public var ctoTargets: [CTOScopeTarget]?
 
     public init(
         id: UUID = UUID(),
@@ -32,7 +34,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         title: String? = nil,
         conversationIDs: [String: String] = [:],
         modelOverrides: [String: String] = [:],
-        effortOverrides: [String: String] = [:]
+        effortOverrides: [String: String] = [:],
+        ctoTargets: [CTOScopeTarget]? = nil
     ) {
         self.id = id
         self.directory = directory
@@ -42,10 +45,11 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         self.conversationIDs = conversationIDs
         self.modelOverrides = modelOverrides
         self.effortOverrides = effortOverrides
+        self.ctoTargets = ctoTargets
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides
+        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets
     }
 
     public init(from decoder: Decoder) throws {
@@ -58,6 +62,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         conversationIDs = try container.decodeIfPresent([String: String].self, forKey: .conversationIDs) ?? [:]
         modelOverrides = try container.decodeIfPresent([String: String].self, forKey: .modelOverrides) ?? [:]
         effortOverrides = try container.decodeIfPresent([String: String].self, forKey: .effortOverrides) ?? [:]
+        ctoTargets = try container.decodeIfPresent([CTOScopeTarget].self, forKey: .ctoTargets)
     }
 
     public func modelOverride(for agent: SessionAgent) -> String? {
@@ -445,6 +450,7 @@ public struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         case user
         case assistant
         case system
+        case workerCard
     }
 
     public let id: UUID
@@ -455,6 +461,7 @@ public struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
     public var attachments: [ChatableImageAttachment]
     public var promptChoices: [ChatableQuestionPrompt]
     public var error: String?
+    public var workerID: UUID?
     public let createdAt: Date
 
     public init(
@@ -466,6 +473,7 @@ public struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         attachments: [ChatableImageAttachment] = [],
         promptChoices: [ChatableQuestionPrompt] = [],
         error: String? = nil,
+        workerID: UUID? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -476,11 +484,12 @@ public struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         self.attachments = attachments
         self.promptChoices = promptChoices
         self.error = error
+        self.workerID = workerID
         self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, role, agent, text, activities, attachments, promptChoices, error, createdAt
+        case id, role, agent, text, activities, attachments, promptChoices, error, workerID, createdAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -493,6 +502,7 @@ public struct ChatableMessage: Codable, Equatable, Identifiable, Sendable {
         attachments = try container.decodeIfPresent([ChatableImageAttachment].self, forKey: .attachments) ?? []
         promptChoices = try container.decodeIfPresent([ChatableQuestionPrompt].self, forKey: .promptChoices) ?? []
         error = try container.decodeIfPresent(String.self, forKey: .error)
+        workerID = try container.decodeIfPresent(UUID.self, forKey: .workerID)
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 }

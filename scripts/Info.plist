@@ -15,5 +15,7 @@
     <key>CFBundleVersion</key><string>14</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Termiable utilise le microphone en local pour converser à la voix avec l’agent CTO.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Termiable utilise la reconnaissance vocale locale d’Apple pour transcrire votre voix en direct dans le mode CTO.</string>
 </dict>
 </plist>

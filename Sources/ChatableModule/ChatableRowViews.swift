@@ -42,6 +42,8 @@ final class ChatableMessageRowView: NSView {
             )
         case .system:
             buildSystemEventLayout(message: message)
+        case .workerCard:
+            buildSystemEventLayout(message: message)
         }
     }
 
