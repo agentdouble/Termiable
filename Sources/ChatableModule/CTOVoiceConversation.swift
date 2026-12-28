@@ -39,6 +39,16 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         }
     }
 
+    /// A dictated text is on screen, waiting for the user or for its automatic sending.
+    public var hasDraftInReview = false { didSet { reportActivity() } }
+    /// Tells whether the tab is in front of the user when a dictation starts.
+    public var tabVisibility: (() -> CTOTabVisibility)?
+    /// Whether this tab's overlay is the one to show.
+    public private(set) var isOnStage = true
+    public var onStageChanged: ((Bool) -> Void)?
+    /// The voice settings were changed from another tab.
+    public var onPreferencesAdopted: (() -> Void)?
+
     /// One sentence spoken by the user, with its own recognizer. Its audio and text never outlive it.
     private final class Utterance {
         var samples: [Int16]
@@ -60,6 +70,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     /// Fingers leave the key slightly before the voice stops.
     private static let releaseTail: TimeInterval = 0.25
 
+    private static let silenceBeforeTakingOver: TimeInterval = 0.5
+
     private let daemon: CTOVoiceDaemonClient
     private static let maximumDraftCountdown: TimeInterval = 10
     /// A transcription that takes longer than that, plus a share of the recording, will not come back.
@@ -67,6 +79,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     private let speechOutput: CTOSpeechOutput
     private let speechFloor: CTOSpeechFloor
+    private let dictationRouter: CTODictationRouter
     private let speakerID = UUID()
     private let previewID = UUID()
     /// Reply being written, or the last one.
@@ -88,6 +101,9 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private var isAssistantSpeaking = false
     /// A CTO tab, maybe another one, is being read aloud.
     private var isRoomVoiceAudible = false
+    /// Set while another tab listens: the end of a sentence begun there must not start one here.
+    private var mustHearSilenceFirst = false
+    private var quietSince: TimeInterval?
     private var bargeIn = CTOBargeInDetector()
     private var microphoneLevel: Float = 0
 
@@ -102,15 +118,19 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private var globalKeyMonitor: Any?
 
     public convenience init(preferences: CTOVoicePreferences = CTOVoicePreferences.load()) {
-        self.init(preferences: preferences, speechOutput: nil, speechFloor: .shared)
+        self.init(preferences: preferences, speechOutput: nil, speechFloor: .shared, dictationRouter: .shared)
     }
 
-    init(preferences: CTOVoicePreferences, speechOutput: CTOSpeechOutput?, speechFloor: CTOSpeechFloor) {
+    init(
+        preferences: CTOVoicePreferences, speechOutput: CTOSpeechOutput?,
+        speechFloor: CTOSpeechFloor, dictationRouter: CTODictationRouter
+    ) {
         self.preferences = preferences
         let daemon = CTOVoiceDaemonClient()
         self.daemon = daemon
         self.speechOutput = speechOutput ?? CTOSpeechPlayer(daemon: daemon)
         self.speechFloor = speechFloor
+        self.dictationRouter = dictationRouter
         gesture = CTOPushToTalkGesture(isDoubleTapEnabled: preferences.doubleTapToLock)
         vadMachine = CTOVADStateMachine(silenceDuration: preferences.silenceDuration)
         daemon.onCapabilitiesChanged = { [weak self] in self?.handleCapabilities($0) }
@@ -123,6 +143,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     public func start() {
         guard !phase.isActive else { return }
+        // The settings may have changed in another tab since this one was last used.
+        adopt(CTOVoicePreferences.load())
         activate()
         if daemon.start() { warmUpModels() }
         refreshKeyMonitors()
@@ -138,6 +160,20 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         daemonRestarts = 0
         speechFloor.join(speakerID, output: speechOutput) { [weak self] in self?.handleSpeechFloor($0) }
         phase = .starting("Préparation du micro…")
+        dictationRouter.join(speakerID, visibility: { [weak self] in self?.tabVisibility?() ?? .hidden }) { [weak self] event in
+            self?.handleDictationRouter(event)
+        }
+    }
+
+    private func handleDictationRouter(_ event: CTODictationRouter.Event) {
+        switch event {
+        case .stage(let isOnStage):
+            self.isOnStage = isOnStage
+            onStageChanged?(isOnStage)
+        case .preferences(let updated):
+            adopt(updated)
+            onPreferencesAdopted?()
+        }
     }
 
     public func stop() {
@@ -147,6 +183,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         speechFloor.leave(speakerID)
         stopAudioCapture()
         discardRecording()
+        dictationRouter.leave(speakerID)
         daemon.stop()
         lock.withLock {
             vadMachine.reset()
@@ -154,6 +191,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             vadChunkAccumulator.removeAll()
             isAssistantSpeaking = false
             isRoomVoiceAudible = false
+            mustHearSilenceFirst = false
         }
         gesture.reset()
         isMuted = false
@@ -167,9 +205,15 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     }
 
     public func updatePreferences(_ updated: CTOVoicePreferences) {
+        updated.save()
+        adopt(updated)
+        dictationRouter.sharePreferences(updated, from: speakerID)
+    }
+
+    /// One key and one way of dictating for all tabs: any of them can be the next to receive a dictation.
+    private func adopt(_ updated: CTOVoicePreferences) {
         let previous = preferences
         preferences = updated
-        preferences.save()
         lock.withLock { vadMachine.silenceDuration = updated.silenceDuration }
         gesture.isDoubleTapEnabled = updated.doubleTapToLock
         guard phase.isActive else { return }
@@ -216,6 +260,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private func refreshIdlePhase() {
         guard phase.isActive else { return }
         holdSpeechWhileDictating()
+        reportActivity()
         let isRecording = lock.withLock { recording != nil }
         if isMuted {
             phase = .muted
@@ -234,6 +279,20 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         } else {
             phase = .listening
         }
+    }
+
+    private func reportActivity() {
+        let activity: CTODictationRouter.Activity
+        if lock.withLock({ recording != nil }) {
+            activity = .recording
+        } else if hasDraftInReview {
+            activity = .reviewing
+        } else if transcriptionsInProgress > 0 {
+            activity = .transcribing
+        } else {
+            activity = isAssistantSpeaking ? .speaking : .idle
+        }
+        dictationRouter.setActivity(activity, of: speakerID)
     }
 
     /// No CTO tab speaks from the first word to the transcribed text. Every reason to wait has an end of its own,
@@ -323,12 +382,16 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     // MARK: - Push-to-Talk
 
-    func pressPushToTalk(at time: TimeInterval) {
+    /// Returns whether the press is meant for this tab, even when it cannot record.
+    @discardableResult
+    func pressPushToTalk(at time: TimeInterval) -> Bool {
+        guard dictationRouter.recipient(forPressAt: time) == speakerID || gesture.isRecording else { return false }
         if !gesture.isRecording {
-            guard phase.isActive, !isMuted else { return }
-            if case .error = phase { return }
+            guard phase.isActive, !isMuted else { return true }
+            if case .error = phase { return true }
         }
         perform(gesture.press(at: time))
+        return true
     }
 
     func releasePushToTalk(at time: TimeInterval) { perform(gesture.release(at: time)) }
@@ -367,7 +430,10 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         finishRecording()
         // The voice stops before the recording starts, so that it is not part of it.
         speechFloor.hold(until: ProcessInfo.processInfo.systemUptime + Self.releaseTail, by: speakerID)
-        lock.withLock { startRecordingLocked() }
+        guard lock.withLock({ startRecordingLocked() }) else {
+            gesture.reset()
+            return refreshIdlePhase()
+        }
         attachTranscriber()
         onLiveTranscriptChanged?("")
         refreshIdlePhase()
@@ -405,6 +471,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     @discardableResult
     private func handlePushToTalkKeyEvent(_ event: NSEvent) -> Bool {
         guard phase.isActive, preferences.triggerMode == .pushToTalk, !isSuspendingHotkeys else { return false }
+        // The user is correcting a draft, maybe the one of another tab: keys are for typing.
+        if NSApp.keyWindow is CTOVoiceFloatingPanel, !gesture.isRecording { return false }
         let binding = preferences.pushToTalkKey
         switch event.type {
         case .flagsChanged:
@@ -420,8 +488,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
                 return true
             }
             if binding.matchesKeyDown(keyCode: event.keyCode, flags: event.modifierFlags, isRepeat: event.isARepeat) {
-                pressPushToTalk(at: event.timestamp)
-                return true
+                return pressPushToTalk(at: event.timestamp)
             }
             if binding.isModifierOnly {
                 // The modifier is being used for a shortcut or a special character, not to speak.
@@ -440,9 +507,12 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     // MARK: - Utterances
 
-    private func startRecordingLocked() {
+    /// Fails when another tab is the one listening.
+    private func startRecordingLocked() -> Bool {
+        guard dictationRouter.begin(by: speakerID) else { return false }
         recording = Utterance(samples: preRoll)
         preRoll.removeAll(keepingCapacity: true)
+        return true
     }
 
     /// Gives the current utterance a recognizer of its own, starting with the audio already captured.
@@ -464,8 +534,10 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     private func takeRecording() -> Utterance? {
         lock.withLock {
-            defer { recording = nil }
-            return recording
+            guard let taken = recording else { return nil }
+            recording = nil
+            dictationRouter.end(by: speakerID)
+            return taken
         }
     }
 
@@ -554,16 +626,23 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         guard preferences.triggerMode == .handsFreeVAD else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let (event, isStale) = lock.withLock { () -> (CTOVADEvent?, Bool) in
+            guard recording != nil || isListening(probability: probability, at: now) else {
+                vadMachine.reset()
+                return (nil, false)
+            }
             if recording == nil, isRoomVoiceAudible, !isMuted,
                bargeIn.process(probability: probability, level: microphoneLevel, at: now) {
+                guard startRecordingLocked() else { return (nil, false) }
                 vadMachine.beginSpeech(at: now)
-                startRecordingLocked()
                 return (.speechStarted, false)
             }
             // A reply that starts meanwhile must not throw away the sentence being dictated.
             let gated = isMuted || (recording == nil && (isRoomVoiceAudible || isCTOThinking))
             let event = vadMachine.process(probability: probability, at: now, gated: gated)
-            if event == .speechStarted { startRecordingLocked() }
+            if event == .speechStarted, !startRecordingLocked() {
+                vadMachine.reset()
+                return (nil, false)
+            }
             // A cough is not a sentence: the detector went back to silence without an event.
             return (event, event == nil && recording != nil && !vadMachine.isSpeechActive)
         }
@@ -585,6 +664,24 @@ public final class CTOVoiceEngine: @unchecked Sendable {
                 self.refreshIdlePhase()
             }
         }
+    }
+
+    /// Whether hands-free speech is for this tab. One that takes over first waits for the current sentence to end.
+    private func isListening(probability: Float, at now: TimeInterval) -> Bool {
+        guard dictationRouter.isRecipient(speakerID) else {
+            mustHearSilenceFirst = true
+            quietSince = nil
+            return false
+        }
+        guard mustHearSilenceFirst else { return true }
+        guard probability < vadMachine.speechThreshold else {
+            quietSince = nil
+            return false
+        }
+        let since = quietSince ?? now
+        quietSince = since
+        mustHearSilenceFirst = now - since < Self.silenceBeforeTakingOver
+        return !mustHearSilenceFirst
     }
 
     // MARK: - Microphone

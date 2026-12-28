@@ -2643,6 +2643,10 @@ public final class ChatableView: NSView {
         overlay.onDraftEditingChanged = { [weak self] editing in
             self?.voiceEngine?.isSuspendingHotkeys = editing
         }
+        overlay.isOnStage = voiceEngine?.isOnStage ?? true
+        overlay.onPendingDraftChanged = { [weak self] isPending in
+            self?.voiceEngine?.hasDraftInReview = isPending
+        }
         overlay.onCountdownChanged = { [weak self] isCounting in
             self?.voiceEngine?.isDraftAboutToBeSent = isCounting
         }
@@ -2666,6 +2670,13 @@ public final class ChatableView: NSView {
 
     private func makeVoiceEngine() -> CTOVoiceEngine {
         let engine = CTOVoiceEngine()
+        engine.tabVisibility = { [weak self] in
+            guard let self, self.isActivelyViewed() else { return .hidden }
+            let focused = self.window?.firstResponder as? NSView
+            return focused?.isDescendant(of: self) == true ? .focused : .visible
+        }
+        engine.onStageChanged = { [weak self] in self?.voiceOverlay?.isOnStage = $0 }
+        engine.onPreferencesAdopted = { [weak self] in self?.syncVoiceOverlayWithPreferences() }
         engine.onPhaseChanged = { [weak self, weak engine] phase in
             guard let self, let engine else { return }
             self.ctoVoiceBar.update(phase: phase, isMuted: engine.isMuted)
@@ -2705,6 +2716,20 @@ public final class ChatableView: NSView {
         return engine
     }
 
+    private func syncVoiceOverlayWithPreferences() {
+        guard let engine = voiceEngine, isVoiceModeActive else { return }
+        if engine.preferences.showFloatingOverlay {
+            let overlay = voiceOverlay ?? makeVoiceOverlay()
+            voiceOverlay = overlay
+            overlay.update(phase: engine.phase, isMuted: engine.isMuted)
+            overlay.updateActiveWorkersCount(ctoManager?.runningCount ?? 0)
+            overlay.show()
+        } else {
+            voiceOverlay?.hide()
+        }
+        ctoVoiceBar.updateOverlayActive(engine.preferences.showFloatingOverlay)
+    }
+
     private func updateVoiceButtonAppearance() {
         let active = isVoiceModeActive
         voiceModeButton.contentTintColor = active ? WorkspaceTheme.accent : WorkspaceTheme.muted
@@ -2725,18 +2750,7 @@ public final class ChatableView: NSView {
         controller.onPreferencesChanged = { [weak self, weak engine] updated in
             guard let self, let engine else { return }
             engine.updatePreferences(updated)
-            if self.isVoiceModeActive {
-                if updated.showFloatingOverlay {
-                    let overlay = self.voiceOverlay ?? self.makeVoiceOverlay()
-                    self.voiceOverlay = overlay
-                    overlay.update(phase: engine.phase, isMuted: engine.isMuted)
-                    overlay.updateActiveWorkersCount(self.ctoManager?.runningCount ?? 0)
-                    overlay.show()
-                } else {
-                    self.voiceOverlay?.hide()
-                }
-                self.ctoVoiceBar.updateOverlayActive(updated.showFloatingOverlay)
-            }
+            self.syncVoiceOverlayWithPreferences()
         }
         controller.onKeyCaptureActiveChanged = { [weak engine] capturing in
             engine?.isSuspendingHotkeys = capturing

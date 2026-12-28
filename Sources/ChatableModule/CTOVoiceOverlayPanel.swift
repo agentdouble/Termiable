@@ -13,7 +13,22 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     /// A draft starts or stops counting down to its automatic sending.
     public var onCountdownChanged: ((Bool) -> Void)?
 
-    public private(set) var hasPendingDraft = false
+    public var onPendingDraftChanged: ((Bool) -> Void)?
+
+    public private(set) var hasPendingDraft = false {
+        didSet { if oldValue != hasPendingDraft { onPendingDraftChanged?(hasPendingDraft) } }
+    }
+    /// Only one CTO tab shows its overlay at a time. The others keep theirs ready, with any draft left for review.
+    public var isOnStage = true {
+        didSet {
+            guard oldValue != isOnStage else { return }
+            // The user may have moved the overlay while another tab was showing its own.
+            if isOnStage { restoreAnchor() }
+            relayout()
+            syncPanelVisibility()
+            sendDraftIfUnseen()
+        }
+    }
     public private(set) var isUserEditingDraft = false
 
     let panel: CTOVoiceFloatingPanel
@@ -75,18 +90,34 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         panel.orderOut(nil)
     }
 
-    public var isVisible: Bool { panel.isVisible }
+    /// Asked for by the user, even while another tab has the stage.
+    public private(set) var isVisible = false
 
     public func show() {
+        isVisible = true
         relayout()
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        syncPanelVisibility()
     }
 
     public func hide() {
         cancelGraceTimer()
         clearPendingDraftState()
         isHovered = false
-        panel.orderOut(nil)
+        isVisible = false
+        syncPanelVisibility()
+    }
+
+    private func syncPanelVisibility() {
+        if !isVisible || !isOnStage {
+            panel.orderOut(nil)
+        } else if !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    /// A countdown nobody can see has no purpose: the text goes as it would have.
+    private func sendDraftIfUnseen() {
+        if !isOnStage, graceDeadline != nil { confirmCurrentDraft() }
     }
 
     public func update(phase: CTOVoicePhase, isMuted: Bool) {
@@ -129,7 +160,9 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         }
         relayout()
         textArea.scrollToEnd()
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        isVisible = true
+        syncPanelVisibility()
+        sendDraftIfUnseen()
     }
 
     public func updateAssistantResponse(_ text: String, isStreaming: Bool) {

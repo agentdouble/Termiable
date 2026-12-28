@@ -1,48 +1,9 @@
 import XCTest
 @testable import ChatableModule
 
-/// Reads nothing aloud: records what each tab was asked to say, and when it was silenced.
-private final class FakeVoice: CTOSpeechOutput {
-    var onSpeakingChanged: ((Bool) -> Void)?
-    var onDrained: (() -> Void)?
-    var isLoaded = true
-    private(set) var asked: [String] = []
-    private(set) var isPlaying = false
-    private var hasWork = false
-
-    func canSpeak(with preferences: CTOVoicePreferences) -> Bool { isLoaded }
-
-    func enqueue(_ sentences: [String], preferences: CTOVoicePreferences) {
-        asked += sentences
-        hasWork = true
-    }
-
-    func stop() {
-        hasWork = false
-        setPlaying(false)
-    }
-
-    func startSound() {
-        XCTAssertTrue(hasWork)
-        setPlaying(true)
-    }
-
-    func finish() {
-        XCTAssertTrue(hasWork)
-        hasWork = false
-        setPlaying(false)
-        onDrained?()
-    }
-
-    private func setPlaying(_ playing: Bool) {
-        guard isPlaying != playing else { return }
-        isPlaying = playing
-        onSpeakingChanged?(playing)
-    }
-}
-
 final class CTOSpeechFloorTests: XCTestCase {
     private let floor = CTOSpeechFloor()
+    private let router = CTODictationRouter()
     private let preferences = CTOVoicePreferences(reviewMode: .immediate)
 
     private func settle(_ duration: TimeInterval = 0.02) { RunLoop.main.run(until: Date().addingTimeInterval(duration)) }
@@ -165,35 +126,10 @@ final class CTOSpeechFloorTests: XCTestCase {
 
     // MARK: Voice engine
 
-    /// An active voice mode without microphone, whose transcriptions are answered by the test.
-    private final class Tab {
-        let voice = FakeVoice()
-        let engine: CTOVoiceEngine
-        var sent: [String] = []
-        var transcriptions: [(String) -> Void] = []
-
-        init(_ preferences: CTOVoicePreferences, floor: CTOSpeechFloor) {
-            engine = CTOVoiceEngine(preferences: preferences, speechOutput: voice, speechFloor: floor)
-            engine.transcriptionForTesting = { [weak self] in self?.transcriptions.append($0) }
-            engine.onUtteranceReady = { [weak self] in self?.sent.append($0) }
-            engine.activate()
-        }
-
-        func reply(_ text: String) {
-            engine.setCTOThinking(true)
-            engine.setCTOThinking(false)
-            engine.speakAssistantReply(text, isComplete: true)
-        }
-
-        func press() { engine.pressPushToTalk(at: ProcessInfo.processInfo.systemUptime) }
-        func release(heldFor duration: TimeInterval = 1) {
-            engine.releasePushToTalk(at: ProcessInfo.processInfo.systemUptime + duration)
-        }
-    }
-
     func testAnnouncementWaitsForTheTranscriptionAndComesBeforeTheNextAnswer() {
-        let tab = Tab(preferences, floor: floor)
-        let other = Tab(preferences, floor: floor)
+        let tab = FakeVoiceTab(preferences, floor: floor, router: router)
+        let other = FakeVoiceTab(preferences, floor: floor, router: router)
+        tab.visibility = .visible
         defer { tab.engine.stop(); other.engine.stop() }
         tab.press()
         tab.reply("Le worker a fini.")
@@ -218,7 +154,7 @@ final class CTOSpeechFloorTests: XCTestCase {
     }
 
     func testCancelledEmptyAndFailedDictationsReleaseTheVoice() {
-        let tab = Tab(preferences, floor: floor)
+        let tab = FakeVoiceTab(preferences, floor: floor, router: router)
         defer { tab.engine.stop() }
 
         tab.press()
@@ -258,8 +194,9 @@ final class CTOSpeechFloorTests: XCTestCase {
     }
 
     func testStoppingTheVoiceModeForgetsItsRepliesAndFreesTheOtherTabs() {
-        let tab = Tab(preferences, floor: floor)
-        let other = Tab(preferences, floor: floor)
+        let tab = FakeVoiceTab(preferences, floor: floor, router: router)
+        let other = FakeVoiceTab(preferences, floor: floor, router: router)
+        tab.visibility = .visible
         defer { other.engine.stop() }
         tab.press()
         tab.reply("Perdue.")
@@ -277,8 +214,9 @@ final class CTOSpeechFloorTests: XCTestCase {
     }
 
     func testSpeakingCutsTheReplyBeingReadInAnyTab() {
-        let tab = Tab(preferences, floor: floor)
-        let other = Tab(preferences, floor: floor)
+        let tab = FakeVoiceTab(preferences, floor: floor, router: router)
+        let other = FakeVoiceTab(preferences, floor: floor, router: router)
+        tab.visibility = .visible
         defer { tab.engine.stop(); other.engine.stop() }
         other.engine.setCTOThinking(true)
         other.engine.speakAssistantReply("Première phrase. Deuxième", isComplete: false)
@@ -296,7 +234,7 @@ final class CTOSpeechFloorTests: XCTestCase {
     }
 
     func testDraftCountdownKeepsTheVoiceWaiting() {
-        let tab = Tab(preferences, floor: floor)
+        let tab = FakeVoiceTab(preferences, floor: floor, router: router)
         defer { tab.engine.stop() }
         let overlay = CTOVoiceOverlayController()
         defer { overlay.hide() }
@@ -319,7 +257,7 @@ final class CTOSpeechFloorTests: XCTestCase {
 
     func testHandsFreeSentenceSurvivesAReplyThatStartsMeanwhile() {
         let handsFree = CTOVoicePreferences(triggerMode: .handsFreeVAD, reviewMode: .immediate, silenceDuration: 0.1)
-        let tab = Tab(handsFree, floor: floor)
+        let tab = FakeVoiceTab(handsFree, floor: floor, router: router)
         defer { tab.engine.stop() }
         tab.engine.handleVADProbability(0.9)
         settle()
