@@ -135,13 +135,14 @@ final class CTOSpeechPlayer: NSObject, CTOSpeechOutput, AVSpeechSynthesizerDeleg
         if isSynthesizing { daemon.cancelSpeech() }
         isSynthesizing = false
         unheardItem = nil
+        let hadAppleUtterance = appleUtterance != nil
         appleUtterance = nil
         scheduledBuffers = 0
         bufferedSeconds = 0
         removeLevelTap()
         if connectedFormat != nil { playerNode.stop() }
         if audioEngine.isRunning { audioEngine.stop() }
-        if appleSynthesizer.isSpeaking { appleSynthesizer.stopSpeaking(at: .immediate) }
+        if hadAppleUtterance || appleSynthesizer.isSpeaking { appleSynthesizer.stopSpeaking(at: .immediate) }
     }
 
     /// Starts whatever can start now. Called after every event that may unblock the queue.

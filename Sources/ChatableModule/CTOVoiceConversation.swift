@@ -88,12 +88,17 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private var speechFeed = CTOSpeechFeed()
     private var daemonRestarts = 0
 
-    private var audioEngine: AVAudioEngine?
-    private var audioConverter: AVAudioConverter?
+    private var audioCaptureSession: CTOVoiceAudioCaptureSession?
     private var configurationObserver: NSObjectProtocol?
     private var appleSpeechAuthorized = false
     private var smoothedLevel: Float = 0
     private var smoothedSpeechLevel: Float = 0
+    /// Whether macOS Voice Processing (AEC + voice isolation) is active on the current microphone capture.
+    public var isVoiceProcessingActive: Bool {
+        lock.withLock { audioCaptureSession?.isVoiceProcessingActive ?? false }
+    }
+    /// Injectable factory for audio capture backends in unit tests.
+    var audioCaptureBackendFactory: () -> CTOAudioCaptureBackend = { AVAudioEngineCaptureBackend() }
 
     private let lock = NSLock()
     private var vadMachine: CTOVADStateMachine
@@ -679,6 +684,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             guard let self, self.phase.isActive, self.preferences.triggerMode == .handsFreeVAD else { return }
             switch event {
             case .speechStarted:
+                // Cut any CTO TTS immediately before attaching the transcriber or updating UI.
+                self.holdSpeechWhileDictating()
                 self.attachTranscriber()
                 self.onLiveTranscriptChanged?("")
                 self.refreshIdlePhase()
@@ -733,35 +740,32 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         }
     }
 
-    private func startAudioCapture() {
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let hardwareFormat = input.outputFormat(forBus: 0)
-        guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
-            failMicrophone("Aucun microphone actif détecté.")
-            return
-        }
-        audioConverter = AVAudioConverter(from: hardwareFormat, to: CTOLiveTranscriberFactory.inputFormat)
-        audioEngine = engine
-        input.installTap(onBus: 0, bufferSize: 1024, format: hardwareFormat) { [weak self] buffer, _ in
+    func startAudioCapture() {
+        stopAudioCapture()
+        let result = CTOVoiceAudioCaptureSession.start(
+            preferVoiceProcessing: true,
+            backendFactory: audioCaptureBackendFactory
+        ) { [weak self] buffer in
             self?.processIncomingAudio(buffer)
         }
-        // Changing the microphone (headphones, AirPods) stops the engine silently.
-        configurationObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in
-            guard let self, self.phase.isActive else { return }
-            self.stopAudioCapture()
-            self.startAudioCapture()
-        }
-        do {
-            engine.prepare()
-            try engine.start()
+        switch result {
+        case .success(let captureSession):
+            lock.withLock { audioCaptureSession = captureSession }
+            // Register AFTER voice processing setup and engine start so configuration changes
+            // emitted by `setVoiceProcessingEnabled(true)` do not trigger a restart loop.
+            if let observedEngine = captureSession.backend.configurationNotificationObject {
+                configurationObserver = NotificationCenter.default.addObserver(
+                    forName: .AVAudioEngineConfigurationChange, object: observedEngine, queue: .main
+                ) { [weak self] _ in
+                    guard let self, self.phase.isActive else { return }
+                    self.startAudioCapture()
+                }
+            }
             if case .error = phase { phase = .starting("Préparation du micro…") }
             refreshIdlePhase()
-        } catch {
+        case .failure(let error):
             stopAudioCapture()
-            failMicrophone("Impossible de démarrer le micro : \(error.localizedDescription)")
+            failMicrophone(error.userMessage)
         }
     }
 
@@ -772,22 +776,24 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         phase = .error(message)
     }
 
-    private func stopAudioCapture() {
+    func stopAudioCapture() {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil
-        audioEngine?.inputNode.removeTap(onBus: 0)
-        audioEngine?.stop()
-        audioEngine = nil
-        audioConverter = nil
+        let sessionToStop = lock.withLock { () -> CTOVoiceAudioCaptureSession? in
+            defer { audioCaptureSession = nil }
+            return audioCaptureSession
+        }
+        sessionToStop?.stop()
     }
 
     private func processIncomingAudio(_ buffer: AVAudioPCMBuffer) {
-        let rms = Self.rms(of: buffer)
+        let rms = CTOVoiceAudioCaptureSession.rms(of: buffer)
         smoothedLevel = smoothedLevel * 0.65 + min(1, rms * 8) * 0.35
         let level = smoothedLevel
         DispatchQueue.main.async { [weak self] in self?.onAudioLevelChanged?(level) }
 
-        guard let samples = convertToPCM16(buffer), !samples.isEmpty else { return }
+        let activeSession = lock.withLock { audioCaptureSession }
+        guard let samples = activeSession?.convertToPCM16(buffer), !samples.isEmpty else { return }
         lock.withLock {
             microphoneLevel = rms
             if let recording {
@@ -813,29 +819,6 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             return (vadChunkAccumulator, vadMachine.speechThreshold)
         }
         if let chunk { daemon.sendVADChunk(chunk, threshold: threshold) }
-    }
-
-    private static func rms(of buffer: AVAudioPCMBuffer) -> Float {
-        guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
-        let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
-        return sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count))
-    }
-
-    private func convertToPCM16(_ buffer: AVAudioPCMBuffer) -> [Int16]? {
-        guard let converter = audioConverter else { return nil }
-        let format = CTOLiveTranscriberFactory.inputFormat
-        let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)) + 32
-        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
-        var error: NSError?
-        nonisolated(unsafe) var consumed = false
-        nonisolated(unsafe) let input = buffer
-        let status = converter.convert(to: output, error: &error) { _, outStatus in
-            outStatus.pointee = consumed ? .noDataNow : .haveData
-            defer { consumed = true }
-            return consumed ? nil : input
-        }
-        guard status != .error, output.frameLength > 0, let data = output.int16ChannelData?[0] else { return nil }
-        return Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
     }
 
     // MARK: - Installation
