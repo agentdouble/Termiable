@@ -96,6 +96,9 @@ public final class ChatableView: NSView {
     let moreButton = WorkspaceButton(symbol: "ellipsis", help: "Plus d’actions")
     public let detailedRepliesButton = WorkspaceButton(symbol: "text.alignleft", help: "Réponses courtes par défaut (cliquer pour laisser CTO développer)")
     public let voiceModeButton = WorkspaceButton(symbol: "waveform", help: "Mode vocal local (parler avec CTO)")
+    let voiceMuteButton = WorkspaceButton(symbol: "mic.fill", help: "Mettre le micro en pause", symbolSize: 12)
+    let voiceOverlayButton = WorkspaceButton(symbol: "macwindow.on.rectangle", help: "Afficher ou masquer l’overlay flottant", symbolSize: 12)
+    let voiceSettingsButton = WorkspaceButton(symbol: "gearshape", help: "Réglages vocaux locaux", symbolSize: 12)
     public let historyButton = WorkspaceButton(symbol: "clock.arrow.circlepath", help: "Historique des discussions du dossier")
     public let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal")
     public let resetButton = WorkspaceButton(symbol: "arrow.counterclockwise", help: "Nouvelle discussion", title: "Nouveau")
@@ -810,6 +813,27 @@ public final class ChatableView: NSView {
         voiceModeButton.target = self
         voiceModeButton.action = #selector(toggleVoiceModeTapped)
 
+        voiceMuteButton.setAccessibilityIdentifier("chatable.voice.mute")
+        voiceMuteButton.target = self
+        voiceMuteButton.action = #selector(toggleVoiceMuteTapped)
+        voiceMuteButton.isHidden = true
+
+        voiceOverlayButton.setAccessibilityIdentifier("chatable.voice.overlay")
+        voiceOverlayButton.target = self
+        voiceOverlayButton.action = #selector(toggleVoiceOverlayTapped)
+        voiceOverlayButton.isHidden = true
+
+        voiceSettingsButton.setAccessibilityIdentifier("chatable.voice.settings")
+        voiceSettingsButton.target = self
+        voiceSettingsButton.action = #selector(openVoiceSettingsTapped)
+        voiceSettingsButton.isHidden = true
+
+        let voiceControlsStack = NSStackView(views: [voiceModeButton, voiceMuteButton, voiceOverlayButton, voiceSettingsButton])
+        voiceControlsStack.orientation = .horizontal
+        voiceControlsStack.alignment = .centerY
+        voiceControlsStack.spacing = 2
+        voiceControlsStack.detachesHiddenViews = true
+
         historyButton.setAccessibilityIdentifier("chatable.history")
         historyButton.target = self
         historyButton.action = #selector(historyTapped)
@@ -823,7 +847,7 @@ public final class ChatableView: NSView {
         resetButton.action = #selector(resetTapped)
 
         let rightStack = NSStackView(views: isCTO
-            ? [closedWorkersButton, historyButton, detailedRepliesButton, voiceModeButton, settingsPill, moreButton]
+            ? [closedWorkersButton, historyButton, detailedRepliesButton, voiceControlsStack, settingsPill, moreButton]
             : [historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
@@ -893,11 +917,7 @@ public final class ChatableView: NSView {
         composerFrame.layer?.cornerCurve = .continuous
 
         ctoVoiceBar.isHidden = true
-        ctoVoiceBar.onToggleMute = { [weak self] in self?.voiceEngine?.toggleMute() }
         ctoVoiceBar.onInterruptSpeech = { [weak self] in self?.voiceEngine?.interruptAssistantSpeech() }
-        ctoVoiceBar.onToggleOverlay = { [weak self] in self?.toggleVoiceOverlayVisibility() }
-        ctoVoiceBar.onOpenSettings = { [weak self] anchor in self?.presentVoiceSettings(relativeTo: anchor) }
-        ctoVoiceBar.onClose = { [weak self] in self?.setVoiceModeEnabled(false) }
 
         composerOuterStack.orientation = .vertical
         composerOuterStack.alignment = .leading
@@ -2624,23 +2644,33 @@ public final class ChatableView: NSView {
         setVoiceModeEnabled(!isVoiceModeActive)
     }
 
+    @objc private func toggleVoiceMuteTapped() {
+        voiceEngine?.toggleMute()
+        updateVoiceButtonAppearance()
+    }
+
+    @objc private func toggleVoiceOverlayTapped() {
+        toggleVoiceOverlayVisibility()
+    }
+
+    @objc private func openVoiceSettingsTapped() {
+        presentVoiceSettings(relativeTo: voiceSettingsButton)
+    }
+
     public func setVoiceModeEnabled(_ enabled: Bool) {
         guard state.mode == .cto else { return }
         if enabled {
             let engine = voiceEngine ?? makeVoiceEngine()
             voiceEngine = engine
             syncVoiceVocabulary()
-            ctoVoiceBar.isHidden = false
             engine.start()
             engine.setCTOThinking(isRunning)
+            ctoVoiceBar.isHidden = !CTOVoiceBarView.shouldBeVisible(for: engine.phase)
             if engine.preferences.showFloatingOverlay {
                 let overlay = voiceOverlay ?? makeVoiceOverlay()
                 voiceOverlay = overlay
                 overlay.updateActiveWorkersCount(ctoManager?.runningCount ?? 0)
                 overlay.show()
-                ctoVoiceBar.updateOverlayActive(true)
-            } else {
-                ctoVoiceBar.updateOverlayActive(false)
             }
             updateVoiceButtonAppearance()
         } else {
@@ -2648,7 +2678,6 @@ public final class ChatableView: NSView {
             voiceOverlay?.hide()
             voiceEngine?.stop()
             ctoVoiceBar.isHidden = true
-            ctoVoiceBar.updateOverlayActive(false)
             updateVoiceButtonAppearance()
         }
     }
@@ -2668,7 +2697,7 @@ public final class ChatableView: NSView {
         } else {
             overlay.hide()
         }
-        ctoVoiceBar.updateOverlayActive(nextVisible)
+        updateVoiceButtonAppearance()
     }
 
     private func syncVoiceVocabulary() {
@@ -2720,12 +2749,12 @@ public final class ChatableView: NSView {
         }
         overlay.onHideOverlay = { [weak self] in
             guard let self else { return }
-            self.ctoVoiceBar.updateOverlayActive(false)
             if let engine = self.voiceEngine {
                 var prefs = engine.preferences
                 prefs.showFloatingOverlay = false
                 engine.updatePreferences(prefs)
             }
+            self.updateVoiceButtonAppearance()
         }
         return overlay
     }
@@ -2742,9 +2771,9 @@ public final class ChatableView: NSView {
         engine.onPhaseChanged = { [weak self, weak engine] phase in
             guard let self, let engine else { return }
             self.ctoVoiceBar.update(phase: phase, isMuted: engine.isMuted)
+            self.ctoVoiceBar.isHidden = !CTOVoiceBarView.shouldBeVisible(for: phase)
             self.voiceOverlay?.update(phase: phase, isMuted: engine.isMuted)
             if !phase.isActive {
-                self.ctoVoiceBar.isHidden = true
                 self.voiceOverlay?.hide()
             }
             self.updateVoiceButtonAppearance()
@@ -2771,7 +2800,7 @@ public final class ChatableView: NSView {
                 let overlay = self.voiceOverlay ?? self.makeVoiceOverlay()
                 self.voiceOverlay = overlay
                 overlay.presentEditableDraft(draftText, mode: mode)
-                self.ctoVoiceBar.updateOverlayActive(true)
+                self.updateVoiceButtonAppearance()
             } else if mode == .manual {
                 self.setInputTextProgrammatically(draftText)
                 self.focus()
@@ -2793,11 +2822,14 @@ public final class ChatableView: NSView {
         } else {
             voiceOverlay?.hide()
         }
-        ctoVoiceBar.updateOverlayActive(engine.preferences.showFloatingOverlay)
+        updateVoiceButtonAppearance()
     }
 
-    private func updateVoiceButtonAppearance() {
-        let active = isVoiceModeActive
+    func updateVoiceButtonAppearance(forceActiveForPreview: Bool = false) {
+        let active = forceActiveForPreview || isVoiceModeActive
+        let isMuted = voiceEngine?.isMuted ?? false
+        let overlayActive = voiceEngine?.preferences.showFloatingOverlay ?? true
+
         voiceModeButton.contentTintColor = active ? WorkspaceTheme.accent : WorkspaceTheme.muted
         voiceModeButton.toolTip = active ? "Désactiver le mode vocal local" : "Activer le mode vocal local"
         voiceModeButton.wantsLayer = true
@@ -2806,9 +2838,18 @@ public final class ChatableView: NSView {
         } else {
             voiceModeButton.layer?.backgroundColor = NSColor.clear.cgColor
         }
+
+        voiceMuteButton.isHidden = !active
+        voiceOverlayButton.isHidden = !active
+        voiceSettingsButton.isHidden = !active
+
+        voiceMuteButton.symbolName = isMuted ? "mic.slash.fill" : "mic.fill"
+        voiceMuteButton.contentTintColor = isMuted ? WorkspaceTheme.attention : WorkspaceTheme.muted
+        voiceMuteButton.toolTip = isMuted ? "Reprendre le micro" : "Mettre le micro en pause"
+        voiceOverlayButton.contentTintColor = overlayActive ? WorkspaceTheme.accent : WorkspaceTheme.muted
     }
 
-    private func presentVoiceSettings(relativeTo anchor: NSView) {
+    func presentVoiceSettings(relativeTo anchor: NSView) {
         activeVoiceSettingsPopover?.close()
         let engine = voiceEngine ?? makeVoiceEngine()
         voiceEngine = engine
@@ -2831,7 +2872,7 @@ public final class ChatableView: NSView {
         popover.behavior = .transient
         popover.animates = true
         popover.contentSize = CTOVoiceSettingsController.preferredSize
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         activeVoiceSettingsPopover = popover
     }
 

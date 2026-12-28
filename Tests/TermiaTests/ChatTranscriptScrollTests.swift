@@ -303,16 +303,21 @@ final class ChatTranscriptScrollTests: XCTestCase {
             window.setContentSize(NSSize(width: 460, height: 760))
             try write(view, "conversation-etroite")
             window.setContentSize(NSSize(width: 1040, height: 860))
-            view.ctoVoiceBar.isHidden = false
+            view.updateVoiceButtonAppearance(forceActiveForPreview: true)
+            view.ctoVoiceBar.update(phase: .readyToHold("Option droite (⌥)"), isMuted: false)
+            view.ctoVoiceBar.isHidden = !CTOVoiceBarView.shouldBeVisible(for: .readyToHold("Option droite (⌥)"))
+            try write(view, "conversation-vocale-repos")
+            view.ctoVoiceBar.isHidden = !CTOVoiceBarView.shouldBeVisible(for: .userSpeaking)
             view.ctoVoiceBar.update(phase: .userSpeaking, isMuted: false)
             view.ctoVoiceBar.updateTranscript("Et pense à prévenir l’équipe quand la migration sera terminée")
             view.ctoVoiceBar.updateLevel(0.8)
             try write(view, "conversation-vocale")
+            view.ctoVoiceBar.isHidden = !CTOVoiceBarView.shouldBeVisible(for: .assistantSpeaking)
             view.ctoVoiceBar.update(phase: .assistantSpeaking, isMuted: false)
-            view.ctoVoiceBar.updateTranscript("")
             view.ctoVoiceBar.updateSpeechLevel(0.82)
             try write(view, "conversation-vocale-cto-parle")
             view.ctoVoiceBar.isHidden = true
+            view.updateVoiceButtonAppearance(forceActiveForPreview: false)
 
             view.ctoCompletionDebounceInterval = 60
             client.turns[2].onComplete(.success(ChatableTurnResult(conversationID: "w", responseText: "Les réglages sont migrés sans perte. Aperçu sur [Preview locale](http://localhost:3000/reglages).")))

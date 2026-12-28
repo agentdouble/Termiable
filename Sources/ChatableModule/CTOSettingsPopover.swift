@@ -32,6 +32,7 @@ final class CTOSettingsPopoverController: NSViewController {
     let workers: CTOWorkerSettingsController
     /// `nil` over SSH, where this Mac's screen is out of reach.
     let screen: CTOScreenAccessController?
+    let voiceSection: NSView?
 
     private let agentSelector: NSPopUpButton
     private let modelSelector: NSPopUpButton
@@ -47,7 +48,8 @@ final class CTOSettingsPopoverController: NSViewController {
         effortSelector: NSPopUpButton,
         usageLabel: NSTextField,
         workers: CTOWorkerSettingsController,
-        screen: CTOScreenAccessController?
+        screen: CTOScreenAccessController?,
+        voiceSection: NSView? = nil
     ) {
         self.agentSelector = agentSelector
         self.modelSelector = modelSelector
@@ -55,6 +57,7 @@ final class CTOSettingsPopoverController: NSViewController {
         self.usageLabel = usageLabel
         self.workers = workers
         self.screen = screen
+        self.voiceSection = voiceSection
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -83,6 +86,10 @@ final class CTOSettingsPopoverController: NSViewController {
             addDivider()
             addChild(section)
             add(section.view)
+        }
+        if let voiceSection {
+            addDivider()
+            add(voiceSection)
         }
 
         NSLayoutConstraint.activate([

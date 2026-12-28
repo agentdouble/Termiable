@@ -188,8 +188,44 @@ extension ChatableView {
         }
         return CTOSettingsPopoverController(
             agentSelector: agentSelector, modelSelector: modelSelector, effortSelector: effortSelector,
-            usageLabel: usageLabel, workers: workers, screen: screen
+            usageLabel: usageLabel, workers: workers, screen: screen,
+            voiceSection: makeCTOVoiceSettingsSection()
         )
+    }
+
+    private func makeCTOVoiceSettingsSection() -> NSView {
+        let toggleButton = WorkspaceButton(isVoiceModeActive ? "Désactiver" : "Activer", emphasized: false)
+        toggleButton.setAccessibilityIdentifier("chatable.cto.settings.voiceToggle")
+        toggleButton.target = self
+        toggleButton.action = #selector(toggleVoiceFromSettingsPopover)
+
+        let configureButton = WorkspaceButton("Configurer…", emphasized: false)
+        configureButton.setAccessibilityIdentifier("chatable.cto.settings.voiceConfigure")
+        configureButton.target = self
+        configureButton.action = #selector(openVoiceSettingsFromPopover)
+
+        let stack = NSStackView(views: [
+            CTOSettingsRow.line([CTOSettingsRow.title("Vocal"), NSView(), toggleButton]),
+            CTOSettingsRow.make("Voix et dictée", configureButton),
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = CTOSettingsRow.spacing
+        for row in stack.arrangedSubviews {
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        return stack
+    }
+
+    @objc private func toggleVoiceFromSettingsPopover() {
+        activeSettingsPopover?.close()
+        setVoiceModeEnabled(!isVoiceModeActive)
+    }
+
+    @objc private func openVoiceSettingsFromPopover() {
+        activeSettingsPopover?.close()
+        let anchor = voiceSettingsButton.isHidden ? voiceModeButton : voiceSettingsButton
+        presentVoiceSettings(relativeTo: anchor)
     }
 
     func presentCTOSettings() {

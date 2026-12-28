@@ -357,15 +357,34 @@ final class CTOSpeechFloorTests: XCTestCase {
         window.contentView = bar
         bar.layoutSubtreeIfNeeded()
 
+        // Resting / idle phases hide the composer voice bar completely
+        for idlePhase: CTOVoicePhase in [.off, .starting("…"), .listening, .readyToHold("⌥"), .thinking, .muted] {
+            XCTAssertFalse(CTOVoiceBarView.shouldBeVisible(for: idlePhase), "\(idlePhase) should not show a composer bar")
+        }
+        for activePhase: CTOVoicePhase in [.userSpeaking, .dictationLocked, .transcribing, .assistantSpeaking, .error("Micro absent")] {
+            XCTAssertTrue(CTOVoiceBarView.shouldBeVisible(for: activePhase), "\(activePhase) should show the minimal strip")
+        }
+
         // Resting state
         bar.update(phase: .listening, isMuted: false)
         XCTAssertEqual(bar.levelMeter.mode, .idle)
         XCTAssertTrue(bar.levelMeter.barHeights.allSatisfy { $0 <= 4.0 })
+        XCTAssertTrue(bar.transcriptLabel.isHidden)
+        XCTAssertTrue(bar.interruptButton.isHidden)
 
-        // CTO speaks (even before an external PCM level arrives, organic modulation is alive)
+        // Recording shows live transcript only when non-empty (no static help text)
+        bar.update(phase: .userSpeaking, isMuted: false)
+        XCTAssertTrue(bar.transcriptLabel.isHidden)
+        bar.updateTranscript("Lance les tests")
+        XCTAssertFalse(bar.transcriptLabel.isHidden)
+        XCTAssertEqual(bar.transcriptLabel.stringValue, "Lance les tests")
+
+        // CTO speaks (no superfluous text, organic modulation alive immediately, discreet cut button)
         bar.update(phase: .assistantSpeaking, isMuted: false)
         XCTAssertEqual(bar.levelMeter.mode, .assistantSpeaking)
         XCTAssertTrue(bar.levelMeter.isAnimating)
+        XCTAssertTrue(bar.transcriptLabel.isHidden)
+        XCTAssertFalse(bar.interruptButton.isHidden)
         let firstPose = bar.levelMeter.barHeights
         XCTAssertTrue(firstPose.contains { $0 > 5.0 })
 

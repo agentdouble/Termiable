@@ -531,82 +531,58 @@ final class CTOVoiceLevelMeterView: NSView {
     }
 }
 
-/// Voice state on one line above the composer. Its height never changes, whatever is being said.
+/// Minimal live-activity voice strip above the composer: hidden at rest, showing only animated audio bars
+/// (and live dictation text while recording, or a discreet cut icon while CTO speaks).
 final class CTOVoiceBarView: NSView {
-    var onToggleMute: (() -> Void)?
     var onInterruptSpeech: (() -> Void)?
-    var onToggleOverlay: (() -> Void)?
-    var onOpenSettings: ((NSView) -> Void)?
-    var onClose: (() -> Void)?
 
     let levelMeter = CTOVoiceLevelMeterView()
-    private let phaseLabel = WorkspaceTheme.label("À l’écoute…", size: 13, color: WorkspaceTheme.text, weight: .medium)
-    private let transcriptLabel = WorkspaceTheme.label("", size: 13, color: WorkspaceTheme.muted, weight: .regular)
-    private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", title: "Couper", symbolSize: 11)
-    private let overlayButton = WorkspaceButton(symbol: "macwindow.on.rectangle", help: "Afficher ou masquer l’overlay flottant", symbolSize: 12)
-    private let muteButton = WorkspaceButton(symbol: "mic.fill", help: "Mettre le micro en pause", symbolSize: 12)
-    private let settingsButton = WorkspaceButton(symbol: "slider.horizontal.3", help: "Réglages vocaux locaux", symbolSize: 12)
-    private let closeButton = WorkspaceButton(symbol: "xmark", help: "Quitter le mode vocal", symbolSize: 10.5)
+    let transcriptLabel = WorkspaceTheme.label("", size: 13, color: WorkspaceTheme.text, weight: .regular)
+    let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", symbolSize: 11)
     private var currentPhase: CTOVoicePhase = .off
+
+    static func shouldBeVisible(for phase: CTOVoicePhase) -> Bool {
+        switch phase {
+        case .userSpeaking, .dictationLocked, .transcribing, .assistantSpeaking, .error:
+            return true
+        case .off, .starting, .listening, .readyToHold, .thinking, .muted:
+            return false
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        phaseLabel.setContentHuggingPriority(.required, for: .horizontal)
         transcriptLabel.lineBreakMode = .byTruncatingHead
         transcriptLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        transcriptLabel.isHidden = true
 
         interruptButton.target = self
         interruptButton.action = #selector(interruptTapped)
         interruptButton.isHidden = true
+        interruptButton.setAccessibilityIdentifier("chatable.voice.interrupt")
 
-        overlayButton.target = self
-        overlayButton.action = #selector(overlayTapped)
-        overlayButton.setAccessibilityIdentifier("chatable.voice.overlay")
-
-        muteButton.target = self
-        muteButton.action = #selector(muteTapped)
-        muteButton.setAccessibilityIdentifier("chatable.voice.mute")
-
-        settingsButton.target = self
-        settingsButton.action = #selector(settingsTapped)
-        settingsButton.setAccessibilityIdentifier("chatable.voice.settings")
-
-        closeButton.target = self
-        closeButton.action = #selector(closeTapped)
-        closeButton.setAccessibilityIdentifier("chatable.voice.close")
-
-        let leftStack = NSStackView(views: [levelMeter, phaseLabel, transcriptLabel])
+        let leftStack = NSStackView(views: [levelMeter, transcriptLabel])
         leftStack.orientation = .horizontal
         leftStack.alignment = .centerY
-        leftStack.spacing = 8
+        leftStack.spacing = 10
+        leftStack.detachesHiddenViews = true
         leftStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let rightStack = NSStackView(views: [interruptButton, overlayButton, muteButton, settingsButton, closeButton])
-        rightStack.orientation = .horizontal
-        rightStack.alignment = .centerY
-        rightStack.spacing = 4
-        rightStack.detachesHiddenViews = true
-        rightStack.translatesAutoresizingMaskIntoConstraints = false
+        interruptButton.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(leftStack)
-        addSubview(rightStack)
+        addSubview(interruptButton)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 34),
-            leftStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            heightAnchor.constraint(equalToConstant: 28),
+            leftStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             leftStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            leftStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -10),
-            rightStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            rightStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            overlayButton.widthAnchor.constraint(equalToConstant: 26),
-            overlayButton.heightAnchor.constraint(equalToConstant: 26),
-            muteButton.widthAnchor.constraint(equalToConstant: 26),
-            muteButton.heightAnchor.constraint(equalToConstant: 26),
-            settingsButton.widthAnchor.constraint(equalToConstant: 26),
-            settingsButton.heightAnchor.constraint(equalToConstant: 26),
-            closeButton.widthAnchor.constraint(equalToConstant: 24),
-            closeButton.heightAnchor.constraint(equalToConstant: 24),
+            leftStack.trailingAnchor.constraint(lessThanOrEqualTo: interruptButton.leadingAnchor, constant: -8),
+            interruptButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            interruptButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            interruptButton.widthAnchor.constraint(equalToConstant: 24),
+            interruptButton.heightAnchor.constraint(equalToConstant: 24),
         ])
         setAccessibilityIdentifier("chatable.voice.bar")
     }
@@ -615,28 +591,48 @@ final class CTOVoiceBarView: NSView {
 
     func update(phase: CTOVoicePhase, isMuted: Bool) {
         currentPhase = phase
-        phaseLabel.stringValue = phase.displayLabel
-        switch phase {
-        case .error:
-            phaseLabel.textColor = WorkspaceTheme.attention
-        case .userSpeaking, .dictationLocked:
-            phaseLabel.textColor = WorkspaceTheme.accent
-        case .assistantSpeaking:
-            phaseLabel.textColor = CTOVoiceLevelMeterView.assistantSpeakingColor
-        default:
-            phaseLabel.textColor = WorkspaceTheme.text
-        }
         interruptButton.isHidden = phase != .assistantSpeaking
-        muteButton.image = WorkspaceTheme.symbol(isMuted ? "mic.slash.fill" : "mic.fill", size: 12, weight: .medium, color: isMuted ? WorkspaceTheme.attention : WorkspaceTheme.text)
-        muteButton.toolTip = isMuted ? "Reprendre le micro" : "Mettre le micro en pause"
+        switch phase {
+        case .error(let message):
+            transcriptLabel.textColor = WorkspaceTheme.attention
+            transcriptLabel.stringValue = message
+            transcriptLabel.isHidden = message.isEmpty
+        case .userSpeaking, .dictationLocked, .transcribing:
+            transcriptLabel.textColor = WorkspaceTheme.text
+            transcriptLabel.isHidden = transcriptLabel.stringValue.isEmpty
+        default:
+            transcriptLabel.stringValue = ""
+            transcriptLabel.isHidden = true
+        }
         levelMeter.setMode(meterMode(for: phase), color: meterColor(for: phase))
         if phase != .assistantSpeaking {
             levelMeter.update(level: 0)
         }
+        setAccessibilityLabel(phase.displayLabel)
     }
 
     func updateTranscript(_ text: String) {
-        transcriptLabel.stringValue = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard case .userSpeaking = currentPhase else {
+            if case .dictationLocked = currentPhase {
+                setLiveTranscript(text)
+            } else if case .transcribing = currentPhase {
+                setLiveTranscript(text)
+            } else if case .error = currentPhase {
+                return
+            } else {
+                transcriptLabel.stringValue = ""
+                transcriptLabel.isHidden = true
+            }
+            return
+        }
+        setLiveTranscript(text)
+    }
+
+    private func setLiveTranscript(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        transcriptLabel.textColor = WorkspaceTheme.text
+        transcriptLabel.stringValue = trimmed
+        transcriptLabel.isHidden = trimmed.isEmpty
     }
 
     func updateLevel(_ level: Float) {
@@ -661,20 +657,12 @@ final class CTOVoiceBarView: NSView {
         switch phase {
         case .userSpeaking, .dictationLocked: return WorkspaceTheme.accent
         case .assistantSpeaking: return CTOVoiceLevelMeterView.assistantSpeakingColor
-        case .muted, .error: return WorkspaceTheme.muted
+        case .muted, .error: return WorkspaceTheme.attention
         default: return WorkspaceTheme.muted.withAlphaComponent(0.75)
         }
     }
 
-    func updateOverlayActive(_ active: Bool) {
-        overlayButton.contentTintColor = active ? WorkspaceTheme.accent : WorkspaceTheme.muted
-    }
-
-    @objc private func muteTapped() { onToggleMute?() }
     @objc private func interruptTapped() { onInterruptSpeech?() }
-    @objc private func overlayTapped() { onToggleOverlay?() }
-    @objc private func settingsTapped() { onOpenSettings?(settingsButton) }
-    @objc private func closeTapped() { onClose?() }
 }
 
 final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
