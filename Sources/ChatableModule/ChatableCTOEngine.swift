@@ -7,6 +7,7 @@ public enum CTOWorkerError: LocalizedError, Equatable {
     case workerNotFound(UUID)
     case workerAlreadyRunning(String)
     case cannotRemoveRunningWorker(String)
+    case cannotCloseRunningWorker(String)
     case targetNotFound(UUID)
     case missingSSHConnection(String)
 
@@ -20,6 +21,8 @@ public enum CTOWorkerError: LocalizedError, Equatable {
             return "L’agent « \(name) » est déjà en cours d’exécution. Attends sa fin ou arrête-le avant d’envoyer une nouvelle consigne."
         case .cannotRemoveRunningWorker(let name):
             return "Arrête d’abord l’agent « \(name) » avant de le supprimer."
+        case .cannotCloseRunningWorker(let name):
+            return "Arrête d’abord l’agent « \(name) » avant de le clôturer."
         case .targetNotFound(let id):
             return "Dossier cible CTO introuvable : \(id.uuidString)"
         case .missingSSHConnection(let name):
@@ -96,16 +99,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
         self.rootDirectory = rootDirectory
         self.connection = connection
         self.agentClient = agentClient
-        self.workers = initialWorkers.map { worker in
-            var copy = worker
-            if copy.status == .running {
-                copy.status = .cancelled
-                copy.liveActivity = nil
-                copy.liveOutputPreview = nil
-                copy.lastError = copy.lastError ?? "Interrompu lors de la fermeture précédente."
-            }
-            return copy
-        }
+        self.workers = initialWorkers.map { $0.restoredFromDisk() }
     }
 
     public var runningCount: Int {
@@ -118,16 +112,20 @@ public final class CTOWorkerManager: @unchecked Sendable {
 
     public func replaceWorkers(_ restored: [CTOWorkerRecord]) {
         stopAll(silent: true)
-        workers = restored.map { worker in
-            var copy = worker
-            if copy.status == .running {
-                copy.status = .cancelled
-                copy.liveActivity = nil
-                copy.liveOutputPreview = nil
-            }
-            return copy
-        }
+        workers = restored.map { $0.restoredFromDisk() }
         notifyChanged(persist: false)
+    }
+
+    /// Follows again the SSH runs that kept going while Termiable was closed. Their whole output is read back.
+    public func reattachRemoteRuns() {
+        for worker in workers where worker.status == .running && activeHandles[worker.id] == nil {
+            if let runID = worker.remoteRunID, let turn = worker.turns.last, resolvedConnection(for: worker) != nil {
+                launchTurn(for: worker.id, turnID: turn.id, prompt: "", remoteRunID: runID)
+            } else if let index = workers.firstIndex(where: { $0.id == worker.id }) {
+                workers[index].markInterrupted()
+                notifyChanged(persist: true)
+            }
+        }
     }
 
     @discardableResult
@@ -303,9 +301,14 @@ public final class CTOWorkerManager: @unchecked Sendable {
         guard workers[index].status != .running else {
             throw CTOWorkerError.workerAlreadyRunning(workers[index].name)
         }
+        // Never fall back to another machine: the folder and the conversation only exist on this one.
+        if workers[index].connectionID != nil, resolvedConnection(for: workers[index]) == nil {
+            throw CTOWorkerError.missingSSHConnection(workers[index].connectionName ?? workers[index].name)
+        }
 
         let turn = CTOWorkerTurn(prompt: prompt)
         workers[index].status = .running
+        workers[index].closedAt = nil
         workers[index].liveActivity = workers[index].isResumable ? "Reprise…" : "Démarrage…"
         workers[index].liveOutputPreview = nil
         workers[index].lastError = nil
@@ -315,6 +318,37 @@ public final class CTOWorkerManager: @unchecked Sendable {
         notifyChanged(persist: true)
         launchTurn(for: id, turnID: turn.id, prompt: prompt)
         return updated
+    }
+
+    /// Puts the worker back to work, on the user's follow-up or simply on its own task.
+    @discardableResult
+    public func relaunchWorker(id: UUID, followUp: String = "") throws -> CTOWorkerRecord {
+        guard let worker = worker(id: id) else { throw CTOWorkerError.workerNotFound(id) }
+        let followUp = followUp.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try sendToWorker(id: id, prompt: followUp.isEmpty ? worker.defaultRelaunchPrompt : followUp)
+    }
+
+    /// Acknowledges a failed or stopped worker. It stays resumable.
+    @discardableResult
+    public func closeWorker(id: UUID) throws -> CTOWorkerRecord {
+        guard let index = workers.firstIndex(where: { $0.id == id }) else {
+            throw CTOWorkerError.workerNotFound(id)
+        }
+        if workers[index].status == .running {
+            throw CTOWorkerError.cannotCloseRunningWorker(workers[index].name)
+        }
+        if workers[index].closedAt == nil {
+            workers[index].closedAt = Date()
+            notifyChanged(persist: true)
+        }
+        return workers[index]
+    }
+
+    /// Permanently forgets every closed worker.
+    public func removeClosedWorkers() {
+        guard !workers.filter(.closed).isEmpty else { return }
+        workers.removeAll { $0.lifecycle == .closed }
+        notifyChanged(persist: true)
     }
 
     @discardableResult
@@ -346,6 +380,14 @@ public final class CTOWorkerManager: @unchecked Sendable {
         throttledNotifyWork = nil
     }
 
+    /// Before Termiable quits: local processes are stopped, SSH runs keep going and are reattached next time.
+    public func suspendAll() {
+        for id in Array(activeHandles.keys) where worker(id: id)?.connectionID == nil {
+            cancelHandle(for: id, silent: true)
+        }
+        detachAll()
+    }
+
     public func detachAll() {
         for (_, handle) in activeHandles {
             handle.detach()
@@ -360,27 +402,26 @@ public final class CTOWorkerManager: @unchecked Sendable {
 
     // MARK: - Execution
 
-    private func launchTurn(for workerID: UUID, turnID: UUID, prompt: String) {
+    private func resolvedConnection(for worker: CTOWorkerRecord) -> SSHConnection? {
+        guard let id = worker.connectionID else { return nil }
+        return connection?.id == id ? connection : connectionResolver?(id)
+    }
+
+    private func launchTurn(for workerID: UUID, turnID: UUID, prompt: String, remoteRunID: String? = nil) {
         guard let worker = worker(id: workerID) else { return }
         activeTurnIDs[workerID] = turnID
         streamingBuffers[workerID] = ""
         streamingActivities[workerID] = []
-
-        let workerConnection: SSHConnection?
-        if let cid = worker.connectionID {
-            workerConnection = (connection?.id == cid ? connection : connectionResolver?(cid)) ?? connection
-        } else {
-            workerConnection = nil
-        }
 
         let request = ChatableTurnRequest(
             agent: worker.agent,
             prompt: prompt,
             conversationID: worker.conversationID,
             directory: worker.effectiveDirectory,
-            connection: workerConnection,
+            connection: resolvedConnection(for: worker),
             model: worker.model,
-            effort: worker.effort
+            effort: worker.effort,
+            runID: remoteRunID
         )
 
         let handle = agentClient.runTurn(
@@ -438,7 +479,10 @@ public final class CTOWorkerManager: @unchecked Sendable {
         case .usage(let usage):
             workers[index].usage = workers[index].usage?.merged(with: usage) ?? usage
             scheduleThrottledNotify()
-        case .questionPrompts, .remoteRunStarted, .remoteRunProgress:
+        case .remoteRunStarted(let runID):
+            workers[index].remoteRunID = runID
+            notifyChanged(persist: true)
+        case .questionPrompts, .remoteRunProgress:
             break
         }
     }
@@ -454,6 +498,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
         let now = Date()
         workers[index].liveActivity = nil
         workers[index].liveOutputPreview = nil
+        workers[index].remoteRunID = nil
         workers[index].updatedAt = now
 
         var shouldNotifyCompletion = false
@@ -469,6 +514,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
                 ? bufferedText
                 : result.responseText
             workers[index].status = .done
+            workers[index].closedAt = now
             workers[index].lastSummary = finalText
             workers[index].lastError = nil
             if let turnIdx = workers[index].turns.lastIndex(where: { $0.id == turnID }) {
@@ -521,6 +567,7 @@ public final class CTOWorkerManager: @unchecked Sendable {
             workers[index].status = .cancelled
             workers[index].liveActivity = nil
             workers[index].liveOutputPreview = nil
+            workers[index].remoteRunID = nil
             workers[index].updatedAt = Date()
             if !buffered.isEmpty {
                 workers[index].lastSummary = buffered

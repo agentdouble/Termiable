@@ -186,7 +186,7 @@ extension CTOPromptBuilder {
         return """
         [Workers — réglage fixe]
         Agent : `\(agent.rawValue)` · modèle : \(settings.model(for: agent).map { "`\($0)`" } ?? "défaut de l’agent") · effort : \(settings.effort(for: agent).map { "`\($0)`" } ?? "défaut de l’agent").
-        Termiable applique ce réglage à chaque worker : ne passe ni `agent`, ni `model`, ni `effort`. Si l’utilisateur veut autre chose, indique-lui le bouton « Agents workers » de l’onglet CTO.
+        Termiable applique ce réglage à chaque worker : ne passe ni `agent`, ni `model`, ni `effort`. Si l’utilisateur veut autre chose, indique-lui les réglages de l’onglet CTO (section « Agents workers »).
         """
     }
 }

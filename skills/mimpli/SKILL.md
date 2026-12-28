@@ -58,6 +58,8 @@ In a CTO orchestrator tab (launched with `cto` or `mode: "cto"`), use
 `cto_worker_spawn`, `cto_worker_send`, `cto_worker_list`, `cto_worker_read`,
 `cto_worker_stop`, and `cto_worker_remove` to manage resumable headless worker agents
 strictly scoped inside the CTO tab's folder (with optional `isolated:true` Git worktrees).
+A worker closes by itself once its task succeeds (`lifecycle:"closed"`): no process is left,
+and `cto_worker_send` with its `worker_id` makes it active again in the same conversation.
 
 For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send

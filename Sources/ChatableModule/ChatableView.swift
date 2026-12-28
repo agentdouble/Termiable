@@ -47,6 +47,7 @@ public final class ChatableView: NSView {
     public private(set) var ctoOrchestrationGuide: (filename: String, content: String)?
     public private(set) var voiceEngine: CTOVoiceEngine?
     public private(set) var voiceOverlay: CTOVoiceOverlayController?
+    var isRemoteTab: Bool { connection != nil }
     public var isVoiceModeActive: Bool { voiceEngine?.phase.isActive == true }
 
     public var programStatus: TerminalProgramStatus? {
@@ -65,8 +66,7 @@ public final class ChatableView: NSView {
 
     private let topHeaderStack = NSStackView()
     private let topBar = NSView()
-    private let ctoModeBadge = NSView()
-    private let ctoWorkersStrip = CTOWorkersStripView()
+    let activeWorkersBar = CTOActiveWorkersBar()
     public let agentSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     public let modelSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     public let effortSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
@@ -74,9 +74,11 @@ public final class ChatableView: NSView {
     private let statusDot = NSView()
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .medium)
     public let usageLabel = WorkspaceTheme.label("", size: 10.5, color: WorkspaceTheme.muted, weight: .medium)
-    private let folderBadge: ChatFolderBadge
-    public let screenAccessButton = WorkspaceButton(symbol: "display", help: "Accès écran macOS (Peekaboo)")
-    public let workerSettingsButton = WorkspaceButton(symbol: "person.2", help: "Agents workers")
+    private let folderBadge: ChatHeaderPill
+    /// CTO header: every technical setting sits behind this one button.
+    let settingsPill = ChatHeaderPill(symbol: "slider.horizontal.3", truncates: false)
+    let closedWorkersButton = WorkspaceButton("")
+    let moreButton = WorkspaceButton(symbol: "ellipsis", help: "Plus d’actions")
     public let voiceModeButton = WorkspaceButton(symbol: "waveform", help: "Mode vocal local (parler avec CTO)")
     public let historyButton = WorkspaceButton(symbol: "clock.arrow.circlepath", help: "Historique des discussions du dossier")
     public let openTerminalButton = WorkspaceButton(symbol: "terminal", help: "Reprendre dans un terminal")
@@ -136,12 +138,12 @@ public final class ChatableView: NSView {
     private var pendingCTOWorkerCompletions: [CTOWorkerRecord] = []
     private var ctoCompletionDebounceWork: DispatchWorkItem?
     private var ctoLastRunningCount = 0
-    private var activeWorkerPopover: NSPopover?
-    private weak var activeWorkerInspector: CTOWorkerInspectorController?
+    var activeWorkerPopover: NSPopover?
+    weak var activeWorkerInspector: CTOWorkerInspectorController?
     private var activeVoiceSettingsPopover: NSPopover?
     private var activeScopePopover: NSPopover?
-    private var activeScreenAccessPopover: NSPopover?
-    var activeWorkerSettingsPopover: NSPopover?
+    var activeSettingsPopover: NSPopover?
+    var activeClosedWorkersPopover: NSPopover?
     private var activeWorkerCardRows: [UUID: [CTOWorkerCardRowView]] = [:]
 
     public init(
@@ -154,7 +156,7 @@ public final class ChatableView: NSView {
         self.connection = connection
         self.transcriptStore = transcriptStore
         self.agentClient = agentClient
-        folderBadge = ChatFolderBadge(symbol: connection == nil ? "folder" : "network")
+        folderBadge = ChatHeaderPill(symbol: connection == nil ? "folder" : "network")
         super.init(frame: .zero)
         setAccessibilityRole(.group)
         setAccessibilityLabel(state.mode == .cto ? "CTO" : "Chatable")
@@ -262,11 +264,7 @@ public final class ChatableView: NSView {
     public func detachCurrentTurn() {
         ctoCompletionDebounceWork?.cancel()
         ctoCompletionDebounceWork = nil
-        if connection != nil {
-            ctoManager?.detachAll()
-        } else {
-            ctoManager?.stopAll(silent: true)
-        }
+        ctoManager?.suspendAll()
         guard connection != nil, isRunning else {
             stopCurrentTurn()
             return
@@ -369,7 +367,7 @@ public final class ChatableView: NSView {
         if snapshot.agent == state.agent {
             syncModelAndEffortSelectors()
         }
-        refreshWorkerSettingsPopover()
+        refreshSettingsPopover()
     }
 
     func refreshAgentConfig(for agent: SessionAgent) {
@@ -405,7 +403,7 @@ public final class ChatableView: NSView {
                 if self.state.agent == agent {
                     self.syncModelAndEffortSelectors()
                 }
-                self.refreshWorkerSettingsPopover()
+                self.refreshSettingsPopover()
             }
         }
     }
@@ -635,7 +633,8 @@ public final class ChatableView: NSView {
             threadID: archived.id,
             messages: archived.messages,
             usage: archived.usage,
-            usageByAgent: restoredUsageByAgent
+            usageByAgent: restoredUsageByAgent,
+            ctoWorkers: transcript.ctoWorkers
         )
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
@@ -663,7 +662,7 @@ public final class ChatableView: NSView {
     private func buildLayout() {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
 
-        // Top header stack (topBar 38pt + optional ctoWorkersStrip 36pt)
+        // Top header stack (topBar 38pt + optional activeWorkersBar)
         topHeaderStack.orientation = .vertical
         topHeaderStack.alignment = .leading
         topHeaderStack.spacing = 0
@@ -676,40 +675,13 @@ public final class ChatableView: NSView {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         topHeaderStack.addArrangedSubview(topBar)
 
-        ctoWorkersStrip.isHidden = true
-        ctoWorkersStrip.onSelectWorker = { [weak self] worker, anchor in
-            self?.presentWorkerInspector(for: worker, relativeTo: anchor)
-        }
-        topHeaderStack.addArrangedSubview(ctoWorkersStrip)
+        configureActiveWorkersBar()
+        topHeaderStack.addArrangedSubview(activeWorkersBar)
 
         let topDivider = NSView()
         WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
         topDivider.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(topDivider)
-
-        ctoModeBadge.translatesAutoresizingMaskIntoConstraints = false
-        ctoModeBadge.wantsLayer = true
-        ctoModeBadge.layer?.cornerRadius = 5
-        ctoModeBadge.layer?.borderWidth = 1
-        WorkspaceTheme.fill(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.14))
-        WorkspaceTheme.setBorder(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
-        let ctoBadgeLabel = NSTextField(labelWithString: "CTO")
-        ctoBadgeLabel.attributedStringValue = NSAttributedString(string: "CTO", attributes: [
-            .font: WorkspaceTheme.mono(10, weight: .bold),
-            .foregroundColor: WorkspaceTheme.accent,
-            .kern: 0.8,
-        ])
-        ctoBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        ctoModeBadge.addSubview(ctoBadgeLabel)
-        NSLayoutConstraint.activate([
-            ctoBadgeLabel.leadingAnchor.constraint(equalTo: ctoModeBadge.leadingAnchor, constant: 6),
-            ctoBadgeLabel.trailingAnchor.constraint(equalTo: ctoModeBadge.trailingAnchor, constant: -6),
-            ctoBadgeLabel.topAnchor.constraint(equalTo: ctoModeBadge.topAnchor, constant: 2.5),
-            ctoBadgeLabel.bottomAnchor.constraint(equalTo: ctoModeBadge.bottomAnchor, constant: -2.5),
-        ])
-        ctoModeBadge.isHidden = state.mode != .cto
-        ctoModeBadge.toolTip = "Mode CTO — agent orchestrateur"
-        ctoModeBadge.setAccessibilityIdentifier("chatable.ctoBadge")
 
         agentSelector.toolTip = "Agent IA"
         agentSelector.setAccessibilityLabel("Agent IA")
@@ -738,6 +710,7 @@ public final class ChatableView: NSView {
 
         if state.mode == .cto {
             folderBadge.onPress = { [weak self] in self?.showCTOScope() }
+            folderBadge.accessibilityName = "Dossiers du CTO"
             folderBadge.setAccessibilityIdentifier("chatable.cto.scopeButton")
         }
 
@@ -762,7 +735,10 @@ public final class ChatableView: NSView {
         usageLabel.isHidden = true
         usageLabel.setAccessibilityIdentifier("chatable.usage")
 
-        let leftStack = NSStackView(views: [ctoModeBadge, agentSelector, modelSelector, effortSelector, folderBadge, statusPill, usageLabel])
+        let isCTO = state.mode == .cto
+        let leftStack = NSStackView(views: isCTO
+            ? [folderBadge]
+            : [agentSelector, modelSelector, effortSelector, folderBadge, statusPill, usageLabel])
         leftStack.orientation = .horizontal
         leftStack.alignment = .centerY
         leftStack.spacing = 8
@@ -770,20 +746,11 @@ public final class ChatableView: NSView {
         leftStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(leftStack)
 
-        screenAccessButton.setAccessibilityIdentifier("chatable.cto.screenAccess")
-        screenAccessButton.target = self
-        screenAccessButton.action = #selector(screenAccessTapped)
-        screenAccessButton.isHidden = state.mode != .cto || connection != nil
-
-        workerSettingsButton.setAccessibilityIdentifier("chatable.cto.workers")
-        workerSettingsButton.target = self
-        workerSettingsButton.action = #selector(workerSettingsTapped)
-        workerSettingsButton.isHidden = state.mode != .cto
+        configureCTOHeaderControls()
 
         voiceModeButton.setAccessibilityIdentifier("chatable.voice.toggle")
         voiceModeButton.target = self
         voiceModeButton.action = #selector(toggleVoiceModeTapped)
-        voiceModeButton.isHidden = state.mode != .cto
 
         historyButton.setAccessibilityIdentifier("chatable.history")
         historyButton.target = self
@@ -797,7 +764,9 @@ public final class ChatableView: NSView {
         resetButton.target = self
         resetButton.action = #selector(resetTapped)
 
-        let rightStack = NSStackView(views: [workerSettingsButton, screenAccessButton, voiceModeButton, historyButton, openTerminalButton, resetButton])
+        let rightStack = NSStackView(views: isCTO
+            ? [closedWorkersButton, voiceModeButton, settingsPill, moreButton]
+            : [historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 6
@@ -1088,7 +1057,7 @@ public final class ChatableView: NSView {
 
             topBar.widthAnchor.constraint(equalTo: topHeaderStack.widthAnchor),
             topBar.heightAnchor.constraint(equalToConstant: 38),
-            ctoWorkersStrip.widthAnchor.constraint(equalTo: topHeaderStack.widthAnchor),
+            activeWorkersBar.widthAnchor.constraint(equalTo: topHeaderStack.widthAnchor),
 
             topDivider.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
@@ -1172,12 +1141,7 @@ public final class ChatableView: NSView {
     }
 
     private func syncHeader() {
-        ctoModeBadge.isHidden = state.mode != .cto
-        screenAccessButton.isHidden = state.mode != .cto || connection != nil
-        voiceModeButton.isHidden = state.mode != .cto
-        workerSettingsButton.isHidden = state.mode != .cto
-        updateWorkerSettingsButtonAppearance()
-        updateScreenAccessButtonAppearance()
+        updateSettingsPill()
         updateVoiceButtonAppearance()
         selectAgentInPopup(state.agent)
         syncModelAndEffortSelectors()
@@ -1216,6 +1180,7 @@ public final class ChatableView: NSView {
             snapshot: snapshot,
             selected: state.effortOverride(for: state.agent)
         )
+        refreshSettingsPopover()
     }
 
     private func refreshEmptyState() {
@@ -1276,7 +1241,7 @@ public final class ChatableView: NSView {
             view.removeFromSuperview()
         }
         if state.mode == .cto {
-            // The agent is already chosen in the header; what matters here is starting the conversation.
+            // The agent is already chosen in the settings; what matters here is starting the conversation.
             let talk = WorkspaceButton("Parler à CTO", emphasized: true)
             talk.target = self
             talk.action = #selector(startTalkingTapped)
@@ -1304,9 +1269,6 @@ public final class ChatableView: NSView {
     private func refreshThemeColors() {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.canvas)
         WorkspaceTheme.fill(topBar, color: WorkspaceTheme.canvas)
-        WorkspaceTheme.fill(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.14))
-        WorkspaceTheme.setBorder(ctoModeBadge, color: WorkspaceTheme.accent.withAlphaComponent(0.35))
-        ctoWorkersStrip.refreshThemeColors()
         ctoVoiceBar.refreshThemeColors()
         voiceOverlay?.refreshThemeColors()
         WorkspaceTheme.fill(composerOuter, color: WorkspaceTheme.canvas)
@@ -1856,10 +1818,10 @@ public final class ChatableView: NSView {
                 resetTapped()
             case .openModelPicker:
                 setInputTextProgrammatically("")
-                modelSelector.performClick(nil)
+                openModelPicker()
             case .openEffortPicker:
                 setInputTextProgrammatically("")
-                effortSelector.performClick(nil)
+                openEffortPicker()
             case .openHistory:
                 setInputTextProgrammatically("")
                 historyTapped()
@@ -1889,10 +1851,10 @@ public final class ChatableView: NSView {
             historyTapped()
             return true
         case "/model":
-            modelSelector.performClick(nil)
+            openModelPicker()
             return true
         case "/effort":
-            effortSelector.performClick(nil)
+            openEffortPicker()
             return true
         case "/terminal":
             openInTerminalTapped()
@@ -2130,7 +2092,7 @@ public final class ChatableView: NSView {
         submitOrStopFromReturn()
     }
 
-    @objc private func historyTapped() {
+    @objc func historyTapped() {
         archiveCurrentConversation()
         let items = archivedConversations()
         let menu = NSMenu(title: "Historique")
@@ -2158,7 +2120,8 @@ public final class ChatableView: NSView {
             clearItem.target = self
             menu.addItem(clearItem)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: historyButton.bounds.height + 4), in: historyButton)
+        let anchor = state.mode == .cto ? moreButton : historyButton
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
     }
 
     @objc private func selectArchivedConversation(_ sender: NSMenuItem) {
@@ -2199,7 +2162,7 @@ public final class ChatableView: NSView {
         focus()
     }
 
-    @objc private func resetTapped() {
+    @objc func resetTapped() {
         stopCurrentTurn()
         stopAllWorkers()
         activeWorkerPopover?.close()
@@ -2227,7 +2190,7 @@ public final class ChatableView: NSView {
         focus()
     }
 
-    @objc private func openInTerminalTapped() {
+    @objc func openInTerminalTapped() {
         onOpenInTerminal?(state)
     }
 
@@ -2253,11 +2216,13 @@ public final class ChatableView: NSView {
             self?.handleCTOWorkerFinished(worker)
         }
         ctoManager = manager
-        ctoWorkersStrip.update(workers: manager.workers)
+        syncWorkerViews(manager.workers)
         if !manager.workers.isEmpty {
             transcript.ctoWorkers = manager.workers
             saveTranscript()
         }
+        // The SSH connections of the additional folders are only known once the tab is set up.
+        DispatchQueue.main.async { [weak manager] in manager?.reattachRemoteRuns() }
         discoverCTOProjectsAsync()
         loadCTOWorkerConfigs()
     }
@@ -2298,7 +2263,7 @@ public final class ChatableView: NSView {
         if persist {
             saveTranscript()
         }
-        ctoWorkersStrip.update(workers: workers)
+        syncWorkerViews(workers)
         for worker in workers {
             if let cards = activeWorkerCardRows[worker.id] {
                 for card in cards {
@@ -2553,50 +2518,9 @@ public final class ChatableView: NSView {
         onStateChanged?(state)
     }
 
-    // MARK: - CTO Screen Access (Peekaboo)
-
-    @objc private func screenAccessTapped() {
-        guard state.mode == .cto, connection == nil else { return }
-        activeScreenAccessPopover?.close()
-        let controller = CTOScreenAccessPopoverController(
-            mode: state.screenAccessMode,
-            status: CTOPeekabooStatus.inspect()
-        )
-        controller.onSelectMode = { [weak self] mode in
-            self?.setCTOScreenAccessMode(mode)
-        }
-        let popover = NSPopover()
-        popover.contentViewController = controller
-        popover.behavior = .transient
-        popover.animates = true
-        popover.contentSize = NSSize(width: 340, height: 210)
-        popover.show(relativeTo: screenAccessButton.bounds, of: screenAccessButton, preferredEdge: .minY)
-        activeScreenAccessPopover = popover
-    }
-
-    public func setCTOScreenAccessMode(_ mode: CTOScreenAccessMode) {
-        guard state.mode == .cto, state.screenAccessMode != mode else { return }
+    func applyCTOScreenAccessMode(_ mode: CTOScreenAccessMode) {
         state.screenAccessMode = mode
         onStateChanged?(state)
-        updateScreenAccessButtonAppearance()
-    }
-
-    private func updateScreenAccessButtonAppearance() {
-        screenAccessButton.wantsLayer = true
-        switch state.screenAccessMode {
-        case .off:
-            screenAccessButton.contentTintColor = WorkspaceTheme.muted
-            screenAccessButton.toolTip = "Accès écran macOS (Peekaboo) : désactivé"
-            screenAccessButton.layer?.backgroundColor = NSColor.clear.cgColor
-        case .viewOnly:
-            screenAccessButton.contentTintColor = WorkspaceTheme.accent
-            screenAccessButton.toolTip = "Accès écran macOS (Peekaboo) : lecture seule"
-            WorkspaceTheme.fill(screenAccessButton, color: WorkspaceTheme.accent.withAlphaComponent(0.16))
-        case .control:
-            screenAccessButton.contentTintColor = WorkspaceTheme.attention
-            screenAccessButton.toolTip = "Accès écran macOS (Peekaboo) : voir + contrôler actif"
-            WorkspaceTheme.fill(screenAccessButton, color: WorkspaceTheme.attention.withAlphaComponent(0.18))
-        }
     }
 
     // MARK: - Local Voice Mode (CTO)
@@ -2799,34 +2723,6 @@ public final class ChatableView: NSView {
         activeVoiceSettingsPopover = popover
     }
 
-    private func presentWorkerInspector(for worker: CTOWorkerRecord, relativeTo anchor: NSView) {
-        activeWorkerPopover?.close()
-        let controller = CTOWorkerInspectorController(worker: worker)
-        controller.onStop = { [weak self] id in
-            _ = try? self?.ctoStopWorker(id: id)
-        }
-        controller.onOpenInChatable = { [weak self] latest in
-            self?.activeWorkerPopover?.close()
-            self?.onOpenWorkerInChatable?(latest)
-        }
-        controller.onOpenInTerminal = { [weak self] latest in
-            self?.activeWorkerPopover?.close()
-            self?.onOpenWorkerInTerminal?(latest)
-        }
-        controller.onRemove = { [weak self] id in
-            self?.activeWorkerPopover?.close()
-            try? self?.ctoRemoveWorker(id: id)
-        }
-        let popover = NSPopover()
-        popover.contentViewController = controller
-        popover.behavior = .transient
-        popover.animates = true
-        popover.contentSize = NSSize(width: 520, height: 420)
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-        activeWorkerPopover = popover
-        activeWorkerInspector = controller
-    }
-
     // MARK: - CTO Control API (used by MimpliControl)
 
     @discardableResult
@@ -2873,6 +2769,31 @@ public final class ChatableView: NSView {
             throw CTOWorkerError.workerNotFound(id)
         }
         try manager.removeWorker(id: id)
+        rebuildTranscript(scrollToBottom: false)
+    }
+
+    @discardableResult
+    public func ctoCloseWorker(id: UUID) throws -> CTOWorkerRecord {
+        guard let manager = ctoManager else {
+            throw CTOWorkerError.workerNotFound(id)
+        }
+        return try manager.closeWorker(id: id)
+    }
+
+    /// Puts a closed, failed or stopped worker back to work in its own conversation.
+    @discardableResult
+    public func ctoRelaunchWorker(id: UUID, followUp: String = "") throws -> CTOWorkerRecord {
+        guard let manager = ctoManager else {
+            throw CTOWorkerError.workerNotFound(id)
+        }
+        let worker = try manager.relaunchWorker(id: id, followUp: followUp)
+        insertInlineWorkerCard(for: worker)
+        return worker
+    }
+
+    public func ctoRemoveClosedWorkers() {
+        ctoManager?.removeClosedWorkers()
+        rebuildTranscript(scrollToBottom: false)
     }
 }
 

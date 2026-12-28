@@ -286,7 +286,7 @@ final class CTOWorkerSettingsTests: XCTestCase {
 
     // MARK: Interface
 
-    @MainActor func testPopoverShowsFixedChoicesOrTheDynamicGrid() throws {
+    @MainActor func testWorkerSectionShowsFixedChoicesOrTheDynamicGrid() throws {
         _ = NSApplication.shared
         let snapshots = Dictionary(uniqueKeysWithValues: SessionAgent.allCases.map { agent in
             (agent, ChatableAgentConfigSnapshot(
@@ -294,7 +294,7 @@ final class CTOWorkerSettingsTests: XCTestCase {
                 availableModels: fullCatalog[agent]!, availableEfforts: ChatableAgentConfigResolver.defaultEfforts(for: agent)
             ))
         })
-        let controller = CTOWorkerSettingsPopoverController(settings: .init(), snapshots: snapshots)
+        let controller = CTOWorkerSettingsController(settings: .init(), snapshots: snapshots)
         var changes: [CTOWorkerSettings] = []
         controller.onChange = { changes.append($0) }
         _ = controller.view
@@ -311,7 +311,6 @@ final class CTOWorkerSettingsTests: XCTestCase {
         try choose("sonnet", in: controller.modelPopup)
         try choose("high", in: controller.effortPopup)
         XCTAssertEqual(changes.last, .init(agent: .claude, models: ["claude": "sonnet"], efforts: ["claude": "high"]))
-        try snapshot(controller.view, "fixe")
 
         controller.dynamicSwitch.state = .on
         controller.dynamicSwitch.sendAction(controller.dynamicSwitch.action, to: controller.dynamicSwitch.target)
@@ -319,32 +318,7 @@ final class CTOWorkerSettingsTests: XCTestCase {
         XCTAssertEqual(changes.last?.model(for: .claude), "sonnet", "The fixed choice returns when dynamic mode is turned off")
         XCTAssertTrue(controller.modelPopup.isHiddenOrHasHiddenAncestor)
         XCTAssertEqual(controller.profileGrid.arrangedSubviews.count, 3)
-        try snapshot(controller.view, "dynamique")
         try choose("", in: controller.agentPopup)
-        try snapshot(controller.view, "dynamique-libre")
-    }
-
-    @MainActor func testWorkersButtonOnlyAppearsInCTOTabs() throws {
-        let (view, _) = try makeView()
-        XCTAssertFalse(view.workerSettingsButton.isHidden)
-        let root = try makeRoot()
-        let direct = ChatableView(
-            state: ChatableTabState(directory: root.path), connection: nil,
-            transcriptStore: ChatableTranscriptStore(url: root.appendingPathComponent("t.json")), agentClient: RecordingAgentClient()
-        )
-        XCTAssertTrue(direct.workerSettingsButton.isHidden)
-    }
-
-    /// Writes a PNG when `CTO_SNAPSHOT_DIR` is set, for a visual check without launching the app.
-    @MainActor private func snapshot(_ view: NSView, _ name: String) throws {
-        guard let directory = ProcessInfo.processInfo.environment["CTO_SNAPSHOT_DIR"] else { return }
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
-        window.contentView = nil
+        XCTAssertGreaterThan(controller.profileGrid.arrangedSubviews.count, 9, "Every agent has its grid when CTO chooses")
     }
 }

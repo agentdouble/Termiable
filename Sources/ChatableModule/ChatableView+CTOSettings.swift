@@ -1,0 +1,149 @@
+import AgentsCore
+import AppKit
+import AppUI
+
+// MARK: - CTO Header & Settings
+
+extension ChatableView {
+    /// What a worker requested by the orchestrator actually runs with.
+    public func ctoWorkerLaunch(agent: SessionAgent?, model: String?, effort: String?) -> CTOWorkerLaunch {
+        state.ctoWorkerSettings.resolve(
+            requestedAgent: agent,
+            requestedModel: model,
+            requestedEffort: effort,
+            orchestrator: state.agent
+        )
+    }
+
+    var ctoWorkerDirective: String? {
+        CTOPromptBuilder.workerSettingsDirective(
+            state.ctoWorkerSettings,
+            orchestrator: state.agent,
+            models: configSnapshots.mapValues(\.availableModels)
+        )
+    }
+
+    public func setCTOWorkerSettings(_ settings: CTOWorkerSettings) {
+        guard state.mode == .cto, state.ctoWorkerSettings != settings else { return }
+        applyCTOWorkerSettings(settings)
+        loadCTOWorkerConfigs()
+        updateSettingsPill()
+    }
+
+    /// The dynamic grid only offers models the machine really has, so their lists are loaded ahead of the first prompt.
+    func loadCTOWorkerConfigs() {
+        let settings = state.ctoWorkerSettings
+        if let agent = settings.agent {
+            refreshAgentConfig(for: agent)
+        } else if settings.isDynamic {
+            CTOWorkerSettings.selectableAgents.forEach(refreshAgentConfig(for:))
+        }
+    }
+
+    // MARK: Header
+
+    func configureCTOHeaderControls() {
+        guard state.mode == .cto else { return }
+        settingsPill.accessibilityName = "Réglages du CTO"
+        settingsPill.setAccessibilityIdentifier("chatable.cto.settings")
+        settingsPill.onPress = { [weak self] in self?.presentCTOSettings() }
+
+        closedWorkersButton.outlined = false
+        closedWorkersButton.isHidden = true
+        closedWorkersButton.setAccessibilityIdentifier("chatable.cto.closedWorkers")
+        closedWorkersButton.target = self
+        closedWorkersButton.action = #selector(closedWorkersTapped)
+
+        moreButton.setAccessibilityIdentifier("chatable.cto.more")
+        moreButton.target = self
+        moreButton.action = #selector(moreTapped)
+    }
+
+    /// The pill names the orchestrator and only marks the modes worth noticing: dynamic workers, screen access.
+    func updateSettingsPill() {
+        guard state.mode == .cto else { return }
+        let workers = state.ctoWorkerSettings
+        var marks: [ChatHeaderPill.Mark] = []
+        var tips = [
+            "Orchestrateur : \(state.agent.title)",
+            "Workers : \(workers.agent?.title ?? "au choix de CTO")\(workers.isDynamic ? ", mode dynamique" : "")",
+        ]
+        if workers.isDynamic { marks.append(.init(symbol: "sparkles", color: WorkspaceTheme.accent)) }
+        if !isRemoteTab, state.screenAccessMode != .off {
+            let controls = state.screenAccessMode == .control
+            marks.append(.init(symbol: "display", color: controls ? WorkspaceTheme.attention : WorkspaceTheme.accent))
+            tips.append("Écran : \(controls ? "voir et contrôler" : "voir")")
+        }
+        settingsPill.title = state.agent.title
+        settingsPill.marks = marks
+        settingsPill.toolTip = tips.joined(separator: "\n")
+    }
+
+    func makeCTOSettingsController() -> CTOSettingsPopoverController {
+        let workers = CTOWorkerSettingsController(settings: state.ctoWorkerSettings, snapshots: configSnapshots)
+        workers.onChange = { [weak self] in self?.setCTOWorkerSettings($0) }
+        var screen: CTOScreenAccessController?
+        if !isRemoteTab {
+            screen = CTOScreenAccessController(mode: state.screenAccessMode, status: CTOPeekabooStatus.inspect())
+            screen?.onSelectMode = { [weak self] in self?.setCTOScreenAccessMode($0) }
+        }
+        return CTOSettingsPopoverController(
+            agentSelector: agentSelector, modelSelector: modelSelector, effortSelector: effortSelector,
+            usageLabel: usageLabel, workers: workers, screen: screen
+        )
+    }
+
+    func presentCTOSettings() {
+        guard state.mode == .cto else { return }
+        activeSettingsPopover?.close()
+        let popover = NSPopover()
+        popover.contentViewController = makeCTOSettingsController()
+        popover.behavior = .transient
+        popover.show(relativeTo: settingsPill.bounds, of: settingsPill, preferredEdge: .minY)
+        activeSettingsPopover = popover
+    }
+
+    func refreshSettingsPopover() {
+        guard let controller = activeSettingsPopover?.contentViewController as? CTOSettingsPopoverController else { return }
+        controller.workers.update(snapshots: configSnapshots)
+        controller.refresh()
+    }
+
+    public func setCTOScreenAccessMode(_ mode: CTOScreenAccessMode) {
+        guard state.mode == .cto, state.screenAccessMode != mode else { return }
+        applyCTOScreenAccessMode(mode)
+        updateSettingsPill()
+    }
+
+    /// `/model` and `/effort`: the CTO keeps these menus in its settings.
+    func openModelPicker() {
+        if state.mode == .cto { presentCTOSettings() } else { modelSelector.performClick(nil) }
+    }
+
+    func openEffortPicker() {
+        if state.mode == .cto { presentCTOSettings() } else { effortSelector.performClick(nil) }
+    }
+
+    // MARK: Occasional actions
+
+    func makeMoreMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (title, symbol, action, enabled) in [
+            ("Nouvelle discussion", "arrow.counterclockwise", #selector(resetTapped), resetButton.isEnabled),
+            ("Historique", "clock.arrow.circlepath", #selector(historyTapped), true),
+            ("Reprendre dans un terminal", "terminal", #selector(openInTerminalTapped), true),
+        ] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func moreTapped() {
+        makeMoreMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
+    }
+}

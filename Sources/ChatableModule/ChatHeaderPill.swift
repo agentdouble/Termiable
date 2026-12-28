@@ -1,18 +1,29 @@
 import AppKit
 import AppUI
 
-/// The folder shown in the chat header: plain text in a direct chat, a button opening the authorized folders for CTO.
-final class ChatFolderBadge: NSView {
+/// Icon, title and optional state marks in the chat header: plain text, or a button once it has an action.
+final class ChatHeaderPill: NSView {
+    struct Mark: Equatable {
+        let symbol: String
+        let color: NSColor
+    }
+
     /// Setting an action turns the badge into a button.
     var onPress: (() -> Void)? { didSet { syncInteraction() } }
     var title: String {
         get { label.stringValue }
         set {
             label.stringValue = newValue
-            setAccessibilityLabel(onPress == nil ? nil : "Dossiers du CTO : \(newValue)")
+            syncAccessibilityLabel()
         }
     }
 
+    /// Says what the button opens; the title alone would not.
+    var accessibilityName = "" { didSet { syncAccessibilityLabel() } }
+    /// Small symbols between the title and the chevron, for modes worth noticing.
+    var marks: [Mark] = [] { didSet { if marks != oldValue { rebuildMarks() } } }
+
+    private let marksStack = NSStackView()
     private let label = WorkspaceTheme.label("", size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
     private let icon = NSImageView()
     private let chevron = NSImageView()
@@ -21,7 +32,7 @@ final class ChatFolderBadge: NSView {
     private var tracking: NSTrackingArea?
     private var isHovered = false { didSet { needsDisplay = true; syncColors() } }
 
-    init(symbol: String) {
+    init(symbol: String, truncates: Bool = true) {
         super.init(frame: .zero)
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         icon.symbolConfiguration = .init(pointSize: 11.5, weight: .medium)
@@ -31,10 +42,12 @@ final class ChatFolderBadge: NSView {
             image.setContentHuggingPriority(.required, for: .horizontal)
             image.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
+        marksStack.spacing = 4
+        marksStack.isHidden = true
         label.lineBreakMode = .byTruncatingMiddle
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentCompressionResistancePriority(truncates ? .defaultLow : .required, for: .horizontal)
 
-        let stack = NSStackView(views: [icon, label, chevron])
+        let stack = NSStackView(views: [icon, label, marksStack, chevron])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 5
@@ -64,7 +77,24 @@ final class ChatFolderBadge: NSView {
         setAccessibilityElement(isButton)
         setAccessibilityRole(isButton ? .button : .group)
         needsDisplay = true
+        syncAccessibilityLabel()
         syncColors()
+    }
+
+    private func syncAccessibilityLabel() {
+        setAccessibilityLabel(onPress == nil ? nil : "\(accessibilityName) : \(title)")
+    }
+
+    private func rebuildMarks() {
+        marksStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for mark in marks {
+            let view = NSImageView()
+            view.image = NSImage(systemSymbolName: mark.symbol, accessibilityDescription: nil)
+            view.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+            view.contentTintColor = mark.color
+            marksStack.addArrangedSubview(view)
+        }
+        marksStack.isHidden = marks.isEmpty
     }
 
     private func syncColors() {

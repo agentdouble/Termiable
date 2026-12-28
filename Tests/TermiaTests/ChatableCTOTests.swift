@@ -458,6 +458,7 @@ final class ChatableCTOTests: XCTestCase {
             "worker_id": workerIDStr,
         ])
         XCTAssertEqual(read["status"] as? String, "done")
+        XCTAssertEqual(read["lifecycle"] as? String, "closed")
         XCTAssertEqual(read["conversation_id"] as? String, "c-1")
         XCTAssertEqual(read["last_summary"] as? String, "Feature OK.")
 
@@ -468,6 +469,7 @@ final class ChatableCTOTests: XCTestCase {
             "prompt": "Ajuste le style",
         ])
         XCTAssertEqual(resumed["status"] as? String, "running")
+        XCTAssertEqual(resumed["lifecycle"] as? String, "active")
         XCTAssertEqual(client.turns.count, 2)
         XCTAssertEqual(client.turns[1].request.conversationID, "c-1")
 
@@ -477,6 +479,7 @@ final class ChatableCTOTests: XCTestCase {
             "worker_id": workerIDStr,
         ])
         XCTAssertEqual(stopped["status"] as? String, "cancelled")
+        XCTAssertEqual(stopped["lifecycle"] as? String, "attention")
 
         let removed = try await controller.performControl("mimpli_cto_worker_remove", arguments: [
             "tab_id": tabIDStr,
@@ -886,7 +889,7 @@ final class ChatableCTOTests: XCTestCase {
         let view = ChatableView(state: tab, connection: nil, transcriptStore: store, agentClient: client)
 
         XCTAssertEqual(view.state.screenAccessMode, .off)
-        XCTAssertFalse(view.screenAccessButton.isHidden)
+        XCTAssertNotNil(view.makeCTOSettingsController().screen)
 
         // Turn 0 with screen access off -> no Peekaboo directive
         view.submit(prompt: "Salut")

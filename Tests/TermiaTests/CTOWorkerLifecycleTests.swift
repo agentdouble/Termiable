@@ -1,0 +1,459 @@
+import AgentsCore
+import AppKit
+import RemoteSSH
+import XCTest
+@testable import ChatableModule
+
+private final class StubAgentClient: ChatableAgentRunning, @unchecked Sendable {
+    final class Handle: ChatableTurnHandle, @unchecked Sendable {
+        private(set) var cancelled = false
+        private(set) var detached = false
+        func cancel() { cancelled = true }
+        func detach() { detached = true }
+    }
+    struct Turn {
+        let request: ChatableTurnRequest
+        let handle = Handle()
+        let onUpdate: @Sendable (ChatableStreamUpdate) -> Void
+        let onComplete: @Sendable (ChatableTurnOutcome) -> Void
+    }
+    private(set) var turns: [Turn] = []
+
+    func runTurn(
+        _ request: ChatableTurnRequest,
+        onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
+        onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
+    ) -> ChatableTurnHandle {
+        let turn = Turn(request: request, onUpdate: onUpdate, onComplete: onComplete)
+        turns.append(turn)
+        return turn.handle
+    }
+}
+
+@MainActor
+final class CTOWorkerLifecycleTests: XCTestCase {
+    private func makeRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cto-lifecycle-\(UUID())").resolvingSymlinksInPath()
+        for name in ["app", "bin"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    private func makeManager(_ client: ChatableAgentRunning, connection: SSHConnection? = nil, workers: [CTOWorkerRecord] = []) throws -> CTOWorkerManager {
+        CTOWorkerManager(tabID: UUID(), rootDirectory: try makeRoot().path, connection: connection, agentClient: client, initialWorkers: workers)
+    }
+
+    private func makeView(workers: [CTOWorkerRecord] = [], mode: ChatableMode = .cto) throws -> (ChatableView, StubAgentClient, ChatableTranscriptStore) {
+        _ = NSApplication.shared
+        let root = try makeRoot()
+        let store = ChatableTranscriptStore(url: root.appendingPathComponent("transcript.json"))
+        if !workers.isEmpty { try store.save(ChatableTranscriptDocument(ctoWorkers: workers)) }
+        let client = StubAgentClient()
+        let view = ChatableView(
+            state: ChatableTabState(directory: root.path, agent: .claude, mode: mode),
+            connection: nil, transcriptStore: store, agentClient: client
+        )
+        view.ctoCompletionDebounceInterval = 60
+        return (view, client, store)
+    }
+
+    private func spawn(_ manager: CTOWorkerManager, _ name: String) throws -> CTOWorkerRecord {
+        try manager.spawnWorker(.init(name: name, path: "app", prompt: "Tâche \(name)", agent: .claude))
+    }
+
+    /// Updates and outcomes reach the main queue asynchronously.
+    private func settle(_ seconds: TimeInterval = 0.05) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+    private func waitUntil(_ timeout: TimeInterval = 6, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { settle(0.02) }
+        return condition()
+    }
+
+    private func record(_ name: String, _ status: CTOWorkerStatus, closedAt: Date? = nil, conversation: String? = "c") -> CTOWorkerRecord {
+        CTOWorkerRecord(
+            name: name, agent: .claude, relativePath: "app", directory: "/tmp/app", conversationID: conversation, status: status,
+            lastSummary: status == .done ? "## Résultat\nTout est prêt." : "", lastError: status == .error ? "Quota atteint" : nil,
+            turns: [CTOWorkerTurn(prompt: "Tâche \(name)")], closedAt: closedAt
+        )
+    }
+
+    // MARK: Closing
+
+    func testSuccessClosesTheWorkerWhileFailureAndStopWaitForTheUser() throws {
+        let client = StubAgentClient()
+        let manager = try makeManager(client)
+        let done = try spawn(manager, "a"), failed = try spawn(manager, "b"), stopped = try spawn(manager, "c")
+        XCTAssertEqual(manager.workers.map(\.lifecycle), [.active, .active, .active])
+        XCTAssertThrowsError(try manager.closeWorker(id: done.id)) {
+            XCTAssertEqual($0 as? CTOWorkerError, .cannotCloseRunningWorker("a"))
+        }
+
+        client.turns[0].onComplete(.success(.init(conversationID: "c-a", responseText: "Fait")))
+        client.turns[1].onComplete(.failure("Quota atteint"))
+        try manager.stopWorker(id: stopped.id)
+        settle()
+        XCTAssertEqual(manager.workers.map(\.lifecycle), [.closed, .attention, .attention])
+        XCTAssertNotNil(manager.worker(id: done.id)?.closedAt)
+        XCTAssertEqual(manager.workers.open.map(\.name), ["b", "c"])
+        XCTAssertTrue(client.turns[2].handle.cancelled)
+
+        var persisted = 0
+        manager.onWorkersChanged = { _, persist in persisted += persist ? 1 : 0 }
+        try manager.closeWorker(id: failed.id)
+        try manager.closeWorker(id: stopped.id)
+        XCTAssertEqual(persisted, 2)
+        XCTAssertEqual(manager.workers.closedByDate.map(\.name), ["c", "b", "a"])
+        XCTAssertEqual(manager.worker(id: failed.id)?.status, .error, "Closing keeps how it ended")
+
+        let running = try spawn(manager, "d")
+        manager.removeClosedWorkers()
+        XCTAssertEqual(manager.workers.map(\.id), [running.id])
+    }
+
+    // MARK: Relaunching
+
+    func testRelaunchReusesTheConversationAndMakesTheWorkerActiveAgain() throws {
+        let client = StubAgentClient()
+        let manager = try makeManager(client)
+        let worker = try spawn(manager, "a")
+        client.turns[0].onComplete(.success(.init(conversationID: "session-42", responseText: "Fait")))
+        settle()
+
+        let relaunched = try manager.relaunchWorker(id: worker.id, followUp: "  Passe le bouton en bleu ")
+        XCTAssertEqual(relaunched.lifecycle, .active)
+        XCTAssertNil(relaunched.closedAt)
+        XCTAssertEqual(client.turns[1].request.conversationID, "session-42")
+        XCTAssertEqual(client.turns[1].request.directory, worker.directory)
+        XCTAssertEqual(client.turns[1].request.prompt, "Passe le bouton en bleu")
+        XCTAssertThrowsError(try manager.relaunchWorker(id: worker.id))
+
+        client.turns[1].onComplete(.success(.init(conversationID: "session-42", responseText: "Bleu")))
+        settle()
+        XCTAssertEqual(manager.worker(id: worker.id)?.lifecycle, .closed)
+        try manager.relaunchWorker(id: worker.id)
+        XCTAssertTrue(client.turns[2].request.prompt.hasPrefix("Reprends cette tâche"))
+        XCTAssertEqual(client.turns[2].request.conversationID, "session-42")
+    }
+
+    func testRelaunchWithoutConversationSendsTheTaskAgain() throws {
+        let client = StubAgentClient()
+        let manager = try makeManager(client)
+        let worker = try spawn(manager, "a")
+        client.turns[0].onComplete(.failure("CLI introuvable"))
+        settle()
+        try manager.relaunchWorker(id: worker.id)
+        XCTAssertNil(client.turns[1].request.conversationID)
+        XCTAssertEqual(client.turns[1].request.prompt, "Tâche a")
+    }
+
+    func testRelaunchNeverFallsBackToAnotherMachine() throws {
+        var worker = record("distant", .done)
+        worker.connectionID = UUID()
+        worker.connectionName = "radis"
+        let client = StubAgentClient()
+        let manager = try makeManager(client, workers: [worker])
+        XCTAssertThrowsError(try manager.relaunchWorker(id: worker.id)) {
+            XCTAssertEqual($0 as? CTOWorkerError, .missingSSHConnection("radis"))
+        }
+        XCTAssertTrue(client.turns.isEmpty)
+        XCTAssertEqual(manager.worker(id: worker.id)?.lifecycle, .closed)
+    }
+
+    // MARK: Persistence
+
+    func testWorkersSavedBeforeClosingExistedAreSortedCorrectly() throws {
+        func legacy(_ status: String) -> String {
+            """
+            {"id":"\(UUID())","name":"\(status)","agent":"claude","relativePath":"app","directory":"/tmp/app","status":"\(status)",
+            "conversationID":"c","lastSummary":"","turns":[],"createdAt":0,"updatedAt":0}
+            """
+        }
+        let json = "[" + ["done", "error", "cancelled", "running"].map(legacy).joined(separator: ",") + "]"
+        let old = try JSONDecoder().decode([CTOWorkerRecord].self, from: Data(json.utf8))
+        let manager = try makeManager(StubAgentClient(), workers: old)
+        XCTAssertEqual(manager.workers.map(\.lifecycle), [.closed, .attention, .attention, .attention])
+        XCTAssertEqual(manager.runningCount, 0)
+        XCTAssertEqual(manager.workers[3].lastError, "Interrompu lors de la fermeture précédente.")
+    }
+
+    func testClosingSurvivesARelaunchOfTheApp() throws {
+        let (view, client, store) = try makeView()
+        let worker = try view.ctoSpawnWorker(.init(name: "a", path: "app", prompt: "Go", agent: .claude))
+        client.turns[0].onComplete(.failure("Quota"))
+        settle()
+        try view.ctoCloseWorker(id: worker.id)
+
+        let reopened = ChatableView(state: view.state, connection: nil, transcriptStore: store, agentClient: client)
+        XCTAssertEqual(reopened.ctoListWorkers().map(\.lifecycle), [.closed])
+        XCTAssertTrue(reopened.activeWorkersBar.isHidden)
+        XCTAssertEqual(reopened.closedWorkersButton.title, "Terminés (1)")
+
+        // Opening an older conversation keeps the tab's workers on disk too.
+        reopened.restoreConversation(.init(id: UUID(), directory: "/tmp", title: "Ancienne", agent: .claude, conversationIDs: [:], messages: [], updatedAt: Date()))
+        XCTAssertEqual(store.load().ctoWorkers?.map(\.id), [worker.id])
+    }
+
+    // MARK: Processes
+
+    private func makeCLI(_ script: String) throws -> (manager: CTOWorkerManager, pidFile: URL) {
+        let root = try makeRoot()
+        let cli = root.appendingPathComponent("bin/claude"), pidFile = root.appendingPathComponent("pid")
+        try "#!/bin/sh\necho $$ > '\(pidFile.path).tmp'; mv '\(pidFile.path).tmp' '\(pidFile.path)'\n\(script)\n".write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+        return (CTOWorkerManager(tabID: UUID(), rootDirectory: root.path, connection: nil, agentClient: ChatableCLIClient(resolveExecutable: { _ in cli })), pidFile)
+    }
+
+    private func pid(in file: URL) throws -> pid_t {
+        XCTAssertTrue(waitUntil { FileManager.default.fileExists(atPath: file.path) })
+        return try XCTUnwrap(pid_t(String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
+    private func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
+
+    func testNoProcessIsLeftOnceTheWorkerIsDoneOrFailed() throws {
+        let result = #"{"type":"result","subtype":"success","is_error":false,"result":"Fait","session_id":"s-1"}"#
+        for (script, status) in [("echo '\(result)'", CTOWorkerStatus.done), ("echo Quota >&2; exit 3", .error)] {
+            let (manager, pidFile) = try makeCLI(script)
+            let worker = try spawn(manager, "a")
+            let pid = try pid(in: pidFile)
+            XCTAssertTrue(waitUntil { manager.worker(id: worker.id)?.status == status })
+            XCTAssertFalse(isAlive(pid))
+        }
+    }
+
+    func testStoppingKillsEvenAProcessThatIgnoresTermination() throws {
+        let (manager, pidFile) = try makeCLI("trap '' TERM HUP\nwhile :; do sleep 0.1; done")
+        let worker = try spawn(manager, "a")
+        let pid = try pid(in: pidFile)
+        XCTAssertTrue(isAlive(pid))
+        try manager.stopWorker(id: worker.id)
+        XCTAssertEqual(manager.worker(id: worker.id)?.lifecycle, .attention)
+        XCTAssertTrue(waitUntil { !isAlive(pid) })
+    }
+
+    func testQuittingStopsLocalWorkersAndFollowsRemoteOnesAgain() throws {
+        let connection = SSHConnection(name: "radis", host: "radis.example")
+        let client = StubAgentClient()
+        let manager = try makeManager(client)
+        let local = try spawn(manager, "local")
+        var remote = record("distant", .cancelled)
+        remote.connectionID = connection.id
+        remote.connectionName = connection.name
+        let both = try makeManager(client, workers: [remote])
+        both.connectionResolver = { $0 == connection.id ? connection : nil }
+        try both.relaunchWorker(id: remote.id)
+        var saved: [CTOWorkerRecord] = []
+        both.onWorkersChanged = { workers, persist in if persist { saved = workers } }
+        client.turns[1].onUpdate(.remoteRunStarted(runID: "run-7"))
+        settle()
+        XCTAssertEqual(saved.first?.remoteRunID, "run-7")
+
+        manager.suspendAll()
+        both.suspendAll()
+        XCTAssertTrue(client.turns[0].handle.cancelled)
+        XCTAssertEqual(manager.worker(id: local.id)?.lifecycle, .attention)
+        XCTAssertTrue(client.turns[1].handle.detached)
+        XCTAssertFalse(client.turns[1].handle.cancelled)
+
+        let stored = try JSONDecoder().decode([CTOWorkerRecord].self, from: JSONEncoder().encode(saved))
+        let reopened = try makeManager(client, workers: stored)
+        reopened.connectionResolver = both.connectionResolver
+        XCTAssertEqual(reopened.runningCount, 1)
+        reopened.reattachRemoteRuns()
+        XCTAssertEqual(client.turns[2].request.runID, "run-7")
+        XCTAssertEqual(client.turns[2].request.connection?.id, connection.id)
+        client.turns[2].onComplete(.success(.init(conversationID: "c", responseText: "Fini à distance")))
+        settle()
+        XCTAssertEqual(reopened.workers.first?.lifecycle, .closed)
+        XCTAssertNil(reopened.workers.first?.remoteRunID)
+
+        // The machine was removed meanwhile: nothing to follow, the user is told.
+        let orphan = try makeManager(client, workers: stored)
+        orphan.reattachRemoteRuns()
+        XCTAssertEqual(orphan.workers.first?.lifecycle, .attention)
+        XCTAssertEqual(client.turns.count, 3)
+    }
+
+    // MARK: Orchestrator context
+
+    func testContextSeparatesActiveWorkersFromClosedOnes() throws {
+        let workers = [record("actif", .running), record("fini", .done), record("raté", .error), record("classé", .error, closedAt: Date())]
+        let roster = CTOPromptBuilder.formatWorkerRoster(workers)
+        let order = try ["Agents en cours", "**actif**", "Agents en erreur ou arrêtés", "**raté**", "Agents clôturés", "**classé**", "**fini**"].map {
+            try XCTUnwrap(roster.range(of: $0), "\($0) manque").lowerBound
+        }
+        XCTAssertEqual(order, order.sorted())
+        for worker in workers { XCTAssertTrue(roster.contains(worker.id.uuidString)) }
+
+        let idle = CTOPromptBuilder.formatWorkerRoster([record("fini", .done)])
+        XCTAssertTrue(idle.contains("Agents en cours : aucun."))
+        for remote in [false, true] {
+            let prompt = CTOPromptBuilder.systemInstructions(tabID: UUID(), rootDirectory: "/tmp", projects: [], workers: workers, isRemoteSSH: remote)
+            XCTAssertTrue(prompt.contains(roster))
+            XCTAssertTrue(prompt.contains("ne le présente jamais comme actif"))
+            XCTAssertTrue(prompt.contains("même clôturé"))
+        }
+        XCTAssertTrue(CTOPromptBuilder.workerCompletionPrompt(completedWorkers: [workers[1]], allWorkers: workers, tabID: UUID()).contains("clôturé, reprenable"))
+    }
+
+    // MARK: Interface
+
+    func testBarOnlyShowsOpenWorkersAndDisappearsWithTheLastOne() throws {
+        let (view, client, _) = try makeView()
+        XCTAssertTrue(view.activeWorkersBar.isHidden)
+        XCTAssertTrue(view.closedWorkersButton.isHidden)
+        for name in ["a", "b"] { try view.ctoSpawnWorker(.init(name: name, path: "app", prompt: "Go", agent: .claude)) }
+        XCTAssertEqual(view.activeWorkersBar.cards.map(\.worker.name), ["a", "b"])
+
+        let card = view.activeWorkersBar.cards[0]
+        client.turns[0].onUpdate(.activity("Lecture de App.swift"))
+        settle(0.2)
+        XCTAssertTrue(view.activeWorkersBar.cards[0] === card, "A live update must not replace the card under the pointer")
+        XCTAssertEqual(card.worker.headline, "app · Lecture de App.swift")
+        XCTAssertFalse(card.stopButton.isHidden)
+        XCTAssertTrue(card.closeButton.isHidden)
+
+        client.turns[0].onComplete(.success(.init(conversationID: "c-a", responseText: "Fait")))
+        settle()
+        XCTAssertEqual(view.activeWorkersBar.cards.map(\.worker.name), ["b"])
+        XCTAssertEqual(view.closedWorkersButton.title, "Terminés (1)")
+        XCTAssertFalse(view.closedWorkersButton.isHidden)
+
+        let failing = view.activeWorkersBar.cards[0]
+        client.turns[1].onComplete(.failure("Quota atteint"))
+        settle()
+        XCTAssertEqual(failing.worker.headline, "app · Quota atteint")
+        XCTAssertTrue(failing.stopButton.isHidden)
+        failing.closeButton.performClick(nil)
+        XCTAssertTrue(view.activeWorkersBar.isHidden)
+        XCTAssertEqual(view.closedWorkersButton.title, "Terminés (2)")
+    }
+
+    func testRelaunchingFromTheBarAndRemovingFromTheHistory() throws {
+        let done = record("fini", .done), failed = record("raté", .error)
+        let (view, client, store) = try makeView(workers: [done, failed])
+        view.activeWorkersBar.cards[0].relaunchButton.performClick(nil)
+        XCTAssertEqual(client.turns[0].request.conversationID, "c")
+        XCTAssertEqual(view.programStatus?.state, .working)
+
+        try view.ctoRelaunchWorker(id: done.id, followUp: "Ajuste le titre")
+        XCTAssertEqual(view.activeWorkersBar.cards.map(\.worker.name), ["fini", "raté"])
+        XCTAssertTrue(view.closedWorkersButton.isHidden)
+        client.turns[1].onComplete(.success(.init(conversationID: "c", responseText: "Ok")))
+        settle()
+        view.ctoRemoveClosedWorkers()
+        XCTAssertEqual(store.load().ctoWorkers?.map(\.id), [failed.id])
+    }
+
+    func testClosedListActsOnItsWorkersAndConfirmsBeforeClearing() throws {
+        _ = NSApplication.shared
+        let old = record("ancien", .done, closedAt: Date(timeIntervalSinceNow: -7200)), recent = record("récent", .error, closedAt: Date())
+        let controller = CTOClosedWorkersController(workers: [old, record("actif", .running), recent])
+        var events: [String] = []
+        controller.onSelect = { events.append("voir \($0.name)") }
+        controller.onRelaunch = { events.append("relancer \($0 == recent.id)") }
+        controller.onRemove = { events.append("supprimer \($0 == old.id)") }
+        controller.onRemoveAll = { events.append("tout") }
+        _ = controller.view
+        XCTAssertEqual(controller.rows.count, 2)
+        XCTAssertTrue(controller.rows[0].accessibilityPerformPress())
+        controller.rows[0].relaunchButton.performClick(nil)
+        controller.rows[1].removeButton.performClick(nil)
+        controller.clearButton.performClick(nil)
+        XCTAssertEqual(events, ["voir récent", "relancer true", "supprimer true"])
+        controller.clearButton.performClick(nil)
+        XCTAssertEqual(events.last, "tout")
+        controller.update(workers: [old])
+        XCTAssertEqual(controller.rows.count, 1)
+        XCTAssertEqual(old.headline, "app · Tout est prêt.", "The summary skips Markdown headings")
+    }
+
+    func testInspectorOffersWhatTheStateAllows() throws {
+        _ = NSApplication.shared
+        let controller = CTOWorkerInspectorController(worker: record("a", .running))
+        _ = controller.view
+        func visible() -> [Bool] {
+            [controller.stopButton, controller.closeButton, controller.relaunchButton, controller.removeButton].map { !$0.isHiddenOrHasHiddenAncestor }
+        }
+        XCTAssertEqual(visible(), [true, false, false, false])
+        controller.update(worker: record("a", .error))
+        XCTAssertEqual(visible(), [false, true, true, true])
+        controller.update(worker: record("a", .done))
+        XCTAssertEqual(visible(), [false, false, true, true])
+        var sent: String?
+        controller.onRelaunch = { sent = $1 }
+        controller.followUpField.stringValue = "Ajoute un test"
+        controller.relaunchButton.performClick(nil)
+        XCTAssertEqual(sent, "Ajoute un test")
+    }
+
+    func testCTOHeaderKeepsOnlyTheEverydayControls() throws {
+        let (view, _, _) = try makeView()
+        XCTAssertNil(view.agentSelector.superview, "Technical settings live in the popover")
+        XCTAssertNil(view.historyButton.superview)
+        XCTAssertNotNil(view.voiceModeButton.superview)
+        XCTAssertEqual(view.settingsPill.title, "Claude")
+        XCTAssertTrue(view.settingsPill.marks.isEmpty)
+        XCTAssertEqual(view.makeMoreMenu().items.map(\.title), ["Nouvelle discussion", "Historique", "Reprendre dans un terminal"])
+
+        view.setCTOWorkerSettings(.init(agent: .codex, isDynamic: true))
+        view.setCTOScreenAccessMode(.control)
+        XCTAssertEqual(view.settingsPill.marks.map(\.symbol), ["sparkles", "display"])
+        XCTAssertEqual(view.settingsPill.toolTip, "Orchestrateur : Claude\nWorkers : Codex, mode dynamique\nÉcran : voir et contrôler")
+
+        let settings = view.makeCTOSettingsController()
+        _ = settings.view
+        for control in [view.agentSelector, view.modelSelector, view.effortSelector, settings.workers.agentPopup, settings.screen?.modeControl] {
+            XCTAssertTrue(try XCTUnwrap(control).isDescendant(of: settings.view))
+        }
+        XCTAssertEqual(settings.screen?.modeControl.selectedSegment, 2)
+
+        let (direct, _, _) = try makeView(mode: .direct)
+        XCTAssertNotNil(direct.agentSelector.superview)
+        XCTAssertNotNil(direct.historyButton.superview)
+        XCTAssertNil(direct.settingsPill.superview)
+    }
+
+    /// Writes PNGs in both appearances when `CTO_SNAPSHOT_DIR` is set, for a visual check without launching the app.
+    func testRenderSnapshots() throws {
+        guard let directory = ProcessInfo.processInfo.environment["CTO_SNAPSHOT_DIR"] else { throw XCTSkip("CTO_SNAPSHOT_DIR absent.") }
+        var running = record("Refonte de l’en-tête", .done)
+        let workers = [record("Traduction", .done), record("Audit des dépendances", .error, closedAt: Date(timeIntervalSinceNow: -5400)), record("Migration", .error)]
+        for (name, appearance) in [("clair", NSAppearance.Name.aqua), ("sombre", .darkAqua)] {
+            NSApplication.shared.appearance = NSAppearance(named: appearance)
+            func write(_ view: NSView, _ file: String, size: NSSize? = nil) throws {
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: size ?? view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = view
+                window.setContentSize(size ?? view.fittingSize)
+                view.layoutSubtreeIfNeeded()
+                settle(0.3)
+                let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(file)-\(name).png"))
+                window.contentView = nil
+            }
+            let (view, client, _) = try makeView(workers: workers)
+            view.setCTOWorkerSettings(.init(agent: .codex, isDynamic: true))
+            view.setCTOScreenAccessMode(.viewOnly)
+            for task in ["Refonte de l’en-tête", "Tests du moteur vocal"] {
+                running = try view.ctoSpawnWorker(.init(name: task, path: "app", prompt: "Simplifie l’en-tête et garde les contrôles du quotidien.", agent: .claude))
+            }
+            client.turns[0].onUpdate(.activity("Modification de ChatableView.swift"))
+            client.turns[1].onUpdate(.activity("swift test --filter CTOVoiceEngineTests"))
+            settle(0.2)
+            try write(view, "onglet", size: NSSize(width: 980, height: 560))
+            try write(view, "onglet-etroit", size: NSSize(width: 460, height: 420))
+            let (idle, _, _) = try makeView(workers: Array(workers.prefix(2)))
+            try write(idle, "repos", size: NSSize(width: 980, height: 420))
+            try write(view.makeCTOSettingsController().view, "reglages")
+            try write(CTOClosedWorkersController(workers: view.ctoListWorkers() + [record("Export", .cancelled, closedAt: Date(timeIntervalSinceNow: -90_000))]).view, "termines")
+            try write(CTOWorkerInspectorController(worker: record("Migration", .error)).view, "detail", size: CTOWorkerInspectorController.size)
+            try write(CTOWorkerInspectorController(worker: running).view, "detail-en-cours", size: CTOWorkerInspectorController.size)
+        }
+        NSApplication.shared.appearance = nil
+    }
+}

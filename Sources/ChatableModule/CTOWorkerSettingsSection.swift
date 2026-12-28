@@ -2,11 +2,10 @@ import AgentsCore
 import AppKit
 import AppUI
 
-/// Agent, dynamic mode, and either the fixed model/effort or the grid the dynamic mode follows.
-final class CTOWorkerSettingsPopoverController: NSViewController {
-    static let width: CGFloat = 340
-
+/// Workers section of the CTO settings: agent, dynamic mode, then the fixed model/effort or the grid the dynamic mode follows.
+final class CTOWorkerSettingsController: NSViewController {
     var onChange: ((CTOWorkerSettings) -> Void)?
+    var onLayoutChange: (() -> Void)?
 
     private(set) var settings: CTOWorkerSettings
     private var snapshots: [SessionAgent: ChatableAgentConfigSnapshot]
@@ -15,8 +14,8 @@ final class CTOWorkerSettingsPopoverController: NSViewController {
     let dynamicSwitch = NSSwitch()
     let modelPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let effortPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
-    private lazy var modelRow = row("Modèle", modelPopup)
-    private lazy var effortRow = row("Effort", effortPopup)
+    private lazy var modelRow = CTOSettingsRow.make("Modèle", modelPopup)
+    private lazy var effortRow = CTOSettingsRow.make("Effort", effortPopup)
     let profileGrid = NSStackView()
     private let stack = NSStackView()
 
@@ -30,7 +29,6 @@ final class CTOWorkerSettingsPopoverController: NSViewController {
 
     override func loadView() {
         let root = NSView()
-        WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
         view = root
 
         configure(agentPopup, label: "Agent des workers", id: "agent", action: #selector(agentChanged))
@@ -46,22 +44,20 @@ final class CTOWorkerSettingsPopoverController: NSViewController {
 
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = CTOSettingsRow.spacing
         stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(stack)
-        let title = WorkspaceTheme.label("Agents workers", size: 13.5, color: WorkspaceTheme.text, weight: .semibold)
-        stack.addArrangedSubview(title)
-        for section in [row("Agent", agentPopup), row("Mode dynamique", dynamicSwitch), modelRow, effortRow, profileGrid] {
+        stack.addArrangedSubview(CTOSettingsRow.title("Agents workers"))
+        for section in [CTOSettingsRow.make("Agent", agentPopup), CTOSettingsRow.make("Mode dynamique", dynamicSwitch), modelRow, effortRow, profileGrid] {
             stack.addArrangedSubview(section)
             section.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: Self.width),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: root.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         render()
     }
@@ -97,8 +93,7 @@ final class CTOWorkerSettingsPopoverController: NSViewController {
                 addProfiles(for: agent, showsAgent: settings.agent == nil)
             }
         }
-        view.layoutSubtreeIfNeeded()
-        preferredContentSize = view.fittingSize
+        onLayoutChange?()
     }
 
     private func addProfiles(for agent: SessionAgent, showsAgent: Bool) {
@@ -113,7 +108,7 @@ final class CTOWorkerSettingsPopoverController: NSViewController {
                 size: 11.5, color: WorkspaceTheme.text, weight: .regular
             )
             value.lineBreakMode = .byTruncatingMiddle
-            let line = row(profile.complexity.title, value)
+            let line = CTOSettingsRow.make(profile.complexity.title, value)
             profileGrid.addArrangedSubview(line)
             line.widthAnchor.constraint(equalTo: profileGrid.widthAnchor).isActive = true
         }
@@ -124,17 +119,6 @@ final class CTOWorkerSettingsPopoverController: NSViewController {
         control.setAccessibilityIdentifier("chatable.cto.workers.\(id)")
         control.target = self
         control.action = action
-    }
-
-    private func row(_ title: String, _ control: NSView) -> NSView {
-        let label = WorkspaceTheme.label(title, size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let row = NSStackView(views: [label, NSView(), control])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        return row
     }
 
     private func commit(_ change: (inout CTOWorkerSettings) -> Void) {

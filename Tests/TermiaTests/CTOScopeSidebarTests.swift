@@ -170,9 +170,9 @@ final class CTOScopeSidebarTests: XCTestCase {
 
     // MARK: Header
 
-    @MainActor func testFolderBadgeIsAButtonOnlyWithAnAction() {
+    @MainActor func testHeaderPillIsAButtonOnlyWithAnAction() {
         _ = NSApplication.shared
-        let badge = ChatFolderBadge(symbol: "folder")
+        let badge = ChatHeaderPill(symbol: "folder")
         badge.title = "Pilotage"
         let staticWidth = badge.fittingSize.width
         XCTAssertFalse(badge.accessibilityPerformPress())

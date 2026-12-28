@@ -143,6 +143,10 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
     public var turns: [CTOWorkerTurn]
     public let createdAt: Date
     public var updatedAt: Date
+    /// When the worker was put away, on success or by the user. Relaunching clears it.
+    public var closedAt: Date?
+    /// Detached run in progress on an SSH machine, kept so a relaunched Termiable can follow it again.
+    public var remoteRunID: String?
 
     public init(
         id: UUID = UUID(),
@@ -166,7 +170,9 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         usage: ChatableUsageSummary? = nil,
         turns: [CTOWorkerTurn] = [],
         createdAt: Date = Date(),
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        closedAt: Date? = nil,
+        remoteRunID: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -190,6 +196,8 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         self.turns = turns
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.closedAt = closedAt
+        self.remoteRunID = remoteRunID
     }
 
     public var effectiveDirectory: String {
@@ -209,6 +217,7 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
             "relative_path": relativePath,
             "directory": effectiveDirectory,
             "status": status.rawValue,
+            "lifecycle": lifecycle.rawValue,
             "resumable": isResumable,
             "turn_count": turns.count,
         ]
@@ -818,10 +827,9 @@ public enum CTOPromptBuilder {
             sections.append("[Dossiers supplémentaires autorisés (locaux & SSH)]\n\(formatTargetsList(targets))")
         }
         if !workers.isEmpty {
-            let roster = formatWorkerRoster(workers)
             sections.append("""
             [État actuel des agents CTO (tab_id=\(tabID.uuidString))]
-            \(roster)
+            \(formatWorkerRoster(workers))
             """)
         }
         guard !sections.isEmpty else { return userPrompt }
@@ -874,7 +882,7 @@ public enum CTOPromptBuilder {
               ```cto-action
               {"action":"spawn","name":"test1 · titre court","path":"test1",\(agentExample)"isolated":false,"prompt":"Instructions complètes..."}
               ```
-            - Reprendre un agent existant (conserve tout son historique et contexte) :
+            - Reprendre un agent existant, même clôturé (conserve tout son historique et contexte) :
               ```cto-action
               {"action":"send","worker_id":"<UUID>","prompt":"Ajustement demandé..."}
               ```
@@ -891,9 +899,9 @@ public enum CTOPromptBuilder {
             - Lancer un agent headless (non bloquant, retourne immédiatement le `worker_id`) :
               `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche","path":"test1",\(agentExample)"prompt":"Instructions complètes..."}'`
               Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle), `"target_id":"<UUID>"` (pour cibler un dossier local ou distant SSH supplémentaire configuré dans CTO).
-            - Reprendre un agent existant pour un changement ou une suite (réutilise sa conversation exacte) :
+            - Reprendre un agent existant, même clôturé, pour un changement ou une suite (réutilise sa conversation exacte) :
               `mimpli call cto_worker_send '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>","prompt":"Ajustement demandé..."}'`
-            - Lister tes agents et leurs statuts :
+            - Lister tes agents (`lifecycle` : `active` en cours, `attention` en erreur ou arrêté, `closed` clôturé) :
               `mimpli call cto_worker_list '{"tab_id":"\(tabID.uuidString)"}'`
             - Lire la sortie complète d’un agent :
               `mimpli call cto_worker_read '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>"}'`
@@ -937,12 +945,12 @@ public enum CTOPromptBuilder {
         Projets / sous-dossiers détectés dans le dossier principal :
         \(projectLines)\(targetsSection)
 
-        Agents workers existants :
+        Agents workers :
         \(workerSection)\(guideSection)
 
         Règles d’orchestration :
         1. L’utilisateur ne parle qu’à toi. Délègue les modifications de code, analyses longues et tâches par projet à des agents headless plutôt que tout modifier toi-même.
-        2. Si l’utilisateur demande un ajustement sur un travail déjà effectué par un worker, **reprends ce worker existant** avec son `worker_id` (`cto_worker_send` / `send`) au lieu d’en créer un nouveau.
+        2. Si l’utilisateur demande un ajustement sur un travail déjà effectué par un worker, **reprends ce worker existant** avec son `worker_id` (`cto_worker_send` / `send`) au lieu d’en créer un nouveau, même s’il est clôturé : le reprendre le repasse en cours. Un agent clôturé a terminé et n’a plus aucun processus ; ne le présente jamais comme actif.
         3. Quand plusieurs tâches doivent modifier le même dépôt Git en parallèle, passe `isolated: true` pour créer un worktree Git isolé par worker.
         4. Quand des agents tournent sur des sous-projets distincts, lance-les en parallèle.
         5. Quand Termiable te transmet un événement de fin d’agent, synthétise clairement le résultat à l’utilisateur (ce qui a été fait, vérifications, éventuelles erreurs ou actions restantes).
@@ -998,7 +1006,7 @@ public enum CTOPromptBuilder {
             var lines: [String] = [
                 "### \(worker.name)",
                 "- worker_id: `\(worker.id.uuidString)`",
-                "- agent: `\(worker.agent.rawValue)` | dossier: `\(worker.relativePath)` | statut: `\(worker.status.rawValue)`",
+                "- agent: `\(worker.agent.rawValue)` | dossier: `\(worker.relativePath)` | statut: `\(worker.status.rawValue)` (\(worker.lifecycle == .closed ? "clôturé, reprenable à la demande" : "arrêté, à reprendre ou à clôturer"))",
             ]
             if let branch = worker.worktreeBranch {
                 lines.append("- worktree Git: `\(branch)` (`\(worker.effectiveDirectory)`)")
@@ -1037,7 +1045,21 @@ public enum CTOPromptBuilder {
         }.joined(separator: "\n")
     }
 
+    /// Separates the workers really running from those put away, so CTO never reports a finished one as active.
     public static func formatWorkerRoster(_ workers: [CTOWorkerRecord]) -> String {
+        let closed = workers.closedByDate
+        var groups = ["Agents en cours : \(workers.filter(.active).isEmpty ? "aucun." : "")" + lines(workers.filter(.active))]
+        let attention = workers.filter(.attention)
+        if !attention.isEmpty {
+            groups.append("Agents en erreur ou arrêtés (aucun processus) :" + lines(attention))
+        }
+        if !closed.isEmpty {
+            groups.append("Agents clôturés (tâche finie, aucun processus, reprenables à la demande avec leur `worker_id`) :" + lines(closed))
+        }
+        return groups.joined(separator: "\n")
+    }
+
+    private static func lines(_ workers: [CTOWorkerRecord]) -> String {
         workers.map { w in
             var parts = [
                 "`\(w.id.uuidString)`",
@@ -1052,8 +1074,8 @@ public enum CTOPromptBuilder {
             if w.isResumable {
                 parts.append("reprise=oui")
             }
-            return "- " + parts.joined(separator: " · ")
-        }.joined(separator: "\n")
+            return "\n- " + parts.joined(separator: " · ")
+        }.joined()
     }
 }
 
