@@ -1,5 +1,6 @@
 import AppKit
 import AppUI
+import RemoteSSH
 
 /// Finished workers, most recent first: read again, put back to work, or forget.
 final class CTOClosedWorkersController: NSViewController {
@@ -7,6 +8,7 @@ final class CTOClosedWorkersController: NSViewController {
     var onRelaunch: ((UUID) -> Void)?
     var onRemove: ((UUID) -> Void)?
     var onRemoveAll: (() -> Void)?
+    var machineColor: ((CTOWorkerRecord) -> NSColor)?
 
     private static let width: CGFloat = 400
     private static let maxListHeight: CGFloat = 340
@@ -87,7 +89,12 @@ final class CTOClosedWorkersController: NSViewController {
     private func render() {
         rows.forEach { $0.removeFromSuperview() }
         rows = workers.map { worker in
-            let row = CTOClosedWorkerRow(worker: worker)
+            let color = machineColor?(worker) ?? WorkspaceMachineAccent.color(
+                forConnectionID: worker.connectionID,
+                name: worker.connectionName,
+                in: []
+            )
+            let row = CTOClosedWorkerRow(worker: worker, machineColor: color)
             row.onPress = { [weak self] in self?.onSelect?(worker) }
             row.onRelaunch = { [weak self] in self?.onRelaunch?(worker.id) }
             row.onRemove = { [weak self] in self?.onRemove?(worker.id) }
@@ -115,11 +122,23 @@ final class CTOClosedWorkerRow: CTOWorkerSurface {
     var onRelaunch: (() -> Void)?
     var onRemove: (() -> Void)?
 
+    private let machineAccentColor: NSColor
+    private let machineAccentBar = NSView()
     let relaunchButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Relancer", symbolSize: 11)
     let removeButton = WorkspaceButton(symbol: "trash", help: "Supprimer définitivement", symbolSize: 11)
 
-    init(worker: CTOWorkerRecord) {
+    init(worker: CTOWorkerRecord, machineColor: NSColor? = nil) {
+        self.machineAccentColor = machineColor ?? WorkspaceMachineAccent.color(
+            forConnectionID: worker.connectionID,
+            name: worker.connectionName,
+            in: []
+        )
         super.init(cornerRadius: 7)
+        machineAccentBar.translatesAutoresizingMaskIntoConstraints = false
+        machineAccentBar.wantsLayer = true
+        machineAccentBar.layer?.cornerRadius = 1.25
+        addSubview(machineAccentBar)
+
         let symbol: String
         switch worker.status {
         case .error: symbol = "exclamationmark.circle"
@@ -167,19 +186,40 @@ final class CTOClosedWorkerRow: CTOWorkerSurface {
         addSubview(row)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 44),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            machineAccentBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
+            machineAccentBar.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+            machineAccentBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
+            machineAccentBar.widthAnchor.constraint(equalToConstant: 2.5),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         toolTip = worker.metaParts.joined(separator: " · ")
         setAccessibilityLabel("\(worker.name), \(worker.statusTitle), \(worker.modelDisplay)")
         setAccessibilityChildren([relaunchButton, removeButton])
+        hoverChanged()
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func hoverChanged() {
-        WorkspaceTheme.fill(self, color: isHovered ? WorkspaceTheme.selected : .clear)
+        WorkspaceTheme.fill(
+            self,
+            color: WorkspaceMachineAccent.tintedSurface(
+                base: WorkspaceTheme.canvas,
+                accent: machineAccentColor,
+                nightFraction: isHovered ? 0.13 : 0.04,
+                dayFraction: isHovered ? 0.10 : 0.03
+            )
+        )
+        WorkspaceTheme.fill(
+            machineAccentBar,
+            color: WorkspaceMachineAccent.tintedBorder(
+                accent: machineAccentColor,
+                nightAlpha: isHovered ? 1.0 : 0.78,
+                dayAlpha: isHovered ? 1.0 : 0.82
+            )
+        )
     }
 
     @objc private func relaunchTapped() { onRelaunch?() }

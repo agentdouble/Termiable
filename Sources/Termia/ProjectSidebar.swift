@@ -165,8 +165,16 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
             }
         }
         agentsPanel.accentColorForConnection = { [weak self] connectionID in
-            guard let self, let connectionID else { return WorkspaceTheme.spark }
-            return WorkspaceMachineAccent.color(for: connectionID, in: document.connections)
+            guard let self else { return WorkspaceMachineAccent.local }
+            return WorkspaceMachineAccent.color(forConnectionID: connectionID, name: nil, in: document.connections)
+        }
+        agentsPanel.accentColorForItem = { [weak self] item in
+            guard let self else { return WorkspaceMachineAccent.local }
+            return WorkspaceMachineAccent.color(
+                forConnectionID: item.connectionID,
+                name: item.machineName,
+                in: document.connections
+            )
         }
         agentsPanel.onCollapsedChanged = { [weak self] collapsed in
             self?.applyAgentsPanelHeight()

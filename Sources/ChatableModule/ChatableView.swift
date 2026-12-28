@@ -22,7 +22,11 @@ public final class ChatableView: NSView {
     /// Optional provider supplying MimpliControl environment variables (`MIMPLI_CONTROL_CONFIG`, `PATH`, etc.) for local CTO runs.
     public var controlEnvironmentProvider: (() -> [String: String])?
     /// Providers for CTO folder/remote SSH scope management.
-    public var availableConnectionsProvider: (() -> [SSHConnection])?
+    public var availableConnectionsProvider: (() -> [SSHConnection])? {
+        didSet {
+            refreshWorkerMachineColors()
+        }
+    }
     public var availableProjectsProvider: (() -> [(name: String, path: String, connectionID: UUID?, connectionName: String?)])?
     public var onPickRemoteFolder: ((SSHConnection, @escaping (String) -> Void) -> Void)?
     /// Debounce interval before waking CTO when one or more headless workers finish.
@@ -1392,7 +1396,7 @@ public final class ChatableView: NSView {
                 view = makeMessageRow(content)
             }
             if let worker, let card = view as? CTOWorkerCardRowView {
-                card.update(worker: worker)
+                card.update(worker: worker, machineColor: machineAccentColor(for: worker))
                 activeWorkerCardRows[worker.id, default: []].append(card)
             }
             if content.isStreaming, let row = view as? ChatableMessageRowView {
@@ -1415,7 +1419,7 @@ public final class ChatableView: NSView {
 
     private static func spacing(after role: ChatableMessage.Role, before next: ChatableMessage.Role?) -> CGFloat {
         switch (role, next) {
-        case (.workerCard, .workerCard): return 16
+        case (.workerCard, .workerCard): return 22
         case (.system, _): return 14
         case (.assistant, _), (_, .user): return 34
         default: return 24
@@ -1423,7 +1427,7 @@ public final class ChatableView: NSView {
     }
 
     private func makeWorkerCard(_ worker: CTOWorkerRecord) -> CTOWorkerCardRowView {
-        let card = CTOWorkerCardRowView(worker: worker)
+        let card = CTOWorkerCardRowView(worker: worker, machineColor: machineAccentColor(for: worker))
         card.onInspect = { [weak self] latest, anchor in self?.presentWorkerInspector(for: latest, relativeTo: anchor) }
         card.onStop = { [weak self] id in _ = try? self?.ctoStopWorker(id: id) }
         card.onOpenInChatable = { [weak self] latest in self?.onOpenWorkerInChatable?(latest) }
@@ -2324,8 +2328,9 @@ public final class ChatableView: NSView {
         syncWorkerViews(workers)
         for worker in workers {
             if let cards = activeWorkerCardRows[worker.id] {
+                let color = machineAccentColor(for: worker)
                 for card in cards {
-                    card.update(worker: worker)
+                    card.update(worker: worker, machineColor: color)
                 }
             }
         }

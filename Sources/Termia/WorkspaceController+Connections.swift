@@ -88,6 +88,10 @@ extension WorkspaceController {
             detachSessionForRemovedConnection(run.record)
         }
         syncKanbanConnections()
+        for view in chatableViews.values {
+            view.refreshWorkerMachineColors()
+        }
+        sidebar.agentsPanel.refreshMachineColors()
         updateSidebar(selecting: sidebar.selection as AnyObject?)
         detail.settingsPanel.connectionsView.reload()
     }
@@ -156,6 +160,10 @@ extension WorkspaceController {
         }
 
         syncKanbanConnections()
+        for view in chatableViews.values {
+            view.refreshWorkerMachineColors()
+        }
+        sidebar.agentsPanel.refreshMachineColors()
         let nextSelection: AnyObject? = (wasActiveMachine || selectionWasRemoved)
             ? fallbackSelectionAfterMachineRemoval()
             : previousSelection

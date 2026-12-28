@@ -15,8 +15,10 @@ final class CTOWorkerCardRowView: NSView {
     var onOpenURL: ((URL) -> Void)?
 
     private(set) var worker: CTOWorkerRecord
+    private(set) var machineAccentColor: NSColor
     private static let textInset: CGFloat = 26
     private let hoverSurface = NSView()
+    private let machineAccentBar = NSView()
     private let sign = ActivitySignView()
     private let doneMark = NSImageView()
     private let titleLabel = WorkspaceTheme.label("", size: 13.5, weight: .semibold)
@@ -31,12 +33,17 @@ final class CTOWorkerCardRowView: NSView {
     private var isHovered = false { didSet { refreshHover() } }
     private var tracking: NSTrackingArea?
 
-    init(worker: CTOWorkerRecord) {
+    init(worker: CTOWorkerRecord, machineColor: NSColor? = nil) {
         self.worker = worker
+        self.machineAccentColor = machineColor ?? WorkspaceMachineAccent.color(
+            forConnectionID: worker.connectionID,
+            name: worker.connectionName,
+            in: []
+        )
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         buildLayout()
-        update(worker: worker)
+        update(worker: worker, machineColor: self.machineAccentColor)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -46,7 +53,13 @@ final class CTOWorkerCardRowView: NSView {
         hoverSurface.wantsLayer = true
         hoverSurface.layer?.cornerRadius = 12
         hoverSurface.layer?.cornerCurve = .continuous
+        hoverSurface.layer?.borderWidth = 1
         addSubview(hoverSurface)
+
+        machineAccentBar.translatesAutoresizingMaskIntoConstraints = false
+        machineAccentBar.wantsLayer = true
+        machineAccentBar.layer?.cornerRadius = 1.25
+        hoverSurface.addSubview(machineAccentBar)
 
         doneMark.image = WorkspaceTheme.symbol("checkmark", size: 11, weight: .semibold, color: .systemGreen)
         for mark in [sign, doneMark] {
@@ -105,6 +118,11 @@ final class CTOWorkerCardRowView: NSView {
             hoverSurface.topAnchor.constraint(equalTo: topAnchor, constant: -8),
             hoverSurface.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 8),
 
+            machineAccentBar.leadingAnchor.constraint(equalTo: hoverSurface.leadingAnchor, constant: 3.5),
+            machineAccentBar.topAnchor.constraint(equalTo: hoverSurface.topAnchor, constant: 10),
+            machineAccentBar.bottomAnchor.constraint(equalTo: hoverSurface.bottomAnchor, constant: -10),
+            machineAccentBar.widthAnchor.constraint(equalToConstant: 2.5),
+
             sign.leadingAnchor.constraint(equalTo: leadingAnchor),
             sign.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             doneMark.centerXAnchor.constraint(equalTo: sign.centerXAnchor),
@@ -132,8 +150,11 @@ final class CTOWorkerCardRowView: NSView {
         super.layout()
     }
 
-    func update(worker: CTOWorkerRecord) {
+    func update(worker: CTOWorkerRecord, machineColor: NSColor? = nil) {
         self.worker = worker
+        if let machineColor {
+            self.machineAccentColor = machineColor
+        }
 
         sign.sign = worker.sign
         doneMark.isHidden = worker.status != .done
@@ -143,7 +164,22 @@ final class CTOWorkerCardRowView: NSView {
         toolTip = worker.statusTitle
 
         let turnCount = worker.turns.count > 1 ? ["\(worker.turns.count) tours"] : []
-        metaLabel.stringValue = (worker.metaParts + turnCount).joined(separator: " · ")
+        let parts = worker.metaParts + turnCount
+        let metaText = parts.joined(separator: " · ")
+        if let machine = worker.connectionName?.nilIfBlank, let range = metaText.range(of: machine) {
+            let attributed = NSMutableAttributedString(string: metaText, attributes: [
+                .font: WorkspaceTheme.ui(11.5),
+                .foregroundColor: WorkspaceTheme.muted,
+            ])
+            let nsRange = NSRange(range, in: metaText)
+            attributed.addAttributes([
+                .foregroundColor: machineAccentColor,
+                .font: WorkspaceTheme.ui(11.5, weight: .medium),
+            ], range: nsRange)
+            metaLabel.attributedStringValue = attributed
+        } else {
+            metaLabel.stringValue = metaText
+        }
 
         noticeLabel.stringValue = worker.launchNotice ?? ""
         noticeLabel.isHidden = worker.launchNotice == nil
@@ -191,7 +227,31 @@ final class CTOWorkerCardRowView: NSView {
     }
 
     private func refreshHover() {
-        WorkspaceTheme.fill(hoverSurface, color: isHovered ? WorkspaceTheme.selected : .clear)
+        WorkspaceTheme.fill(
+            hoverSurface,
+            color: WorkspaceMachineAccent.tintedSurface(
+                base: WorkspaceTheme.canvas,
+                accent: machineAccentColor,
+                nightFraction: isHovered ? 0.12 : 0.055,
+                dayFraction: isHovered ? 0.095 : 0.045
+            )
+        )
+        WorkspaceTheme.setBorder(
+            hoverSurface,
+            color: WorkspaceMachineAccent.tintedBorder(
+                accent: machineAccentColor,
+                nightAlpha: isHovered ? 0.44 : 0.22,
+                dayAlpha: isHovered ? 0.36 : 0.18
+            )
+        )
+        WorkspaceTheme.fill(
+            machineAccentBar,
+            color: WorkspaceMachineAccent.tintedBorder(
+                accent: machineAccentColor,
+                nightAlpha: isHovered ? 1.0 : 0.82,
+                dayAlpha: isHovered ? 1.0 : 0.85
+            )
+        )
         // Faded rather than hidden: the room is kept, and VoiceOver still finds them.
         for button in [openChatableButton, openTerminalButton] { button.alphaValue = isHovered ? 1 : 0.35 }
     }

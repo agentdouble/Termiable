@@ -1,11 +1,38 @@
 import AgentsCore
 import AppKit
 import AppUI
+import RemoteSSH
 
 // MARK: - CTO Workers: active bar, closed list, inspector
 
 extension ChatableView {
+    func machineAccentColor(for worker: CTOWorkerRecord) -> NSColor {
+        WorkspaceMachineAccent.color(
+            forConnectionID: worker.connectionID,
+            name: worker.connectionName,
+            in: availableConnectionsProvider?() ?? []
+        )
+    }
+
+    public func refreshWorkerMachineColors() {
+        activeWorkersBar.refreshMachineColors()
+        for (workerID, cards) in activeWorkerCardRows {
+            guard let worker = ctoManager?.worker(id: workerID) else { continue }
+            let color = machineAccentColor(for: worker)
+            for card in cards {
+                card.update(worker: worker, machineColor: color)
+            }
+        }
+    }
+
     func configureActiveWorkersBar() {
+        activeWorkersBar.machineColor = { [weak self] worker in
+            self?.machineAccentColor(for: worker) ?? WorkspaceMachineAccent.color(
+                forConnectionID: worker.connectionID,
+                name: worker.connectionName,
+                in: []
+            )
+        }
         activeWorkersBar.onSelect = { [weak self] in self?.presentWorkerInspector(for: $0, relativeTo: $1) }
         activeWorkersBar.onStop = { [weak self] id in _ = try? self?.ctoStopWorker(id: id) }
         activeWorkersBar.onRelaunch = { [weak self] in self?.relaunchFromInterface($0) }
@@ -28,6 +55,13 @@ extension ChatableView {
     @objc func closedWorkersTapped() {
         activeClosedWorkersPopover?.close()
         let controller = CTOClosedWorkersController(workers: ctoListWorkers())
+        controller.machineColor = { [weak self] worker in
+            self?.machineAccentColor(for: worker) ?? WorkspaceMachineAccent.color(
+                forConnectionID: worker.connectionID,
+                name: worker.connectionName,
+                in: []
+            )
+        }
         controller.onSelect = { [weak self] worker in
             guard let self else { return }
             activeClosedWorkersPopover?.close()

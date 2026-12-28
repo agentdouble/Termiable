@@ -4,6 +4,7 @@ import AppUI
 import RemoteSSH
 import XCTest
 @testable import ChatableModule
+@testable import Termia
 
 private final class StubAgentClient: ChatableAgentRunning, @unchecked Sendable {
     final class Handle: ChatableTurnHandle, @unchecked Sendable {
@@ -621,6 +622,54 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             ])
             try write(cardContainer, "carte-preuves", size: NSSize(width: 520, height: 190))
             try write(CTOWorkerInspectorController(worker: withProof).view, "detail-preuves", size: CTOWorkerInspectorController.size)
+
+            // Multi-machine agent cards: Ce Mac (local) vs agentia vs windows in CTO bar, chat, and Agents sidebar.
+            let agentiaConn = SSHConnection(name: "agentia", host: "agentia.invalid")
+            let windowsConn = SSHConnection(name: "windows", host: "windows.invalid")
+            let snapshotConnections = [agentiaConn, windowsConn]
+            var localRunning = ran(record("Refonte cartes", .running), .claude, "claude-opus-5-6", "high")
+            localRunning.liveActivity = "Mise en couleur par machine"
+            var agentiaRunning = ran(record("Sync backend", .running), .codex, "gpt-6.2-sol", "medium")
+            agentiaRunning.connectionID = agentiaConn.id
+            agentiaRunning.connectionName = agentiaConn.name
+            agentiaRunning.liveActivity = "Déploiement service API"
+            var windowsRunning = ran(record("Build natif", .running), .agy, "gemini-4-neon-medium", nil)
+            windowsRunning.connectionID = windowsConn.id
+            windowsRunning.connectionName = windowsConn.name
+            windowsRunning.liveActivity = "Tests PowerShell SSH"
+            let multiWorkers = [localRunning, agentiaRunning, windowsRunning]
+
+            let multiRoot = try makeRoot()
+            let multiStore = ChatableTranscriptStore(url: multiRoot.appendingPathComponent("multi.json"))
+            var multiDoc = ChatableTranscriptDocument()
+            multiDoc.ctoWorkers = multiWorkers
+            multiDoc.messages = [
+                ChatableMessage(role: .user, text: "Lance les trois workers sur Ce Mac, agentia et windows."),
+            ] + multiWorkers.map {
+                ChatableMessage(role: .workerCard, agent: $0.agent, text: $0.name, workerID: $0.id)
+            }
+            try multiStore.save(multiDoc)
+            let multiView = ChatableView(
+                state: ChatableTabState(directory: multiRoot.path, agent: .claude, mode: .cto),
+                connection: nil,
+                transcriptStore: multiStore,
+                agentClient: StubAgentClient()
+            )
+            multiView.availableConnectionsProvider = { snapshotConnections }
+            try write(multiView, "machines-cto", size: NSSize(width: 920, height: 520))
+
+            let agentsPanel = SidebarAgentsPanel(frame: NSRect(x: 0, y: 0, width: 240, height: 150))
+            WorkspaceTheme.fill(agentsPanel, color: WorkspaceTheme.sidebar)
+            agentsPanel.accentColorForItem = { item in
+                WorkspaceMachineAccent.color(forConnectionID: item.connectionID, name: item.machineName, in: snapshotConnections)
+            }
+            let now = Date()
+            agentsPanel.update([
+                SidebarAgentItem(id: localRunning.id, sessionID: UUID(), agent: .claude, title: "Refonte cartes", subtitle: nil, machineName: nil, connectionID: nil, state: .working, stateChangedAt: now, isSelected: true, projectName: "termia", ctoTabID: multiView.state.id),
+                SidebarAgentItem(id: agentiaRunning.id, sessionID: UUID(), agent: .codex, title: "Sync backend", subtitle: nil, machineName: "agentia", connectionID: agentiaConn.id, state: .working, stateChangedAt: now.addingTimeInterval(-5), isSelected: false, projectName: "api", ctoTabID: multiView.state.id),
+                SidebarAgentItem(id: windowsRunning.id, sessionID: UUID(), agent: .agy, title: "Build natif", subtitle: nil, machineName: "windows", connectionID: windowsConn.id, state: .working, stateChangedAt: now.addingTimeInterval(-10), isSelected: false, projectName: "win", ctoTabID: multiView.state.id),
+            ])
+            try write(agentsPanel, "machines-agents", size: NSSize(width: 240, height: 145))
         }
         NSApplication.shared.appearance = nil
     }

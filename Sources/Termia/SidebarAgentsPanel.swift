@@ -93,6 +93,7 @@ final class SidebarAgentsPanel: NSView {
     var onSelectItem: ((SidebarAgentItem) -> Void)?
     var onCollapsedChanged: ((Bool) -> Void)?
     var accentColorForConnection: ((UUID?) -> NSColor)?
+    var accentColorForItem: ((SidebarAgentItem) -> NSColor)?
 
     private(set) var items: [SidebarAgentItem] = []
     var isCollapsed = false { didSet { if oldValue != isCollapsed { updateHeader() } } }
@@ -173,6 +174,26 @@ final class SidebarAgentsPanel: NSView {
         updateHeader()
     }
 
+    func refreshMachineColors() {
+        for row in rowViews {
+            row.accentColor = resolveAccentColor(for: row.item)
+        }
+    }
+
+    private func resolveAccentColor(for item: SidebarAgentItem) -> NSColor {
+        if let accentColorForItem {
+            return accentColorForItem(item)
+        }
+        if let accentColorForConnection {
+            return accentColorForConnection(item.connectionID)
+        }
+        return WorkspaceMachineAccent.color(
+            forConnectionID: item.connectionID,
+            name: item.machineName,
+            in: []
+        )
+    }
+
     @objc func toggleCollapsed() {
         guard !items.isEmpty else { return }
         isCollapsed.toggle()
@@ -199,7 +220,7 @@ final class SidebarAgentsPanel: NSView {
         }
         rowViews.removeAll(keepingCapacity: true)
         for item in Self.ordered(items) {
-            let accent = accentColorForConnection?(item.connectionID) ?? WorkspaceTheme.spark
+            let accent = resolveAccentColor(for: item)
             let row = SidebarAgentRowView(item: item, accentColor: accent)
             row.onSelect = { [weak self] in
                 if let onSelectItem = self?.onSelectItem {
@@ -286,7 +307,7 @@ final class SidebarAgentsHeader: NSButton {
 final class SidebarAgentRowView: NSView {
     let item: SidebarAgentItem
     var onSelect: (() -> Void)?
-    private let accentColor: NSColor
+    var accentColor: NSColor { didSet { needsDisplay = true } }
     private var isHovered = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
@@ -383,15 +404,40 @@ final class SidebarAgentRowView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard item.isSelected || isHovered else { return }
         let pill = bounds.insetBy(dx: 6, dy: 1)
-        WorkspaceTheme.selected.setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6).fill()
+        let isNight = InterfaceColorScheme(appearance: effectiveAppearance) == .night
+        let fillAlpha: CGFloat
+        let borderAlpha: CGFloat
+        let barAlpha: CGFloat
         if item.isSelected {
-            accentColor.setFill()
-            NSBezierPath(roundedRect: NSRect(x: pill.minX, y: pill.midY - 7, width: 2.5, height: 14),
-                         xRadius: 1, yRadius: 1).fill()
+            fillAlpha = isNight ? 0.16 : 0.12
+            borderAlpha = isNight ? 0.48 : 0.38
+            barAlpha = 1.0
+        } else if isHovered {
+            fillAlpha = isNight ? 0.13 : 0.095
+            borderAlpha = isNight ? 0.36 : 0.28
+            barAlpha = 0.95
+        } else {
+            fillAlpha = isNight ? 0.075 : 0.055
+            borderAlpha = isNight ? 0.20 : 0.16
+            barAlpha = isNight ? 0.80 : 0.85
         }
+
+        let path = NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6)
+        accentColor.withAlphaComponent(fillAlpha).setFill()
+        path.fill()
+        let borderPath = NSBezierPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), xRadius: 5.5, yRadius: 5.5)
+        borderPath.lineWidth = 1
+        accentColor.withAlphaComponent(borderAlpha).setStroke()
+        borderPath.stroke()
+
+        let barHeight: CGFloat = item.isSelected ? 14 : 12
+        accentColor.withAlphaComponent(barAlpha).setFill()
+        NSBezierPath(
+            roundedRect: NSRect(x: pill.minX + 1.5, y: pill.midY - barHeight / 2, width: 2.5, height: barHeight),
+            xRadius: 1.25,
+            yRadius: 1.25
+        ).fill()
     }
 }
 
