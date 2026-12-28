@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import XCTest
 import TerminalCore
@@ -487,6 +488,35 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertEqual((afterList["workers"] as? [[String: Any]])?.count, 0)
     }
 
+    @MainActor func testCTOButtonOpensOneOrchestratorForAllProjects() throws {
+        _ = NSApplication.shared
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "Mimpli.CTOControlTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TermiaSettings(defaults: defaults)
+        try settings.setProjectsRoot(root.path)
+        let controller = WorkspaceController(settings: settings, store: WorkspaceStore(url: root.appendingPathComponent("workspace.json")))
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+
+        controller.rail.ctoButton.performClick(nil)
+        let record = try XCTUnwrap(controller.document.sessions.first)
+        let tab = try XCTUnwrap(record.chatableTabs?.first)
+        XCTAssertEqual(record.title, "CTO")
+        XCTAssertEqual(tab.mode, .cto)
+        XCTAssertEqual(URL(fileURLWithPath: tab.directory).resolvingSymlinksInPath(), root.resolvingSymlinksInPath())
+
+        // From anywhere, the button comes back to the same conversation
+        controller.newTerminal()
+        XCTAssertNil(controller.selectedRun?.record.selectedChatableTabID)
+        controller.rail.ctoButton.performClick(nil)
+        XCTAssertEqual(controller.selectedRun?.record.selectedChatableTabID, tab.id)
+        XCTAssertEqual(controller.document.sessions.flatMap { $0.chatableTabs ?? [] }.count, 1)
+    }
+
     func testRemoteSessionResourcesBundleCtoCommand() throws {
         let files = try RemoteSessionResources.files()
         let encoded = try XCTUnwrap(files["bin/cto"])
@@ -618,37 +648,156 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertTrue(readyCaps.whisperTurbo)
         XCTAssertEqual(readyCaps.kokoroVoices.first, "ff_siwis", "French voice ff_siwis must always be first in Kokoro voice list")
 
-        // 1. Synthesize natural French speech with Kokoro 82M (even if a stale English voice ID was sent with lang=fr-fr)
-        let ttsExp = expectation(description: "kokoro tts")
+        // 1. Stream French speech with Kokoro, even if a stale English voice ID was sent with lang=fr-fr
         final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { value = v } }
-        let generatedWav = Box<URL?>(nil)
-        daemon.synthesize(text: "Bonjour, les agents sont prêts.", voice: "af_alloy", lang: "fr-fr", speed: 1.05) { result in
-            if case .success(let pair) = result {
-                generatedWav.value = pair.0
-                XCTAssertGreaterThan(pair.1, 0.4)
-            } else {
-                XCTFail("Kokoro TTS failed: \(result)")
-            }
-            ttsExp.fulfill()
+        func speak(_ engine: String, voice: String) -> [Int16] {
+            let done = expectation(description: "\(engine) tts")
+            let pcm = Box(Data())
+            daemon.synthesize(text: "Bonjour, les agents sont prêts.", engine: engine, voice: voice, onChunk: { chunk, rate in
+                XCTAssertEqual(rate, 24_000)
+                pcm.value.append(chunk)
+            }, completion: { result in
+                if case .failure(let error) = result { XCTFail("\(engine) failed: \(error)") }
+                done.fulfill()
+            })
+            wait(for: [done], timeout: 30)
+            return pcm.value.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
         }
-        wait(for: [ttsExp], timeout: 15)
-        let wavURL = try XCTUnwrap(generatedWav.value)
-        defer { try? FileManager.default.removeItem(at: wavURL) }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: wavURL.path))
+        var voices = [speak("kokoro", voice: "af_alloy")]
+        if readyCaps.naturalVoice {
+            XCTAssertEqual(readyCaps.naturalVoices, ["claire", "hugo"])
+            voices.append(speak("natural", voice: "claire"))
+        }
 
-        // 2. Transcribe Kokoro's spoken WAV locally with Whisper Turbo
-        let sttExp = expectation(description: "whisper turbo transcribe")
-        let transcribedText = Box<String>("")
-        daemon.transcribe(wavURL: wavURL, language: "fr") { result in
-            if case .success(let text) = result {
-                transcribedText.value = text
-            } else {
-                XCTFail("Whisper Turbo failed: \(result)")
-            }
-            sttExp.fulfill()
+        // 2. Whisper Turbo understands each of them
+        for samples in voices {
+            XCTAssertGreaterThan(samples.count, 12_000)
+            let wavURL = FileManager.default.temporaryDirectory.appendingPathComponent("cto-test-\(UUID()).wav")
+            defer { try? FileManager.default.removeItem(at: wavURL) }
+            try CTOVoiceWAVWriter.writePCM16Mono(samples, sampleRate: 24_000, to: wavURL)
+            let text = try transcript(of: wavURL, with: daemon)
+            XCTAssertTrue(text.lowercased().contains("bonjour"), "Expected 'bonjour' in transcript: \(text)")
         }
-        wait(for: [sttExp], timeout: 45)
-        XCTAssertTrue(transcribedText.value.lowercased().contains("bonjour"), "Expected 'bonjour' in transcript: \(transcribedText.value)")
+
+        // 3. Silence gives nothing back: neither the vocabulary prompt nor a subtitle credit
+        let silenceURL = FileManager.default.temporaryDirectory.appendingPathComponent("cto-test-\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: silenceURL) }
+        let noise = (0..<32_000).map { _ in Int16.random(in: -150...150) }
+        try CTOVoiceWAVWriter.writePCM16Mono(noise, to: silenceURL)
+        XCTAssertEqual(try transcript(of: silenceURL, with: daemon), "")
+    }
+
+    private func transcript(of url: URL, with daemon: CTOVoiceDaemonClient) throws -> String {
+        final class Box: @unchecked Sendable { var result: Result<String, Error>? }
+        let done = expectation(description: "whisper turbo transcribe")
+        let box = Box()
+        let prompt = CTOVoiceVocabulary.whisperInitialPrompt(language: "fr", dynamicTerms: [], customCSV: "")
+        daemon.transcribe(wavURL: url, language: "fr", initialPrompt: prompt) { result in
+            box.result = result
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 45)
+        return try XCTUnwrap(box.result).get()
+    }
+
+    /// Two dictations in a row: the second must not start with the first, and neither may lose its last words.
+    func testEachDictationOnlyContainsItsOwnWords() throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("SpeechAnalyzer absent.") }
+        final class Box: @unchecked Sendable { var text = ""; var partials: [String] = [] }
+        func dictate(_ sentence: String) throws -> Box {
+            let samples = try Self.spokenSamples(sentence)
+            let transcriber = try XCTUnwrap(CTOLiveTranscriberFactory.make(localeIdentifier: "fr-FR", contextualTerms: []))
+            let box = Box()
+            transcriber.onPartialText = { box.partials.append($0) }
+            for start in stride(from: 0, to: samples.count, by: 1600) {
+                transcriber.append(Array(samples[start..<min(start + 1600, samples.count)]))
+            }
+            let done = expectation(description: sentence)
+            transcriber.finish { box.text = $0.lowercased(); done.fulfill() }
+            wait(for: [done], timeout: 10)
+            return box
+        }
+        let first = try dictate("Lance les tests sur le projet principal.")
+        guard !first.text.isEmpty else { throw XCTSkip("Modèle vocal français d’Apple non installé.") }
+        XCTAssertTrue(first.text.contains("principal"), first.text)
+        let second = try dictate("Ouvre une nouvelle session demain matin.")
+        XCTAssertTrue(second.text.contains("matin"), second.text)
+        XCTAssertFalse(second.text.contains("tests"), second.text)
+        XCTAssertFalse(second.partials.contains { $0.lowercased().contains("tests") })
+    }
+
+    private static func spokenSamples(_ sentence: String) throws -> [Int16] {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cto-say-\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-v", "Thomas", "--data-format=LEI16@16000", "-o", url.path, sentence]
+        try say.run()
+        say.waitUntilExit()
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: true)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        return Array(UnsafeBufferPointer(start: try XCTUnwrap(buffer.int16ChannelData)[0], count: Int(buffer.frameLength)))
+    }
+
+    @MainActor func testPlayerSpeaksSentencesInOneGoAndStopsAtOnce() throws {
+        let pythonPath = CTOVoiceDaemonClient.defaultVenvPythonPath()
+        guard FileManager.default.isExecutableFile(atPath: pythonPath) else { throw XCTSkip("Environnement vocal local non installé.") }
+        let daemon = CTOVoiceDaemonClient()
+        defer { daemon.stop() }
+        let player = CTOSpeechPlayer(daemon: daemon)
+        player.volume = 0
+        daemon.onCapabilitiesChanged = { _ in player.pump() }
+        var changes: [(speaking: Bool, at: Date)] = []
+        var settled = expectation(description: "spoken")
+        player.onSpeakingChanged = { speaking in
+            changes.append((speaking, Date()))
+            if !speaking { settled.fulfill() }
+        }
+        let preferences = CTOVoicePreferences()
+        XCTAssertTrue(daemon.start(pythonPath: pythonPath))
+        // Asked before the models are ready: it must wait for them, not fall back to the system voice.
+        player.enqueue(["Bonjour, les agents sont prêts.", "Je lance la suite."], preferences: preferences)
+        XCTAssertTrue(changes.isEmpty)
+        wait(for: [settled], timeout: 40)
+        XCTAssertEqual(changes.map(\.speaking), [true, false], "No silence between the two sentences")
+        XCTAssertGreaterThan(changes[1].at.timeIntervalSince(changes[0].at), 2)
+
+        settled = expectation(description: "stopped")
+        changes = []
+        let asked = Date()
+        player.enqueue(["Cette phrase est volontairement assez longue pour être interrompue avant sa fin."], preferences: preferences)
+        while changes.isEmpty, Date().timeIntervalSince(asked) < 10 { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        print("Délai du premier son : \(Date().timeIntervalSince(asked)) s")
+        player.stop()
+        wait(for: [settled], timeout: 1)
+        XCTAssertEqual(changes.map(\.speaking), [true, false])
+    }
+
+    func testReplyIsSpokenSentenceBySentenceWithoutRepeating() {
+        var feed = CTOSpeechFeed()
+        XCTAssertEqual(feed.sentences(in: "J'ai lancé deux ag", isComplete: false), [])
+        XCTAssertEqual(feed.sentences(in: "J'ai lancé deux agents. Le premier corr", isComplete: false), ["J'ai lancé deux agents."])
+        let withAction = "J'ai lancé deux agents. Le premier corrige la dictée. Voilà.\n```cto-action\n{\"action\":\"spawn. Secret. \""
+        XCTAssertEqual(feed.sentences(in: withAction, isComplete: false), ["Le premier corrige la dictée."])
+        XCTAssertEqual(feed.sentences(in: "J'ai lancé deux agents. Le premier corrige la dictée. Voilà.", isComplete: true), ["Voilà."])
+
+        feed.reset()
+        XCTAssertEqual(feed.sentences(in: "J'ai lancé deux agents. Suite", isComplete: false).count, 1)
+        feed.silence()
+        XCTAssertEqual(feed.sentences(in: "J'ai lancé deux agents. Suite de la réponse.", isComplete: true), [])
+    }
+
+    @MainActor func testManualReviewKeepsTwoSentencesDictatedInARow() {
+        _ = NSApplication.shared
+        let overlay = CTOVoiceOverlayController()
+        defer { overlay.hide() }
+        var sent: String?
+        overlay.onSendDraft = { sent = $0 }
+        overlay.presentEditableDraft("Lance les tests.", mode: .manual)
+        overlay.presentEditableDraft("Puis publie.", mode: .manual)
+        overlay.confirmCurrentDraft()
+        XCTAssertEqual(sent, "Lance les tests. Puis publie.")
     }
 
     @MainActor func testCTOConfigurableLocalAndRemoteTargetsScopeWorkersAndPrompt() throws {
@@ -829,16 +978,19 @@ final class ChatableCTOTests: XCTestCase {
         let migrated = CTOVoicePreferences.load(from: migDefaults)
         XCTAssertEqual(migrated.kokoroVoice, "ff_siwis")
         XCTAssertEqual(migrated.sttMode, .whisperTurbo)
+        XCTAssertEqual(migrated.ttsMode, .natural)
         XCTAssertTrue(migrated.showFloatingOverlay)
 
         // Subsequent explicit user choices in v2 are preserved without being overwritten
         var manual = migrated
         manual.sttMode = .appleSpeechAnalyzer
         manual.showFloatingOverlay = false
+        manual.ttsMode = .kokoro
         manual.save(to: migDefaults)
         let reloaded = CTOVoicePreferences.load(from: migDefaults)
         XCTAssertEqual(reloaded.sttMode, .appleSpeechAnalyzer)
         XCTAssertFalse(reloaded.showFloatingOverlay)
+        XCTAssertEqual(reloaded.ttsMode, .kokoro)
     }
 
     @MainActor func testFloatingVoiceOverlaySupportsEditableDraftAndAssistantResponse() {

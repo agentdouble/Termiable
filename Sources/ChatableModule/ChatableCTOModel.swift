@@ -761,7 +761,12 @@ public enum CTOPromptBuilder {
     [Mode Vocal actif]
     L’utilisateur te parle et t’écoute à l’oral comme dans une vraie conversation.
     Réponds de façon très courte, naturelle et directe (1 à 3 phrases maximum), sans markdown lourd, sans blocs de code ni listes longues. Va droit à l’essentiel.
+    Commence par la réponse, pas par ce que tu vas faire. Ne lis jamais à voix haute un chemin de fichier, un identifiant ou un hash : nomme la chose avec des mots.
+    Le message vient d’une dictée : si un mot technique semble mal transcrit, déduis-le du contexte ; ne demande une précision que si l’action change vraiment.
     """
+
+    /// Sent by "Faire le point": CTO reads the real state of the projects and says what comes next.
+    public static let briefingRequest = "Fais le point sur mes projets et dis-moi ce que je dois décider ou lancer maintenant."
 
     public static func wrapUserPrompt(
         _ userPrompt: String,
@@ -930,7 +935,10 @@ public enum CTOPromptBuilder {
         3. Quand plusieurs tâches doivent modifier le même dépôt Git en parallèle, passe `isolated: true` pour créer un worktree Git isolé par worker.
         4. Quand des agents tournent sur des sous-projets distincts, lance-les en parallèle.
         5. Quand Termiable te transmet un événement de fin d’agent, synthétise clairement le résultat à l’utilisateur (ce qui a été fait, vérifications, éventuelles erreurs ou actions restantes).
-        6. Réponds en français, de façon concise et directe.
+        6. C’est toi qui mènes : après chaque résultat, propose la prochaine étape utile. Lance toi-même ce qui découle de la demande ; ne demande une décision que si elle engage vraiment l’utilisateur (choix produit, action irréversible, coût).
+        7. Quand tu attends une décision, termine ton message par une seule question suivie de 2 à 4 options numérotées, une par ligne, la meilleure marquée « (recommandé) ». Termiable les affiche en boutons.
+        8. Quand l’utilisateur demande de faire le point, vérifie l’état réel (`git status`, branches non fusionnées, derniers commits, agents en cours) avant de répondre, puis donne au plus trois priorités. Ne lance rien pour ce simple point.
+        9. Réponds en français, de façon concise et directe.
 
         \(toolingSection)\(screenSection)\(voiceSection)
         """

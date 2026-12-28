@@ -1310,7 +1310,7 @@ public final class ChatableView: NSView {
         resetButton.isEnabled = !isEmpty || isRunning || !(ctoManager?.workers.isEmpty ?? true)
 
         guard isEmpty else { return }
-        emptyTitle.stringValue = state.mode == .cto ? "CTO · \(state.folderName)" : state.folderName
+        emptyTitle.stringValue = state.mode == .cto ? "Que veux-tu faire avancer ?" : state.folderName
         if let connection {
             emptyFolderLabel.stringValue = "\(connection.name) · \(state.directory)"
         } else {
@@ -1359,6 +1359,20 @@ public final class ChatableView: NSView {
         for view in emptyAgentChips.arrangedSubviews {
             emptyAgentChips.removeArrangedSubview(view)
             view.removeFromSuperview()
+        }
+        if state.mode == .cto {
+            // The agent is already chosen in the header; what matters here is starting the conversation.
+            let talk = WorkspaceButton("Parler à CTO", emphasized: true)
+            talk.target = self
+            talk.action = #selector(startTalkingTapped)
+            talk.setAccessibilityIdentifier("chatable.cto.talk")
+            let briefing = WorkspaceButton("Faire le point", emphasized: false)
+            briefing.target = self
+            briefing.action = #selector(briefingTapped)
+            briefing.setAccessibilityIdentifier("chatable.cto.briefing")
+            emptyAgentChips.addArrangedSubview(talk)
+            emptyAgentChips.addArrangedSubview(briefing)
+            return
         }
         for agent in [SessionAgent.agy, .claude, .codex] {
             let button = WorkspaceButton(
@@ -1657,6 +1671,7 @@ public final class ChatableView: NSView {
             )
             if self.state.mode == .cto, self.isVoiceModeActive {
                 self.voiceOverlay?.updateAssistantResponse(self.streamingBuffer, isStreaming: true)
+                self.voiceEngine?.speakAssistantReply(self.streamingBuffer, isComplete: false)
             }
             if self.isPinnedToBottom {
                 self.scrollToBottom()
@@ -1717,6 +1732,7 @@ public final class ChatableView: NSView {
             setAgentState(.error)
 
         case .cancelled:
+            voiceEngine?.interruptAssistantSpeech()
             if streamingBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 transcript.messages.remove(at: index)
             } else {
@@ -1743,7 +1759,7 @@ public final class ChatableView: NSView {
         voiceEngine?.setCTOThinking(false)
         if state.mode == .cto, isVoiceModeActive, let text = completedResponseText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             voiceOverlay?.updateAssistantResponse(text, isStreaming: false)
-            voiceEngine?.speakAssistantResponse(text)
+            voiceEngine?.speakAssistantReply(text, isComplete: true)
         }
 
         if shouldDequeueNext, !queuedPrompts.isEmpty {
@@ -2658,6 +2674,10 @@ public final class ChatableView: NSView {
 
     // MARK: - Local Voice Mode (CTO)
 
+    @objc private func startTalkingTapped() { setVoiceModeEnabled(true) }
+
+    @objc private func briefingTapped() { submit(prompt: CTOPromptBuilder.briefingRequest) }
+
     @objc private func toggleVoiceModeTapped() {
         setVoiceModeEnabled(!isVoiceModeActive)
     }
@@ -2838,6 +2858,8 @@ public final class ChatableView: NSView {
         controller.onKeyCaptureActiveChanged = { [weak engine] capturing in
             engine?.isSuspendingHotkeys = capturing
         }
+        controller.onPreviewVoice = { [weak engine] in engine?.previewVoice() }
+        controller.canPreviewVoice = isVoiceModeActive
         controller.onInstallRuntime = { [weak engine] onProgress, onComplete in
             engine?.installLocalRuntime(onProgress: onProgress, onComplete: onComplete)
         }
@@ -2845,7 +2867,7 @@ public final class ChatableView: NSView {
         popover.contentViewController = controller
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 390, height: 405)
+        popover.contentSize = CTOVoiceSettingsController.preferredSize
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         activeVoiceSettingsPopover = popover
     }

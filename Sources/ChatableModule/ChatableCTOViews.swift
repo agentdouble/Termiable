@@ -860,6 +860,9 @@ final class CTOVoiceBarView: NSView {
 final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     var onPreferencesChanged: ((CTOVoicePreferences) -> Void)?
     var onKeyCaptureActiveChanged: ((Bool) -> Void)?
+    var onPreviewVoice: (() -> Void)?
+    var canPreviewVoice = false
+    static let preferredSize = NSSize(width: 390, height: 405)
     var onInstallRuntime: ((@escaping @Sendable (String) -> Void, @escaping @Sendable (Bool, String) -> Void) -> Void)?
 
     private var preferences: CTOVoicePreferences
@@ -872,6 +875,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     private let sttPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let ttsPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let voicePopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    private let previewButton = WorkspaceButton(symbol: "play.fill", help: "Écouter cette voix", symbolSize: 11)
     private let silencePopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let vocabField = NSTextField()
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
@@ -897,7 +901,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 390, height: 405))
+        let root = NSView(frame: NSRect(origin: .zero, size: Self.preferredSize))
         WorkspaceTheme.fill(root, color: WorkspaceTheme.canvas)
         view = root
 
@@ -939,18 +943,11 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         ttsPopup.target = self
         ttsPopup.action = #selector(changed)
 
-        var voices = capabilities.kokoroVoices.isEmpty
-            ? ["ff_siwis", "af_heart", "am_michael", "bf_emma", "bm_george"]
-            : capabilities.kokoroVoices
-        if !voices.contains("ff_siwis") {
-            voices.insert("ff_siwis", at: 0)
-        }
-        for v in voices {
-            voicePopup.addItem(withTitle: Self.displayName(forKokoroVoice: v))
-            voicePopup.lastItem?.representedObject = v
-        }
         voicePopup.target = self
         voicePopup.action = #selector(changed)
+        previewButton.target = self
+        previewButton.action = #selector(previewTapped)
+        previewButton.isEnabled = canPreviewVoice
 
         for (label, seconds) in [("Rapide (0,8 s)", 0.8), ("Naturel (1,1 s)", 1.1), ("Posé (1,6 s)", 1.6)] {
             silencePopup.addItem(withTitle: label)
@@ -977,7 +974,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
             overlayCheckbox,
             row("Transcription", sttPopup),
             row("Synthèse vocale", ttsPopup),
-            row("Voix Kokoro", voicePopup),
+            row("Voix", voicePopup, previewButton),
             row("Envoi silence", silencePopup),
             row("Mots techniques", vocabField),
             statusLabel,
@@ -1024,10 +1021,37 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         }
     }
 
-    private func row(_ label: String, _ control: NSView) -> NSView {
+    private func populateVoices() {
+        let voices: [(id: String, title: String)]
+        switch preferences.ttsMode {
+        case .natural:
+            let ids = capabilities.naturalVoices.isEmpty ? ["claire", "hugo"] : capabilities.naturalVoices
+            voices = ids.map { ($0, $0.capitalized) }
+        case .kokoro:
+            var ids = capabilities.kokoroVoices.isEmpty
+                ? ["ff_siwis", "af_heart", "am_michael", "bf_emma", "bm_george"]
+                : capabilities.kokoroVoices
+            if !ids.contains("ff_siwis") { ids.insert("ff_siwis", at: 0) }
+            voices = ids.map { ($0, Self.displayName(forKokoroVoice: $0)) }
+        case .appleNative:
+            voices = []
+        }
+        voicePopup.removeAllItems()
+        for voice in voices {
+            voicePopup.addItem(withTitle: voice.title)
+            voicePopup.lastItem?.representedObject = voice.id
+        }
+        voicePopup.isEnabled = !voices.isEmpty
+        let selected = preferences.ttsMode == .natural ? preferences.naturalVoice : preferences.kokoroVoice
+        if let index = voices.firstIndex(where: { $0.id == selected }) { voicePopup.selectItem(at: index) }
+    }
+
+    @objc private func previewTapped() { onPreviewVoice?() }
+
+    private func row(_ label: String, _ controls: NSView...) -> NSView {
         let l = WorkspaceTheme.label(label, size: 11.5, color: WorkspaceTheme.muted, weight: .medium)
         l.setContentHuggingPriority(.required, for: .horizontal)
-        let h = NSStackView(views: [l, control])
+        let h = NSStackView(views: [l] + controls)
         h.orientation = .horizontal
         h.alignment = .centerY
         h.spacing = 8
@@ -1048,9 +1072,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         if let idx = ttsPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.ttsMode.rawValue }) {
             ttsPopup.selectItem(at: idx)
         }
-        if let idx = voicePopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.kokoroVoice }) {
-            voicePopup.selectItem(at: idx)
-        }
+        populateVoices()
         if let idx = silencePopup.itemArray.firstIndex(where: { abs((($0.representedObject as? Double) ?? 0) - preferences.silenceDuration) < 0.15 }) {
             silencePopup.selectItem(at: idx)
         }
@@ -1062,14 +1084,13 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         keyBindButton.isEnabled = isPTT
         keyBindButton.title = isCapturingKey ? "Appuyez sur une touche…" : preferences.pushToTalkKey.displayLabel
         silencePopup.isEnabled = !isPTT
-        voicePopup.isEnabled = preferences.ttsMode == .kokoro
 
         var parts: [String] = []
         parts.append(capabilities.sileroVAD ? "Silero VAD actif" : "VAD énergie (repli)")
-        parts.append(capabilities.kokoro ? "Kokoro 82M prêt" : "Kokoro non installé")
+        parts.append(capabilities.naturalVoice ? "Voix naturelle prête" : "Voix naturelle non installée")
         parts.append(capabilities.whisperTurbo ? "Whisper Turbo prêt" : "Whisper non installé")
         statusLabel.stringValue = parts.joined(separator: " · ")
-        installButton.isHidden = capabilities.sileroVAD && capabilities.kokoro && capabilities.whisperTurbo
+        installButton.isHidden = capabilities.sileroVAD && capabilities.naturalVoice && capabilities.whisperTurbo
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
@@ -1126,11 +1147,12 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         if let raw = sttPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceSTTMode(rawValue: raw) {
             preferences.sttMode = mode
         }
+        // Read the voice before the engine: the menu still lists the voices of the previous engine.
+        if let voice = voicePopup.selectedItem?.representedObject as? String {
+            if preferences.ttsMode == .natural { preferences.naturalVoice = voice } else { preferences.kokoroVoice = voice }
+        }
         if let raw = ttsPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceTTSMode(rawValue: raw) {
             preferences.ttsMode = mode
-        }
-        if let raw = voicePopup.selectedItem?.representedObject as? String {
-            preferences.kokoroVoice = raw
         }
         if let sec = silencePopup.selectedItem?.representedObject as? Double {
             preferences.silenceDuration = sec

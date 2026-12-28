@@ -226,12 +226,14 @@ public enum CTOVoiceSTTMode: String, Codable, Equatable, CaseIterable, Sendable 
 }
 
 public enum CTOVoiceTTSMode: String, Codable, Equatable, CaseIterable, Sendable {
+    case natural
     case kokoro
     case appleNative
 
     public var title: String {
         switch self {
-        case .kokoro: return "Kokoro 82M (voix naturelle)"
+        case .natural: return "Voix naturelle (Qwen3-TTS)"
+        case .kokoro: return "Kokoro 82M (légère)"
         case .appleNative: return "Voix native Apple"
         }
     }
@@ -245,6 +247,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     public var customVocabulary: String
     public var sttMode: CTOVoiceSTTMode
     public var ttsMode: CTOVoiceTTSMode
+    public var naturalVoice: String
     public var kokoroVoice: String
     public var speechSpeed: Double
     public var silenceDuration: TimeInterval
@@ -257,9 +260,10 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         showFloatingOverlay: Bool = true,
         customVocabulary: String = "",
         sttMode: CTOVoiceSTTMode = .whisperTurbo,
-        ttsMode: CTOVoiceTTSMode = .kokoro,
+        ttsMode: CTOVoiceTTSMode = .natural,
+        naturalVoice: String = "claire",
         kokoroVoice: String = "ff_siwis",
-        speechSpeed: Double = 1.05,
+        speechSpeed: Double = 1.0,
         silenceDuration: TimeInterval = 1.1,
         localeIdentifier: String = "fr-FR"
     ) {
@@ -270,11 +274,14 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         self.customVocabulary = customVocabulary
         self.sttMode = sttMode
         self.ttsMode = ttsMode
+        self.naturalVoice = naturalVoice
         self.kokoroVoice = kokoroVoice
         self.speechSpeed = speechSpeed
         self.silenceDuration = silenceDuration
         self.localeIdentifier = localeIdentifier
     }
+
+    var isFrench: Bool { localeIdentifier.lowercased().hasPrefix("fr") }
 
     private enum Keys {
         static let prefsVersion = "termia.cto.voice.prefsVersion"
@@ -285,13 +292,14 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         static let customVocabulary = "termia.cto.voice.customVocabulary"
         static let sttMode = "termia.cto.voice.sttMode"
         static let ttsMode = "termia.cto.voice.ttsMode"
+        static let naturalVoice = "termia.cto.voice.naturalVoice"
         static let kokoroVoice = "termia.cto.voice.kokoroVoice"
         static let speechSpeed = "termia.cto.voice.speechSpeed"
         static let silenceDuration = "termia.cto.voice.silenceDuration"
         static let locale = "termia.cto.voice.locale"
     }
 
-    private static let currentPrefsVersion = 2
+    private static let currentPrefsVersion = 3
 
     public static func load(from defaults: UserDefaults = .standard) -> CTOVoicePreferences {
         let storedVersion = defaults.integer(forKey: Keys.prefsVersion)
@@ -307,9 +315,10 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         var overlay = defaults.object(forKey: Keys.showFloatingOverlay) as? Bool ?? true
         let customVocab = defaults.string(forKey: Keys.customVocabulary) ?? ""
         var stt = defaults.string(forKey: Keys.sttMode).flatMap(CTOVoiceSTTMode.init(rawValue:)) ?? .whisperTurbo
-        let tts = defaults.string(forKey: Keys.ttsMode).flatMap(CTOVoiceTTSMode.init(rawValue:)) ?? .kokoro
+        var tts = defaults.string(forKey: Keys.ttsMode).flatMap(CTOVoiceTTSMode.init(rawValue:)) ?? .natural
+        let naturalVoice = defaults.string(forKey: Keys.naturalVoice) ?? "claire"
         var voice = defaults.string(forKey: Keys.kokoroVoice) ?? "ff_siwis"
-        let speed = defaults.object(forKey: Keys.speechSpeed) as? Double ?? 1.05
+        var speed = defaults.object(forKey: Keys.speechSpeed) as? Double ?? 1.0
         let silence = defaults.object(forKey: Keys.silenceDuration) as? Double ?? 1.1
         let locale = defaults.string(forKey: Keys.locale) ?? "fr-FR"
         let effectiveLocale = locale.isEmpty ? "fr-FR" : locale
@@ -317,7 +326,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         // One-time migration from v1 builds where `kokoro_voices[:12]` accidentally omitted `ff_siwis`
         // (persisting English `af_alloy`) and defaulted to `appleSpeechAnalyzer`.
         var migrated = false
-        if storedVersion < currentPrefsVersion {
+        if storedVersion < 2 {
             if effectiveLocale.lowercased().hasPrefix("fr"), !voice.hasPrefix("ff_") {
                 voice = "ff_siwis"
                 migrated = true
@@ -332,6 +341,13 @@ public struct CTOVoicePreferences: Equatable, Sendable {
             }
         }
 
+        // v3 replaces Kokoro, whose only French voice sounds synthetic, with the natural voice.
+        if storedVersion < 3, tts == .kokoro {
+            tts = .natural
+            speed = 1.0
+            migrated = true
+        }
+
         let prefs = CTOVoicePreferences(
             triggerMode: trigger,
             pushToTalkKey: pttKey,
@@ -340,6 +356,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
             customVocabulary: customVocab,
             sttMode: stt,
             ttsMode: tts,
+            naturalVoice: naturalVoice,
             kokoroVoice: voice.isEmpty ? "ff_siwis" : voice,
             speechSpeed: min(1.5, max(0.75, speed)),
             silenceDuration: min(2.5, max(0.5, silence)),
@@ -366,6 +383,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         defaults.set(customVocabulary, forKey: Keys.customVocabulary)
         defaults.set(sttMode.rawValue, forKey: Keys.sttMode)
         defaults.set(ttsMode.rawValue, forKey: Keys.ttsMode)
+        defaults.set(naturalVoice, forKey: Keys.naturalVoice)
         defaults.set(kokoroVoice, forKey: Keys.kokoroVoice)
         defaults.set(speechSpeed, forKey: Keys.speechSpeed)
         defaults.set(silenceDuration, forKey: Keys.silenceDuration)
@@ -379,6 +397,8 @@ public struct CTOVoiceCapabilities: Equatable, Sendable {
     public var kokoro: Bool = false
     public var whisperTurbo: Bool = false
     public var kokoroVoices: [String] = []
+    public var naturalVoice: Bool = false
+    public var naturalVoices: [String] = []
     public var appleSpeechAvailable: Bool = false
 
     public init(
@@ -387,6 +407,8 @@ public struct CTOVoiceCapabilities: Equatable, Sendable {
         kokoro: Bool = false,
         whisperTurbo: Bool = false,
         kokoroVoices: [String] = [],
+        naturalVoice: Bool = false,
+        naturalVoices: [String] = [],
         appleSpeechAvailable: Bool = false
     ) {
         self.daemonConnected = daemonConnected
@@ -394,6 +416,8 @@ public struct CTOVoiceCapabilities: Equatable, Sendable {
         self.kokoro = kokoro
         self.whisperTurbo = whisperTurbo
         self.kokoroVoices = kokoroVoices
+        self.naturalVoice = naturalVoice
+        self.naturalVoices = naturalVoices
         self.appleSpeechAvailable = appleSpeechAvailable
     }
 }
@@ -545,7 +569,7 @@ private extension Data {
     }
 }
 
-// MARK: - Local Voice Daemon Client (Silero VAD + Kokoro 82M + Whisper Turbo)
+// MARK: - Local Voice Daemon Client (Silero VAD + Qwen3-TTS / Kokoro + Whisper Turbo)
 
 public final class CTOVoiceDaemonClient: @unchecked Sendable {
     public var onCapabilitiesChanged: ((CTOVoiceCapabilities) -> Void)?
@@ -556,7 +580,11 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
     private var stdinHandle: FileHandle?
     private var stdoutReader: StreamingPipeReader?
     private var stderrReader: StreamingPipeReader?
-    private var pendingTTS: [String: (Result<(URL, TimeInterval), Error>) -> Void] = [:]
+    private struct SpeechRequest {
+        let onChunk: @Sendable (Data, Double) -> Void
+        let completion: @Sendable (Result<Void, Error>) -> Void
+    }
+    private var pendingTTS: [String: SpeechRequest] = [:]
     private var pendingTranscribe: [String: (Result<String, Error>) -> Void] = [:]
     private var _capabilities = CTOVoiceCapabilities()
     private let writeQueue = DispatchQueue(label: "com.agentdouble.termia.cto.voice.daemon.write")
@@ -565,6 +593,13 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return _capabilities
+    }
+
+    /// The process runs but has not announced its models yet. Requests sent now are answered once it is ready.
+    public var isStarting: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return process?.isRunning == true && !_capabilities.daemonConnected
     }
 
     public static func defaultVenvPythonPath(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
@@ -659,16 +694,15 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
         }
         let errReader = StreamingPipeReader(pipe: stderrPipe, label: "com.agentdouble.termia.cto.voice.stderr") { _ in }
 
-        proc.terminationHandler = { [weak self] _ in
-            self?.handleTermination()
-        }
-
         lock.lock()
         process = proc
         stdinHandle = writeHandle
         stdoutReader = outReader
         stderrReader = errReader
         lock.unlock()
+        proc.terminationHandler = { [weak self] ended in
+            self?.handleTermination(of: ended)
+        }
         return true
     }
 
@@ -698,7 +732,7 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
         err?.finish(timeout: 0.3)
 
         let cancelledError = NSError(domain: "CTOVoiceDaemon", code: -1, userInfo: [NSLocalizedDescriptionKey: "Moteur vocal arrêté."])
-        for cb in ttsCallbacks.values { cb(.failure(cancelledError)) }
+        for request in ttsCallbacks.values { request.completion(.failure(cancelledError)) }
         for cb in sttCallbacks.values { cb(.failure(cancelledError)) }
     }
 
@@ -714,12 +748,28 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
         sendJSON(["op": "vad_reset"])
     }
 
+    /// Loads dictation and the chosen voice ahead of the first exchange.
+    public func warmUp(engine: String, voice: String) {
+        sendJSON(["op": "warm", "engine": engine, "voice": voice])
+    }
+
+    /// Drops every sentence being generated or waiting; their callbacks are never called.
+    public func cancelSpeech() {
+        lock.lock()
+        pendingTTS.removeAll()
+        lock.unlock()
+        sendJSON(["op": "tts_cancel"])
+    }
+
+    /// Streams 16-bit little-endian mono samples as they are generated.
     public func synthesize(
         text: String,
+        engine: String,
         voice: String,
         lang: String = "fr-fr",
-        speed: Double = 1.05,
-        completion: @escaping @Sendable (Result<(URL, TimeInterval), Error>) -> Void
+        speed: Double = 1.0,
+        onChunk: @escaping @Sendable (_ pcm: Data, _ sampleRate: Double) -> Void,
+        completion: @escaping @Sendable (Result<Void, Error>) -> Void
     ) {
         let id = UUID().uuidString
         lock.lock()
@@ -728,13 +778,14 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
             completion(.failure(NSError(domain: "CTOVoiceDaemon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Démon vocal inactif."])))
             return
         }
-        pendingTTS[id] = completion
+        pendingTTS[id] = SpeechRequest(onChunk: onChunk, completion: completion)
         lock.unlock()
 
         sendJSON([
             "op": "tts",
             "id": id,
             "text": text,
+            "engine": engine,
             "voice": voice,
             "lang": lang,
             "speed": speed,
@@ -796,6 +847,8 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
                 kokoro: (json["kokoro"] as? Bool) ?? false,
                 whisperTurbo: (json["whisper_turbo"] as? Bool) ?? false,
                 kokoroVoices: (json["kokoro_voices"] as? [String]) ?? [],
+                naturalVoice: (json["natural_voice"] as? Bool) ?? false,
+                naturalVoices: (json["natural_voices"] as? [String]) ?? [],
                 appleSpeechAvailable: Self.isAppleSpeechSupported()
             )
             lock.lock()
@@ -810,26 +863,28 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
             let speech = (json["speech"] as? Bool) ?? false
             onVADResult?(prob, speech)
 
-        case "tts_ready":
+        case "tts_chunk":
+            guard let id = json["id"] as? String,
+                  let pcm = (json["pcm_b64"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return }
+            lock.lock()
+            let request = pendingTTS[id]
+            lock.unlock()
+            request?.onChunk(pcm, (json["sample_rate"] as? Double) ?? 24_000)
+
+        case "tts_done":
             guard let id = json["id"] as? String else { return }
             lock.lock()
-            let cb = pendingTTS.removeValue(forKey: id)
+            let request = pendingTTS.removeValue(forKey: id)
             lock.unlock()
-            let path = (json["wav_path"] as? String) ?? ""
-            let duration = (json["duration"] as? Double) ?? 0
-            if path.isEmpty {
-                cb?(.failure(NSError(domain: "CTOVoiceDaemon", code: 2, userInfo: [NSLocalizedDescriptionKey: "Synthèse vide."])))
-            } else {
-                cb?(.success((URL(fileURLWithPath: path), duration)))
-            }
+            request?.completion(.success(()))
 
         case "tts_error":
             guard let id = json["id"] as? String else { return }
             lock.lock()
-            let cb = pendingTTS.removeValue(forKey: id)
+            let request = pendingTTS.removeValue(forKey: id)
             lock.unlock()
-            let msg = (json["error"] as? String) ?? "Erreur Kokoro."
-            cb?(.failure(NSError(domain: "CTOVoiceDaemon", code: 3, userInfo: [NSLocalizedDescriptionKey: msg])))
+            let msg = (json["error"] as? String) ?? "Erreur de synthèse vocale."
+            request?.completion(.failure(NSError(domain: "CTOVoiceDaemon", code: 3, userInfo: [NSLocalizedDescriptionKey: msg])))
 
         case "transcript":
             guard let id = json["id"] as? String else { return }
@@ -851,8 +906,13 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
         }
     }
 
-    private func handleTermination() {
+    private func handleTermination(of ended: Process) {
         lock.lock()
+        // A process replaced by a newer one must not reset its state.
+        guard process === ended else {
+            lock.unlock()
+            return
+        }
         let ttsCallbacks = pendingTTS
         let sttCallbacks = pendingTranscribe
         pendingTTS.removeAll()
@@ -861,11 +921,12 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
         _capabilities.sileroVAD = false
         _capabilities.kokoro = false
         _capabilities.whisperTurbo = false
+        _capabilities.naturalVoice = false
         let caps = _capabilities
         lock.unlock()
 
         let err = NSError(domain: "CTOVoiceDaemon", code: 5, userInfo: [NSLocalizedDescriptionKey: "Le moteur vocal local s’est arrêté."])
-        for cb in ttsCallbacks.values { cb(.failure(err)) }
+        for request in ttsCallbacks.values { request.completion(.failure(err)) }
         for cb in sttCallbacks.values { cb(.failure(err)) }
         DispatchQueue.main.async { [weak self] in
             self?.onCapabilitiesChanged?(caps)
@@ -880,1214 +941,3 @@ public final class CTOVoiceDaemonClient: @unchecked Sendable {
     }
 }
 
-// MARK: - Apple SpeechAnalyzer (macOS 26+) & SFSpeechRecognizer Fallback
-
-@available(macOS 26.0, *)
-private final class AppleSpeechAnalyzerLiveSession: @unchecked Sendable {
-    var onPartialText: (@Sendable (String) -> Void)?
-    var onError: (@Sendable (String) -> Void)?
-
-    private var analyzer: SpeechAnalyzer?
-    private var transcriber: SpeechTranscriber?
-    private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
-    private var targetFormat: AVAudioFormat?
-    private var converter: AVAudioConverter?
-    private var sourceFormatKey: String?
-    private var consumerTask: Task<Void, Never>?
-    private let lock = NSLock()
-    private var finalizedPrefix = ""
-    private var volatileTail = ""
-
-    func start(localeIdentifier: String, naturalInputFormat: AVAudioFormat?, contextualTerms: [String] = []) async throws {
-        let requestedLocale = Locale(identifier: localeIdentifier)
-        let resolvedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale)
-            ?? Locale(identifier: "fr_FR")
-
-        let transcriber = SpeechTranscriber(
-            locale: resolvedLocale,
-            preset: .progressiveTranscription
-        )
-
-        let assetStatus = await AssetInventory.status(forModules: [transcriber])
-        if assetStatus == .supported {
-            if let installer = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                try await installer.downloadAndInstall()
-            }
-        } else if assetStatus == .unsupported {
-            throw NSError(domain: "AppleSpeechAnalyzer", code: 10, userInfo: [
-                NSLocalizedDescriptionKey: "Langue \(resolvedLocale.identifier) non prise en charge par Apple SpeechAnalyzer.",
-            ])
-        }
-
-        let format = await SpeechAnalyzer.bestAvailableAudioFormat(
-            compatibleWith: [transcriber],
-            considering: naturalInputFormat
-        )
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        if !contextualTerms.isEmpty {
-            let context = AnalysisContext()
-            context.contextualStrings[.general] = contextualTerms
-            try? await analyzer.setContext(context)
-        }
-        try await analyzer.prepareToAnalyze(in: format)
-
-        var continuationRef: AsyncStream<AnalyzerInput>.Continuation?
-        let stream = AsyncStream<AnalyzerInput> { cont in
-            continuationRef = cont
-        }
-
-        lock.withLock {
-            self.transcriber = transcriber
-            self.analyzer = analyzer
-            self.targetFormat = format
-            self.inputContinuation = continuationRef
-            self.finalizedPrefix = ""
-            self.volatileTail = ""
-        }
-
-        try await analyzer.start(inputSequence: stream)
-
-        consumerTask = Task { [weak self] in
-            do {
-                for try await result in transcriber.results {
-                    guard let self else { break }
-                    let piece = String(result.text.characters)
-                    let full = self.applyResult(piece: piece, isFinal: result.isFinal)
-                    self.onPartialText?(full)
-                }
-            } catch {
-                self?.onError?(error.localizedDescription)
-            }
-        }
-    }
-
-    func append(buffer: AVAudioPCMBuffer) {
-        lock.lock()
-        guard let continuation = inputContinuation else {
-            lock.unlock()
-            return
-        }
-        let target = targetFormat
-        lock.unlock()
-
-        let outBuffer: AVAudioPCMBuffer
-        if let target, buffer.format != target {
-            guard let converted = convert(buffer: buffer, to: target) else { return }
-            outBuffer = converted
-        } else {
-            guard let copied = copyBuffer(buffer) else { return }
-            outBuffer = copied
-        }
-        continuation.yield(AnalyzerInput(buffer: outBuffer))
-    }
-
-    func currentTranscript() -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return combinedLocked()
-    }
-
-    func consumeUtteranceTranscript() -> String {
-        lock.lock()
-        let text = combinedLocked()
-        finalizedPrefix = ""
-        volatileTail = ""
-        lock.unlock()
-        return text
-    }
-
-    func stop() {
-        lock.lock()
-        let cont = inputContinuation
-        let analyzerRef = analyzer
-        let task = consumerTask
-        inputContinuation = nil
-        analyzer = nil
-        transcriber = nil
-        consumerTask = nil
-        converter = nil
-        sourceFormatKey = nil
-        lock.unlock()
-
-        cont?.finish()
-        task?.cancel()
-        if let analyzerRef {
-            Task { await analyzerRef.cancelAndFinishNow() }
-        }
-    }
-
-    private func applyResult(piece: String, isFinal: Bool) -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        let cleaned = piece.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isFinal {
-            if !cleaned.isEmpty {
-                if finalizedPrefix.isEmpty {
-                    finalizedPrefix = cleaned
-                } else {
-                    finalizedPrefix += " " + cleaned
-                }
-            }
-            volatileTail = ""
-        } else {
-            volatileTail = cleaned
-        }
-        return combinedLocked()
-    }
-
-    private func combinedLocked() -> String {
-        let parts = [finalizedPrefix, volatileTail]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return parts.joined(separator: " ")
-    }
-
-    private func convert(buffer: AVAudioPCMBuffer, to target: AVAudioFormat) -> AVAudioPCMBuffer? {
-        let key = "\(buffer.format.sampleRate)-\(buffer.format.channelCount)-\(buffer.format.commonFormat.rawValue)-\(buffer.format.isInterleaved)"
-        lock.lock()
-        if sourceFormatKey != key || converter == nil {
-            converter = AVAudioConverter(from: buffer.format, to: target)
-            sourceFormatKey = key
-        }
-        let conv = converter
-        lock.unlock()
-        guard let conv else { return nil }
-
-        let ratio = target.sampleRate / max(1, buffer.format.sampleRate)
-        let frameCapacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 32
-        guard let converted = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: frameCapacity) else { return nil }
-        var error: NSError?
-        var consumed = false
-        let status = conv.convert(to: converted, error: &error) { _, outStatus in
-            if consumed {
-                outStatus.pointee = .noDataNow
-                return nil
-            }
-            consumed = true
-            outStatus.pointee = .haveData
-            return buffer
-        }
-        guard status != .error, error == nil, converted.frameLength > 0 else { return nil }
-        return converted
-    }
-
-    private func copyBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
-        copy.frameLength = buffer.frameLength
-        let byteCount = Int(buffer.frameLength) * Int(buffer.format.streamDescription.pointee.mBytesPerFrame)
-        if buffer.format.isInterleaved {
-            if let src = buffer.audioBufferList.pointee.mBuffers.mData,
-               let dst = copy.audioBufferList.pointee.mBuffers.mData {
-                memcpy(dst, src, byteCount)
-            }
-        } else {
-            let channels = Int(buffer.format.channelCount)
-            if let srcF = buffer.floatChannelData, let dstF = copy.floatChannelData {
-                for ch in 0..<channels {
-                    memcpy(dstF[ch], srcF[ch], Int(buffer.frameLength) * MemoryLayout<Float>.size)
-                }
-            } else if let srcI = buffer.int16ChannelData, let dstI = copy.int16ChannelData {
-                for ch in 0..<channels {
-                    memcpy(dstI[ch], srcI[ch], Int(buffer.frameLength) * MemoryLayout<Int16>.size)
-                }
-            }
-        }
-        return copy
-    }
-}
-
-/// Legacy on-device recognizer fallback for macOS 13–25.
-private final class LegacyOnDeviceSpeechSession: @unchecked Sendable {
-    var onPartialText: (@Sendable (String) -> Void)?
-    private var recognizer: SFSpeechRecognizer?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-    private let lock = NSLock()
-    private var latestText = ""
-
-    func start(localeIdentifier: String) throws {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)),
-              recognizer.isAvailable else {
-            throw NSError(domain: "LegacySpeech", code: 1, userInfo: [NSLocalizedDescriptionKey: "Reconnaissance vocale Apple indisponible."])
-        }
-        let req = SFSpeechAudioBufferRecognitionRequest()
-        req.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
-            req.requiresOnDeviceRecognition = true
-        }
-        self.recognizer = recognizer
-        self.request = req
-        self.latestText = ""
-        self.task = recognizer.recognitionTask(with: req) { [weak self] result, _ in
-            guard let self, let result else { return }
-            let text = result.bestTranscription.formattedString
-            self.lock.lock()
-            self.latestText = text
-            self.lock.unlock()
-            self.onPartialText?(text)
-        }
-    }
-
-    func append(buffer: AVAudioPCMBuffer) {
-        request?.append(buffer)
-    }
-
-    func consumeUtteranceTranscript(restartLocale: String) -> String {
-        lock.lock()
-        let text = latestText.trimmingCharacters(in: .whitespacesAndNewlines)
-        latestText = ""
-        lock.unlock()
-        stop()
-        try? start(localeIdentifier: restartLocale)
-        return text
-    }
-
-    func stop() {
-        request?.endAudio()
-        task?.cancel()
-        request = nil
-        task = nil
-    }
-}
-
-// MARK: - Pipelined Natural Speech Output (Kokoro 82M + Apple AVSpeechSynthesizer Fallback)
-
-private final class CTOSpeechOutputPlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-    var onSpeakingChanged: ((Bool) -> Void)?
-
-    private let daemon: CTOVoiceDaemonClient
-    private let appleSynthesizer = AVSpeechSynthesizer()
-    private var audioPlayer: AVAudioPlayer?
-    private var currentTempFile: URL?
-    private var queue: [(text: String, mode: CTOVoiceTTSMode, voice: String, speed: Double, lang: String)] = []
-    private var prefetched: (index: Int, wavURL: URL)?
-    private var isSpeaking = false
-    private var generation = 0
-
-    init(daemon: CTOVoiceDaemonClient) {
-        self.daemon = daemon
-        super.init()
-        appleSynthesizer.delegate = self
-    }
-
-    func enqueue(markdown: String, preferences: CTOVoicePreferences) {
-        let sentences = CTOSpeechTextCleaner.sentences(from: markdown)
-        guard !sentences.isEmpty else { return }
-        let lang = preferences.localeIdentifier.lowercased().hasPrefix("fr") ? "fr-fr" : "en-us"
-        let effectiveVoice: String
-        if lang == "fr-fr" && !preferences.kokoroVoice.hasPrefix("ff_") && !preferences.kokoroVoice.hasPrefix("fm_") {
-            effectiveVoice = "ff_siwis"
-        } else {
-            effectiveVoice = preferences.kokoroVoice
-        }
-        for sentence in sentences {
-            queue.append((sentence, preferences.ttsMode, effectiveVoice, preferences.speechSpeed, lang))
-        }
-        if !isSpeaking {
-            playNext()
-        }
-    }
-
-    func stopImmediately() {
-        generation += 1
-        queue.removeAll()
-        if let prefetched {
-            try? FileManager.default.removeItem(at: prefetched.wavURL)
-            self.prefetched = nil
-        }
-        audioPlayer?.stop()
-        audioPlayer = nil
-        cleanupCurrentTempFile()
-        if appleSynthesizer.isSpeaking {
-            appleSynthesizer.stopSpeaking(at: .immediate)
-        }
-        if isSpeaking {
-            isSpeaking = false
-            onSpeakingChanged?(false)
-        }
-    }
-
-    private func playNext() {
-        guard !queue.isEmpty else {
-            if isSpeaking {
-                isSpeaking = false
-                onSpeakingChanged?(false)
-            }
-            return
-        }
-
-        if !isSpeaking {
-            isSpeaking = true
-            onSpeakingChanged?(true)
-        }
-
-        let item = queue.removeFirst()
-        let gen = generation
-
-        let useKokoro = (item.mode == .kokoro) && daemon.capabilities.kokoro
-        if useKokoro {
-            if let ready = prefetched {
-                prefetched = nil
-                playWavFile(ready.wavURL, generation: gen)
-                prefetchNextIfNeeded(generation: gen)
-                return
-            }
-            daemon.synthesize(text: item.text, voice: item.voice, lang: item.lang, speed: item.speed) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self, self.generation == gen else {
-                        if case .success(let pair) = result {
-                            try? FileManager.default.removeItem(at: pair.0)
-                        }
-                        return
-                    }
-                    switch result {
-                    case .success(let pair):
-                        self.playWavFile(pair.0, generation: gen)
-                        self.prefetchNextIfNeeded(generation: gen)
-                    case .failure:
-                        self.speakWithAppleVoice(item.text, speed: item.speed, lang: item.lang)
-                    }
-                }
-            }
-        } else {
-            speakWithAppleVoice(item.text, speed: item.speed, lang: item.lang)
-        }
-    }
-
-    private func prefetchNextIfNeeded(generation gen: Int) {
-        guard prefetched == nil, let next = queue.first,
-              next.mode == .kokoro, daemon.capabilities.kokoro else { return }
-        daemon.synthesize(text: next.text, voice: next.voice, lang: next.lang, speed: next.speed) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self, self.generation == gen else {
-                    if case .success(let pair) = result {
-                        try? FileManager.default.removeItem(at: pair.0)
-                    }
-                    return
-                }
-                if case .success(let pair) = result {
-                    self.prefetched = (0, pair.0)
-                }
-            }
-        }
-    }
-
-    private func playWavFile(_ url: URL, generation gen: Int) {
-        cleanupCurrentTempFile()
-        currentTempFile = url
-        do {
-            let player = try AVAudioPlayer(contentsOf: url)
-            player.delegate = self
-            player.prepareToPlay()
-            audioPlayer = player
-            if !player.play() {
-                cleanupCurrentTempFile()
-                if generation == gen { playNext() }
-            }
-        } catch {
-            cleanupCurrentTempFile()
-            if generation == gen { playNext() }
-        }
-    }
-
-    private func speakWithAppleVoice(_ text: String, speed: Double, lang: String) {
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = Self.bestAppleVoice(for: lang)
-        utterance.rate = Float(min(0.62, max(0.42, Double(AVSpeechUtteranceDefaultSpeechRate) * speed)))
-        appleSynthesizer.speak(utterance)
-    }
-
-    private static func bestAppleVoice(for lang: String) -> AVSpeechSynthesisVoice? {
-        let prefix = lang.lowercased().hasPrefix("fr") ? "fr" : "en"
-        let candidates = AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.lowercased().hasPrefix(prefix) && !$0.identifier.contains("eloquence") }
-            .sorted { lhs, rhs in
-                if lhs.quality.rawValue != rhs.quality.rawValue {
-                    return lhs.quality.rawValue > rhs.quality.rawValue
-                }
-                let lhsFR = lhs.language.lowercased() == "fr-fr"
-                let rhsFR = rhs.language.lowercased() == "fr-fr"
-                if lhsFR != rhsFR { return lhsFR }
-                return lhs.name < rhs.name
-            }
-        return candidates.first ?? AVSpeechSynthesisVoice(language: prefix == "fr" ? "fr-FR" : "en-US")
-    }
-
-    private func cleanupCurrentTempFile() {
-        if let url = currentTempFile {
-            try? FileManager.default.removeItem(at: url)
-            currentTempFile = nil
-        }
-    }
-
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.audioPlayer = nil
-            self.cleanupCurrentTempFile()
-            self.playNext()
-        }
-    }
-
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { [weak self] in
-            self?.playNext()
-        }
-    }
-}
-
-// MARK: - Unified Local CTO Voice Engine
-
-/// Coordinates local MacBook hands-free voice conversation for a CTO tab:
-/// AVAudioEngine mic capture -> Silero VAD (or RMS fallback) -> Apple SpeechAnalyzer / Whisper Turbo ->
-/// auto-submit to CTO -> Kokoro 82M (or Apple voice) natural spoken playback.
-public final class CTOVoiceEngine: @unchecked Sendable {
-    public var onPhaseChanged: ((CTOVoicePhase) -> Void)?
-    public var onLiveTranscriptChanged: ((String) -> Void)?
-    public var onAudioLevelChanged: ((Float) -> Void)?
-    public var onCapabilitiesChanged: ((CTOVoiceCapabilities) -> Void)?
-    public var onUtteranceReady: ((String) -> Void)?
-    /// Fired when a finalized utterance is ready for optional user editing (in `.autoGrace` or `.manual` review mode).
-    public var onDraftReadyForReview: ((String, CTOVoiceReviewMode) -> Void)?
-    /// Dynamic contextual vocabulary terms (project names, worker names, SSH machines) to improve French + tech recognition.
-    public var dynamicVocabularyTerms: [String] = []
-
-    public private(set) var preferences: CTOVoicePreferences
-    public private(set) var phase: CTOVoicePhase = .off {
-        didSet {
-            if oldValue != phase {
-                DispatchQueue.main.async { [weak self, phase] in
-                    self?.onPhaseChanged?(phase)
-                }
-            }
-        }
-    }
-    public private(set) var capabilities = CTOVoiceCapabilities(appleSpeechAvailable: CTOVoiceDaemonClient.isAppleSpeechSupported())
-    public private(set) var isMuted = false
-    public private(set) var isCTOThinking = false
-    public private(set) var isPushToTalkHeld = false
-    /// Temporarily pauses Push-to-Talk hotkey handling while the user is binding a new key in Settings.
-    public var isSuspendingHotkeys = false
-
-    private let daemon = CTOVoiceDaemonClient()
-    private lazy var speechPlayer = CTOSpeechOutputPlayer(daemon: daemon)
-    private var audioEngine: AVAudioEngine?
-    private var pcm16Format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
-    private var audioConverter: AVAudioConverter?
-    private var vadMachine: CTOVADStateMachine
-    private let vadLock = NSLock()
-    private var preRollPCM: [Int16] = []
-    private var utterancePCM: [Int16] = []
-    private let maxPreRollSamples = 16_000 / 3 // ~330 ms pre-roll
-    private let maxUtteranceSamples = 16_000 * 120 // 120 s cap for long push-to-talk dictation
-    private var vadChunkAccumulator = Data()
-    private var isAssistantSpeaking = false
-    private var pttStartedAt: TimeInterval = 0
-    private var localKeyMonitor: Any?
-    private var globalKeyMonitor: Any?
-    private var liveSpeechSession: AnyObject?
-    private var legacySpeechSession: LegacyOnDeviceSpeechSession?
-    private var activeAppleSTT = false
-    private var smoothedLevel: Float = 0
-
-    public init(preferences: CTOVoicePreferences = CTOVoicePreferences.load()) {
-        self.preferences = preferences
-        self.vadMachine = CTOVADStateMachine(silenceDuration: preferences.silenceDuration)
-
-        daemon.onCapabilitiesChanged = { [weak self] caps in
-            guard let self else { return }
-            self.capabilities = caps
-            self.onCapabilitiesChanged?(caps)
-        }
-        daemon.onVADResult = { [weak self] prob, _ in
-            self?.handleVADProbability(prob)
-        }
-        speechPlayer.onSpeakingChanged = { [weak self] speaking in
-            self?.handleAssistantSpeakingChanged(speaking)
-        }
-    }
-
-    deinit {
-        stop()
-    }
-
-    public func updatePreferences(_ updated: CTOVoicePreferences) {
-        let sttChanged = updated.sttMode != preferences.sttMode || updated.localeIdentifier != preferences.localeIdentifier
-        let triggerChanged = updated.triggerMode != preferences.triggerMode || updated.pushToTalkKey != preferences.pushToTalkKey
-        preferences = updated
-        preferences.save()
-        vadLock.lock()
-        vadMachine.silenceDuration = updated.silenceDuration
-        vadLock.unlock()
-        if phase.isActive {
-            if sttChanged {
-                restartLiveRecognizerIfNeeded()
-            }
-            if triggerChanged {
-                if isPushToTalkHeld {
-                    endPushToTalkHold(cancel: true)
-                }
-                refreshKeyMonitors()
-                refreshIdleListeningPhase()
-            }
-        }
-    }
-
-    public func start() {
-        guard !phase.isActive else { return }
-        isMuted = false
-        isPushToTalkHeld = false
-        phase = .starting("Préparation du micro…")
-
-        // Start local Silero VAD + Kokoro 82M + Whisper Turbo daemon in background if installed
-        _ = daemon.start()
-        refreshKeyMonitors()
-        requestPermissionsAndStartAudio()
-    }
-
-    public func stop() {
-        removeKeyMonitors()
-        speechPlayer.stopImmediately()
-        stopAudioCapture()
-        stopLiveRecognizer()
-        daemon.stop()
-        vadLock.lock()
-        vadMachine.reset()
-        preRollPCM.removeAll()
-        utterancePCM.removeAll()
-        vadChunkAccumulator.removeAll()
-        isAssistantSpeaking = false
-        isPushToTalkHeld = false
-        vadLock.unlock()
-        isMuted = false
-        isCTOThinking = false
-        phase = .off
-        DispatchQueue.main.async { [weak self] in
-            self?.onLiveTranscriptChanged?("")
-            self?.onAudioLevelChanged?(0)
-        }
-    }
-
-    public func beginPushToTalkHold() {
-        guard phase.isActive, !isMuted, !isPushToTalkHeld else { return }
-        if isAssistantSpeaking {
-            speechPlayer.stopImmediately()
-        }
-        vadLock.lock()
-        isPushToTalkHeld = true
-        pttStartedAt = ProcessInfo.processInfo.systemUptime
-        utterancePCM = preRollPCM
-        preRollPCM.removeAll(keepingCapacity: true)
-        vadMachine.reset()
-        vadLock.unlock()
-
-        // Clear any leftover live recognizer buffer before starting the new held utterance
-        if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
-            _ = session.consumeUtteranceTranscript()
-        } else if let legacy = legacySpeechSession {
-            _ = legacy.consumeUtteranceTranscript(restartLocale: preferences.localeIdentifier)
-        }
-        onLiveTranscriptChanged?("")
-        phase = .userSpeaking
-    }
-
-    public func endPushToTalkHold(cancel: Bool = false) {
-        vadLock.lock()
-        guard isPushToTalkHeld else {
-            vadLock.unlock()
-            return
-        }
-        isPushToTalkHeld = false
-        let heldDuration = ProcessInfo.processInfo.systemUptime - pttStartedAt
-        let captured = utterancePCM
-        utterancePCM.removeAll(keepingCapacity: true)
-        vadLock.unlock()
-
-        if cancel || heldDuration < 0.18 {
-            if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
-                _ = session.consumeUtteranceTranscript()
-            } else if let legacy = legacySpeechSession {
-                _ = legacy.consumeUtteranceTranscript(restartLocale: preferences.localeIdentifier)
-            }
-            onLiveTranscriptChanged?("")
-            refreshIdleListeningPhase()
-            return
-        }
-
-        // Small drain delay (160 ms) for Apple SpeechAnalyzer so the very last spoken word before key release is captured.
-        if preferences.sttMode == .appleSpeechAnalyzer && activeAppleSTT {
-            phase = .transcribing
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
-                self?.finalizeUtterance(pcmSamples: captured)
-            }
-        } else {
-            finalizeUtterance(pcmSamples: captured)
-        }
-    }
-
-    private func refreshKeyMonitors() {
-        removeKeyMonitors()
-        guard phase.isActive, preferences.triggerMode == .pushToTalk else { return }
-        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp]
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            guard let self else { return event }
-            return self.handlePushToTalkKeyEvent(event, isGlobal: false) ? nil : event
-        }
-        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            _ = self?.handlePushToTalkKeyEvent(event, isGlobal: true)
-        }
-    }
-
-    private func removeKeyMonitors() {
-        if let local = localKeyMonitor {
-            NSEvent.removeMonitor(local)
-            localKeyMonitor = nil
-        }
-        if let global = globalKeyMonitor {
-            NSEvent.removeMonitor(global)
-            globalKeyMonitor = nil
-        }
-    }
-
-    @discardableResult
-    private func handlePushToTalkKeyEvent(_ event: NSEvent, isGlobal: Bool) -> Bool {
-        guard phase.isActive, preferences.triggerMode == .pushToTalk, !isSuspendingHotkeys else { return false }
-
-        // Escape cancels an active Push-to-Talk recording without sending
-        if event.type == .keyDown, event.keyCode == 53, isPushToTalkHeld {
-            endPushToTalkHold(cancel: true)
-            return !isGlobal
-        }
-
-        let binding = preferences.pushToTalkKey
-        switch event.type {
-        case .flagsChanged:
-            switch binding.transitionForFlagsChanged(keyCode: event.keyCode, flags: event.modifierFlags) {
-            case .pressed:
-                beginPushToTalkHold()
-                return false // never swallow modifier flagsChanged
-            case .released:
-                endPushToTalkHold(cancel: false)
-                return false
-            case .none:
-                return false
-            }
-
-        case .keyDown:
-            if binding.matchesKeyDown(keyCode: event.keyCode, flags: event.modifierFlags, isRepeat: event.isARepeat) {
-                beginPushToTalkHold()
-                return !isGlobal
-            }
-            if isPushToTalkHeld && !binding.isModifierOnly && event.keyCode == binding.keyCode && event.isARepeat {
-                return !isGlobal
-            }
-            return false
-
-        case .keyUp:
-            if binding.matchesKeyUp(keyCode: event.keyCode) && isPushToTalkHeld {
-                endPushToTalkHold(cancel: false)
-                return !isGlobal
-            }
-            return false
-
-        default:
-            return false
-        }
-    }
-
-    public func toggleMute() {
-        guard phase.isActive else { return }
-        isMuted.toggle()
-        if isMuted {
-            vadLock.lock()
-            vadMachine.reset()
-            utterancePCM.removeAll()
-            vadLock.unlock()
-            phase = .muted
-            onLiveTranscriptChanged?("")
-        } else {
-            refreshIdleListeningPhase()
-        }
-    }
-
-    public func setCTOThinking(_ thinking: Bool) {
-        isCTOThinking = thinking
-        guard phase.isActive else { return }
-        if thinking {
-            if !isAssistantSpeaking {
-                phase = .thinking
-            }
-        } else {
-            refreshIdleListeningPhase()
-        }
-    }
-
-    public func speakAssistantResponse(_ markdown: String) {
-        guard phase.isActive else { return }
-        speechPlayer.enqueue(markdown: markdown, preferences: preferences)
-    }
-
-    public func interruptAssistantSpeech() {
-        speechPlayer.stopImmediately()
-        refreshIdleListeningPhase()
-    }
-
-    /// Runs the bundled `setup_voice_env.sh` installer asynchronously so any fresh Mac can install Kokoro 82M + Silero VAD + Whisper Turbo in 1 click.
-    public func installLocalRuntime(onProgress: @escaping @Sendable (String) -> Void, onComplete: @escaping @Sendable (Bool, String) -> Void) {
-        guard let script = CTOVoiceDaemonClient.locateSetupScript() else {
-            onComplete(false, "Script d’installation introuvable dans le bundle.")
-            return
-        }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-            proc.arguments = [script.path]
-            var env = ProcessInfo.processInfo.environment
-            let extra = [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
-            env["PATH"] = (extra + [(env["PATH"] ?? "")]).joined(separator: ":")
-            proc.environment = env
-
-            let outPipe = Pipe()
-            proc.standardOutput = outPipe
-            proc.standardError = outPipe
-            do {
-                try proc.run()
-            } catch {
-                DispatchQueue.main.async { onComplete(false, error.localizedDescription) }
-                return
-            }
-            try? outPipe.fileHandleForWriting.close()
-            var lastLine = ""
-            let reader = StreamingPipeReader(pipe: outPipe, label: "com.agentdouble.termia.cto.voice.setup") { data in
-                let text = String(decoding: data, as: UTF8.self)
-                for line in text.components(separatedBy: .newlines) {
-                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        lastLine = trimmed
-                        DispatchQueue.main.async { onProgress(trimmed) }
-                    }
-                }
-            }
-            proc.waitUntilExit()
-            reader.finish(timeout: 2.0)
-            let ok = proc.terminationStatus == 0
-            DispatchQueue.main.async {
-                if ok, let self, self.phase.isActive {
-                    self.daemon.stop()
-                    _ = self.daemon.start()
-                }
-                onComplete(ok, ok ? "Moteur vocal local prêt (Silero VAD + Kokoro 82M + Whisper Turbo)." : (lastLine.isEmpty ? "Installation échouée." : lastLine))
-            }
-        }
-    }
-
-    // MARK: - Permissions & Audio Capture
-
-    private func requestPermissionsAndStartAudio() {
-        AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
-            DispatchQueue.main.async {
-                guard let self, self.phase.isActive else { return }
-                guard granted else {
-                    self.phase = .error("Accès au microphone refusé dans Réglages Système.")
-                    return
-                }
-                SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
-                    DispatchQueue.main.async {
-                        guard let self, self.phase.isActive else { return }
-                        // Enable Apple live preview in BOTH modes (instant captions even when Whisper Turbo refines on release!)
-                        let appleOK = (authStatus == .authorized)
-                        self.beginAudioPipeline(enableAppleSTT: appleOK)
-                    }
-                }
-            }
-        }
-    }
-
-    private func beginAudioPipeline(enableAppleSTT: Bool) {
-        let engine = AVAudioEngine()
-        let inputNode = engine.inputNode
-        let hwFormat = inputNode.outputFormat(forBus: 0)
-        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
-            phase = .error("Aucun microphone actif détecté.")
-            return
-        }
-
-        audioConverter = AVAudioConverter(from: hwFormat, to: pcm16Format)
-        audioEngine = engine
-
-        if enableAppleSTT {
-            startLiveRecognizer(naturalFormat: hwFormat)
-        } else {
-            activeAppleSTT = false
-        }
-
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
-            self?.processIncomingAudio(buffer)
-        }
-
-        do {
-            engine.prepare()
-            try engine.start()
-            refreshIdleListeningPhase()
-        } catch {
-            stopAudioCapture()
-            phase = .error("Impossible de démarrer le micro : \(error.localizedDescription)")
-        }
-    }
-
-    private func stopAudioCapture() {
-        if let engine = audioEngine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
-        audioEngine = nil
-        audioConverter = nil
-    }
-
-    private func restartLiveRecognizerIfNeeded() {
-        stopLiveRecognizer()
-        if let engine = audioEngine {
-            startLiveRecognizer(naturalFormat: engine.inputNode.outputFormat(forBus: 0))
-        } else {
-            activeAppleSTT = false
-        }
-    }
-
-    private func startLiveRecognizer(naturalFormat: AVAudioFormat) {
-        stopLiveRecognizer()
-        if #available(macOS 26.0, *), SpeechTranscriber.isAvailable {
-            let session = AppleSpeechAnalyzerLiveSession()
-            session.onPartialText = { [weak self] text in
-                DispatchQueue.main.async {
-                    guard let self, !self.isMuted, !self.isAssistantSpeaking else { return }
-                    self.onLiveTranscriptChanged?(text)
-                }
-            }
-            session.onError = { [weak self] _ in
-                DispatchQueue.main.async {
-                    self?.activeAppleSTT = false
-                }
-            }
-            liveSpeechSession = session
-            activeAppleSTT = true
-            let locale = preferences.localeIdentifier
-            let terms = CTOVoiceVocabulary.mergedTerms(
-                dynamicTerms: dynamicVocabularyTerms,
-                customCSV: preferences.customVocabulary
-            )
-            let engineRef = self
-            Task {
-                do {
-                    try await session.start(localeIdentifier: locale, naturalInputFormat: naturalFormat, contextualTerms: terms)
-                } catch {
-                    DispatchQueue.main.async {
-                        engineRef.activeAppleSTT = false
-                    }
-                }
-            }
-        } else {
-            let legacy = LegacyOnDeviceSpeechSession()
-            legacy.onPartialText = { [weak self] text in
-                DispatchQueue.main.async {
-                    guard let self, !self.isMuted, !self.isAssistantSpeaking else { return }
-                    self.onLiveTranscriptChanged?(text)
-                }
-            }
-            if (try? legacy.start(localeIdentifier: preferences.localeIdentifier)) != nil {
-                legacySpeechSession = legacy
-                activeAppleSTT = true
-            } else {
-                activeAppleSTT = false
-            }
-        }
-    }
-
-    private func stopLiveRecognizer() {
-        activeAppleSTT = false
-        if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
-            session.stop()
-        }
-        liveSpeechSession = nil
-        legacySpeechSession?.stop()
-        legacySpeechSession = nil
-    }
-
-    // MARK: - Audio Processing & VAD
-
-    private func processIncomingAudio(_ buffer: AVAudioPCMBuffer) {
-        // Compute live level meter
-        let rms = computeRMS(buffer)
-        let normalized = min(1.0, rms * 8.0)
-        smoothedLevel = smoothedLevel * 0.65 + normalized * 0.35
-        let levelOut = smoothedLevel
-        DispatchQueue.main.async { [weak self] in
-            self?.onAudioLevelChanged?(levelOut)
-        }
-
-        // Convert to 16 kHz mono Int16 PCM
-        guard let pcm16 = convertToPCM16(buffer), pcm16.count > 0 else { return }
-
-        if preferences.triggerMode == .pushToTalk {
-            vadLock.lock()
-            let held = isPushToTalkHeld && !isMuted
-            if held {
-                if utterancePCM.count < maxUtteranceSamples {
-                    utterancePCM.append(contentsOf: pcm16)
-                }
-            } else {
-                preRollPCM.append(contentsOf: pcm16)
-                if preRollPCM.count > maxPreRollSamples {
-                    preRollPCM.removeFirst(preRollPCM.count - maxPreRollSamples)
-                }
-            }
-            vadLock.unlock()
-
-            // Feed Apple SpeechAnalyzer live ONLY while the Push-to-Talk key is held; never auto-send on silence!
-            if held && activeAppleSTT {
-                if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
-                    session.append(buffer: buffer)
-                } else {
-                    legacySpeechSession?.append(buffer: buffer)
-                }
-            }
-            return
-        }
-
-        vadLock.lock()
-        let gated = isMuted || isAssistantSpeaking || isCTOThinking
-        if !gated {
-            if vadMachine.isSpeechActive {
-                if utterancePCM.count < maxUtteranceSamples {
-                    utterancePCM.append(contentsOf: pcm16)
-                }
-            } else {
-                preRollPCM.append(contentsOf: pcm16)
-                if preRollPCM.count > maxPreRollSamples {
-                    preRollPCM.removeFirst(preRollPCM.count - maxPreRollSamples)
-                }
-            }
-        }
-        vadLock.unlock()
-
-        // Feed Apple SpeechAnalyzer / SFSpeechRecognizer live when active & ungated
-        if !gated && activeAppleSTT {
-            if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
-                session.append(buffer: buffer)
-            } else {
-                legacySpeechSession?.append(buffer: buffer)
-            }
-        }
-
-        // Feed Silero VAD (512-sample = 1024-byte frames) or fallback to adaptive RMS VAD
-        if daemon.capabilities.sileroVAD {
-            pcm16.withUnsafeBytes { raw in
-                vadLock.lock()
-                vadChunkAccumulator.append(contentsOf: raw)
-                let shouldSend = vadChunkAccumulator.count >= 2048 // 2 frames (64 ms)
-                let chunkToSend: Data? = shouldSend ? vadChunkAccumulator : nil
-                if shouldSend { vadChunkAccumulator.removeAll(keepingCapacity: true) }
-                vadLock.unlock()
-                if let chunkToSend {
-                    daemon.sendVADChunk(chunkToSend, threshold: vadMachine.speechThreshold)
-                }
-            }
-        } else {
-            // Instant local RMS energy fallback when Silero daemon isn't running
-            let pseudoProb: Float = rms > 0.018 ? 0.85 : 0.05
-            handleVADProbability(pseudoProb)
-        }
-    }
-
-    private func handleVADProbability(_ prob: Float) {
-        guard preferences.triggerMode == .handsFreeVAD else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        vadLock.lock()
-        let gated = isMuted || isAssistantSpeaking || isCTOThinking
-        let event = vadMachine.process(probability: prob, at: now, gated: gated)
-        var capturedSamples: [Int16]? = nil
-        if case .speechStarted = event {
-            utterancePCM = preRollPCM
-            preRollPCM.removeAll(keepingCapacity: true)
-        } else if case .speechEnded = event {
-            capturedSamples = utterancePCM
-            utterancePCM.removeAll(keepingCapacity: true)
-        }
-        vadLock.unlock()
-
-        guard let event else { return }
-        switch event {
-        case .speechStarted:
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.phase.isActive, !self.isMuted else { return }
-                self.phase = .userSpeaking
-            }
-
-        case .speechEnded:
-            let pcm = capturedSamples ?? []
-            daemon.resetVAD()
-            DispatchQueue.main.async { [weak self] in
-                self?.finalizeUtterance(pcmSamples: pcm)
-            }
-        }
-    }
-
-    private func finalizeUtterance(pcmSamples: [Int16]) {
-        guard phase.isActive, !isMuted else { return }
-
-        // Always drain Apple SpeechAnalyzer buffer so next utterance starts clean, and keep its text as fallback.
-        var appleText = ""
-        if activeAppleSTT {
-            if #available(macOS 26.0, *), let session = liveSpeechSession as? AppleSpeechAnalyzerLiveSession {
-                appleText = session.consumeUtteranceTranscript()
-            } else if let legacy = legacySpeechSession {
-                appleText = legacy.consumeUtteranceTranscript(restartLocale: preferences.localeIdentifier)
-            }
-        }
-        let cleanedApple = appleText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // 1. If Apple SpeechAnalyzer is the chosen final STT and produced text, use it immediately.
-        if preferences.sttMode == .appleSpeechAnalyzer, !cleanedApple.isEmpty {
-            commitUtteranceText(cleanedApple)
-            return
-        }
-
-        // 2. Whisper Turbo (primary in `.whisperTurbo` mode with French technical prompt, or fallback if Apple STT returned empty)
-        guard daemon.capabilities.whisperTurbo, pcmSamples.count >= 3_200 else {
-            if !cleanedApple.isEmpty {
-                commitUtteranceText(cleanedApple)
-                return
-            }
-            onLiveTranscriptChanged?("")
-            refreshIdleListeningPhase()
-            return
-        }
-
-        phase = .transcribing
-        let wavURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cto-stt-\(UUID().uuidString).wav")
-        do {
-            try CTOVoiceWAVWriter.writePCM16Mono(pcmSamples, sampleRate: 16_000, to: wavURL)
-        } catch {
-            if !cleanedApple.isEmpty {
-                commitUtteranceText(cleanedApple)
-            } else {
-                refreshIdleListeningPhase()
-            }
-            return
-        }
-
-        let lang = preferences.localeIdentifier.lowercased().hasPrefix("fr") ? "fr" : "en"
-        let initialPrompt = CTOVoiceVocabulary.whisperInitialPrompt(
-            language: lang,
-            dynamicTerms: dynamicVocabularyTerms,
-            customCSV: preferences.customVocabulary
-        )
-        daemon.transcribe(wavURL: wavURL, language: lang, initialPrompt: initialPrompt) { [weak self] result in
-            try? FileManager.default.removeItem(at: wavURL)
-            DispatchQueue.main.async {
-                guard let self, self.phase.isActive else { return }
-                switch result {
-                case .success(let text):
-                    let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !cleaned.isEmpty {
-                        self.commitUtteranceText(cleaned)
-                    } else if !cleanedApple.isEmpty {
-                        self.commitUtteranceText(cleanedApple)
-                    } else {
-                        self.onLiveTranscriptChanged?("")
-                        self.refreshIdleListeningPhase()
-                    }
-                case .failure:
-                    if !cleanedApple.isEmpty {
-                        self.commitUtteranceText(cleanedApple)
-                    } else {
-                        self.onLiveTranscriptChanged?("")
-                        self.refreshIdleListeningPhase()
-                    }
-                }
-            }
-        }
-    }
-
-    private func commitUtteranceText(_ text: String) {
-        if preferences.reviewMode != .immediate, let onDraft = onDraftReadyForReview {
-            onLiveTranscriptChanged?(text)
-            refreshIdleListeningPhase()
-            onDraft(text, preferences.reviewMode)
-            return
-        }
-        onLiveTranscriptChanged?("")
-        phase = .thinking
-        onUtteranceReady?(text)
-    }
-
-    private func handleAssistantSpeakingChanged(_ speaking: Bool) {
-        let now = ProcessInfo.processInfo.systemUptime
-        vadLock.lock()
-        isAssistantSpeaking = speaking
-        if !speaking {
-            vadMachine.noteAssistantStoppedSpeaking(at: now)
-            utterancePCM.removeAll(keepingCapacity: true)
-            preRollPCM.removeAll(keepingCapacity: true)
-        } else {
-            vadMachine.reset()
-        }
-        vadLock.unlock()
-        daemon.resetVAD()
-
-        guard phase.isActive else { return }
-        if speaking {
-            phase = .assistantSpeaking
-        } else {
-            refreshIdleListeningPhase()
-        }
-    }
-
-    private func refreshIdleListeningPhase() {
-        guard phase.isActive else { return }
-        if isMuted {
-            phase = .muted
-        } else if isPushToTalkHeld {
-            phase = .userSpeaking
-        } else if isAssistantSpeaking {
-            phase = .assistantSpeaking
-        } else if isCTOThinking {
-            phase = .thinking
-        } else if preferences.triggerMode == .pushToTalk {
-            phase = .readyToHold(preferences.pushToTalkKey.displayLabel)
-        } else {
-            phase = .listening
-        }
-    }
-
-    private func computeRMS(_ buffer: AVAudioPCMBuffer) -> Float {
-        guard let channelData = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
-        let count = Int(buffer.frameLength)
-        var sum: Float = 0
-        for i in 0..<count {
-            let v = channelData[i]
-            sum += v * v
-        }
-        return sqrt(sum / Float(count))
-    }
-
-    private func convertToPCM16(_ buffer: AVAudioPCMBuffer) -> [Int16]? {
-        guard let converter = audioConverter else { return nil }
-        let ratio = pcm16Format.sampleRate / max(1, buffer.format.sampleRate)
-        let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 32
-        guard let out = AVAudioPCMBuffer(pcmFormat: pcm16Format, frameCapacity: capacity) else { return nil }
-        var err: NSError?
-        var done = false
-        let status = converter.convert(to: out, error: &err) { _, outStatus in
-            if done {
-                outStatus.pointee = .noDataNow
-                return nil
-            }
-            done = true
-            outStatus.pointee = .haveData
-            return buffer
-        }
-        guard status != .error, err == nil, out.frameLength > 0, let data = out.int16ChannelData?[0] else { return nil }
-        return Array(UnsafeBufferPointer(start: data, count: Int(out.frameLength)))
-    }
-}

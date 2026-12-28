@@ -160,6 +160,8 @@ public final class CTOVoiceOverlayController: NSObject, NSTextFieldDelegate {
 
     public func presentEditableDraft(_ text: String, mode: CTOVoiceReviewMode, graceDuration: TimeInterval = 2.5) {
         cancelGraceTimer()
+        // Two sentences dictated in a row before any review: keep both.
+        let text = hasPendingDraft && mode == .manual ? "\(draftField.stringValue) \(text)" : text
         hasPendingDraft = true
         isUserEditingDraft = false
         onDraftEditingChanged?(false)

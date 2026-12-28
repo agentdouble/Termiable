@@ -114,6 +114,24 @@ extension WorkspaceController {
         return view
     }
 
+    /// Shows the one CTO that covers every local project, creating it in a session of its own the first time.
+    func openCTO() {
+        guard canSave, view.window?.attachedSheet == nil else { return }
+        let root = URL(fileURLWithPath: (settings.projectsRoot as NSString).expandingTildeInPath).standardizedFileURL.path
+        let existing = document.activeSessions.lazy
+            .filter { $0.connectionID == nil }
+            .flatMap { $0.chatableTabs ?? [] }
+            .first { $0.mode == .cto && URL(fileURLWithPath: $0.directory).standardizedFileURL.path == root }
+        if let existing, selectChatableTab(existing.id) {
+            chatableViews[existing.id]?.focus()
+            return
+        }
+        newSession(in: nil)
+        guard let run = selectedRun else { return }
+        run.record.title = "CTO"
+        openChatable(in: run, directory: root, mode: .cto)
+    }
+
     func newChatableTab(
         directory: String? = nil,
         agent: SessionAgent? = nil,

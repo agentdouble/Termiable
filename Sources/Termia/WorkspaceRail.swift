@@ -10,11 +10,13 @@ final class WorkspaceRail: NSViewController {
     var onNewSpaceForMachine: ((SSHConnection) -> Void)?
     var onAddProjectForMachine: ((SSHConnection) -> Void)?
     var onAttachProjectForMachine: ((SSHConnection) -> Void)?
+    var onCTO: (() -> Void)?
     var onKanban: (() -> Void)?
     var onSoftwareFactory: (() -> Void)?
     var onSettings: (() -> Void)?
 
     let projectsButton = RailButton(symbol: "terminal", help: "Ce Mac")
+    let ctoButton = RailButton(symbol: "point.3.connected.trianglepath.dotted", help: "Parler à CTO")
     let kanbanButton = RailButton(symbol: "rectangle.split.3x1", help: "Kanban")
     let factoryButton = RailButton(symbol: "cpu", help: "SoftwareFactory")
     let settingsButton = RailButton(symbol: "gearshape", help: "Réglages (⌘,)")
@@ -52,6 +54,9 @@ final class WorkspaceRail: NSViewController {
         projectsButton.target = self
         projectsButton.action = #selector(openProjects)
         projectsButton.setAccessibilityIdentifier("rail.local")
+        ctoButton.target = self
+        ctoButton.action = #selector(openCTO)
+        ctoButton.setAccessibilityIdentifier("rail.cto")
         kanbanButton.target = self
         kanbanButton.action = #selector(openKanban)
         factoryButton.target = self
@@ -79,7 +84,7 @@ final class WorkspaceRail: NSViewController {
         viewsStack.orientation = .vertical
         viewsStack.alignment = .centerX
         viewsStack.spacing = 6
-        for button in [kanbanButton, factoryButton] {
+        for button in [ctoButton, kanbanButton, factoryButton] {
             viewsStack.addArrangedSubview(button)
         }
 
@@ -116,7 +121,7 @@ final class WorkspaceRail: NSViewController {
             railContent.addSubview(child)
         }
 
-        for button in [projectsButton, kanbanButton, factoryButton, settingsButton] {
+        for button in [projectsButton, ctoButton, kanbanButton, factoryButton, settingsButton] {
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 34),
                 button.heightAnchor.constraint(equalToConstant: 34),
@@ -273,6 +278,7 @@ final class WorkspaceRail: NSViewController {
         onSelectMachine?(sender.connection.id)
     }
 
+    @objc private func openCTO() { onCTO?() }
     @objc private func openKanban() { onKanban?() }
     @objc private func openSoftwareFactory() { onSoftwareFactory?() }
     @objc private func openSettings() { onSettings?() }

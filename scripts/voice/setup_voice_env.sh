@@ -19,7 +19,7 @@ if [[ ! -x "$VENV_DIR/bin/python" ]]; then
     "$UV_BIN" venv --python 3.12 "$VENV_DIR"
 fi
 
-echo "[voice] Installation de silero-vad, kokoro-onnx, mlx-whisper et dépendances audio…"
+echo "[voice] Installation de silero-vad, kokoro-onnx, mlx-whisper, mlx-audio et dépendances audio…"
 "$UV_BIN" pip install --python "$VENV_DIR/bin/python" \
     "numpy>=1.26,<3" \
     "soundfile>=0.12" \
@@ -27,7 +27,15 @@ echo "[voice] Installation de silero-vad, kokoro-onnx, mlx-whisper et dépendanc
     "silero-vad>=6.0" \
     "kokoro-onnx>=0.5" \
     "espeakng-loader>=0.2" \
-    "mlx-whisper>=0.4"
+    "mlx-whisper>=0.4" \
+    "mlx-audio>=0.6.13"
+
+echo "[voice] Téléchargement de la voix naturelle et de la dictée (environ 5 Go la première fois)…"
+"$VENV_DIR/bin/python" - <<'PY'
+from huggingface_hub import snapshot_download
+for repo in ("mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit", "mlx-community/whisper-large-v3-turbo"):
+    snapshot_download(repo)
+PY
 
 if [[ ! -f "$KOKORO_MODEL" ]]; then
     echo "[voice] Téléchargement de Kokoro 82M (kokoro-v1.0.onnx)…"
@@ -57,7 +65,8 @@ kokoro = Kokoro(sys.argv[1], sys.argv[2])
 samples, sr = kokoro.create("Bonjour, je suis prêt.", voice="ff_siwis", speed=1.05, lang="fr-fr")
 print(f"[voice] Kokoro 82M OK ({len(samples)} samples @ {sr} Hz, {len(samples)/sr:.2f}s)")
 import mlx_whisper
-print("[voice] mlx-whisper OK")
+import mlx_audio.tts.utils
+print("[voice] mlx-whisper et mlx-audio OK")
 PY
 
 echo "[voice] Moteur vocal local prêt."

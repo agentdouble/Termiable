@@ -48,7 +48,7 @@ final class SettingsController: NSViewController {
 
     /// Shortcut groups, in display order; actions added later land in the last group.
     private static let shortcutGroups: [(title: String, actions: [ShortcutAction])] = [
-        ("Sessions", [.newSession, .addProject, .newShell, .showProjects]),
+        ("Sessions", [.openCTO, .newSession, .addProject, .newShell, .showProjects]),
         ("Panneaux", [.splitRight, .splitDown, .closePane]),
         ("Fenêtre", [.closeWindow, .minimizeWindow]),
         ("Agents", ShortcutAction.agentActions),

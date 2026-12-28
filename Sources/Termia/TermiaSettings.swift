@@ -1,7 +1,7 @@
 import AppKit
 
 enum ShortcutAction: String, CaseIterable {
-    case newSession, addProject, newShell, splitRight, splitDown, closePane, showProjects, closeWindow, minimizeWindow
+    case openCTO, newSession, addProject, newShell, splitRight, splitDown, closePane, showProjects, closeWindow, minimizeWindow
     case agent1, agent2, agent3, agent4, agent5, agent6, agent7, agent8, agent9
 
     static let agentActions: [ShortcutAction] = [.agent1, .agent2, .agent3, .agent4, .agent5,
@@ -10,6 +10,7 @@ enum ShortcutAction: String, CaseIterable {
 
     var title: String {
         switch self {
+        case .openCTO: return "Parler à CTO"
         case .newSession: return "Nouvelle session"
         case .addProject: return "Nouveau projet"
         case .newShell: return "Nouvelle fenêtre shell"
@@ -26,6 +27,7 @@ enum ShortcutAction: String, CaseIterable {
 
     var defaultShortcut: Shortcut {
         switch self {
+        case .openCTO: return Shortcut("j")
         case .newSession: return Shortcut("n")
         case .addProject: return Shortcut("o")
         case .newShell: return Shortcut("n", [.command, .shift])

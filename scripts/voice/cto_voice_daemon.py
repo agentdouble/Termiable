@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
 """Persistent local NDJSON voice daemon for Termiable CTO mode.
 
-Provides three local on-device capabilities over stdin/stdout NDJSON:
+Provides local on-device capabilities over stdin/stdout NDJSON:
 1. Silero VAD (ONNX, 16 kHz mono Int16 PCM chunks -> speech probability)
-2. Kokoro 82M TTS (kokoro-onnx, natural French & English voices -> WAV)
+2. Qwen3-TTS (mlx-audio, natural French voices) or Kokoro 82M -> streamed PCM16 chunks
 3. Whisper Turbo segment STT (mlx-whisper, mlx-community/whisper-large-v3-turbo)
+
+The main thread only reads commands and runs the VAD. Every model that uses the GPU lives on
+one worker thread; dictation always goes first, even in the middle of a spoken sentence.
 """
 
 import base64
+import collections
+import importlib.util
 import json
 import os
+import re
 import sys
-import tempfile
+import threading
 import traceback
-import uuid
+import unicodedata
 
 import numpy as np
 
@@ -25,13 +31,34 @@ KOKORO_VOICES = os.path.join(MODELS_DIR, "voices-v1.0.bin")
 WHISPER_REPO = os.environ.get(
     "TERMISH_WHISPER_MODEL", "mlx-community/whisper-large-v3-turbo"
 )
-TTS_TMP_DIR = os.path.join(tempfile.gettempdir(), "termish-cto-tts")
-os.makedirs(TTS_TMP_DIR, exist_ok=True)
+NATURAL_REPO = os.environ.get(
+    "TERMISH_TTS_MODEL", "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+)
+# Synthetic reference voices (made with Qwen3-TTS VoiceDesign, no real speaker involved).
+NATURAL_VOICES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voices")
+NATURAL_REFERENCE_TEXT = (
+    "Bonjour, j'ai regardé le projet ce matin. Tout avance bien, il reste juste deux points "
+    "à trancher ensemble avant de continuer."
+)
+STREAM_INTERVAL_SECONDS = 0.4
+
+_emit_lock = threading.Lock()
 
 
 def emit(payload: dict) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    line = json.dumps(payload, ensure_ascii=False) + "\n"
+    with _emit_lock:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+
+
+def hf_model_cached(repo: str, filename: str) -> bool:
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        return isinstance(try_to_load_from_cache(repo, filename), str)
+    except Exception:
+        return False
 
 
 class SileroVADEngine:
@@ -122,10 +149,9 @@ class KokoroTTSEngine:
             english = [v for v in self.voices if v.startswith(("af_", "am_", "bf_", "bm_"))][:4]
         return french + english
 
-    def synthesize(self, text: str, voice: str = "ff_siwis", lang: str = "fr-fr", speed: float = 1.05) -> tuple[str, float]:
+    def stream(self, text: str, voice: str = "ff_siwis", lang: str = "fr-fr", speed: float = 1.0):
         if not self.available or self._kokoro is None:
             raise RuntimeError(self.error or "Kokoro indisponible")
-        import soundfile as sf
 
         requested_lang = (lang or "fr-fr").strip().lower()
         chosen_voice = voice if (not self.voices or voice in self.voices) else (
@@ -148,16 +174,101 @@ class KokoroTTSEngine:
         samples, sample_rate = self._kokoro.create(
             text, voice=chosen_voice, speed=float(speed), lang=effective_lang
         )
-        wav_path = os.path.join(TTS_TMP_DIR, f"{uuid.uuid4().hex}.wav")
-        sf.write(wav_path, samples, sample_rate, subtype="PCM_16")
-        duration = float(len(samples)) / float(sample_rate) if sample_rate > 0 else 0.0
-        return wav_path, duration
+        yield np.asarray(samples, dtype=np.float32), int(sample_rate)
+
+
+class NaturalTTSEngine:
+    """Qwen3-TTS speaking with one of the bundled synthetic French reference voices."""
+
+    def __init__(self) -> None:
+        self._model = None
+        self.voices = []
+        if os.path.isdir(NATURAL_VOICES_DIR):
+            self.voices = sorted(
+                name[:-4] for name in os.listdir(NATURAL_VOICES_DIR) if name.endswith(".wav")
+            )
+        self.available = bool(
+            self.voices
+            and importlib.util.find_spec("mlx_audio")
+            and hf_model_cached(NATURAL_REPO, "model.safetensors")
+        )
+        self.error = None if self.available else "Voix naturelle non installée."
+
+    def _load(self):
+        if self._model is None:
+            from mlx_audio.tts.utils import load_model
+
+            self._model = load_model(NATURAL_REPO)
+        return self._model
+
+    def stream(self, text: str, voice: str, lang: str = "fr-fr", speed: float = 1.0):
+        if not self.available:
+            raise RuntimeError(self.error)
+        model = self._load()
+        chosen = voice if voice in self.voices else self.voices[0]
+        # A runaway generation must not talk forever: 12.5 audio tokens per second of speech.
+        max_tokens = int(12.5 * (4 + len(text) / 7))
+        for result in model.generate(
+            text=text,
+            ref_audio=os.path.join(NATURAL_VOICES_DIR, f"{chosen}.wav"),
+            ref_text=NATURAL_REFERENCE_TEXT,
+            lang_code="french" if (lang or "fr").lower().startswith("fr") else "english",
+            temperature=0.8,
+            max_tokens=max_tokens,
+            stream=True,
+            streaming_interval=STREAM_INTERVAL_SECONDS,
+        ):
+            yield np.array(result.audio, dtype=np.float32).reshape(-1), int(model.sample_rate)
+
+
+# Phrases Whisper learnt from subtitles and produces on silence or noise.
+WHISPER_PHANTOMS = (
+    "amara.org",
+    "sous-titrage",
+    "sous-titres réalisés",
+    "sous-titres par",
+    "merci d'avoir regardé",
+    "abonnez-vous",
+)
+
+
+def normalized_words(text: str) -> list[str]:
+    folded = unicodedata.normalize("NFKC", text).lower()
+    return re.findall(r"\w+", folded)
+
+
+def is_prompt_echo(text: str, prompt: str) -> bool:
+    """Whisper sometimes recites its vocabulary prompt when it hears nothing usable."""
+    words = normalized_words(text)
+    reference = normalized_words(prompt)
+    if len(words) < 4 or not reference:
+        return False
+    return f" {' '.join(words)} " in f" {' '.join(reference)} "
+
+
+def clean_transcript(segments: list[dict], prompt: str) -> str:
+    kept = []
+    for segment in segments:
+        text = (segment.get("text") or "").strip()
+        if not text:
+            continue
+        lowered = text.lower().replace("’", "'")
+        if len(text) < 90 and any(phantom in lowered for phantom in WHISPER_PHANTOMS):
+            continue
+        if segment.get("no_speech_prob", 0) > 0.8 and segment.get("avg_logprob", 0) < -0.8:
+            continue
+        if is_prompt_echo(text, prompt):
+            continue
+        kept.append(text)
+    joined = " ".join(kept).strip()
+    return "" if is_prompt_echo(joined, prompt) else joined
 
 
 class WhisperTurboEngine:
     def __init__(self) -> None:
         self.available = False
         self.error = None
+        self._vad = None
         try:
             import mlx_whisper  # noqa: F401
 
@@ -165,71 +276,195 @@ class WhisperTurboEngine:
         except Exception as exc:
             self.error = str(exc)
 
-    def transcribe(
-        self, wav_path: str, language: str = "fr", initial_prompt: str = ""
-    ) -> str:
-        if not self.available:
-            raise RuntimeError(self.error or "mlx-whisper indisponible")
-        import mlx_whisper
-        import soundfile as sf
+    def warm(self) -> None:
+        if self.available:
+            self._run(np.zeros(16_000, dtype=np.float32), "fr", "")
 
-        # Skip pure silence so Whisper does not hallucinate English filler or the initial_prompt.
-        # Gently normalize quiet microphone captures so soft French speech transcribes cleanly.
-        target_path = wav_path
-        normalized_path = None
+    def _contains_speech(self, audio: np.ndarray) -> bool:
         try:
-            audio, sr = sf.read(wav_path, dtype="float32")
-            if audio.size == 0:
-                return ""
-            peak = float(np.max(np.abs(audio)))
-            rms = float(np.sqrt(np.mean(audio * audio)))
-            if peak < 0.002 or rms < 0.0004:
-                return ""
-            if peak < 0.35:
-                gain = min(10.0, 0.7 / peak)
-                audio = np.clip(audio * gain, -1.0, 1.0)
-                normalized_path = wav_path + ".norm.wav"
-                sf.write(normalized_path, audio, sr, subtype="PCM_16")
-                target_path = normalized_path
-        except Exception:
-            pass
+            from silero_vad import get_speech_timestamps, load_silero_vad
 
-        lang_code = (language or "fr").strip().replace("_", "-").split("-")[0].lower()
+            if self._vad is None:
+                self._vad = load_silero_vad(onnx=True)
+            import torch
+
+            found = get_speech_timestamps(
+                torch.from_numpy(audio),
+                self._vad,
+                threshold=0.3,
+                min_speech_duration_ms=90,
+                sampling_rate=16_000,
+            )
+            return bool(found)
+        except Exception:
+            return True
+
+    def _run(self, audio: np.ndarray, language: str, prompt: str) -> dict:
+        import mlx_whisper
+
         kwargs = {
             "path_or_hf_repo": WHISPER_REPO,
             "task": "transcribe",
-            "temperature": 0.0,
+            "temperature": (0.0, 0.2, 0.4),
             "condition_on_previous_text": False,
+            "language": language,
         }
-        if lang_code:
-            kwargs["language"] = lang_code
-        cleaned_prompt = (initial_prompt or "").strip()
-        if cleaned_prompt:
-            kwargs["initial_prompt"] = cleaned_prompt
+        if prompt:
+            kwargs["initial_prompt"] = prompt
+        return mlx_whisper.transcribe(audio, **kwargs)
+
+    def transcribe(self, wav_path: str, language: str = "fr", initial_prompt: str = "") -> str:
+        if not self.available:
+            raise RuntimeError(self.error or "mlx-whisper indisponible")
+        import soundfile as sf
+
+        audio, sample_rate = sf.read(wav_path, dtype="float32")
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        if audio.size == 0:
+            return ""
+        if sample_rate != 16_000:
+            from scipy.signal import resample_poly
+
+            audio = resample_poly(audio, 16_000, sample_rate).astype(np.float32)
+        peak = float(np.max(np.abs(audio)))
+        if peak < 0.002:
+            return ""
+        if peak < 0.35:
+            audio = np.clip(audio * min(10.0, 0.7 / peak), -1.0, 1.0)
+        if not self._contains_speech(audio):
+            return ""
+
+        lang_code = (language or "fr").strip().replace("_", "-").split("-")[0].lower()
+        prompt = (initial_prompt or "").strip()
+        return clean_transcript(self._run(audio, lang_code, prompt).get("segments") or [], prompt)
+
+
+class ModelWorker(threading.Thread):
+    """Owns the GPU models. Dictation is served before speech, between two audio chunks."""
+
+    def __init__(self, whisper: WhisperTurboEngine, engines: dict) -> None:
+        super().__init__(daemon=True)
+        self.whisper = whisper
+        self.engines = engines
+        self._condition = threading.Condition()
+        self._dictations = collections.deque()
+        self._speech = collections.deque()
+        self._speech_epoch = 0
+
+    def submit_dictation(self, job: dict) -> None:
+        with self._condition:
+            self._dictations.append(job)
+            self._condition.notify()
+
+    def submit_speech(self, job: dict) -> None:
+        with self._condition:
+            self._speech.append((self._speech_epoch, job))
+            self._condition.notify()
+
+    def cancel_speech(self) -> None:
+        with self._condition:
+            self._speech_epoch += 1
+            self._speech.clear()
+
+    def run(self) -> None:
+        while True:
+            with self._condition:
+                while not self._dictations and not self._speech:
+                    self._condition.wait()
+                epoch, job = (0, None) if self._dictations else self._speech.popleft()
+            if job is None:
+                self._drain_dictations()
+            elif job.get("op") == "warm":
+                self._warm(job)
+            else:
+                self._speak(epoch, job)
+
+    def _drain_dictations(self) -> None:
+        while True:
+            with self._condition:
+                if not self._dictations:
+                    return
+                job = self._dictations.popleft()
+            try:
+                text = self.whisper.transcribe(
+                    job.get("wav_path") or "",
+                    language=job.get("language") or "fr",
+                    initial_prompt=job.get("initial_prompt") or "",
+                )
+                emit({"event": "transcript", "id": job.get("id"), "text": text})
+            except Exception as exc:
+                emit({"event": "transcript_error", "id": job.get("id"), "error": str(exc)})
+
+    def _warm(self, job: dict) -> None:
+        """Loads the models ahead of time so the first exchange is as fast as the next ones."""
         try:
-            result = mlx_whisper.transcribe(target_path, **kwargs)
-            return (result.get("text") or "").strip()
-        finally:
-            if normalized_path and os.path.exists(normalized_path):
-                try:
-                    os.remove(normalized_path)
-                except OSError:
-                    pass
+            self.whisper.warm()
+            self._drain_dictations()
+            engine = self.engines.get(job.get("engine"))
+            if engine is not None and engine.available:
+                for _ in engine.stream("Bonjour, je suis prêt.", voice=job.get("voice") or ""):
+                    self._drain_dictations()
+        except Exception as exc:
+            emit({"event": "error", "op": "warm", "error": str(exc)})
+
+    def _speak(self, epoch: int, job: dict) -> None:
+        req_id = job.get("id")
+        try:
+            text = (job.get("text") or "").strip()
+            engine = self.engines.get(job.get("engine") or "kokoro")
+            if engine is None:
+                raise RuntimeError("Moteur de synthèse inconnu.")
+            if text:
+                for samples, rate in engine.stream(
+                    text,
+                    voice=job.get("voice") or "",
+                    lang=job.get("lang") or "fr-fr",
+                    speed=float(job.get("speed", 1.0)),
+                ):
+                    if epoch != self._speech_epoch:
+                        return
+                    pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2")
+                    emit(
+                        {
+                            "event": "tts_chunk",
+                            "id": req_id,
+                            "sample_rate": rate,
+                            "pcm_b64": base64.b64encode(pcm.tobytes()).decode("ascii"),
+                        }
+                    )
+                    self._drain_dictations()
+            emit({"event": "tts_done", "id": req_id})
+        except Exception as exc:
+            emit(
+                {
+                    "event": "tts_error",
+                    "id": req_id,
+                    "error": str(exc),
+                    "trace": traceback.format_exc(limit=3),
+                }
+            )
 
 
 def main() -> int:
     vad = SileroVADEngine()
-    tts = KokoroTTSEngine()
+    kokoro = KokoroTTSEngine()
+    natural = NaturalTTSEngine()
     whisper = WhisperTurboEngine()
+    worker = ModelWorker(whisper, {"kokoro": kokoro, "natural": natural})
+    worker.start()
 
     emit(
         {
             "event": "ready",
             "silero_vad": vad.available,
             "silero_error": vad.error,
-            "kokoro": tts.available,
-            "kokoro_error": tts.error,
-            "kokoro_voices": tts.curated_voices(),
+            "kokoro": kokoro.available,
+            "kokoro_error": kokoro.error,
+            "kokoro_voices": kokoro.curated_voices(),
+            "natural_voice": natural.available,
+            "natural_voice_error": natural.error,
+            "natural_voices": natural.voices,
             "whisper_turbo": whisper.available,
             "whisper_error": whisper.error,
         }
@@ -244,74 +479,31 @@ def main() -> int:
         except Exception:
             continue
         op = msg.get("op")
-        req_id = msg.get("id")
 
         if op == "shutdown":
             emit({"event": "bye"})
             return 0
-        elif op == "status":
-            emit(
-                {
-                    "event": "status",
-                    "id": req_id,
-                    "silero_vad": vad.available,
-                    "kokoro": tts.available,
-                    "whisper_turbo": whisper.available,
-                }
-            )
         elif op == "vad_reset":
             vad.reset()
         elif op == "vad":
             try:
                 pcm = base64.b64decode(msg.get("pcm_b64") or "")
-                threshold = float(msg.get("threshold", 0.45))
-                res = vad.process_pcm16(pcm, threshold=threshold)
+                res = vad.process_pcm16(pcm, threshold=float(msg.get("threshold", 0.45)))
                 res["event"] = "vad"
-                if req_id:
-                    res["id"] = req_id
                 emit(res)
             except Exception as exc:
-                emit({"event": "error", "id": req_id, "op": "vad", "error": str(exc)})
-        elif op == "tts":
-            try:
-                text = (msg.get("text") or "").strip()
-                if not text:
-                    emit({"event": "tts_ready", "id": req_id, "wav_path": "", "duration": 0.0})
-                    continue
-                voice = msg.get("voice") or "ff_siwis"
-                lang = msg.get("lang") or "fr-fr"
-                speed = float(msg.get("speed", 1.05))
-                wav_path, duration = tts.synthesize(text, voice=voice, lang=lang, speed=speed)
-                emit(
-                    {
-                        "event": "tts_ready",
-                        "id": req_id,
-                        "wav_path": wav_path,
-                        "duration": round(duration, 3),
-                    }
-                )
-            except Exception as exc:
-                emit(
-                    {
-                        "event": "tts_error",
-                        "id": req_id,
-                        "error": str(exc),
-                        "trace": traceback.format_exc(limit=3),
-                    }
-                )
+                emit({"event": "error", "op": "vad", "error": str(exc)})
+        elif op in ("tts", "warm"):
+            worker.submit_speech(msg)
+        elif op == "tts_cancel":
+            worker.cancel_speech()
         elif op == "transcribe":
-            try:
-                wav_path = msg.get("wav_path") or ""
-                language = msg.get("language") or "fr"
-                initial_prompt = msg.get("initial_prompt") or ""
-                text = whisper.transcribe(
-                    wav_path, language=language, initial_prompt=initial_prompt
-                )
-                emit({"event": "transcript", "id": req_id, "text": text})
-            except Exception as exc:
-                emit({"event": "transcript_error", "id": req_id, "error": str(exc)})
+            worker.submit_dictation(msg)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Skip interpreter teardown: a model may still be running on the worker thread.
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)

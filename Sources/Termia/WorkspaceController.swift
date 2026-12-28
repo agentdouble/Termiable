@@ -210,6 +210,7 @@ final class WorkspaceController: NSSplitViewController {
         rail.onNewSpaceForMachine = { [weak self] connection in self?.newSpace(on: connection) }
         rail.onAddProjectForMachine = { [weak self] connection in self?.addProject(in: nil, on: connection) }
         rail.onAttachProjectForMachine = { [weak self] connection in self?.attachProject(in: nil, on: connection) }
+        rail.onCTO = { [weak self] in self?.openCTO() }
         rail.onKanban = { [weak self] in self?.showKanban() }
         rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onSettings = { [weak self] in self?.showSettings() }

@@ -105,6 +105,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow?.workspace.newSession()
     }
 
+    @objc private func openCTO(_ sender: Any?) {
+        workspaceWindow?.showWindow(nil)
+        workspaceWindow?.workspace.openCTO()
+    }
+
     @objc private func newTerminal(_ sender: Any?) {
         workspaceWindow?.showWindow(nil)
         workspaceWindow?.workspace.newTerminal()
@@ -161,6 +166,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         application.addItem(withTitle: "Quitter \(AppIdentity.displayName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let shell = add("Fichier")
+        addShortcut(.openCTO, to: shell, selector: #selector(openCTO(_:)), target: self)
         addShortcut(.newSession, to: shell, selector: #selector(newSession(_:)), target: self)
         addShortcut(.addProject, to: shell, selector: #selector(addProject(_:)), target: self)
         shell.addItem(withTitle: "Nouveau terminal hors projet", action: #selector(newTerminal(_:)), keyEquivalent: "").target = self
