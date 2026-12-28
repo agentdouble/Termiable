@@ -418,11 +418,22 @@ extension WorkspaceController {
 
         case "mimpli_cto_worker_spawn":
             let prompt = (args["prompt"] as? String) ?? ""
-            let launch = chatView.ctoWorkerLaunch(
-                agent: (args["agent"] as? String).flatMap(SessionAgent.init(rawValue:)),
-                model: args["model"] as? String,
-                effort: args["effort"] as? String
-            )
+            let isComputerUse = (args["computer_use"] as? Bool) ?? false
+            if isComputerUse {
+                guard !chatView.isRemoteTab else {
+                    throw CTOWorkerError.computerUseUnavailableOnRemote
+                }
+                guard chatView.state.screenAccessMode != .off else {
+                    throw CTOPeekabooError.accessDisabled
+                }
+            }
+            let launch = isComputerUse
+                ? chatView.ctoComputerUseLaunch()
+                : chatView.ctoWorkerLaunch(
+                    agent: (args["agent"] as? String).flatMap(SessionAgent.init(rawValue:)),
+                    model: args["model"] as? String,
+                    effort: args["effort"] as? String
+                )
             let options = CTOWorkerSpawnOptions(
                 name: args["name"] as? String,
                 path: args["path"] as? String,
@@ -433,7 +444,8 @@ extension WorkspaceController {
                 notice: launch.notice,
                 isolated: (args["isolated"] as? Bool) ?? false,
                 targetID: controlID(args, "target_id"),
-                connectionID: controlID(args, "connection_id")
+                connectionID: controlID(args, "connection_id"),
+                computerUse: isComputerUse
             )
             let worker = try chatView.ctoSpawnWorker(options)
             var result = worker.toControlDictionary(includeTranscript: false)

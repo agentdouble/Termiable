@@ -13,6 +13,7 @@ public enum CTOWorkerError: LocalizedError, Equatable {
     case noProjectEnabled
     case projectRequired([String])
     case projectDisabled(String)
+    case computerUseUnavailableOnRemote
 
     public var errorDescription: String? {
         switch self {
@@ -36,6 +37,8 @@ public enum CTOWorkerError: LocalizedError, Equatable {
             return "Précise le projet avec `target_id`. Projets possibles : \(labels.joined(separator: ", "))"
         case .projectDisabled(let name):
             return "Le projet de l’agent « \(name) » n’est plus activé pour CTO."
+        case .computerUseUnavailableOnRemote:
+            return "Les workers computer_use (Peekaboo) ne sont disponibles que localement sur ce Mac."
         }
     }
 }
@@ -52,6 +55,8 @@ public struct CTOWorkerSpawnOptions: Sendable {
     public let isolated: Bool
     public let targetID: UUID?
     public let connectionID: UUID?
+    /// Spawns a fast local macOS computer-use (Peekaboo) worker without requiring a project target.
+    public let computerUse: Bool
 
     public init(
         name: String? = nil,
@@ -63,7 +68,8 @@ public struct CTOWorkerSpawnOptions: Sendable {
         notice: String? = nil,
         isolated: Bool = false,
         targetID: UUID? = nil,
-        connectionID: UUID? = nil
+        connectionID: UUID? = nil,
+        computerUse: Bool = false
     ) {
         self.name = name
         self.path = path
@@ -75,6 +81,7 @@ public struct CTOWorkerSpawnOptions: Sendable {
         self.isolated = isolated
         self.targetID = targetID
         self.connectionID = connectionID
+        self.computerUse = computerUse
     }
 }
 
@@ -89,6 +96,12 @@ public final class CTOWorkerManager: @unchecked Sendable {
     public var projectsOnly = false
     public var connectionResolver: ((UUID) -> SSHConnection?)?
     public var agentClient: ChatableAgentRunning
+    /// Current macOS screen access mode of the owning CTO tab (used for `computer_use` workers).
+    public var screenAccessModeProvider: (() -> CTOScreenAccessMode)?
+    /// Current Peekaboo diagnostic status (overridable in tests).
+    public var peekabooStatusProvider: (() -> CTOPeekabooStatus)?
+    /// Extra environment (`MIMPLI_CONTROL_CONFIG`, `PATH`, `MIMPLI_CTO_TAB_ID`) injected into local `computer_use` workers so they can call `mimpli call cto_peekaboo`.
+    public var workerExtraEnvironmentProvider: (() -> [String: String])?
     /// Replaced in tests, which have no SSH machine to ask.
     var resolveRemoteFolder: (String?, String, SSHConnection) throws -> (directory: String, relativePath: String) = {
         try CTOScopeResolver.resolveRemote(requestedPath: $0, rootDirectory: $1, connection: $2)
@@ -158,8 +171,22 @@ public final class CTOWorkerManager: @unchecked Sendable {
         let prompt = options.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { throw CTOWorkerError.emptyPrompt }
 
+        var computerUseMode: CTOScreenAccessMode = .off
+        if options.computerUse {
+            guard connection == nil else {
+                throw CTOWorkerError.computerUseUnavailableOnRemote
+            }
+            computerUseMode = screenAccessModeProvider?() ?? .off
+            guard computerUseMode != .off else {
+                throw CTOPeekabooError.accessDisabled
+            }
+        }
+
         let targetResolution = try resolveTargetAndPath(options)
         let activeConnection = targetResolution.connection
+        if options.computerUse, activeConnection != nil {
+            throw CTOWorkerError.computerUseUnavailableOnRemote
+        }
         let activeRoot = targetResolution.rootDirectory
         let requestedSubpath = targetResolution.subpath
 
@@ -178,12 +205,19 @@ public final class CTOWorkerManager: @unchecked Sendable {
         let displayRelative: String
         if let target = targetResolution.target {
             displayRelative = resolved.relativePath == "." ? target.label : "\(target.label)/\(resolved.relativePath)"
+        } else if options.computerUse && resolved.relativePath == "." {
+            displayRelative = "Écran"
         } else {
             displayRelative = resolved.relativePath
         }
-        let defaultName = displayRelative == "."
-            ? URL(fileURLWithPath: resolved.directory).lastPathComponent
-            : displayRelative
+        let defaultName: String
+        if options.computerUse && displayRelative == "Écran" {
+            defaultName = "Écran"
+        } else if displayRelative == "." {
+            defaultName = URL(fileURLWithPath: resolved.directory).lastPathComponent
+        } else {
+            defaultName = displayRelative
+        }
         let displayName = (cleanedName?.isEmpty == false) ? cleanedName! : defaultName
 
         var worktreePath: String?
@@ -232,11 +266,20 @@ public final class CTOWorkerManager: @unchecked Sendable {
             lastSummary: "",
             lastError: nil,
             usage: nil,
-            turns: [turn]
+            turns: [turn],
+            isComputerUse: options.computerUse
         )
+        let effectivePrompt = options.computerUse
+            ? CTOPromptBuilder.computerUseWorkerPrompt(
+                prompt,
+                tabID: tabID,
+                mode: computerUseMode,
+                peekabooStatus: peekabooStatusProvider?()
+            )
+            : prompt
         workers.append(record)
         notifyChanged(persist: true)
-        launchTurn(for: workerID, turnID: turn.id, prompt: prompt)
+        launchTurn(for: workerID, turnID: turn.id, prompt: effectivePrompt)
         return record
     }
 
@@ -246,6 +289,14 @@ public final class CTOWorkerManager: @unchecked Sendable {
         subpath: String?,
         connection: SSHConnection?
     ) {
+        if options.computerUse {
+            let trimmedPath = options.path?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasExplicitPath = trimmedPath != nil && !trimmedPath!.isEmpty && trimmedPath != "."
+            if options.targetID == nil && options.connectionID == nil && !hasExplicitPath {
+                return (nil, rootDirectory, ".", nil)
+            }
+        }
+
         if projectsOnly {
             let match = try CTOProjectScope.resolve(path: options.path, targetID: options.targetID,
                                                     connectionID: options.connectionID, targets: targets)
@@ -329,7 +380,18 @@ public final class CTOWorkerManager: @unchecked Sendable {
         guard workers[index].status != .running else {
             throw CTOWorkerError.workerAlreadyRunning(workers[index].name)
         }
-        if projectsOnly, !CTOProjectScope.covers(workers[index], targets: targets) {
+        var computerUseMode: CTOScreenAccessMode = .off
+        if workers[index].isComputerUse {
+            guard connection == nil && workers[index].connectionID == nil else {
+                throw CTOWorkerError.computerUseUnavailableOnRemote
+            }
+            computerUseMode = screenAccessModeProvider?() ?? .off
+            guard computerUseMode != .off else {
+                throw CTOPeekabooError.accessDisabled
+            }
+        }
+        let allowNeutralComputerUse = workers[index].isComputerUse && workers[index].targetID == nil
+        if projectsOnly, !allowNeutralComputerUse, !CTOProjectScope.covers(workers[index], targets: targets) {
             throw CTOWorkerError.projectDisabled(workers[index].name)
         }
         // Never fall back to another machine: the folder and the conversation only exist on this one.
@@ -346,8 +408,16 @@ public final class CTOWorkerManager: @unchecked Sendable {
         workers[index].turns.append(turn)
         workers[index].updatedAt = Date()
         let updated = workers[index]
+        let effectivePrompt = updated.isComputerUse
+            ? CTOPromptBuilder.computerUseWorkerPrompt(
+                prompt,
+                tabID: tabID,
+                mode: computerUseMode,
+                peekabooStatus: peekabooStatusProvider?()
+            )
+            : prompt
         notifyChanged(persist: true)
-        launchTurn(for: id, turnID: turn.id, prompt: prompt)
+        launchTurn(for: id, turnID: turn.id, prompt: effectivePrompt)
         return updated
     }
 
@@ -461,6 +531,10 @@ public final class CTOWorkerManager: @unchecked Sendable {
         streamingBuffers[workerID] = ""
         streamingActivities[workerID] = []
 
+        let extraEnv: [String: String] = (worker.isComputerUse && worker.connectionID == nil)
+            ? (workerExtraEnvironmentProvider?() ?? [:])
+            : [:]
+
         let request = ChatableTurnRequest(
             agent: worker.agent,
             prompt: prompt,
@@ -469,7 +543,8 @@ public final class CTOWorkerManager: @unchecked Sendable {
             connection: resolvedConnection(for: worker),
             model: worker.model,
             effort: worker.effort,
-            runID: remoteRunID
+            runID: remoteRunID,
+            extraEnvironment: extraEnv
         )
 
         let handle = agentClient.runTurn(

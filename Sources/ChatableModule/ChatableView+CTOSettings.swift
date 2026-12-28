@@ -16,6 +16,16 @@ extension ChatableView {
         )
     }
 
+    /// What a fast computer-use (Peekaboo) worker runs with, according to the user's screen settings.
+    public func ctoComputerUseLaunch() -> CTOWorkerLaunch {
+        state.ctoComputerUseSettings.resolve(
+            orchestrator: state.agent,
+            orchestratorModel: state.modelOverride(for: state.agent),
+            orchestratorEffort: state.effortOverride(for: state.agent),
+            snapshots: workerSnapshots
+        )
+    }
+
     var ctoWorkerDirective: String? {
         CTOPromptBuilder.workerSettingsDirective(
             state.ctoWorkerSettings,
@@ -31,15 +41,33 @@ extension ChatableView {
         updateSettingsPill()
     }
 
-    /// The dynamic grid only offers models the machine really has, so their lists are loaded ahead of the first prompt.
+    public func setCTOComputerUseSettings(_ settings: CTOComputerUseSettings) {
+        guard state.mode == .cto, state.ctoComputerUseSettings != settings else { return }
+        applyCTOComputerUseSettings(settings)
+        loadCTOWorkerConfigs()
+        updateSettingsPill()
+    }
+
+    /// The dynamic grid and computer-use picker only offer models the machine really has, so their lists are loaded ahead of the first prompt.
     func loadCTOWorkerConfigs(reloading: Bool = false) {
         let settings = state.ctoWorkerSettings
+        var agentsToRefresh = Set<SessionAgent>()
         if settings.isDynamic {
-            CTOWorkerSettings.selectableAgents.forEach { refreshAgentConfig(for: $0, reloading: reloading) }
+            agentsToRefresh.formUnion(CTOWorkerSettings.selectableAgents)
         } else if let agent = settings.agent {
-            refreshAgentConfig(for: agent, reloading: reloading)
+            agentsToRefresh.insert(agent)
         }
-        if settings.isDynamic || settings.agent != nil { refreshAgentAvailability(reloading: reloading) }
+        let needsComputerUseCatalog = !isRemoteTab && state.screenAccessMode != .off
+        if needsComputerUseCatalog {
+            agentsToRefresh.insert(state.agent)
+            if let cuAgent = state.ctoComputerUseSettings.agent {
+                agentsToRefresh.insert(cuAgent)
+            }
+        }
+        agentsToRefresh.forEach { refreshAgentConfig(for: $0, reloading: reloading) }
+        if settings.isDynamic || settings.agent != nil || needsComputerUseCatalog {
+            refreshAgentAvailability(reloading: reloading)
+        }
     }
 
     /// What each agent offers on this machine, and whether it can run there.
@@ -143,8 +171,17 @@ extension ChatableView {
         workers.onChange = { [weak self] in self?.setCTOWorkerSettings($0) }
         var screen: CTOScreenAccessController?
         if !isRemoteTab {
-            screen = CTOScreenAccessController(mode: state.screenAccessMode, status: CTOPeekabooStatus.inspect())
+            screen = CTOScreenAccessController(
+                mode: state.screenAccessMode,
+                status: CTOPeekabooStatus.inspect(),
+                computerUseSettings: state.ctoComputerUseSettings,
+                orchestrator: state.agent,
+                orchestratorModel: state.modelOverride(for: state.agent),
+                orchestratorEffort: state.effortOverride(for: state.agent),
+                snapshots: workerSnapshots
+            )
             screen?.onSelectMode = { [weak self] in self?.setCTOScreenAccessMode($0) }
+            screen?.onChangeComputerUse = { [weak self] in self?.setCTOComputerUseSettings($0) }
         }
         return CTOSettingsPopoverController(
             agentSelector: agentSelector, modelSelector: modelSelector, effortSelector: effortSelector,
@@ -167,12 +204,19 @@ extension ChatableView {
     func refreshSettingsPopover() {
         guard let controller = activeSettingsPopover?.contentViewController as? CTOSettingsPopoverController else { return }
         controller.workers.update(snapshots: workerSnapshots, orchestrator: state.agent)
+        controller.screen?.update(
+            snapshots: workerSnapshots,
+            orchestrator: state.agent,
+            orchestratorModel: state.modelOverride(for: state.agent),
+            orchestratorEffort: state.effortOverride(for: state.agent)
+        )
         controller.refresh()
     }
 
     public func setCTOScreenAccessMode(_ mode: CTOScreenAccessMode) {
         guard state.mode == .cto, state.screenAccessMode != mode else { return }
         applyCTOScreenAccessMode(mode)
+        if mode != .off { loadCTOWorkerConfigs() }
         updateSettingsPill()
     }
 

@@ -535,6 +535,7 @@ public final class ChatableView: NSView {
                 detailedReplies: state.ctoDetailedReplies,
                 screenAccessMode: state.screenAccessMode,
                 peekabooStatus: peekabooStatus,
+                computerUseSettings: state.ctoComputerUseSettings,
                 workerDirective: ctoWorkerDirective
             )
         } else {
@@ -2273,6 +2274,15 @@ public final class ChatableView: NSView {
         manager.connectionResolver = { [weak self] connID in
             self?.availableConnectionsProvider?().first(where: { $0.id == connID })
         }
+        manager.screenAccessModeProvider = { [weak self] in
+            self?.state.screenAccessMode ?? .off
+        }
+        manager.peekabooStatusProvider = {
+            CTOPeekabooStatus.inspect()
+        }
+        manager.workerExtraEnvironmentProvider = { [weak self] in
+            self?.buildExtraEnvironment() ?? [:]
+        }
         manager.onWorkersChanged = { [weak self] workers, persist in
             self?.handleCTOWorkersChanged(workers, persist: persist)
         }
@@ -2602,6 +2612,12 @@ public final class ChatableView: NSView {
     func applyCTOWorkerSettings(_ settings: CTOWorkerSettings) {
         state.ctoWorkerSettings = settings
         // Instructions already sent describe the previous settings.
+        ctoSystemPromptSentForAgents.removeAll()
+        onStateChanged?(state)
+    }
+
+    func applyCTOComputerUseSettings(_ settings: CTOComputerUseSettings) {
+        state.ctoComputerUseSettings = settings
         ctoSystemPromptSentForAgents.removeAll()
         onStateChanged?(state)
     }

@@ -30,6 +30,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var ctoProjectsOnly: Bool
     /// Screen perception/control level granted to CTO via Peekaboo on macOS.
     public var screenAccessMode: CTOScreenAccessMode
+    /// Fast agent, model and effort used when delegating macOS computer-use (Peekaboo) tasks.
+    public var ctoComputerUseSettings: CTOComputerUseSettings
     /// Agent, model and effort given to the workers a CTO tab launches.
     public var ctoWorkerSettings: CTOWorkerSettings
     /// When false (default), CTO replies stay short (1-3 sentences); when true, CTO can develop freely.
@@ -47,6 +49,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         ctoTargets: [CTOScopeTarget]? = nil,
         ctoProjectsOnly: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
+        ctoComputerUseSettings: CTOComputerUseSettings = CTOComputerUseSettings(),
         ctoWorkerSettings: CTOWorkerSettings = CTOWorkerSettings(),
         ctoDetailedReplies: Bool = false
     ) {
@@ -61,12 +64,13 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         self.ctoTargets = ctoTargets
         self.ctoProjectsOnly = ctoProjectsOnly
         self.screenAccessMode = screenAccessMode
+        self.ctoComputerUseSettings = ctoComputerUseSettings
         self.ctoWorkerSettings = ctoWorkerSettings
         self.ctoDetailedReplies = ctoDetailedReplies
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, ctoProjectsOnly, screenAccessMode, ctoWorkerSettings, ctoDetailedReplies
+        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, ctoProjectsOnly, screenAccessMode, ctoComputerUseSettings, ctoWorkerSettings, ctoDetailedReplies
     }
 
     public init(from decoder: Decoder) throws {
@@ -82,6 +86,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         ctoTargets = try container.decodeIfPresent([CTOScopeTarget].self, forKey: .ctoTargets)
         ctoProjectsOnly = try container.decodeIfPresent(Bool.self, forKey: .ctoProjectsOnly) ?? false
         screenAccessMode = try container.decodeIfPresent(CTOScreenAccessMode.self, forKey: .screenAccessMode) ?? .off
+        ctoComputerUseSettings = try container.decodeIfPresent(CTOComputerUseSettings.self, forKey: .ctoComputerUseSettings) ?? CTOComputerUseSettings()
         ctoWorkerSettings = try container.decodeIfPresent(CTOWorkerSettings.self, forKey: .ctoWorkerSettings) ?? CTOWorkerSettings()
         ctoDetailedReplies = try container.decodeIfPresent(Bool.self, forKey: .ctoDetailedReplies) ?? false
     }

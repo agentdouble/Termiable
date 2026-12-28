@@ -198,6 +198,8 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
     public var closedAt: Date?
     /// Detached run in progress on an SSH machine, kept so a relaunched Termiable can follow it again.
     public var remoteRunID: String?
+    /// True when this worker was spawned as a dedicated fast macOS computer-use (Peekaboo) worker.
+    public var isComputerUse: Bool
 
     public init(
         id: UUID = UUID(),
@@ -228,7 +230,8 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
         closedAt: Date? = nil,
-        remoteRunID: String? = nil
+        remoteRunID: String? = nil,
+        isComputerUse: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -259,6 +262,7 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         self.updatedAt = updatedAt
         self.closedAt = closedAt
         self.remoteRunID = remoteRunID
+        self.isComputerUse = isComputerUse
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -266,7 +270,7 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         case relativePath, directory, targetID, connectionID, connectionName
         case worktreePath, worktreeBranch, conversationID, status
         case liveActivity, liveOutputPreview, lastSummary, lastError, usage, turns
-        case testLinks, screenshots, createdAt, updatedAt, closedAt, remoteRunID
+        case testLinks, screenshots, createdAt, updatedAt, closedAt, remoteRunID, isComputerUse
     }
 
     public init(from decoder: Decoder) throws {
@@ -300,6 +304,7 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         closedAt = try container.decodeIfPresent(Date.self, forKey: .closedAt)
         remoteRunID = try container.decodeIfPresent(String.self, forKey: .remoteRunID)
+        isComputerUse = try container.decodeIfPresent(Bool.self, forKey: .isComputerUse) ?? false
     }
 
     public mutating func mergeTestArtifacts(
@@ -335,6 +340,7 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         if let model = usedModel ?? model { dict["model"] = model }
         if let effort = usedEffort ?? effort { dict["effort"] = effort }
         if let launchNotice { dict["notice"] = launchNotice }
+        if isComputerUse { dict["computer_use"] = true }
         if let targetID { dict["target_id"] = targetID.uuidString }
         if let connectionID { dict["connection_id"] = connectionID.uuidString }
         if let connectionName { dict["machine"] = connectionName }
@@ -940,6 +946,7 @@ public enum CTOPromptBuilder {
         detailedReplies: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
         peekabooStatus: CTOPeekabooStatus? = nil,
+        computerUseSettings: CTOComputerUseSettings? = nil,
         workerDirective: String? = nil
     ) -> String {
         if includeFullSystemInstructions {
@@ -956,6 +963,7 @@ public enum CTOPromptBuilder {
                 detailedReplies: detailedReplies,
                 screenAccessMode: screenAccessMode,
                 peekabooStatus: peekabooStatus,
+                computerUseSettings: computerUseSettings,
                 workerDirective: workerDirective
             )
             return """
@@ -969,7 +977,12 @@ public enum CTOPromptBuilder {
         var sections: [String] = []
         sections.append(contentsOf: responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode))
         sections.append("[Consigne] \(workerDisclosureRule)\n\(workerVerificationProofRule)")
-        if !isRemoteSSH, let screenDirective = screenAccessDirective(mode: screenAccessMode, tabID: tabID, peekabooStatus: peekabooStatus) {
+        if !isRemoteSSH, let screenDirective = screenAccessDirective(
+            mode: screenAccessMode,
+            tabID: tabID,
+            peekabooStatus: peekabooStatus,
+            computerUseSettings: computerUseSettings
+        ) {
             sections.append(screenDirective)
         }
         if let workerDirective { sections.append(workerDirective) }
@@ -1008,6 +1021,7 @@ public enum CTOPromptBuilder {
         detailedReplies: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
         peekabooStatus: CTOPeekabooStatus? = nil,
+        computerUseSettings: CTOComputerUseSettings? = nil,
         workerDirective: String? = nil
     ) -> String {
         let projectLines: String
@@ -1098,7 +1112,12 @@ public enum CTOPromptBuilder {
         let styleSection = "\n\n" + responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode).joined(separator: "\n\n")
         let workerSettingsSection = workerDirective.map { "\n\n\($0)" } ?? ""
         let screenSection: String
-        if !isRemoteSSH, let dir = screenAccessDirective(mode: screenAccessMode, tabID: tabID, peekabooStatus: peekabooStatus) {
+        if !isRemoteSSH, let dir = screenAccessDirective(
+            mode: screenAccessMode,
+            tabID: tabID,
+            peekabooStatus: peekabooStatus,
+            computerUseSettings: computerUseSettings
+        ) {
             screenSection = "\n\n\(dir)"
         } else {
             screenSection = ""
@@ -1132,7 +1151,9 @@ public enum CTOPromptBuilder {
     public static func screenAccessDirective(
         mode: CTOScreenAccessMode,
         tabID: UUID,
-        peekabooStatus: CTOPeekabooStatus? = nil
+        peekabooStatus: CTOPeekabooStatus? = nil,
+        computerUseSettings: CTOComputerUseSettings? = nil,
+        includeDelegationHint: Bool = true
     ) -> String? {
         guard mode != .off else { return nil }
         let tab = tabID.uuidString
@@ -1141,6 +1162,26 @@ public enum CTOPromptBuilder {
             diagnosticSuffix = "\nAttention (diagnostic Termiable) : \(diagnostic)."
         } else {
             diagnosticSuffix = ""
+        }
+        let delegationSuffix: String
+        if includeDelegationHint {
+            let modeLabel = mode == .control ? "Voir + Contrôler" : "Lecture seule"
+            let fastConfigured = computerUseSettings?.usesDedicatedFastModel ?? true
+            if fastConfigured {
+                delegationSuffix = """
+
+                - Délégation rapide (modèle Computer Use configuré) : pour observer l’écran en plusieurs étapes ou enchaîner des actions macOS plus rapidement, délègue immédiatement la tâche à un worker rapide dédié avec `"computer_use":true` (aucun `target_id` requis ; ne passe ni `agent`, ni `model`, ni `effort` : Termiable applique automatiquement le modèle rapide Computer Use configuré et injecte la directive `cto_peekaboo` en mode \(modeLabel)) :
+                  `mimpli call cto_worker_spawn '{"tab_id":"\(tab)","name":"Écran · tâche","computer_use":true,"prompt":"Instructions précises..."}'`
+                """
+            } else {
+                delegationSuffix = """
+
+                - Délégation écran dédiée : pour une séquence d’observations ou d’actions macOS en arrière-plan, tu peux déléguer à un worker dédié avec `"computer_use":true` (aucun `target_id` requis ; Termiable injecte automatiquement `cto_peekaboo` en mode \(modeLabel)) :
+                  `mimpli call cto_worker_spawn '{"tab_id":"\(tab)","name":"Écran · tâche","computer_use":true,"prompt":"Instructions précises..."}'`
+                """
+            }
+        } else {
+            delegationSuffix = ""
         }
         switch mode {
         case .off:
@@ -1159,7 +1200,7 @@ public enum CTOPromptBuilder {
             - Vérifier un état ou les permissions sans agir :
               `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["verify","--app","<App>","--window-exists","--json"]}'`
               `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["permissions","--json"]}'`
-            INTERDIT en mode lecture seule (refusé par Termiable) : aucune action ou mutation (`click`, `type`, `press`, `drag`, `scroll`, `menu`, `dialog`, `hotkey`, `paste`, ni modification de fenêtre ou d’app).\(diagnosticSuffix)
+            INTERDIT en mode lecture seule (refusé par Termiable) : aucune action ou mutation (`click`, `type`, `press`, `drag`, `scroll`, `menu`, `dialog`, `hotkey`, `paste`, ni modification de fenêtre ou d’app).\(delegationSuffix)\(diagnosticSuffix)
             """
         case .control:
             return """
@@ -1173,9 +1214,37 @@ public enum CTOPromptBuilder {
             - Agir : passe les arguments Peekaboo dans `"args"` (`click`, `type`, `press`, `drag`, `scroll`, `menu`, `window`, `app`, `dialog`, `paste`, etc.), par exemple :
               `mimpli call cto_peekaboo '{"tab_id":"\(tab)","args":["click","--on","<element_id>","--json"]}'`
               Pour les actions souris (`click`, `drag`, `move`, `scroll`), Termiable déplace automatiquement le curseur de façon fluide et visible au premier plan jusqu’à la cible (`--on <element_id>` ou `--at <x,y>` avec `--app`/`--window-id`/`--global`).
-            Inspecte toujours l’écran avec `see` avant d’agir, vérifie le résultat après, et demande confirmation avant toute action destructive ou irréversible.\(diagnosticSuffix)
+            Inspecte toujours l’écran avec `see` avant d’agir, vérifie le résultat après, et demande confirmation avant toute action destructive ou irréversible.\(delegationSuffix)\(diagnosticSuffix)
             """
         }
+    }
+
+    /// Wraps a task sent to a `computer_use: true` worker with the exact `cto_peekaboo` directive for the tab's mode.
+    public static func computerUseWorkerPrompt(
+        _ taskPrompt: String,
+        tabID: UUID,
+        mode: CTOScreenAccessMode,
+        peekabooStatus: CTOPeekabooStatus? = nil
+    ) -> String {
+        guard let peekabooDirective = screenAccessDirective(
+            mode: mode,
+            tabID: tabID,
+            peekabooStatus: peekabooStatus,
+            includeDelegationHint: false
+        ) else {
+            return taskPrompt
+        }
+        return """
+        [Worker Computer Use — Pilotage d’écran macOS via Termiable]
+        Tu es un worker rapide dédié aux actions d’observation et de pilotage d’écran macOS pour le CTO (`tab_id=\(tabID.uuidString)`).
+        Exécute la tâche directement avec `mimpli call cto_peekaboo` (n’appelle pas `cto_worker_spawn` et n’invoque jamais `peekaboo` directement depuis le shell).
+        Termine par un compte-rendu concis incluant le résultat vérifié et, si utile, le chemin d’une capture d’écran locale.
+
+        \(peekabooDirective)
+
+        [Tâche]
+        \(taskPrompt)
+        """
     }
 
     public static func workerCompletionPrompt(
