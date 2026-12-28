@@ -256,6 +256,70 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
         XCTAssertEqual(CTOVoiceAudioCaptureSession.rms(of: int16Buffer), 0.5, accuracy: 0.01)
     }
 
+    func testDiscreteMultiChannelVPIOFormatProducesNonSilentPCM16() throws {
+        // Real macOS VoiceProcessingIO on Apple Silicon exposes a 9-channel DiscreteInOrder format
+        // (and built-in mic arrays expose 3-channel DiscreteInOrder). AVAudioConverter silently
+        // outputs all zeros when converting DiscreteInOrder -> mono unless downmixed to mono first.
+        for channelCount: UInt32 in [3, 9] {
+            let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channelCount))
+            let discreteFormat = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: 48_000,
+                interleaved: false,
+                channelLayout: layout
+            )
+            let backend = FakeAudioCaptureBackend(postVPIOFormat: discreteFormat)
+            let session = try CTOVoiceAudioCaptureSession.start(backendFactory: { backend }, onBuffer: { _ in }).get()
+            defer { session.stop() }
+
+            let frames: AVAudioFrameCount = 4_800
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: discreteFormat, frameCapacity: frames))
+            buffer.frameLength = frames
+            for ch in 0..<Int(channelCount) {
+                let ptr = try XCTUnwrap(buffer.floatChannelData?[ch])
+                for i in 0..<Int(frames) {
+                    ptr[i] = 0.5 * sin(2 * .pi * 440 * Float(i) / 48_000)
+                }
+            }
+
+            let samples = try XCTUnwrap(session.convertToPCM16(buffer))
+            XCTAssertGreaterThan(samples.count, 1_000)
+            let peak = samples.map { $0 == Int16.min ? Int16.max : abs($0) }.max() ?? 0
+            XCTAssertGreaterThan(
+                peak, 10_000,
+                "Expected audible PCM16 output for \(channelCount)-ch DiscreteInOrder buffer, got peak \(peak)"
+            )
+        }
+    }
+
+    func testMultiChannelBufferWithSingleActiveChannelPreservesGainAndRMS() throws {
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 8))
+        let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48_000,
+            interleaved: false,
+            channelLayout: layout
+        )
+        let backend = FakeAudioCaptureBackend(postVPIOFormat: format)
+        let session = try CTOVoiceAudioCaptureSession.start(backendFactory: { backend }, onBuffer: { _ in }).get()
+        defer { session.stop() }
+
+        let frames: AVAudioFrameCount = 4_800
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        for ch in 0..<8 {
+            let ptr = try XCTUnwrap(buffer.floatChannelData?[ch])
+            for i in 0..<Int(frames) {
+                ptr[i] = ch == 3 ? 0.5 * sin(2 * .pi * 440 * Float(i) / 48_000) : 0
+            }
+        }
+
+        XCTAssertGreaterThan(CTOVoiceAudioCaptureSession.rms(of: buffer), 0.3)
+        let samples = try XCTUnwrap(session.convertToPCM16(buffer))
+        let peak = samples.map { $0 == Int16.min ? Int16.max : abs($0) }.max() ?? 0
+        XCTAssertGreaterThan(peak, 10_000, "Single active channel must preserve unity gain instead of dividing by 8")
+    }
+
     func testConfigurationChangeDuringVPIOSetupDoesNotLoopButLaterRouteChangeRestarts() {
         let floor = CTOSpeechFloor()
         let router = CTODictationRouter()

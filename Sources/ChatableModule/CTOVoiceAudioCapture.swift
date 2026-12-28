@@ -192,22 +192,29 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
         ))
     }
 
-    /// Picks a tap format compatible with both the hardware bus and conversion to 16 kHz mono PCM16.
+    /// Picks a tap format matching the hardware bus and a mono-input converter to 16 kHz mono PCM16.
+    /// Multi-channel inputs (notably macOS VoiceProcessingIO's 9-ch `DiscreteInOrder` bus and
+    /// 3-ch built-in mic arrays) are downmixed to mono before resampling because `AVAudioConverter`
+    /// silently outputs all zeros when converting `DiscreteInOrder` layouts to mono without a map.
     static func resolveTapFormatAndConverter(
         from hardwareFormat: AVAudioFormat
     ) -> (tapFormat: AVAudioFormat, converter: AVAudioConverter)? {
         let targetFormat = CTOLiveTranscriberFactory.inputFormat
-        if let converter = AVAudioConverter(from: hardwareFormat, to: targetFormat) {
-            return (hardwareFormat, converter)
+        let converterInputFormat: AVAudioFormat
+        if hardwareFormat.channelCount == 1 {
+            converterInputFormat = hardwareFormat
+        } else if let monoFormat = AVAudioFormat(standardFormatWithSampleRate: hardwareFormat.sampleRate, channels: 1) {
+            converterInputFormat = monoFormat
+        } else {
+            converterInputFormat = hardwareFormat
         }
-        // Some multi-channel interfaces have no default downmix layout for AVAudioConverter;
-        // request mono at the hardware sample rate so the bus stays rate-matched.
-        if hardwareFormat.channelCount != 1,
-           let monoFormat = AVAudioFormat(standardFormatWithSampleRate: hardwareFormat.sampleRate, channels: 1),
-           let converter = AVAudioConverter(from: monoFormat, to: targetFormat) {
-            return (monoFormat, converter)
+        guard let converter = AVAudioConverter(from: converterInputFormat, to: targetFormat) else {
+            return nil
         }
-        return nil
+        if converterInputFormat.channelCount > 1 {
+            converter.channelMap = [0]
+        }
+        return (hardwareFormat, converter)
     }
 
     func stop() {
@@ -218,23 +225,27 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
     func convertToPCM16(_ buffer: AVAudioPCMBuffer) -> [Int16]? {
         guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return nil }
         let targetFormat = CTOLiveTranscriberFactory.inputFormat
+        let sourceBuffer = Self.downmixToMonoIfNeeded(buffer) ?? buffer
         let activeConverter: AVAudioConverter? = converterLock.withLock {
-            if converter.inputFormat == buffer.format {
+            if converter.inputFormat == sourceBuffer.format {
                 return converter
             }
-            guard let rebuilt = AVAudioConverter(from: buffer.format, to: targetFormat) else {
+            guard let rebuilt = AVAudioConverter(from: sourceBuffer.format, to: targetFormat) else {
                 return nil
+            }
+            if sourceBuffer.format.channelCount > 1 {
+                rebuilt.channelMap = [0]
             }
             converter = rebuilt
             return rebuilt
         }
         guard let activeConverter else { return nil }
 
-        let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * targetFormat.sampleRate / buffer.format.sampleRate)) + 32
+        let capacity = AVAudioFrameCount(ceil(Double(sourceBuffer.frameLength) * targetFormat.sampleRate / sourceBuffer.format.sampleRate)) + 32
         guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return nil }
         var error: NSError?
         nonisolated(unsafe) var consumed = false
-        nonisolated(unsafe) let input = buffer
+        nonisolated(unsafe) let input = sourceBuffer
         let status = activeConverter.convert(to: output, error: &error) { _, outStatus in
             outStatus.pointee = consumed ? .noDataNow : .haveData
             defer { consumed = true }
@@ -244,19 +255,174 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
         return Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength)))
     }
 
-    static func rms(of buffer: AVAudioPCMBuffer) -> Float {
-        guard buffer.frameLength > 0 else { return 0 }
-        if let channel = buffer.floatChannelData?[0] {
-            let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
-            return sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count))
-        }
-        if let channel = buffer.int16ChannelData?[0] {
-            let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
-            let sum = samples.reduce(Float(0)) { acc, sample in
-                let normalized = Float(sample) / 32_768
-                return acc + normalized * normalized
+    /// Downmixes multi-channel PCM buffers to a 1-channel Float32 buffer at the same sample rate.
+    /// Averages only active (non-silent) channels so VPIO replicated buses keep unity gain and
+    /// multi-input interfaces with a single active mic channel do not lose gain.
+    static func downmixToMonoIfNeeded(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let channelCount = Int(buffer.format.channelCount)
+        let frameCount = Int(buffer.frameLength)
+        guard channelCount > 1, frameCount > 0, buffer.format.sampleRate > 0 else { return nil }
+        guard let monoFormat = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1),
+              let monoBuffer = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength),
+              let dst = monoBuffer.floatChannelData?[0] else { return nil }
+        monoBuffer.frameLength = buffer.frameLength
+
+        switch buffer.format.commonFormat {
+        case .pcmFormatFloat32:
+            if buffer.format.isInterleaved {
+                guard let src = buffer.floatChannelData?[0] else { return nil }
+                var activeChannels: [Int] = []
+                for ch in 0..<channelCount {
+                    var hasSignal = false
+                    for frame in 0..<frameCount where src[frame * channelCount + ch] != 0 {
+                        hasSignal = true
+                        break
+                    }
+                    if hasSignal { activeChannels.append(ch) }
+                }
+                if activeChannels.isEmpty {
+                    dst.initialize(repeating: 0, count: frameCount)
+                } else {
+                    let scale = 1.0 / Float(activeChannels.count)
+                    for frame in 0..<frameCount {
+                        let base = frame * channelCount
+                        var sum: Float = 0
+                        for ch in activeChannels { sum += src[base + ch] }
+                        dst[frame] = sum * scale
+                    }
+                }
+                return monoBuffer
+            } else {
+                guard let channels = buffer.floatChannelData else { return nil }
+                var activeChannels: [UnsafeMutablePointer<Float>] = []
+                activeChannels.reserveCapacity(channelCount)
+                for ch in 0..<channelCount {
+                    let ptr = channels[ch]
+                    var hasSignal = false
+                    for frame in 0..<frameCount where ptr[frame] != 0 {
+                        hasSignal = true
+                        break
+                    }
+                    if hasSignal { activeChannels.append(ptr) }
+                }
+                if activeChannels.isEmpty {
+                    dst.initialize(repeating: 0, count: frameCount)
+                } else if activeChannels.count == 1 {
+                    dst.update(from: activeChannels[0], count: frameCount)
+                } else {
+                    let scale = 1.0 / Float(activeChannels.count)
+                    for frame in 0..<frameCount {
+                        var sum: Float = 0
+                        for ptr in activeChannels { sum += ptr[frame] }
+                        dst[frame] = sum * scale
+                    }
+                }
+                return monoBuffer
             }
-            return sqrt(sum / Float(samples.count))
+        case .pcmFormatInt16:
+            if buffer.format.isInterleaved {
+                guard let src = buffer.int16ChannelData?[0] else { return nil }
+                var activeChannels: [Int] = []
+                for ch in 0..<channelCount {
+                    var hasSignal = false
+                    for frame in 0..<frameCount where src[frame * channelCount + ch] != 0 {
+                        hasSignal = true
+                        break
+                    }
+                    if hasSignal { activeChannels.append(ch) }
+                }
+                if activeChannels.isEmpty {
+                    dst.initialize(repeating: 0, count: frameCount)
+                } else {
+                    let scale = 1.0 / (Float(activeChannels.count) * 32_768)
+                    for frame in 0..<frameCount {
+                        let base = frame * channelCount
+                        var sum: Float = 0
+                        for ch in activeChannels { sum += Float(src[base + ch]) }
+                        dst[frame] = sum * scale
+                    }
+                }
+                return monoBuffer
+            } else {
+                guard let channels = buffer.int16ChannelData else { return nil }
+                var activeChannels: [UnsafeMutablePointer<Int16>] = []
+                activeChannels.reserveCapacity(channelCount)
+                for ch in 0..<channelCount {
+                    let ptr = channels[ch]
+                    var hasSignal = false
+                    for frame in 0..<frameCount where ptr[frame] != 0 {
+                        hasSignal = true
+                        break
+                    }
+                    if hasSignal { activeChannels.append(ptr) }
+                }
+                if activeChannels.isEmpty {
+                    dst.initialize(repeating: 0, count: frameCount)
+                } else {
+                    let scale = 1.0 / (Float(activeChannels.count) * 32_768)
+                    for frame in 0..<frameCount {
+                        var sum: Float = 0
+                        for ptr in activeChannels { sum += Float(ptr[frame]) }
+                        dst[frame] = sum * scale
+                    }
+                }
+                return monoBuffer
+            }
+        default:
+            return nil
+        }
+    }
+
+    static func rms(of buffer: AVAudioPCMBuffer) -> Float {
+        let frameCount = Int(buffer.frameLength)
+        let channelCount = max(1, Int(buffer.format.channelCount))
+        guard frameCount > 0 else { return 0 }
+        if let channels = buffer.floatChannelData {
+            if buffer.format.isInterleaved, channelCount > 1 {
+                let src = channels[0]
+                var peakRMS: Float = 0
+                for ch in 0..<channelCount {
+                    var sum: Float = 0
+                    for frame in 0..<frameCount {
+                        let sample = src[frame * channelCount + ch]
+                        sum += sample * sample
+                    }
+                    peakRMS = max(peakRMS, sqrt(sum / Float(frameCount)))
+                }
+                return peakRMS
+            }
+            var peakRMS: Float = 0
+            for ch in 0..<channelCount {
+                let samples = UnsafeBufferPointer(start: channels[ch], count: frameCount)
+                let channelRMS = sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(frameCount))
+                peakRMS = max(peakRMS, channelRMS)
+            }
+            return peakRMS
+        }
+        if let channels = buffer.int16ChannelData {
+            if buffer.format.isInterleaved, channelCount > 1 {
+                let src = channels[0]
+                var peakRMS: Float = 0
+                for ch in 0..<channelCount {
+                    var sum: Float = 0
+                    for frame in 0..<frameCount {
+                        let normalized = Float(src[frame * channelCount + ch]) / 32_768
+                        sum += normalized * normalized
+                    }
+                    peakRMS = max(peakRMS, sqrt(sum / Float(frameCount)))
+                }
+                return peakRMS
+            }
+            var peakRMS: Float = 0
+            for ch in 0..<channelCount {
+                let samples = UnsafeBufferPointer(start: channels[ch], count: frameCount)
+                let sum = samples.reduce(Float(0)) { acc, sample in
+                    let normalized = Float(sample) / 32_768
+                    return acc + normalized * normalized
+                }
+                peakRMS = max(peakRMS, sqrt(sum / Float(frameCount)))
+            }
+            return peakRMS
         }
         return 0
     }
