@@ -207,7 +207,16 @@ internal sealed class TerminalPane : IDisposable
             var initialCols = canvas.Columns;
             var initialRows = canvas.Rows;
             var saved = model.EffectiveConversation;
-            var command = restored.Shell(workspace.Connections, model.Id, saved?.Agent, saved?.Id);
+            bool? remoteIsWin = restored.Kind == HostKind.Ssh
+                ? SshSessions.IsWindowsHost(restored.Connection(workspace.Connections))
+                : null;
+            var command = restored.Shell(
+                workspace.Connections,
+                model.Id,
+                saved?.Agent,
+                saved?.Id,
+                shellPreference: workspace.Preferences.WindowsShell,
+                remoteIsWindows: remoteIsWin);
             var configured = ConfigureLaunch?.Invoke(restored, command) ?? command;
 
             process = ConsoleProcess.Start(

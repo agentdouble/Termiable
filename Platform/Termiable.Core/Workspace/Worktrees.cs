@@ -8,6 +8,29 @@ public sealed class Worktrees(WorkspaceState state, WorkspaceStore store)
     public async Task<(ExecutionLocation Location, IsolatedWorktree Worktree, bool Dirty)> Create(ProjectState project, Guid id)
     {
         var location = project.Location;
+        if (location.Kind == HostKind.Ssh && SshSessions.IsWindowsHost(location.Connection(state.Connections)))
+        {
+            var conn = location.Connection(state.Connections);
+            var cmd = WindowsRemoteShell.CreateWorktreeCommand(location.Directory, project.Id, id);
+            var res = await CommandRunner.Execute(
+                new(ExecutionLocation.SshExe, [.. conn.Arguments(false), cmd]),
+                seconds: 60).ConfigureAwait(false);
+            if (res.ExitCode != 0)
+            {
+                var err = WindowsRemoteShell.CleanStderr(res.StderrText);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "Création du worktree Windows impossible." : err);
+            }
+            using var doc = System.Text.Json.JsonDocument.Parse(res.StdoutText.Trim());
+            var rootEl = doc.RootElement;
+            var repo = location with { Directory = rootEl.GetProperty("repository").GetString()! };
+            var dest = location with { Directory = rootEl.GetProperty("root").GetString()! };
+            var startPath = location with { Directory = rootEl.GetProperty("path").GetString()! };
+            var createdBranch = rootEl.GetProperty("branch").GetString()!;
+            var createdCommit = rootEl.GetProperty("commit").GetString()!;
+            var isDirty = rootEl.TryGetProperty("dirty", out var dEl) && dEl.GetBoolean();
+            return (startPath, new(repo, dest, createdBranch, createdCommit), isDirty);
+        }
+
         var repository = location with { Directory = await GitText(location, "rev-parse", "--show-toplevel").ConfigureAwait(false) };
         var commit = await GitText(location, "rev-parse", "--verify", "HEAD^{commit}").ConfigureAwait(false);
         var prefix = (await GitText(location, "rev-parse", "--show-prefix").ConfigureAwait(false)).TrimEnd('/');

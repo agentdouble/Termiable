@@ -31,6 +31,18 @@ internal sealed partial class MainWindow : Window
     private readonly StackPanel railTopStack = new() { Margin = new Thickness(0, 8, 0, 4) };
     private readonly StackPanel railBottomStack = new() { Margin = new Thickness(0, 4, 0, 8) };
     private readonly Border sidebarColumnBorder = new() { BorderThickness = new Thickness(0, 0, 1, 0) };
+    private readonly ContentControl sidebarPrimaryHost = new();
+    private readonly GridSplitter sidebarResizeSplitter = new()
+    {
+        Width = 4,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        Background = Brushes.Transparent,
+        ShowsPreview = true,
+        ResizeDirection = GridResizeDirection.Columns,
+        ResizeBehavior = GridResizeBehavior.PreviousAndNext
+    };
+    private Border? sidebarHeaderBorder;
     private readonly Grid sidebarLayoutGrid = new();
     private readonly TextBlock activeMachineTitleLabel = new()
     {
@@ -85,6 +97,7 @@ internal sealed partial class MainWindow : Window
     private readonly Dictionary<Guid, Window> floating = [];
     private readonly Dictionary<Guid, TreeViewItem> sidebarRows = [];
     private readonly List<string> discoveredWslDistributions = [];
+    private readonly List<WslDistributionInfo> discoveredWslInfo = [];
 
     private WorkspaceViewKind activeView = WorkspaceViewKind.Projects;
     private ArchivedProjectsPanel? archivedProjectsPanel;
@@ -199,21 +212,26 @@ internal sealed partial class MainWindow : Window
         }
     }
 
-    private async Task DiscoverWslDistributionsAsync()
+    internal async Task DiscoverWslDistributionsAsync()
     {
         try
         {
-            var found = await CommandRunner.WslDistributions();
-            if (closing || found.Length == 0)
+            var found = await CommandRunner.WslDistributionsVerboseAsync();
+            if (closing)
                 return;
 
-            var changed = false;
+            var changed = found.Count != discoveredWslInfo.Count ||
+                          !found.Select(static d => d.Name).SequenceEqual(discoveredWslDistributions, StringComparer.OrdinalIgnoreCase);
+
+            discoveredWslInfo.Clear();
+            discoveredWslInfo.AddRange(found);
+
             foreach (var distro in found)
             {
-                if (!string.IsNullOrWhiteSpace(distro) &&
-                    !discoveredWslDistributions.Contains(distro, StringComparer.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(distro.Name) &&
+                    !discoveredWslDistributions.Contains(distro.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    discoveredWslDistributions.Add(distro);
+                    discoveredWslDistributions.Add(distro.Name);
                     changed = true;
                 }
             }
@@ -221,6 +239,8 @@ internal sealed partial class MainWindow : Window
             if (changed)
             {
                 RenderRail();
+                ctoSidebarPanel?.Refresh();
+                ctoPanel?.RefreshRuntimeOptions();
             }
         }
         catch
@@ -228,6 +248,8 @@ internal sealed partial class MainWindow : Window
             // WSL is optional on Windows machines without Windows Subsystem for Linux enabled.
         }
     }
+
+    internal IReadOnlyList<WslDistributionInfo> GetDiscoveredWslInfo() => discoveredWslInfo.ToArray();
 
     internal IReadOnlyList<string> GetKnownWslDistributions()
     {
@@ -265,9 +287,10 @@ internal sealed partial class MainWindow : Window
         DockPanel.SetDock(menu, Dock.Top);
         outer.Children.Add(menu);
 
-        var file = new MenuItem { Header = "_File" };
-        file.Items.Add(Ui.Item("New terminal", NewTerminal, "Ctrl+Shift+N"));
-        file.Items.Add(Ui.Item("New Chatable", () =>
+        var file = new MenuItem { Header = "_Fichier" };
+        file.Items.Add(Ui.Item("Nouveau terminal", NewHomeTerminal, "Ctrl+T"));
+        file.Items.Add(Ui.Item("Nouveau terminal (projet)", NewTerminal, "Ctrl+Shift+N"));
+        file.Items.Add(Ui.Item("Nouveau Chatable", () =>
         {
             if (active is { } s)
             {
@@ -275,33 +298,34 @@ internal sealed partial class MainWindow : Window
                 OpenChatable(s, null);
             }
         }));
-        file.Items.Add(Ui.Item("New terminal window", OpenStandalone, "Ctrl+Alt+N"));
+        file.Items.Add(Ui.Item("Nouvelle fenêtre terminal", OpenStandalone, "Ctrl+Alt+N"));
         file.Items.Add(new Separator());
-        file.Items.Add(Ui.Item("New project…", () => _ = AddProject(null, create: true)));
-        file.Items.Add(Ui.Item("Existing folder…", () => _ = AddProject(null, create: false)));
-        file.Items.Add(Ui.Item("New space…", () => NewSpaceForMachine(state.ActiveConnectionId, state.ActiveDistribution)));
+        file.Items.Add(Ui.Item("Nouveau projet…", () => _ = AddProject(null, create: true)));
+        file.Items.Add(Ui.Item("Ouvrir un dossier…", () => _ = AddProject(null, create: false)));
+        file.Items.Add(Ui.Item("Nouvel espace…", () => NewSpaceForMachine(state.ActiveConnectionId, state.ActiveDistribution)));
         file.Items.Add(new Separator());
-        file.Items.Add(Ui.Item("Exit", Close));
+        file.Items.Add(Ui.Item("Quitter", Close));
         menu.Items.Add(file);
 
         var terminal = new MenuItem { Header = "_Terminal" };
-        terminal.Items.Add(Ui.Item("New tab", AddTerminalTab, "Ctrl+Shift+T"));
-        terminal.Items.Add(Ui.Item("Split right", () => Split(false), "Ctrl+Shift+D"));
-        terminal.Items.Add(Ui.Item("Split down", () => Split(true), "Ctrl+Alt+D"));
-        terminal.Items.Add(Ui.Item("Close pane", () => _ = ClosePane(), "Ctrl+Shift+K"));
-        terminal.Items.Add(Ui.Item("Close tab", () => _ = CloseTab(), "Ctrl+Shift+W"));
+        terminal.Items.Add(Ui.Item("Nouvel onglet", AddTerminalTab, "Ctrl+Shift+T"));
+        terminal.Items.Add(Ui.Item("Diviser à droite", () => Split(false), "Ctrl+Shift+D"));
+        terminal.Items.Add(Ui.Item("Diviser en bas", () => Split(true), "Ctrl+Alt+D"));
+        terminal.Items.Add(Ui.Item("Fermer le panneau", () => _ = ClosePane(), "Ctrl+Shift+K"));
+        terminal.Items.Add(Ui.Item("Fermer l’onglet", () => _ = CloseTab(), "Ctrl+W"));
         terminal.Items.Add(new Separator());
-        terminal.Items.Add(Ui.Item("Restart pane", RestartPane));
-        terminal.Items.Add(Ui.Item("Copy", () => ActivePane()?.Copy(), "Ctrl+Shift+C"));
-        terminal.Items.Add(Ui.Item("Paste", () => ActivePane()?.Paste(), "Ctrl+Shift+V"));
+        terminal.Items.Add(Ui.Item("Redémarrer le panneau", RestartPane));
+        terminal.Items.Add(Ui.Item("Copier", () => ActivePane()?.Copy(), "Ctrl+Shift+C"));
+        terminal.Items.Add(Ui.Item("Coller", () => ActivePane()?.Paste(), "Ctrl+Shift+V"));
         menu.Items.Add(terminal);
 
-        var view = new MenuItem { Header = "_View" };
-        view.Items.Add(Ui.Item("Toggle Sidebar", ToggleSidebar, "Ctrl+Shift+B"));
+        var view = new MenuItem { Header = "_Affichage" };
+        view.Items.Add(Ui.Item("Afficher/masquer la barre latérale", ToggleSidebar, "Ctrl+Shift+B"));
         view.Items.Add(new Separator());
-        view.Items.Add(Ui.Item("Projects", () => SwitchView(WorkspaceViewKind.Projects)));
-        view.Items.Add(Ui.Item("Archived Projects", () => SwitchView(WorkspaceViewKind.ArchivedProjects)));
-        view.Items.Add(Ui.Item("Settings", () => SwitchView(WorkspaceViewKind.Settings)));
+        view.Items.Add(Ui.Item("Projets", () => SwitchView(WorkspaceViewKind.Projects)));
+        view.Items.Add(Ui.Item("CTO", () => SwitchView(WorkspaceViewKind.Cto)));
+        view.Items.Add(Ui.Item("Projets archivés", () => SwitchView(WorkspaceViewKind.ArchivedProjects)));
+        view.Items.Add(Ui.Item("Réglages", () => SwitchView(WorkspaceViewKind.Settings)));
         menu.Items.Add(view);
 
         // Bottom Feedback Bar
@@ -319,10 +343,12 @@ internal sealed partial class MainWindow : Window
         DockPanel.SetDock(feedbackBorder, Dock.Bottom);
         outer.Children.Add(feedbackBorder);
 
-        // 3-Column Frame: [Col 0: 48px Rail] [Col 1: 252px Machine Sidebar + Agents] [Col 2: * Canvas]
+        // 3-Column Frame: [Col 0: 48px Rail] [Col 1: Resizable Sidebar + Agents] [Col 2: 4px Splitter] [Col 3: * Canvas]
+        var initialSidebarWidth = Math.Clamp(state.Preferences.SidebarWidth, 150, 380);
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(252), MinWidth = 0 });
-        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(initialSidebarWidth), MinWidth = 0, MaxWidth = 420 });
+        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 390 });
 
         // Column 0: Fixed 48px Workspace Rail (always visible even when sidebar is collapsed)
         var railBorder = new Border
@@ -358,8 +384,9 @@ internal sealed partial class MainWindow : Window
         sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0) });
         sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34) });
 
-        Grid.SetRow(sidebar, 0);
-        sidebarLayoutGrid.Children.Add(sidebar);
+        sidebarPrimaryHost.Content = sidebar;
+        Grid.SetRow(sidebarPrimaryHost, 0);
+        sidebarLayoutGrid.Children.Add(sidebarPrimaryHost);
 
         agentsSplitter.DragCompleted += (_, _) =>
         {
@@ -382,15 +409,26 @@ internal sealed partial class MainWindow : Window
         Grid.SetColumn(sidebarColumnBorder, 1);
         frame.Children.Add(sidebarColumnBorder);
 
-        // Column 2: Main Canvas + Hidden WebView2 Parking Surface
-        Grid.SetColumn(parking, 2);
+        sidebarResizeSplitter.DragCompleted += (_, _) =>
+        {
+            if (state.Preferences.HideSidebar) return;
+            var w = Math.Clamp(frame.ColumnDefinitions[1].ActualWidth, 150, 380);
+            state.Preferences.SidebarWidth = w;
+            frame.ColumnDefinitions[1].Width = new GridLength(w);
+            QueueSave();
+        };
+        Grid.SetColumn(sidebarResizeSplitter, 2);
+        frame.Children.Add(sidebarResizeSplitter);
+
+        // Column 3: Main Canvas + Hidden WebView2 Parking Surface
+        Grid.SetColumn(parking, 3);
         Panel.SetZIndex(parking, -1);
         KeyboardNavigation.SetTabNavigation(parking, KeyboardNavigationMode.None);
         frame.Children.Add(parking);
 
         var mainSurface = new Border { Padding = new Thickness(0), Child = body };
         mainSurface.SetResourceReference(Border.BackgroundProperty, Ui.KeyCanvas);
-        Grid.SetColumn(mainSurface, 2);
+        Grid.SetColumn(mainSurface, 3);
         frame.Children.Add(mainSurface);
 
         outer.Children.Add(frame);
@@ -414,6 +452,7 @@ internal sealed partial class MainWindow : Window
             ParkBrowsers(body);
 
         activeView = nextView;
+        UpdateSidebarModeForView();
         RenderRail();
 
         switch (nextView)
@@ -425,6 +464,16 @@ internal sealed partial class MainWindow : Window
                     SelectDefaultSessionForActiveMachine();
                 break;
 
+            case WorkspaceViewKind.Cto:
+                var cto = EnsureCtoPanel();
+                EnsureCtoSidebarPanel().Refresh();
+                cto.RefreshScope();
+                cto.RefreshWorkersUi();
+                cto.RefreshRuntimeOptions();
+                body.Content = cto.View;
+                _ = Dispatcher.InvokeAsync(cto.FocusComposer, DispatcherPriority.Loaded);
+                break;
+
             case WorkspaceViewKind.ArchivedProjects:
                 var archived = EnsureArchivedProjectsPanel();
                 archived.Refresh();
@@ -434,6 +483,26 @@ internal sealed partial class MainWindow : Window
             case WorkspaceViewKind.Settings:
                 body.Content = BuildInlineSettingsView(settingsTabIndex);
                 break;
+        }
+    }
+
+    private void UpdateSidebarModeForView()
+    {
+        if (activeView == WorkspaceViewKind.Cto)
+        {
+            if (sidebarHeaderBorder is not null)
+                sidebarHeaderBorder.Visibility = Visibility.Collapsed;
+            var ctoSide = EnsureCtoSidebarPanel();
+            ctoSide.Refresh();
+            sidebarPrimaryHost.Content = ctoSide.View;
+        }
+        else
+        {
+            if (sidebarHeaderBorder is not null)
+                sidebarHeaderBorder.Visibility = activeView == WorkspaceViewKind.Projects
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            sidebarPrimaryHost.Content = sidebar;
         }
     }
 
@@ -456,8 +525,12 @@ internal sealed partial class MainWindow : Window
         treeStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(3, 2, 3, 2)));
         sidebar.ItemContainerStyle = treeStyle;
 
-        frame.ColumnDefinitions[1].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 252);
+        var sidebarWidth = Math.Clamp(state.Preferences.SidebarWidth, 150, 380);
+        frame.ColumnDefinitions[1].Width = new GridLength(state.Preferences.HideSidebar ? 0 : sidebarWidth);
+        frame.ColumnDefinitions[2].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 4);
         sidebarColumnBorder.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
+        sidebarResizeSplitter.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
+        UpdateSidebarModeForView();
 
         RenderRail();
         RenderSidebar();
@@ -472,6 +545,8 @@ internal sealed partial class MainWindow : Window
             diff.ApplyTheme();
         foreach (var chat in chatables.Values)
             chat.ApplyTheme();
+        ctoPanel?.ApplyTheme();
+        ctoSidebarPanel?.Refresh();
         archivedProjectsPanel?.ApplyTheme();
 
         if (activeView == WorkspaceViewKind.Projects)
@@ -496,8 +571,11 @@ internal sealed partial class MainWindow : Window
     private void ToggleSidebar()
     {
         state.Preferences.HideSidebar = !state.Preferences.HideSidebar;
-        frame.ColumnDefinitions[1].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 252);
+        var w = Math.Clamp(state.Preferences.SidebarWidth, 150, 380);
+        frame.ColumnDefinitions[1].Width = new GridLength(state.Preferences.HideSidebar ? 0 : w);
+        frame.ColumnDefinitions[2].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 4);
         sidebarColumnBorder.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
+        sidebarResizeSplitter.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
         if (!state.Preferences.HideSidebar)
             RenderAgentsPanel();
         QueueSave();
@@ -534,9 +612,10 @@ internal sealed partial class MainWindow : Window
         panel.Children.Add(machineTag);
 
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        actions.Children.Add(Ui.PrimaryButton("Open Folder…", () => _ = AddProject(null, create: false)));
-        actions.Children.Add(Ui.Button("New Project…", () => _ = AddProject(null, create: true)));
-        actions.Children.Add(Ui.Button("New Terminal", () => _ = ChooseTerminal()));
+        actions.Children.Add(Ui.PrimaryButton("Ouvrir un dossier…", () => _ = AddProject(null, create: false)));
+        actions.Children.Add(Ui.Button("Nouveau projet…", () => _ = AddProject(null, create: true)));
+        actions.Children.Add(Ui.Button("Nouveau terminal", NewHomeTerminal));
+        actions.Children.Add(Ui.Button("Ouvrir CTO", () => SwitchView(WorkspaceViewKind.Cto)));
         panel.Children.Add(actions);
 
         body.Content = panel;
@@ -684,6 +763,8 @@ internal sealed partial class MainWindow : Window
         foreach (var session in state.Sessions)
             DisposeSessionTabs(session, detachRemoteChatableOnly: true);
 
+        ctoPanel?.Dispose();
+        ctoWorkerManager?.Dispose();
         control?.Dispose();
 
         shutdownComplete = true;
@@ -725,7 +806,7 @@ internal sealed partial class MainWindow : Window
         }
 
         var winPath = location.Kind == HostKind.Wsl
-            ? $@"\\wsl.localhost\{location.Distribution}{AppChannel.ExpandHome(location.Directory).Replace('/', '\\')}"
+            ? WslPaths.ToWindowsPath(location.Directory, location.Distribution)
             : AppChannel.ExpandHome(location.Directory);
 
         if (string.IsNullOrWhiteSpace(winPath) || winPath.Any(char.IsControl))
@@ -764,9 +845,9 @@ internal sealed partial class MainWindow : Window
         }
 
         var path = session.Location.Kind == HostKind.Wsl
-            ? $@"\\wsl.localhost\{session.Location.Distribution}" + Uri.UnescapeDataString(url.AbsolutePath).Replace('/', '\\')
+            ? WslPaths.ToWindowsPath(Uri.UnescapeDataString(url.AbsolutePath), session.Location.Distribution)
             : url.LocalPath;
-        if (!Path.IsPathFullyQualified(path) || path.Any(char.IsControl))
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || path.Any(char.IsControl))
             return;
 
         try
@@ -801,6 +882,9 @@ internal sealed partial class MainWindow : Window
 
         switch (shortcut.Name)
         {
+            case "Quick terminal":
+                NewHomeTerminal();
+                break;
             case "New terminal":
                 NewTerminal();
                 break;

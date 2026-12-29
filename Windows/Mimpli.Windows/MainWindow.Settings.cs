@@ -8,6 +8,7 @@ using Microsoft.Win32;
 using Mimpli.Windows.Terminal;
 using Termiable.Core.Agents;
 using Termiable.Core.Control;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Terminal;
@@ -17,6 +18,11 @@ namespace Mimpli.Windows;
 
 internal sealed partial class MainWindow
 {
+    private sealed record SettingsSectionItem(
+        string Title,
+        string Keywords,
+        Func<FrameworkElement> Builder);
+
     private FrameworkElement BuildInlineSettingsView(int? selectTabIndex = null)
     {
         var outer = new DockPanel();
@@ -31,24 +37,98 @@ internal sealed partial class MainWindow
         headerBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
 
         var headerRow = new DockPanel();
-        var doneBtn = Ui.Button("Back to Projects", () => SwitchView(WorkspaceViewKind.Projects));
+        var doneBtn = Ui.Button("Retour aux projets", () => SwitchView(WorkspaceViewKind.Projects));
         DockPanel.SetDock(doneBtn, Dock.Right);
         headerRow.Children.Add(doneBtn);
-        headerRow.Children.Add(Ui.Label("Settings", size: 14, bold: true));
+        headerRow.Children.Add(Ui.Label("Réglages", size: 14, bold: true));
         headerBorder.Child = headerRow;
         DockPanel.SetDock(headerBorder, Dock.Top);
         outer.Children.Add(headerBorder);
 
-        var tabs = new TabControl();
-        tabs.Items.Add(new TabItem { Header = "Personalization", Content = BuildPersonalizationSettings() });
-        tabs.Items.Add(new TabItem { Header = "Connections", Content = BuildConnectionSettings() });
-        tabs.Items.Add(new TabItem { Header = "Shortcuts", Content = BuildShortcutSettings() });
-        tabs.Items.Add(new TabItem { Header = "Agents", Content = BuildAgentsSettings() });
+        SettingsSectionItem[] sections =
+        [
+            new("Apparence & Terminal", "apparence theme clair sombre nuit jour mistral palette police historique shell powershell pwsh cmd wsl projets archives", BuildPersonalizationSettings),
+            new("Connexions SSH", "ssh machine distant windows linux macos openssh cle hote port tester supprimer", BuildConnectionSettings),
+            new("Raccourcis clavier", "raccourci shortcut clavier ctrl terminal onglet pane sidebar agent", BuildShortcutSettings),
+            new("Agents & CTO", "agent browser webview2 password skill codex claude agy cto peekaboo ecran", BuildAgentsSettings)
+        ];
 
-        if (selectTabIndex is int idx && idx >= 0 && idx < tabs.Items.Count)
-            tabs.SelectedIndex = idx;
+        var split = new Grid();
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        outer.Children.Add(tabs);
+        var navBorder = new Border
+        {
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Padding = new Thickness(10, 12, 10, 12)
+        };
+        navBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
+        navBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+
+        var navDock = new DockPanel();
+        var searchBox = new TextBox
+        {
+            Margin = new Thickness(0, 0, 0, 10),
+            MinHeight = 28,
+            ToolTip = "Filtrer les sections de réglages"
+        };
+        var searchLabel = Ui.Label("Rechercher", size: 11, muted: true);
+        searchLabel.Margin = new Thickness(0, 0, 0, 4);
+        var searchStack = new StackPanel();
+        searchStack.Children.Add(searchLabel);
+        searchStack.Children.Add(searchBox);
+        DockPanel.SetDock(searchStack, Dock.Top);
+        navDock.Children.Add(searchStack);
+
+        var navList = new StackPanel();
+        var contentHost = new ContentControl();
+        var selectedIdx = selectTabIndex is int s && s >= 0 && s < sections.Length ? s : 0;
+
+        void RenderNav()
+        {
+            navList.Children.Clear();
+            var query = searchBox.Text.Trim();
+            var visible = sections
+                .Select((sec, i) => (Section: sec, Index: i))
+                .Where(pair => string.IsNullOrEmpty(query) ||
+                               pair.Section.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                               pair.Section.Keywords.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+            if (visible.Length > 0 && visible.All(p => p.Index != selectedIdx))
+                selectedIdx = visible[0].Index;
+
+            foreach (var (sec, idx) in visible)
+            {
+                var captured = idx;
+                var btn = captured == selectedIdx
+                    ? Ui.SelectedButton(sec.Title, () => SelectSection(captured))
+                    : Ui.FlatButton(sec.Title, () => SelectSection(captured));
+                btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                btn.Margin = new Thickness(0, 0, 0, 4);
+                navList.Children.Add(btn);
+            }
+        }
+
+        void SelectSection(int index)
+        {
+            selectedIdx = index;
+            contentHost.Content = sections[index].Builder();
+            RenderNav();
+        }
+
+        searchBox.TextChanged += (_, _) => RenderNav();
+        navDock.Children.Add(navList);
+        navBorder.Child = navDock;
+
+        Grid.SetColumn(navBorder, 0);
+        split.Children.Add(navBorder);
+        Grid.SetColumn(contentHost, 1);
+        split.Children.Add(contentHost);
+
+        SelectSection(selectedIdx);
+        outer.Children.Add(split);
         return outer;
     }
 
@@ -68,9 +148,9 @@ internal sealed partial class MainWindow
 
         var modeChoices = new[]
         {
-            new AppearanceChoice(InterfaceAppearanceMode.System, "System (Follow Windows Dark / Light)"),
-            new AppearanceChoice(InterfaceAppearanceMode.Night, "Night (Mistral Obsidian)"),
-            new AppearanceChoice(InterfaceAppearanceMode.Day, "Day (Mistral Ivory)")
+            new AppearanceChoice(InterfaceAppearanceMode.System, "Système (suivre le thème Windows clair / sombre)"),
+            new AppearanceChoice(InterfaceAppearanceMode.Night, "Sombre (Mistral Obsidian)"),
+            new AppearanceChoice(InterfaceAppearanceMode.Day, "Clair (Mistral Ivory)")
         };
         var modeCombo = new ComboBox { ItemsSource = modeChoices, MinWidth = 320, Margin = new Thickness(0, 6, 0, 10) };
         modeCombo.SelectedItem = modeChoices.FirstOrDefault(c => c.Mode == state.Preferences.AppearanceMode) ?? modeChoices[1];
@@ -92,13 +172,59 @@ internal sealed partial class MainWindow
 
         // Terminal & Workspace card
         var termStack = new StackPanel();
-        termStack.Children.Add(Ui.Label("Terminal & Projects", size: 14, bold: true));
+        termStack.Children.Add(Ui.Label("Terminal, Shell Windows & WSL", size: 14, bold: true));
+
+        var shellChoices = new[]
+        {
+            new ShellChoice(WindowsShellPreference.Auto, "Automatique (pwsh → Windows PowerShell)"),
+            new ShellChoice(WindowsShellPreference.Pwsh, "PowerShell 7 (pwsh.exe)"),
+            new ShellChoice(WindowsShellPreference.PowerShell, "Windows PowerShell 5.1 (powershell.exe)"),
+            new ShellChoice(WindowsShellPreference.Cmd, "Invite de commandes (cmd.exe)")
+        };
+        var shellCombo = new ComboBox { ItemsSource = shellChoices, MinWidth = 340, Margin = new Thickness(0, 4, 0, 8) };
+        shellCombo.SelectedItem = shellChoices.FirstOrDefault(s => s.Preference == state.Preferences.WindowsShell) ?? shellChoices[0];
+        shellCombo.SelectionChanged += (_, _) =>
+        {
+            if (shellCombo.SelectedItem is ShellChoice chosen)
+            {
+                state.Preferences.WindowsShell = chosen.Preference;
+                QueueSave();
+            }
+        };
+        Field(termStack, "Shell Windows par défaut", shellCombo);
+
+        string FormatWslSummary()
+        {
+            var detailed = GetDiscoveredWslInfo();
+            if (detailed.Count > 0)
+                return "WSL détecté : " + string.Join(", ", detailed.Select(d => $"{d.Name} (WSL {d.Version}, {d.State}{(d.IsDefault ? ", défaut" : "")})"));
+            var known = GetKnownWslDistributions();
+            return known.Count > 0
+                ? $"WSL référencé : {string.Join(", ", known)}"
+                : "WSL : aucune distribution détectée (optionnel, les terminaux Windows natifs restent actifs).";
+        }
+
+        var wslRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var wslInfo = Ui.Label(FormatWslSummary(), size: 11.5, muted: true, mono: true);
+        wslInfo.TextWrapping = TextWrapping.Wrap;
+        wslInfo.VerticalAlignment = VerticalAlignment.Center;
+        var refreshWslBtn = Ui.Button("Actualiser WSL", async () =>
+        {
+            wslInfo.Text = "Détection des distributions WSL…";
+            await DiscoverWslDistributionsAsync();
+            wslInfo.Text = FormatWslSummary();
+        });
+        refreshWslBtn.Margin = new Thickness(8, 0, 0, 0);
+        DockPanel.SetDock(refreshWslBtn, Dock.Right);
+        wslRow.Children.Add(refreshWslBtn);
+        wslRow.Children.Add(wslInfo);
+        termStack.Children.Add(wslRow);
 
         var font = new TextBox { Text = state.Preferences.FontSize.ToString(CultureInfo.InvariantCulture), Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
-        Field(termStack, "Terminal font size (9–30)", font);
+        Field(termStack, "Taille de police du terminal (9–30)", font);
 
         var history = new TextBox { Text = state.Preferences.History.ToString(CultureInfo.InvariantCulture), Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
-        Field(termStack, "Scrollback history lines (0–20000)", history);
+        Field(termStack, "Lignes d’historique (0–20000)", history);
 
         var root = new TextBox { Text = state.Preferences.ProjectsRoot, MinWidth = 360 };
         var rootRow = new DockPanel();
@@ -216,20 +342,35 @@ internal sealed partial class MainWindow
         return hex.Length == 6 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out color);
     }
 
+    private sealed record ShellChoice(WindowsShellPreference Preference, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
     private FrameworkElement BuildConnectionSettings()
     {
         var panel = new StackPanel { MaxWidth = 680, Margin = new Thickness(20, 16, 20, 24), HorizontalAlignment = HorizontalAlignment.Left };
         var cardStack = new StackPanel();
-        cardStack.Children.Add(Ui.Label("SSH Remote Machines", size: 14, bold: true));
+        cardStack.Children.Add(Ui.Label("Machines distantes SSH (Linux, macOS & Windows OpenSSH)", size: 14, bold: true));
 
         var list = new ListBox { Height = 220, Margin = new Thickness(0, 10, 0, 10) };
         var errorText = Ui.Label("", size: 12);
+        errorText.TextWrapping = TextWrapping.Wrap;
         errorText.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
 
         void Reload()
         {
             list.ItemsSource = state.Connections
-                .Select(static c => new ConnectionListItem(c, $"{c.Name} · {(c.User.Length > 0 ? c.User + "@" : "")}{c.Host}:{c.Port} · {c.ProjectsRoot}"))
+                .Select(static c =>
+                {
+                    var plat = c.Platform switch
+                    {
+                        RemoteHostPlatform.Windows => "Windows",
+                        RemoteHostPlatform.Posix => "POSIX",
+                        _ => c.LooksLikeWindows ? "Auto (Windows)" : "Auto"
+                    };
+                    return new ConnectionListItem(c, $"{c.Name} [{plat}] · {(c.User.Length > 0 ? c.User + "@" : "")}{c.Host}:{c.Port} · {c.ProjectsRoot}");
+                })
                 .ToArray();
         }
         Reload();
@@ -237,7 +378,7 @@ internal sealed partial class MainWindow
         cardStack.Children.Add(errorText);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
-        actions.Children.Add(Ui.PrimaryButton("Add SSH…", () =>
+        actions.Children.Add(Ui.PrimaryButton("Ajouter SSH…", () =>
         {
             errorText.Text = "";
             if (EditConnection(this, null) is not { } connection)
@@ -245,9 +386,10 @@ internal sealed partial class MainWindow
             state.Connections.Add(connection);
             Reload();
             RenderRail();
+            ctoSidebarPanel?.Refresh();
             QueueSave();
         }));
-        actions.Children.Add(Ui.Button("Edit…", () =>
+        actions.Children.Add(Ui.Button("Modifier…", () =>
         {
             errorText.Text = "";
             if (list.SelectedItem is not ConnectionListItem item || EditConnection(this, item.Connection) is not { } next)
@@ -259,27 +401,70 @@ internal sealed partial class MainWindow
             Reload();
             RenderRail();
             RenderSidebar();
+            ctoSidebarPanel?.Refresh();
             QueueSave();
         }));
-        actions.Children.Add(Ui.DangerButton("Remove", () =>
+        actions.Children.Add(Ui.Button("Tester", async () =>
+        {
+            if (list.SelectedItem is not ConnectionListItem item)
+                return;
+            errorText.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyMuted);
+            errorText.Text = $"Test de {item.Connection.Name}…";
+            try
+            {
+                var (platform, hostName) = await SshSessions.ProbeAsync(item.Connection);
+                errorText.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAccent);
+                errorText.Text = $"✓ Connexion réussie : {hostName} ({platform})";
+            }
+            catch (Exception ex)
+            {
+                errorText.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
+                errorText.Text = ex.GetBaseException().Message;
+            }
+        }));
+        actions.Children.Add(Ui.DangerButton("Supprimer", () =>
         {
             errorText.Text = "";
             if (list.SelectedItem is not ConnectionListItem item)
                 return;
             var selected = item.Connection;
-            if (state.Projects.Any(project => project.Location.ConnectionId == selected.Id) ||
-                state.Sessions.Any(session => session.Location.ConnectionId == selected.Id) ||
-                state.Archives.Any(archive => archive.Worktree.Root.ConnectionId == selected.Id))
-            {
-                errorText.Text = "This SSH connection is still referenced by a project, terminal, or archived worktree.";
+            var attachedProjects = state.Projects.Where(p => p.Location.ConnectionId == selected.Id).ToArray();
+            var attachedSessions = state.Sessions.Where(s => s.Location.ConnectionId == selected.Id).ToArray();
+            var attachedSpaces = state.Spaces.Where(sp => sp.ConnectionId == selected.Id).ToArray();
+
+            var summary = attachedProjects.Length > 0 || attachedSessions.Length > 0
+                ? $"Supprimer « {selected.Name} » de Termiable ? Cela détachera {attachedProjects.Length} projet(s) et {attachedSessions.Length} session(s) localement sans interrompre les processus distants ni supprimer les fichiers."
+                : $"Supprimer « {selected.Name} » de Termiable ?";
+
+            if (!Ui.Confirm(this, "Supprimer la machine distante", summary, "Supprimer", destructive: true))
                 return;
+
+            foreach (var session in attachedSessions)
+            {
+                var ids = session.Tabs.SelectMany(static t => t.Root.Panes()).Select(static p => p.Id).ToArray();
+                StopPanes(session, ids, closeOwnedBrowsers: true);
+                DisposeSessionTabs(session, detachRemoteChatableOnly: true);
+                state.Sessions.Remove(session);
             }
+            foreach (var proj in attachedProjects)
+            {
+                state.Projects.Remove(proj);
+                state.Cto.EnabledProjectIds.Remove(proj.Id);
+            }
+            foreach (var sp in attachedSpaces)
+                state.Spaces.Remove(sp);
+            state.Cto.ExtraTargets.RemoveAll(t => t.ConnectionId == selected.Id);
+            state.Archives.RemoveAll(a => a.Worktree.Root.ConnectionId == selected.Id);
             state.Connections.Remove(selected);
+            SshSessions.InvalidatePrepared(selected);
             if (state.ActiveConnectionId == selected.Id)
                 state.ActiveConnectionId = null;
+
             Reload();
             RenderRail();
             RenderSidebar();
+            RenderAgentsPanel();
+            ctoSidebarPanel?.Refresh();
             QueueSave();
         }));
         cardStack.Children.Add(actions);
@@ -293,17 +478,33 @@ internal sealed partial class MainWindow
         public override string ToString() => Display;
     }
 
+    private sealed record RemotePlatformChoice(RemoteHostPlatform Platform, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
     private static SshConnection? EditConnection(Window owner, SshConnection? original)
     {
         var panel = new StackPanel { Margin = new Thickness(16) };
-        var dialog = Ui.Dialog(owner, original is null ? "Add SSH Connection" : "Edit SSH Connection", panel, width: 480);
+        var dialog = Ui.Dialog(owner, original is null ? "Ajouter une machine SSH" : "Modifier la machine SSH", panel, width: 490);
 
-        var name = Input("Display name", original?.Name);
-        var host = Input("Host or OpenSSH alias", original?.Host);
-        var user = Input("User (optional if defined in ~/.ssh/config)", original?.User);
+        var name = Input("Nom affiché", original?.Name);
+        var host = Input("Hôte ou alias ~/.ssh/config", original?.Host);
+        var user = Input("Utilisateur (optionnel si défini dans ~/.ssh/config)", original?.User);
         var port = Input("Port", (original?.Port ?? 22).ToString(CultureInfo.InvariantCulture));
-        var identity = Input("Private key file (optional)", original?.IdentityFile);
-        var root = Input("Remote projects folder", original?.ProjectsRoot ?? "~/Projects");
+        var identity = Input("Clé privée (optionnel)", original?.IdentityFile);
+
+        var platChoices = new[]
+        {
+            new RemotePlatformChoice(RemoteHostPlatform.Auto, "Détection automatique (Linux / macOS / Windows)"),
+            new RemotePlatformChoice(RemoteHostPlatform.Posix, "Linux / macOS (POSIX + tmux)"),
+            new RemotePlatformChoice(RemoteHostPlatform.Windows, "Windows (OpenSSH + PowerShell)")
+        };
+        var platCombo = new ComboBox { ItemsSource = platChoices };
+        platCombo.SelectedItem = platChoices.FirstOrDefault(p => p.Platform == (original?.Platform ?? RemoteHostPlatform.Auto)) ?? platChoices[0];
+        Field(panel, "Système distant", platCombo);
+
+        var root = Input("Dossier projets distant (ex. ~/Projects ou C:\\Users\\...\\Projects)", original?.ProjectsRoot ?? "~/Projects");
 
         var status = Ui.Label("", size: 12);
         status.TextWrapping = TextWrapping.Wrap;
@@ -316,10 +517,16 @@ internal sealed partial class MainWindow
             try
             {
                 if (name.Text.Trim().Length == 0 || !int.TryParse(port.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
-                    throw new InvalidOperationException("Enter a name and a valid SSH port.");
+                    throw new InvalidOperationException("Saisissez un nom et un port SSH valide.");
                 var directory = root.Text.Trim();
-                if (directory != "~" && !directory.StartsWith("~/", StringComparison.Ordinal) && !directory.StartsWith('/'))
-                    throw new InvalidOperationException("Enter an absolute remote path or a path starting with ~/.");
+                var validPath = directory == "~" ||
+                                directory.StartsWith("~/", StringComparison.Ordinal) ||
+                                directory.StartsWith("~\\", StringComparison.Ordinal) ||
+                                directory.StartsWith('/') ||
+                                WindowsRemoteShell.LooksLikeWindowsPath(directory);
+                if (!validPath)
+                    throw new InvalidOperationException("Saisissez un chemin distant absolu (/..., C:\\...) ou commençant par ~/.");
+                var chosenPlatform = (platCombo.SelectedItem as RemotePlatformChoice)?.Platform ?? RemoteHostPlatform.Auto;
                 var edited = new SshConnection(
                     original?.Id ?? Guid.NewGuid(),
                     name.Text.Trim(),
@@ -327,7 +534,8 @@ internal sealed partial class MainWindow
                     user.Text.Trim(),
                     number,
                     identity.Text.Trim(),
-                    directory);
+                    directory,
+                    chosenPlatform);
                 _ = edited.Arguments(false);
                 result = edited;
                 return true;
@@ -337,7 +545,7 @@ internal sealed partial class MainWindow
                 status.Text = error.Message;
                 return false;
             }
-        }, "Save");
+        }, "Enregistrer");
 
         return dialog.ShowDialog() == true ? result : null;
 
@@ -605,6 +813,38 @@ internal sealed partial class MainWindow
         skillsStack.Children.Add(enrollBtn);
         panel.Children.Add(Ui.Card(skillsStack));
 
+        // 4. CTO Screen Control (peekaboo-win)
+        var pkStack = new StackPanel();
+        pkStack.Children.Add(Ui.Label("Contrôle écran CTO (peekaboo-win)", size: 14, bold: true));
+        var pkInitial = CtoPeekabooBridge.Inspect();
+        var pkStatus = Ui.Label(
+            pkInitial.IsInstalled ? $"Détecté : {pkInitial.ExecutablePath}" : "peekaboo-win introuvable sur cette machine.",
+            size: 12,
+            muted: true,
+            mono: true);
+        pkStatus.TextWrapping = TextWrapping.Wrap;
+        pkStatus.Margin = new Thickness(0, 6, 0, 8);
+        pkStack.Children.Add(pkStatus);
+
+        var pkTestBtn = Ui.Button("Tester peekaboo-win (screens list)", async () =>
+        {
+            pkStatus.Text = "Test de peekaboo-win…";
+            try
+            {
+                var res = await CtoPeekabooBridge.RunAsync(["screens", "list"], CtoScreenAccessMode.ViewOnly);
+                pkStatus.Text = res.ExitCode == 0
+                    ? $"✓ OK ({res.ExecutablePath})"
+                    : $"Erreur ({res.ExitCode}) : {res.Stderr}";
+            }
+            catch (Exception ex)
+            {
+                pkStatus.Text = ex.GetBaseException().Message;
+            }
+        });
+        pkTestBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        pkStack.Children.Add(pkTestBtn);
+        panel.Children.Add(Ui.Card(pkStack));
+
         return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
@@ -612,13 +852,14 @@ internal sealed partial class MainWindow
 
     private static readonly Shortcut[] Shortcuts =
     [
+        new("Quick terminal", Key.T, ModifierKeys.Control),
         new("New terminal", Key.N, ModifierKeys.Control | ModifierKeys.Shift),
         new("New window", Key.N, ModifierKeys.Control | ModifierKeys.Alt),
         new("New tab", Key.T, ModifierKeys.Control | ModifierKeys.Shift),
         new("Split right", Key.D, ModifierKeys.Control | ModifierKeys.Shift),
         new("Split down", Key.D, ModifierKeys.Control | ModifierKeys.Alt),
         new("Close pane", Key.K, ModifierKeys.Control | ModifierKeys.Shift),
-        new("Close tab", Key.W, ModifierKeys.Control | ModifierKeys.Shift),
+        new("Close tab", Key.W, ModifierKeys.Control),
         new("Sidebar", Key.B, ModifierKeys.Control | ModifierKeys.Shift),
         .. Enumerable.Range(0, 9).Select(static index => new Shortcut("Agent " + (index + 1), Key.D1 + index, ModifierKeys.Control))
     ];

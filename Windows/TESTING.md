@@ -9,6 +9,8 @@ Installer le SDK .NET 10 Desktop, Swift 6 avec ses composants Visual Studio C++,
 
 ```powershell
 wsl --list --verbose
+dotnet test Windows/Termiable.Core.Tests/Termiable.Core.Tests.csproj -c Release
+.\scripts\build-windows.ps1 -Smoke
 .\scripts\build-windows.ps1 -DesktopSmoke -Distribution Ubuntu
 ```
 
@@ -24,10 +26,11 @@ dotnet build Windows/Mimpli.Windows/Mimpli.Windows.csproj -c Release -r win-x64
 
 Le parcours `-DesktopSmoke` démarre une instance isolée (`--data`) et valide de bout en bout :
 
-- Les **17 outils de contrôle `mimpli_*`** via Named Pipe (`space_create`, `project_create`, `project_attach`, `session_create`, `terminal_split`, `terminal_read`, `terminal_send`, `chatable_open`, `view`, `select`, `tab_move`, `remove`).
-- Deux vrais panneaux **ConPTY** divisés héritant du répertoire courant et exécutant PowerShell + WSL 2.
+- Les **24 outils de contrôle `mimpli_*`** via Named Pipe (`space_create`, `project_create`, `project_attach`, `session_create`, `terminal_split`, `terminal_read`, `terminal_send`, `chatable_open`, `cto_worker_spawn/send/list/read/stop/remove`, `cto_peekaboo`, `view`, `select`, `tab_move`, `remove`).
+- Deux vrais panneaux **ConPTY** divisés héritant du répertoire courant et exécutant PowerShell (`pwsh`, `powershell`, `cmd.exe`) + WSL 2 (avec traduction bidirectionnelle des chemins Windows ↔ WSL).
+- La vue **CTO** (barre latérale multi-machines repliable Windows/WSL/SSH, sélecteur d'exécution CTO Windows/WSL, réponses Courtes/Détaillées, grille dynamique de workers, cartes teintées par machine, Computer Use `peekaboo-win`, preuves cliquables liens/captures) et sa persistance dans `workspace.json`.
 - L’ouverture d’un onglet **Chatable** multi-agent (`AGY`, `Claude`, `Codex`) en vue divisée et sa persistance dans `workspace.json`.
-- La navigation entre les vues principales (`Projects`, `Settings`).
+- La navigation entre les vues principales (`Projects`, `CTO`, `Settings`).
 - Le navigateur **WebView2** intégré (`mimpli_browser` MCP) : ouverture d’onglet en arrière-plan sans voler le focus clavier du terminal, isolation stricte par panneau propriétaire, interception des dialogues JavaScript, capture PNG et restauration chiffrée DPAPI des cookies de session après redémarrage.
 
 ## Parcours interactifs à contrôler sur Windows 11

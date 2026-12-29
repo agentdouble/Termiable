@@ -6,6 +6,7 @@ using System.Text.Json;
 using Termiable.Core.Agents;
 using Termiable.Core.Chatable;
 using Termiable.Core.Control;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Explorer;
 using Termiable.Core.GitDiff;
@@ -21,6 +22,7 @@ await TestExplorerRecoveryAndSyntax();
 await TestGitDiffEndToEnd();
 TestMarkdownAndChatable();
 await TestAgentsSkillsAndControl();
+await TestWslSshAndCto();
 
 var distro = Value("--wsl");
 if (distro is not null)
@@ -484,7 +486,7 @@ static async Task TestAgentsSkillsAndControl()
         });
         var address = JsonSerializer.Deserialize<ControlAddress>(await File.ReadAllBytesAsync(server.Registration), ControlWire.Json)!;
 
-        Check(ToolSchemas.Control.GetArrayLength() == 17, $"Expected 17 control tools, found {ToolSchemas.Control.GetArrayLength()}.");
+        Check(ToolSchemas.Control.GetArrayLength() == 24, $"Expected 24 control tools, found {ToolSchemas.Control.GetArrayLength()}.");
         var viewArgs = JsonSerializer.SerializeToElement(new { view = "settings" });
         var result = await ControlWire.Call(address, new(address.Token, "mimpli_view", viewArgs));
         Check(result.GetProperty("running").GetBoolean(), "Control payload missing.");
@@ -503,7 +505,158 @@ static async Task TestAgentsSkillsAndControl()
     {
         dir.Delete(recursive: true);
     }
-    Console.WriteLine("Agent process identity (Codex/Claude/AGY), BrowserAgentLaunch and 17-tool Control protocol passed");
+    Console.WriteLine("Agent process identity (Codex/Claude/AGY), BrowserAgentLaunch and 24-tool Control protocol passed");
+}
+
+static async Task TestWslSshAndCto()
+{
+    // 1. WSL distro detection & UTF-16LE parsing (English, French, not-installed, internal Docker filtering)
+    const string verboseEn = "  NAME                   STATE           VERSION\r\n* Ubuntu-24.04           Running         2\r\n  Debian                 Stopped         2\r\n  docker-desktop-data    Stopped         2\r\n  docker-desktop         Running         2\r\n";
+    var parsedEn = WslEnvironment.ParseVerboseList(verboseEn);
+    Check(parsedEn.Count == 2 && parsedEn[0].Name == "Ubuntu-24.04" && parsedEn[0].IsDefault && parsedEn[0].IsWsl2 && parsedEn[1].Name == "Debian",
+        "WSL verbose English parsing or Docker filtering failed.");
+
+    var utf16Bytes = Encoding.Unicode.GetBytes("  NOM                    ÉTAT            VERSION\r\n  Alpine                 Stopped         2\r\n* Ubuntu                 Running         2\r\n");
+    var decodedFr = CommandRunner.DecodeWslHostOutput(utf16Bytes);
+    var parsedFr = WslEnvironment.ParseVerboseList(decodedFr);
+    Check(parsedFr.Count == 2 && parsedFr[0].Name == "Ubuntu" && parsedFr[0].IsDefault && parsedFr[1].Name == "Alpine",
+        "WSL UTF-16LE French verbose parsing failed.");
+
+    Check(WslEnvironment.ParseVerboseList("Le Sous-système Windows pour Linux n'est pas installé.\r\nhttps://aka.ms/wslinstall").Count == 0,
+        "WSL unavailable French notice must parse to empty list.");
+    Check(WslEnvironment.ParseQuietList("Ubuntu\r\ndocker-desktop-data\r\nDebian\r\n").SequenceEqual(["Ubuntu", "Debian"]),
+        "WSL quiet list parsing failed.");
+
+    // 2. Bidirectional Windows <-> WSL path translation
+    Check(WslPaths.ToWslPath(@"C:\Users\rekta\Projects\My App") == "/mnt/c/Users/rekta/Projects/My App", "Drive path to WSL failed.");
+    Check(WslPaths.ToWslPath(@"D:\") == "/mnt/d", "Root drive path to WSL failed.");
+    Check(WslPaths.ToWslPath(@"\\wsl.localhost\Ubuntu-24.04\home\rekta\code") == "/home/rekta/code", "wsl.localhost UNC to WSL failed.");
+    Check(WslPaths.ToWslPath(@"\\wsl$\Ubuntu\home\rekta") == "/home/rekta", "wsl$ UNC to WSL failed.");
+    Check(WslPaths.ToWslPath("~/Projects") == "~/Projects", "Tilde path to WSL failed.");
+    Check(WslPaths.ToWindowsPath("/mnt/c/Users/rekta/Projects", "Ubuntu") == @"C:\Users\rekta\Projects", "WSL /mnt/c to Windows failed.");
+    Check(WslPaths.ToWindowsPath("/mnt/d", "Ubuntu") == @"D:\", "WSL /mnt/d root to Windows failed.");
+    Check(WslPaths.ToWindowsPath("/home/rekta/app", "Ubuntu-24.04") == @"\\wsl.localhost\Ubuntu-24.04\home\rekta\app", "WSL Linux path to Windows UNC failed.");
+    Check(WslPaths.ToWindowsPath("~/app", "Ubuntu") is null, "Tilde WSL path must not expand to Windows user profile.");
+    Check(WslPaths.TryParseWslUncPath(@"\\wsl.localhost\Debian\srv\web", out var uncDistro, out var uncLinux) &&
+          uncDistro == "Debian" && uncLinux == "/srv/web", "TryParseWslUncPath failed.");
+
+    // 3. WSL ExecutionLocation shell & command auto-translating Windows paths
+    var wslWinDirLoc = new ExecutionLocation(HostKind.Wsl, @"C:\Users\rekta\Projects", Distribution: "Ubuntu-24.04");
+    var wslShell = wslWinDirLoc.Shell([], Guid.NewGuid());
+    Check(wslShell.Arguments.SequenceEqual(["--distribution", "Ubuntu-24.04", "--cd", "/mnt/c/Users/rekta/Projects"]),
+        "WSL Shell must translate Windows path to /mnt/c/... for --cd.");
+
+    // 4. Windows OpenSSH Remote Shell helpers & shell preferences
+    var encoded = WindowsRemoteShell.ProbeCommand();
+    var decoded = WindowsRemoteShell.DecodeEncodedCommand(encoded);
+    Check(decoded is not null && decoded.Contains("COMPUTERNAME", StringComparison.Ordinal), "WindowsRemoteShell UTF-16LE roundtrip failed.");
+    Check(WindowsRemoteShell.LooksLikeWindowsPath(@"C:\Users\rekta\Projects"), "Windows path detection failed.");
+    Check(!WindowsRemoteShell.LooksLikeWindowsPath("/home/ubuntu/projets"), "POSIX path misclassified as Windows.");
+    var cleaned = WindowsRemoteShell.CleanStderr("#< CLIXML\n<Objs><S S=\"Error\">Boom &amp; fail_x000D__x000A_</S></Objs>");
+    Check(cleaned == "Boom & fail", $"CLIXML stderr cleanup failed: {cleaned}");
+
+    var winSsh = new SshConnection(Guid.NewGuid(), "winbox", "10.0.0.2", "rekta", 22, "", @"C:\Users\rekta\Projects", RemoteHostPlatform.Windows);
+    Check(winSsh.LooksLikeWindows, "Windows SSH connection should report LooksLikeWindows.");
+    var sshLoc = new ExecutionLocation(HostKind.Ssh, @"C:\Users\rekta\Projects", ConnectionId: winSsh.Id);
+    var sshCmd = sshLoc.Shell([winSsh], Guid.NewGuid(), remoteIsWindows: true);
+    Check(sshCmd.Arguments.Any(a => a.Contains("-EncodedCommand", StringComparison.Ordinal)), "Windows SSH shell did not use EncodedCommand.");
+    if (OperatingSystem.IsWindows())
+    {
+        var cmdShell = ExecutionLocation.Home.Shell([], Guid.NewGuid(), shellPreference: WindowsShellPreference.Cmd);
+        Check(cmdShell.Executable.EndsWith("cmd.exe", StringComparison.OrdinalIgnoreCase), "WindowsShellPreference.Cmd did not select cmd.exe.");
+        var psShell = ExecutionLocation.Home.Shell([], Guid.NewGuid(), shellPreference: WindowsShellPreference.PowerShell);
+        Check(psShell.Executable.EndsWith("powershell.exe", StringComparison.OrdinalIgnoreCase), "WindowsShellPreference.PowerShell did not select powershell.exe.");
+    }
+
+    // 5. CTO settings, dynamic grid, WSL target containment & Computer Use fast model
+    var workerSettings = new CtoWorkerSettings { IsDynamic = true };
+    var profiles = workerSettings.ResolveProfiles(ChatableAgentKind.Agy);
+    Check(profiles.Count == 3 && profiles[0].Complexity == CtoTaskComplexity.Simple && profiles[2].Complexity == CtoTaskComplexity.Complex,
+        "CTO dynamic 3-level grid resolution failed.");
+    var cuSettings = new CtoComputerUseSettings { Strategy = CtoComputerUseStrategy.FastDefault };
+    var cuLaunch = cuSettings.Resolve(ChatableAgentKind.Claude);
+    Check(cuLaunch.Agent == ChatableAgentKind.Claude && cuLaunch.Model == "haiku", "CTO Computer Use fast default failed.");
+
+    var wslTarget = new CtoScopeTarget { HostKind = HostKind.Wsl, Distribution = "Ubuntu", Directory = "/mnt/c/Users/rekta/Projects/app" };
+    Check(wslTarget.ContainsPath(@"C:\Users\rekta\Projects\app\src"), "CTO WSL target must match translated Windows subpaths.");
+    Check(!wslTarget.ContainsPath("/mnt/c/Users/rekta/Projects/other"), "CTO WSL target must reject sibling folders.");
+
+    // 6. CTO worker artifact extraction & action block parser
+    var sampleReport = """
+        Fait ! Aperçu sur https://github.com/agentdouble/termia/pull/99 et http://127.0.0.1:3000/demo.
+        Capture sauvegardée dans `C:\Temp\proof.png`.
+        ```cto-artifacts
+        {"links":[{"title":"Build EXE","target":"C:\\Temp\\Mimpli.exe"}],"screenshots":["/tmp/shot.png"]}
+        ```
+        """;
+    var artifacts = CtoWorkerArtifactsExtractor.Extract(sampleReport, fileExists: static p => p.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+    Check(artifacts.Links.Any(l => l.Title == "PR #99") &&
+          artifacts.Links.Any(l => l.Target.Contains("127.0.0.1:3000", StringComparison.Ordinal)) &&
+          artifacts.Links.Any(l => l.Title == "Build EXE"),
+        "CTO artifact link extraction failed.");
+    Check(artifacts.Screenshots.Count == 2, $"Expected 2 extracted screenshots, got {artifacts.Screenshots.Count}.");
+
+    var actions = CtoActionBlockParser.Parse("```cto-action\n{\"action\":\"spawn\",\"name\":\"Test\",\"path\":\".\",\"prompt\":\"Run tests\",\"computer_use\":true}\n```");
+    Check(actions.Count == 1 && actions[0] is CtoActionDirective.Spawn { ComputerUse: true }, "CTO action block parsing failed.");
+
+    // 7. Peekaboo-win bridge validation
+    var offRejected = false;
+    try { CtoPeekabooBridge.Validate(["windows", "list"], CtoScreenAccessMode.Off); }
+    catch (InvalidOperationException) { offRejected = true; }
+    Check(offRejected, "Peekaboo Off mode must reject commands.");
+    CtoPeekabooBridge.Validate(["windows", "list"], CtoScreenAccessMode.ViewOnly);
+    var viewOnlyBlockedClick = false;
+    try { CtoPeekabooBridge.Validate(["mouse", "click", "--x", "10", "--y", "10"], CtoScreenAccessMode.ViewOnly); }
+    catch (InvalidOperationException) { viewOnlyBlockedClick = true; }
+    Check(viewOnlyBlockedClick, "Peekaboo ViewOnly mode must reject mouse click.");
+    CtoPeekabooBridge.Validate(["mouse", "click", "--x", "10", "--y", "10"], CtoScreenAccessMode.Control);
+
+    // 8. CTO persistence (including OrchestratorDistribution) + SidebarAgentsAggregator CTO worker inclusion
+    var tmpDir = Path.Combine(Path.GetTempPath(), "termiable-cto-smoke-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var ws = new WorkspaceState();
+        ws.Preferences.SidebarWidth = 240;
+        ws.Preferences.WindowsShell = WindowsShellPreference.PowerShell;
+        ws.Cto.OrchestratorDistribution = "Ubuntu-24.04";
+        ws.Cto.DetailedReplies = true;
+        ws.Cto.ScreenAccessMode = CtoScreenAccessMode.ViewOnly;
+        ws.Cto.CollapsedMachineKeys.Add("local");
+        var worker = new CtoWorkerRecord
+        {
+            Name = "Windows Port",
+            Agent = ChatableAgentKind.Agy,
+            HostKind = HostKind.Wsl,
+            Distribution = "Ubuntu-24.04",
+            Status = CtoWorkerStatus.Running,
+            Directory = "/home/dev/project"
+        };
+        ws.Cto.Workers.Add(worker);
+        var store = new WorkspaceStore(tmpDir);
+        store.Save(ws);
+        var reloaded = store.Load();
+        Check(reloaded.Preferences.SidebarWidth == 240 &&
+              reloaded.Preferences.WindowsShell == WindowsShellPreference.PowerShell &&
+              reloaded.Cto.OrchestratorDistribution == "Ubuntu-24.04" &&
+              reloaded.Cto.DetailedReplies &&
+              reloaded.Cto.ScreenAccessMode == CtoScreenAccessMode.ViewOnly &&
+              reloaded.Cto.Workers.Count == 1,
+            "CTO & Windows/WSL preferences persistence roundtrip failed.");
+
+        var ctoEntry = new LiveAgentEntry(
+            $"cto-worker:{worker.Id:D}", SessionAgentKind.Agy, AgentProgramState.Working,
+            Guid.Empty, null, null, null, "CTO", worker.Name, null, "Ubuntu-24.04", DateTimeOffset.UtcNow, false,
+            IsCtoWorker: true, CtoWorkerId: worker.Id, CtoTabId: ws.Cto.TabId);
+        var entries = SidebarAgentsAggregator.BuildEntries(reloaded, ctoWorkers: [ctoEntry]);
+        Check(entries.Any(e => e.IsCtoWorker && e.CtoWorkerId == worker.Id), "SidebarAgentsAggregator did not include CTO worker.");
+    }
+    finally
+    {
+        if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+    }
+
+    await Task.CompletedTask;
+    Console.WriteLine("WSL detection & path translation, Windows/POSIX SSH, and CTO orchestrator checks passed");
 }
 
 static void Check(bool value, string message)

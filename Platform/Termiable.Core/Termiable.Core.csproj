@@ -13,6 +13,7 @@
     <InternalsVisibleTo Include="Termiable.Linux" />
     <InternalsVisibleTo Include="Mimpli.Control" />
     <InternalsVisibleTo Include="Mimpli.Smoke" />
+    <InternalsVisibleTo Include="Termiable.Core.Tests" />
     <EmbeddedResource Include="../../Windows/Shared/ControlTools.json" LogicalName="Mimpli.ControlTools.json" />
     <EmbeddedResource Include="../../Sources/AgentBrowserCore/Resources/page.js;../../Sources/AgentBrowserCore/Resources/cursor.js;../../Sources/AgentBrowserCore/Resources/popups.js"
                       LogicalName="Mimpli.Browser.%(Filename)%(Extension)" />

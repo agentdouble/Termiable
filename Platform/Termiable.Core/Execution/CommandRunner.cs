@@ -134,22 +134,48 @@ public static class CommandRunner
         return Decode(bytes);
     }
 
-    public static async Task<string[]> WslDistributions(CancellationToken cancellation = default)
+    public static async Task<IReadOnlyList<WslDistributionInfo>> WslDistributionsVerboseAsync(CancellationToken cancellation = default)
     {
         if (!OperatingSystem.IsWindows() || !File.Exists(ExecutionLocation.WslExe))
             return [];
+
         try
         {
-            var output = await Run(new(ExecutionLocation.WslExe, ["--list", "--quiet"]), seconds: 8, cancellation: cancellation)
+            var verbose = await Execute(new(ExecutionLocation.WslExe, ["--list", "--verbose"]), seconds: 8, cancellation: cancellation)
                 .ConfigureAwait(false);
-            return DecodeWslHostOutput(output)
-                .Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Where(name => !string.IsNullOrWhiteSpace(name))
-                .ToArray();
+            if (verbose.ExitCode == 0)
+            {
+                var parsed = WslEnvironment.ParseVerboseList(DecodeWslHostOutput(verbose.Stdout));
+                if (parsed.Count > 0)
+                    return parsed;
+            }
         }
         catch
         {
-            return [];
+            // Fall through to quiet list fallback.
         }
+
+        try
+        {
+            var quiet = await Execute(new(ExecutionLocation.WslExe, ["--list", "--quiet"]), seconds: 8, cancellation: cancellation)
+                .ConfigureAwait(false);
+            if (quiet.ExitCode == 0)
+            {
+                var names = WslEnvironment.ParseQuietList(DecodeWslHostOutput(quiet.Stdout));
+                return names.Select((name, index) => new WslDistributionInfo(name, "Unknown", 2, index == 0)).ToArray();
+            }
+        }
+        catch
+        {
+            // WSL is optional on Windows hosts.
+        }
+
+        return [];
+    }
+
+    public static async Task<string[]> WslDistributions(CancellationToken cancellation = default)
+    {
+        var list = await WslDistributionsVerboseAsync(cancellation).ConfigureAwait(false);
+        return list.Select(static d => d.Name).ToArray();
     }
 }

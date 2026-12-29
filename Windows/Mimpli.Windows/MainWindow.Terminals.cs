@@ -12,6 +12,27 @@ namespace Mimpli.Windows;
 
 internal sealed partial class MainWindow
 {
+    private void NewHomeTerminal()
+    {
+        if (state.ActiveConnectionId is Guid connId && state.Connections.FirstOrDefault(c => c.Id == connId) is { } conn)
+        {
+            AddSession(new ExecutionLocation(HostKind.Ssh, "~", ConnectionId: conn.Id));
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(state.ActiveDistribution))
+        {
+            AddSession(new ExecutionLocation(HostKind.Wsl, "~", state.ActiveDistribution));
+            return;
+        }
+        AddSession(ExecutionLocation.Home);
+    }
+
+    private void NewWslTerminal(string distribution, string? directory = null)
+    {
+        var wslDir = string.IsNullOrWhiteSpace(directory) ? "~" : WslPaths.ResolveWslDirectory(directory);
+        AddSession(new ExecutionLocation(HostKind.Wsl, wslDir, distribution));
+    }
+
     private void NewTerminal()
     {
         var project = state.Projects.FirstOrDefault(candidate => !candidate.IsArchived && candidate.Id == active?.ProjectId);

@@ -21,6 +21,9 @@ internal sealed partial class MainWindow
                     return;
                 if (!state.Sessions.Contains(session) || changing.Contains(session.Id))
                     continue;
+                if (state.Connections.FirstOrDefault(c => c.Id == session.Location.ConnectionId) is { } conn &&
+                    SshSessions.IsWindowsHost(conn))
+                    continue;
                 if (!session.Tabs.SelectMany(static tab => tab.Root.Panes()).Any(pane => panes.GetValueOrDefault(pane.Id)?.Running == true))
                     continue;
 
@@ -50,6 +53,9 @@ internal sealed partial class MainWindow
     {
         if (session.Location.Kind != HostKind.Ssh)
             return true;
+        if (state.Connections.FirstOrDefault(c => c.Id == session.Location.ConnectionId) is { } conn &&
+            SshSessions.IsWindowsHost(conn))
+            return true;
         await catalogGate.WaitAsync();
         try
         {
@@ -72,6 +78,12 @@ internal sealed partial class MainWindow
     {
         if (project.Location.Kind != HostKind.Ssh || !changing.Add(project.Id))
             return;
+        if (state.Connections.FirstOrDefault(c => c.Id == project.Location.ConnectionId) is { } conn &&
+            SshSessions.IsWindowsHost(conn))
+        {
+            changing.Remove(project.Id);
+            return;
+        }
         try
         {
             var found = await RemoteCatalog.Discover(project, state.Connections);

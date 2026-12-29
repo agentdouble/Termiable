@@ -12,6 +12,7 @@ internal static class ConsoleNative
 
     internal const uint SuspendedWithAttributes = 0x00080004;
     internal const uint UnicodeEnvironment = 0x00000400;
+    internal const uint StartfUseStdHandles = 0x00000100;
     internal const int JobExtendedLimits = 9;
     internal const uint KillOnJobClose = 0x2000;
     internal static readonly nint PseudoconsoleAttribute = 0x00020016;
