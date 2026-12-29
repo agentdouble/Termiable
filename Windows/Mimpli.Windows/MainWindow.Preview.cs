@@ -2,11 +2,12 @@ using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Termiable.Core.Identity;
+using Termiable.Core.Voice;
 using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
 
-/// <summary>Entry points used by <c>--capture-preview</c> to drive the real window.</summary>
+/// <summary>Entry points used by <c>--capture-preview</c> and the self-tests to drive the real window.</summary>
 internal sealed partial class MainWindow
 {
     internal void PreviewAppearance(InterfaceAppearanceMode mode)
@@ -44,6 +45,10 @@ internal sealed partial class MainWindow
 
     internal void PreviewDictation(DictationPhase phase, string note = "") =>
         EnsureCtoPanel().PreviewDictation(phase, note);
+
+    internal void PreviewDictatedText(string words) => EnsureCtoPanel().InsertDictation(words);
+
+    internal GlobalDictation PreviewGlobalDictation => globalDictation!;
 
     /// <summary>Loading a profile cancels its running workers: put one back at work for the picture.</summary>
     internal void PreviewRunningWorker(string name, string activity)

@@ -31,7 +31,7 @@ $app = 'dist\windows\win-x64\Mimpli.exe'
 Start-Process $app -ArgumentList '--capture-preview', "$env:TEMP\termiable-captures" -Wait
 ```
 
-Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, la dictée (enregistrement, transcription, microphone absent) et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
+Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, la dictée (enregistrement, transcription, microphone absent), l’indicateur flottant et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
 
 ## Dictée vocale
 
@@ -50,9 +50,23 @@ Sans microphone, `Mimpli.Voice.exe serve --loopback` enregistre ce que jouent le
 
 Avec un microphone : cliquer sur le microphone du CTO ou `Ctrl+Maj+M`, parler, valider avec `Entrée` ; le texte s’insère sans être envoyé. Vérifier aussi `Échap`, le changement de page pendant l’enregistrement, le débranchement et l’accès refusé dans les paramètres de confidentialité.
 
+### Raccourci global
+
+Réglages, **Dictée à CTO** : choisir la combinaison, le mode, puis essayer depuis une autre application, Termiable étant réduit.
+
+- `Ctrl+Alt+Espace` par défaut. Le curseur doit rester dans l’application en cours et l’indicateur apparaître sur l’écran utilisé.
+- Mode « Maintenir » : l’envoi suit le relâchement ; un appui de moins de 0,3 s n’envoie rien.
+- `Échap` annule, y compris pendant la transcription, et redevient libre ensuite.
+- Un raccourci déjà pris par une autre application est signalé dans les réglages.
+- Pendant une réponse de CTO, le message attend et part à la fin de celle-ci.
+
 ## Installation
 
 `scripts\install-windows.ps1` installe le build pour l’utilisateur courant dans `%LOCALAPPDATA%\Programs\Termiable`, met à jour les raccourcis et prépare la carte graphique. Il demande à Termiable de se fermer sans jamais l’arrêter de force, et garde la version remplacée dans `Termiable.previous`.
+
+## Conversation avec CTO
+
+`Mimpli.exe --verify-cto-conversation` ouvre la vraie fenêtre sur un profil jetable et parle au CTO par son compositeur : message tapé, texte dicté, arrêt suivi d’un nouvel envoi, puis dictée par le raccourci global (page CTO masquée, message mis en attente, `Échap`, raccourci déjà pris). Le dernier point demande le bureau : par SSH, il est annoncé comme ignoré. Un faux agent et un faux moteur de dictée répondent, sans réseau, compte ni microphone. `build-windows.ps1 -Smoke` lance cette vérification, qui fonctionne aussi par SSH.
 
 ## Couverture de la suite automatique (`Mimpli.Smoke`)
 

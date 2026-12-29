@@ -10,16 +10,15 @@ namespace Mimpli.Windows.Cto;
 // Dictation into the composer. The text is inserted for the user to read; it is never sent by itself.
 internal sealed partial class CtoPanel
 {
-    private readonly DictationService dictation;
+    private readonly DictationClient dictation;
     private readonly DictationBar dictationBar;
     private readonly Button microphoneButton;
     private readonly TextBlock dictationNote = Ui.Label("", size: 12, muted: true);
     private readonly DispatcherTimer dictationNoteTimer = new() { Interval = TimeSpan.FromSeconds(7) };
     private FrameworkElement? composerRow;
 
-    private (DictationService, DictationBar, Button) BuildDictation()
+    private (DictationClient, DictationBar, Button) BuildDictation(DictationClient service)
     {
-        var service = new DictationService(owner.Dispatcher);
         var bar = new DictationBar(service.Cancel, service.Finish);
         var button = Ui.IconButton(Icons.Microphone, ToggleDictation, "Dicter (Ctrl+Maj+M)", iconSize: 18, size: 32);
 
@@ -69,11 +68,13 @@ internal sealed partial class CtoPanel
             return;
         }
         ShowDictationNote("");
-        var names = getTargets()
-            .SelectMany(static target => new[] { target.Label.Split(':')[^1], target.MachineName ?? "" })
-            .Concat(workerManager.Workers.Where(static worker => worker.ClosedAt is null).Select(static worker => worker.Name));
-        dictation.Start(VoiceText.Prompt(names));
+        dictation.Start(DictationPrompt());
     }
+
+    /// <summary>The projects, machines and workers CTO knows, so that their names are spelled right.</summary>
+    internal string DictationPrompt() => VoiceText.Prompt(getTargets()
+        .SelectMany(static target => new[] { target.Label.Split(':')[^1], target.MachineName ?? "" })
+        .Concat(workerManager.Workers.Where(static worker => worker.ClosedAt is null).Select(static worker => worker.Name)));
 
     private void ShowDictationPhase(DictationPhase phase)
     {
@@ -91,11 +92,11 @@ internal sealed partial class CtoPanel
         ShowDictationPhase(phase);
         if (phase != DictationPhase.Recording)
             return;
-        for (var i = 0; i < 220; i++)
-            dictationBar.ShowLevel(i % 60 > 44 ? 0.03 : Math.Abs(Math.Sin(i * 0.9) * Math.Sin(i * 0.13)) * 0.9 + 0.08);
+        foreach (var level in WindowPreviews.SampleVoice())
+            dictationBar.ShowLevel(level);
     }
 
-    private void InsertDictation(string words)
+    internal void InsertDictation(string words)
     {
         var (text, caret) = VoiceText.Insert(composer.Text, composer.SelectionStart, composer.SelectionLength, words);
         composer.Text = text;

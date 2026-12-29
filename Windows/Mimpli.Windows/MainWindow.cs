@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Mimpli.Windows.Terminal;
+using Mimpli.Windows.Voice;
 using Termiable.Core.Agents;
 using Termiable.Core.Chatable;
 using Termiable.Core.Execution;
@@ -91,9 +92,10 @@ internal sealed partial class MainWindow : Window
     private bool shutdownComplete;
     private bool updatingSidebar;
 
-    internal MainWindow(WorkspaceStore store)
+    internal MainWindow(WorkspaceStore store, DictationEngine? dictationEngine = null)
     {
         this.store = store;
+        dictation = new DictationService(Dispatcher, dictationEngine);
         state = store.Load();
         chatableStore = new ChatableStore(store.DirectoryPath);
 
@@ -156,6 +158,7 @@ internal sealed partial class MainWindow : Window
         BrowserAgentLaunch.CleanupStale(store.DirectoryPath, activePaneIds);
 
         StartControl();
+        StartGlobalDictation();
         agentsClock.Start();
 
         var selected = state.Sessions.FirstOrDefault(session => session.Id == state.SelectedSession);
@@ -685,7 +688,9 @@ internal sealed partial class MainWindow : Window
         foreach (var session in state.Sessions)
             DisposeSessionTabs(session, detachRemoteChatableOnly: true);
 
+        globalDictation?.Dispose();
         ctoPanel?.Dispose();
+        dictation.Dispose();
         ctoWorkerManager?.Dispose();
         control?.Dispose();
 
@@ -789,6 +794,9 @@ internal sealed partial class MainWindow : Window
 
     private void HandleShortcut(object sender, KeyEventArgs e)
     {
+        // The settings are listening for a new combination: it must not also run a command.
+        if (choosingGlobalShortcut)
+            return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var modifiers = Keyboard.Modifiers;
         if (!modifiers.HasFlag(ModifierKeys.Control))

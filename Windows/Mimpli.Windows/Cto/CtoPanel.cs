@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Mimpli.Windows.Markdown;
+using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Termiable.Core.Execution;
@@ -58,6 +59,8 @@ internal sealed partial class CtoPanel : IDisposable
 
     private ChatableTranscriptDocument transcript;
     private IChatableTurnHandle? activeTurn;
+    /// <summary>Messages dictated from other applications while CTO was answering.</summary>
+    private readonly Queue<string> waiting = new();
     private ChatableMessage? streamingMessage;
     private MarkdownView? streamingMarkdownView;
     private TextBlock? streamingActivityText;
@@ -77,7 +80,8 @@ internal sealed partial class CtoPanel : IDisposable
         Func<IReadOnlyDictionary<string, string?>> getExtraEnv,
         Func<ExecutionLocation, uint> machineColor,
         Action queueSave,
-        Action<string> openLink)
+        Action<string> openLink,
+        DictationClient dictationClient)
     {
         this.owner = owner;
         this.workspace = workspace;
@@ -105,7 +109,7 @@ internal sealed partial class CtoPanel : IDisposable
         composerHint = Ui.Placeholder(composer, "");
         (sendButton, stopButton) = Ui.ComposerButtons(composer, SubmitFromComposer, CancelTurn);
 
-        (dictation, dictationBar, microphoneButton) = BuildDictation();
+        (dictation, dictationBar, microphoneButton) = BuildDictation(dictationClient);
 
         BuildLayout();
         RefreshHeaderControls();
@@ -201,6 +205,7 @@ internal sealed partial class CtoPanel : IDisposable
 
     private void ResetConversation()
     {
+        waiting.Clear();
         CancelTurn();
         workspace.Cto.ConversationIds.Clear();
         transcript = new ChatableTranscriptDocument { ThreadId = workspace.Cto.TabId };
@@ -223,6 +228,8 @@ internal sealed partial class CtoPanel : IDisposable
 
         foreach (var message in transcript.Messages)
             transcriptStack.Children.Add(BuildMessageElement(message));
+        foreach (var text in waiting)
+            transcriptStack.Children.Add(WaitingBubble(text));
         transcriptScroll.ScrollToEnd();
     }
 
@@ -297,6 +304,8 @@ internal sealed partial class CtoPanel : IDisposable
     {
         if (message.Role == ChatableMessageRole.User)
             return UserBubble(message.Text);
+        if (message == streamingMessage)
+            return LiveAnswer(message);
 
         var container = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
         container.Children.Add(new MarkdownView(message.Text, openLink));
@@ -307,6 +316,23 @@ internal sealed partial class CtoPanel : IDisposable
             error.TextWrapping = TextWrapping.Wrap;
             container.Children.Add(error);
         }
+        return container;
+    }
+
+    /// <summary>An answer still being written, with what the agent is doing under it.</summary>
+    private StackPanel LiveAnswer(ChatableMessage message)
+    {
+        var container = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
+        streamingMarkdownView = new MarkdownView(message.Text, openLink);
+        container.Children.Add(streamingMarkdownView);
+        var activityRow = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var spinner = Ui.SignView(ActivitySign.Working, 14);
+        spinner.Margin = new Thickness(0, 0, 8, 0);
+        activityRow.Children.Add(spinner);
+        streamingActivityText = Ui.Label("Réflexion…", size: 12.5, muted: true);
+        streamingActivityText.TextTrimming = TextTrimming.CharacterEllipsis;
+        activityRow.Children.Add(streamingActivityText);
+        container.Children.Add(activityRow);
         return container;
     }
 
@@ -328,6 +354,13 @@ internal sealed partial class CtoPanel : IDisposable
         return bubble;
     }
 
+    private static FrameworkElement WaitingBubble(string text)
+    {
+        var bubble = UserBubble(text);
+        bubble.Opacity = 0.55;
+        return bubble;
+    }
+
     private void RequestBriefing() => SendPrompt(CtoPromptBuilder.BriefingRequest);
 
     private void SubmitFromComposer()
@@ -337,6 +370,23 @@ internal sealed partial class CtoPanel : IDisposable
             return;
         composer.Text = "";
         SendPrompt(text);
+    }
+
+    /// <summary>
+    /// Sends a message without going through the composer, whatever page is shown.
+    /// False when CTO is still answering: the message then leaves right after that answer.
+    /// </summary>
+    internal bool SendOrQueue(string text)
+    {
+        if (activeTurn is null)
+        {
+            SendPrompt(text);
+            return true;
+        }
+        waiting.Enqueue(text);
+        transcriptStack.Children.Add(WaitingBubble(text));
+        transcriptScroll.ScrollToEnd();
+        return false;
     }
 
     private void ShowTurnRunning(bool running)
@@ -371,21 +421,6 @@ internal sealed partial class CtoPanel : IDisposable
         chatableStore.SaveTranscript(cto.TabId, transcript);
 
         RenderTranscript();
-
-        // The last answer is still being written: show it live, with what the agent is doing under it.
-        var liveHost = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
-        streamingMarkdownView = new MarkdownView(null, openLink);
-        liveHost.Children.Add(streamingMarkdownView);
-        var activityRow = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
-        var spinner = Ui.SignView(ActivitySign.Working, 14);
-        spinner.Margin = new Thickness(0, 0, 8, 0);
-        activityRow.Children.Add(spinner);
-        streamingActivityText = Ui.Label("Réflexion…", size: 12.5, muted: true);
-        streamingActivityText.TextTrimming = TextTrimming.CharacterEllipsis;
-        activityRow.Children.Add(streamingActivityText);
-        liveHost.Children.Add(activityRow);
-        if (transcriptStack.Children.Count > 0)
-            transcriptStack.Children[^1] = liveHost;
 
         ShowTurnRunning(true);
 
@@ -462,12 +497,16 @@ internal sealed partial class CtoPanel : IDisposable
                 _ = owner.Dispatcher.InvokeAsync(() =>
                 {
                     if (disposed) return;
-                    streamThrottle.Stop();
-                    activeTurn = null;
-                    streamingMessage = null;
-                    streamingMarkdownView = null;
-                    streamingActivityText = null;
-                    ShowTurnRunning(false);
+                    // A stopped turn may end after the next one started: leave that one alone.
+                    if (streamingMessage == assistantMsg)
+                    {
+                        streamThrottle.Stop();
+                        activeTurn = null;
+                        streamingMessage = null;
+                        streamingMarkdownView = null;
+                        streamingActivityText = null;
+                        ShowTurnRunning(false);
+                    }
 
                     switch (outcome)
                     {
@@ -491,6 +530,8 @@ internal sealed partial class CtoPanel : IDisposable
                     chatableStore.SaveTranscript(cto.TabId, transcript);
                     RenderTranscript();
                     queueSave();
+                    if (activeTurn is null && waiting.TryDequeue(out var next))
+                        SendPrompt(next);
                 }, DispatcherPriority.Background);
             });
     }

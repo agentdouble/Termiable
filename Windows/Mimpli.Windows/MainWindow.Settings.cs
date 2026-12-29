@@ -45,6 +45,7 @@ internal sealed partial class MainWindow
             new("Apparence et terminal", "apparence theme clair sombre nuit jour mistral palette police historique shell powershell pwsh cmd wsl projets archives", BuildPersonalizationSettings),
             new("Connexions SSH", "ssh machine distant windows linux macos openssh cle hote port tester supprimer", BuildConnectionSettings),
             new("Raccourcis clavier", "raccourci shortcut clavier ctrl terminal onglet pane sidebar agent", BuildShortcutSettings),
+            new("Dictée à CTO", "dictee vocale micro microphone parler voix cto raccourci global hotkey maintenir", BuildDictationSettings),
             new("Agents et CTO", "agent browser webview2 password skill codex claude agy cto peekaboo ecran", BuildAgentsSettings)
         ];
 

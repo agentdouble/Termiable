@@ -8,6 +8,7 @@ using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
+using Termiable.Core.Voice;
 using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
@@ -70,7 +71,7 @@ internal static class WindowPreviews
                         PumpFor(TimeSpan.FromMilliseconds(200));
                         LayOut(window);
                         PumpFor(TimeSpan.FromMilliseconds(400));
-                        SavePng(window, Path.Combine(outputDirectory, $"termiable-windows-{name}-{suffix}.png"));
+                        SavePng((FrameworkElement)window.Content, Path.Combine(outputDirectory, $"termiable-windows-{name}-{suffix}.png"));
                     }
 
                     window.PreviewAppearance(mode);
@@ -103,6 +104,24 @@ internal static class WindowPreviews
 
                     window.SwitchView(WorkspaceViewKind.Settings);
                     Save("settings");
+                    window.SwitchView(WorkspaceViewKind.Settings, MainWindow.DictationSettingsIndex);
+                    Save("settings-dictation");
+
+                    var overlay = window.PreviewGlobalDictation.Overlay;
+                    void SaveOverlay(string name)
+                    {
+                        PumpFor(TimeSpan.FromMilliseconds(400));
+                        SavePng((FrameworkElement)overlay.Content, Path.Combine(outputDirectory, $"termiable-windows-overlay-{name}-{suffix}.png"));
+                    }
+                    overlay.ShowPhase(DictationPhase.Recording);
+                    foreach (var level in SampleVoice())
+                        overlay.ShowLevel(level);
+                    SaveOverlay("recording");
+                    overlay.ShowPhase(DictationPhase.Transcribing);
+                    SaveOverlay("transcribing");
+                    overlay.ShowSent("Lance les tests du projet, puis ouvre une pull request.", waiting: false);
+                    SaveOverlay("sent");
+                    overlay.Dismiss();
                 }
             }
             finally
@@ -123,6 +142,9 @@ internal static class WindowPreviews
             try { profile.Delete(recursive: true); } catch { }
         }
     }
+
+    internal static IEnumerable<double> SampleVoice() => Enumerable.Range(0, 220).Select(static i =>
+        i % 60 > 44 ? 0.03 : Math.Abs(Math.Sin(i * 0.9) * Math.Sin(i * 0.13)) * 0.9 + 0.08);
 
     private static string SampleProject(string root)
     {
@@ -276,9 +298,8 @@ internal static class WindowPreviews
     }
 
     /// <summary>Renders the client area only, at twice its size. The native frame is not part of the visual tree.</summary>
-    private static void SavePng(Window window, string path)
+    private static void SavePng(FrameworkElement content, string path)
     {
-        var content = (FrameworkElement)window.Content;
         var bitmap = new RenderTargetBitmap(
             (int)Math.Ceiling(content.ActualWidth * 2),
             (int)Math.Ceiling(content.ActualHeight * 2),
