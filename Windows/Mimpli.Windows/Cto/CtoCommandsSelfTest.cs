@@ -190,7 +190,7 @@ internal static class CtoCommandsSelfTest
         Type(window, "/terminal");
         Press(window, Key.Enter);
         var command = agent.Command(ChatableAgentKind.Codex);
-        if (!command.StartsWith("resume", StringComparison.Ordinal) || !command.Contains("stand-in", StringComparison.Ordinal))
+        if (!command.Contains("resume stand-in", StringComparison.Ordinal))
             throw new InvalidOperationException($"/terminal started « codex {command.Trim()} ».");
         window.SwitchView(WorkspaceViewKind.Cto);
         Until(() => CtoSelfTest.Shows(window, "Merci"), "The CTO page did not come back.");

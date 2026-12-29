@@ -309,7 +309,7 @@ internal static class CtoSelfTest
             File.WriteAllText(Path.Combine(folder, "codex.cmd"), """
                 @echo off
                 >"%~dp0codex.args" echo(%*
-                if "%~1"=="resume" exit /b
+                "%SystemRoot%\System32\findstr.exe" /c:"resume stand-in --cd" "%~dp0codex.args" >nul && exit /b
                 set "MINE=%~dp0reply-%RANDOM%%RANDOM%.jsonl"
                 copy /y "%~dp0reply.jsonl" "%MINE%" >nul
                 "%SystemRoot%\System32\findstr.exe" "^" >"%~dp0codex.prompt"

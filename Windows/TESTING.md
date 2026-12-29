@@ -31,7 +31,7 @@ $app = 'dist\windows\win-x64\Mimpli.exe'
 Start-Process $app -ArgumentList '--capture-preview', "$env:TEMP\termiable-captures" -Wait
 ```
 
-Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, ses réglages sur chaque agent et en mode dynamique, la dictée (enregistrement, transcription, microphone absent), l’indicateur flottant et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
+Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, les menus `@` et `/`, ses réglages sur chaque agent et en mode dynamique, la dictée (enregistrement, transcription, microphone absent), l’indicateur flottant et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
 
 ## Dictée vocale
 
@@ -77,6 +77,14 @@ Dans l’application, les listes viennent du PC : `agy models`, les alias de Cla
 - ouvrir la pastille de l’agent en haut à droite du CTO : les modèles des trois agents correspondent à ceux des CLI ;
 - un modèle AGY porte son effort dans son nom, le menu Effort disparaît donc ;
 - un agent absent ou déconnecté est signalé, et la grille le remplace.
+
+### `@projet` et commandes `/`
+
+La même commande tape aussi dans le compositeur : liste et filtre des projets, `↑` `↓` `Entrée` `Tab` `Échap` et clic, puis l’effet de chaque commande. Le faux `codex` garde ce qui lui est demandé, ce qui prouve la directive du mode Goal, son retour après un worker et la reprise d’une conversation. Les règles sont couvertes par `CtoCommandsTests`.
+
+- `/` propose les commandes en début de message ou après un espace. Une commande choisie en cours de phrase passe en tête, là où elle prend effet ; un chemin comme `/etc` ne propose rien.
+- `/new`, `/clear`, `/history`, `/model`, `/effort`, `/terminal` et `/help` agissent aussi pendant une réponse. `/new` et `/clear` gardent la conversation quittée dans `/history`.
+- Après `/goal`, un worker terminé ou en erreur relance CTO avec son rapport. Un message sans `/goal`, l’arrêt de la réponse ou une nouvelle conversation y met fin.
 
 ## Couverture de la suite automatique (`Mimpli.Smoke`)
 
