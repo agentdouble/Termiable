@@ -228,7 +228,7 @@ public enum CTOVoiceVocabulary {
         dynamicTerms: [String],
         customCSV: String
     ) -> String {
-        let terms = mergedTerms(dynamicTerms: dynamicTerms, customCSV: customCSV).prefix(45).joined(separator: ", ")
+        let terms = mergedTerms(dynamicTerms: dynamicTerms, customCSV: customCSV).prefix(30).joined(separator: ", ")
         if language.lowercased().hasPrefix("fr") {
             return "Vocabulaire technique : \(terms)."
         }

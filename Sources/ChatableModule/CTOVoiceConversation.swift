@@ -727,7 +727,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         ) else { return }
         transcriber.onPartialText = { [weak self, weak target] text in
             guard let self, let target, self.lock.withLock({ self.recording === target }) else { return }
-            self.onLiveTranscriptChanged?(text)
+            self.onLiveTranscriptChanged?(CTOVoiceTranscriptSanitizer.sanitize(text))
         }
         lock.withLock {
             transcriber.append(target.samples)
@@ -767,7 +767,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             if intent == .goal {
                 self.goalTranscriptionsInProgress = max(0, self.goalTranscriptionsInProgress - 1)
             }
-            self.deliver(text.trimmingCharacters(in: .whitespacesAndNewlines), intent: intent)
+            self.deliver(CTOVoiceTranscriptSanitizer.sanitize(text), intent: intent)
         }
     }
 
