@@ -50,7 +50,8 @@ final class ChatableMessageRowView: NSView {
     }
 
     func updateStreaming(text: String) {
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = KanbanMarkdownRenderer.strippingInternalGoalComments(from: text)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         markdownView.setMarkdown(cleaned)
         isHidden = cleaned.isEmpty
     }
@@ -161,7 +162,8 @@ final class ChatableMessageRowView: NSView {
             mainStack.setCustomSpacing(6, after: label)
         }
 
-        let cleaned = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = KanbanMarkdownRenderer.strippingInternalGoalComments(from: message.text)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         markdownView.setMarkdown(cleaned)
         markdownView.isHidden = cleaned.isEmpty && message.error?.isEmpty == false
         mainStack.addArrangedSubview(markdownView)

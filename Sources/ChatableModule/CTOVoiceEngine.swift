@@ -174,7 +174,7 @@ public enum CTOVoiceReviewMode: String, Codable, Equatable, CaseIterable, Sendab
 
     public var title: String {
         switch self {
-        case .autoGrace: return "Auto 2,5 s (éditable)"
+        case .autoGrace: return "Auto 1,2 s (annulable)"
         case .manual: return "Relire avant envoi (↩)"
         case .immediate: return "Envoi immédiat"
         }

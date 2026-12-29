@@ -2802,6 +2802,7 @@ public final class ChatableView: NSView {
         overlay.onCancelDraft = { [weak self] in
             self?.voiceEngine?.isSuspendingHotkeys = false
             self?.ctoVoiceBar.updateTranscript("")
+            self?.voiceOverlay?.hide()
         }
         overlay.onDraftEditingChanged = { [weak self] editing in
             self?.voiceEngine?.isSuspendingHotkeys = editing
@@ -2849,8 +2850,26 @@ public final class ChatableView: NSView {
             self.voiceOverlay?.update(phase: phase, isMuted: engine.isMuted)
             if !phase.isActive {
                 self.voiceOverlay?.hide()
+            } else if engine.preferences.showFloatingOverlay {
+                switch phase {
+                case .userSpeaking, .dictationLocked, .transcribing, .assistantSpeaking:
+                    let overlay = self.voiceOverlay ?? self.makeVoiceOverlay()
+                    self.voiceOverlay = overlay
+                    overlay.updateDictationIntent(engine.activeDictationIntent)
+                    overlay.update(phase: phase, isMuted: engine.isMuted)
+                    if !overlay.isVisible { overlay.show() }
+                default:
+                    break
+                }
             }
             self.updateVoiceButtonAppearance()
+        }
+        engine.onDictationCancelled = { [weak self] in
+            guard let self else { return }
+            self.voiceEngine?.isSuspendingHotkeys = false
+            self.ctoVoiceBar.updateTranscript("")
+            self.voiceOverlay?.cancelCurrentDraft()
+            self.voiceOverlay?.hide()
         }
         engine.onDictationIntentChanged = { [weak self] intent in
             self?.ctoVoiceBar.updateIntent(intent)
