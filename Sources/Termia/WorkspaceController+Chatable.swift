@@ -106,6 +106,19 @@ extension WorkspaceController {
             guard let self, !isShuttingDown else { return }
             refreshSidebarAgents()
         }
+        view.onCTOAssistantMessageFinished = { [weak self, weak view] messageID, text in
+            guard let self, !isShuttingDown else { return }
+            ctoNotifications.notifyCTOMessage(
+                tabID: tab.id,
+                tabTitle: view?.state.tabTitle ?? tab.tabTitle,
+                messageID: messageID,
+                markdownText: text
+            )
+        }
+        view.onCTOWorkerFinished = { [weak self] worker in
+            guard let self, !isShuttingDown else { return }
+            ctoNotifications.notifyWorkerFinished(tabID: tab.id, worker: worker)
+        }
         view.onOpenInTerminal = { [weak self, weak run] currentState in
             guard let self, let run else { return }
             openTerminalFromChatable(currentState, in: run)

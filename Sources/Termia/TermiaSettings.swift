@@ -63,6 +63,7 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
 
     var onShortcutsChanged: (() -> Void)?
     var onSidebarPreferencesChanged: ((SidebarPreferences) -> Void)?
+    var onCTONotificationPreferencesChanged: ((CTONotificationPreferences) -> Void)?
     var onProjectsRootChanged: (() -> Void)?
     var onInterfaceAppearanceChanged: ((InterfaceAppearance) -> Void)?
 
@@ -121,6 +122,15 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
             guard newValue != sidebarPreferences else { return }
             newValue.save(to: defaults)
             onSidebarPreferencesChanged?(newValue)
+        }
+    }
+
+    var ctoNotificationPreferences: CTONotificationPreferences {
+        get { CTONotificationPreferences(defaults: defaults) }
+        set {
+            guard newValue != ctoNotificationPreferences else { return }
+            newValue.save(to: defaults)
+            onCTONotificationPreferencesChanged?(newValue)
         }
     }
 

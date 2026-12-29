@@ -2,7 +2,7 @@ import Foundation
 
 /// The pages of the settings, in navigation order.
 enum SettingsPane: String, CaseIterable {
-    case general, appearance, sidebar, shortcuts, connections, agents
+    case general, appearance, sidebar, shortcuts, notifications, connections, agents
 
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum SettingsPane: String, CaseIterable {
         case .appearance: return "Apparence"
         case .sidebar: return "Barre latérale"
         case .shortcuts: return "Raccourcis"
+        case .notifications: return "Notifications"
         case .connections: return "Connexions"
         case .agents: return "Agents"
         }
@@ -21,6 +22,7 @@ enum SettingsPane: String, CaseIterable {
         case .appearance: return "circle.lefthalf.filled"
         case .sidebar: return "sidebar.left"
         case .shortcuts: return "keyboard"
+        case .notifications: return "bell"
         case .connections: return "server.rack"
         case .agents: return "sparkles"
         }
@@ -45,6 +47,12 @@ struct SettingsSearchEntry: Equatable {
         .init(label: "Afficher les agents en cours", pane: .sidebar),
         .init(label: "Afficher les quotas des agents", pane: .sidebar),
         .init(label: "Compter les sessions des projets repliés", pane: .sidebar),
+        .init(label: "Notifications CTO", pane: .notifications),
+        .init(label: "Nouveau message CTO", pane: .notifications),
+        .init(label: "Fin d’un agent", pane: .notifications),
+        .init(label: "Erreur d’un agent", pane: .notifications),
+        .init(label: "Son de notification", pane: .notifications),
+        .init(label: "Uniquement quand Termiable est en arrière-plan", pane: .notifications),
         .init(label: "Connexions SSH", pane: .connections),
         .init(label: "Autoriser les agents à utiliser Chrome", pane: .agents),
     ] + ShortcutAction.allCases.map { .init(label: $0.title, pane: .shortcuts) }
