@@ -61,6 +61,7 @@ struct SettingsSearchEntry: Equatable {
         .init(label: "Serveurs MCP des Workers", pane: .mcp),
         .init(label: CTOVoiceShortcutKind.standard.title, pane: .shortcuts),
         .init(label: CTOVoiceShortcutKind.goal.title, pane: .shortcuts),
+        .init(label: "Mode de déclenchement vocal (Maintenir / Bascule)", pane: .shortcuts),
     ] + ShortcutAction.allCases.map { .init(label: $0.title, pane: .shortcuts) }
 
     /// Ignores case and accents, so « theme » finds « Thème ». Every word has to match.

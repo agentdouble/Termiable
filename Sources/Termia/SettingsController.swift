@@ -33,6 +33,7 @@ final class SettingsController: NSViewController {
     private let resetStatus = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private var shortcutButtons: [ShortcutAction: WorkspaceButton] = [:]
     private var voiceShortcutButtons: [CTOVoiceShortcutKind: WorkspaceButton] = [:]
+    private let voicePushToTalkModePopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let clearGoalVoiceShortcutButton = WorkspaceButton(symbol: "xmark", help: "Effacer le raccourci Mode Goal", symbolSize: 10)
     private var monitor: Any?
     private var recording: ShortcutAction?
@@ -243,7 +244,17 @@ final class SettingsController: NSViewController {
         clearGoalVoiceShortcutButton.action = #selector(clearGoalVoiceShortcut)
         clearGoalVoiceShortcutButton.setAccessibilityIdentifier("settings.voiceShortcut.goal.clear")
 
-        let voiceRows = CTOVoiceShortcutKind.allCases.map { kind -> NSView in
+        for mode in CTOVoicePushToTalkMode.allCases {
+            voicePushToTalkModePopup.addItem(withTitle: mode.title)
+            voicePushToTalkModePopup.lastItem?.representedObject = mode.rawValue
+        }
+        voicePushToTalkModePopup.target = self
+        voicePushToTalkModePopup.action = #selector(voicePushToTalkModeChanged)
+        voicePushToTalkModePopup.setAccessibilityIdentifier("settings.voiceShortcut.mode")
+
+        let voiceRows: [NSView] = [
+            SettingsLayout.row("Mode", voicePushToTalkModePopup),
+        ] + CTOVoiceShortcutKind.allCases.map { kind -> NSView in
             let button = WorkspaceButton()
             button.font = WorkspaceTheme.ui(12, weight: .medium)
             button.tag = CTOVoiceShortcutKind.allCases.firstIndex(of: kind) ?? 0
@@ -410,6 +421,14 @@ final class SettingsController: NSViewController {
         updateShortcutLabels()
     }
 
+    @objc private func voicePushToTalkModeChanged() {
+        guard let raw = voicePushToTalkModePopup.selectedItem?.representedObject as? String,
+              let mode = CTOVoicePushToTalkMode(rawValue: raw) else { return }
+        var updated = settings.ctoVoicePreferences
+        updated.pushToTalkMode = mode
+        settings.ctoVoicePreferences = updated
+    }
+
     private func updateShortcutLabels() {
         for (action, button) in shortcutButtons {
             let label = recording == action ? "Appuyez…" : (settings.shortcut(for: action)?.label ?? "—")
@@ -418,6 +437,9 @@ final class SettingsController: NSViewController {
             button.emphasized = recording == action
         }
         let voicePrefs = settings.ctoVoicePreferences
+        if let idx = voicePushToTalkModePopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == voicePrefs.pushToTalkMode.rawValue }) {
+            voicePushToTalkModePopup.selectItem(at: idx)
+        }
         for (kind, button) in voiceShortcutButtons {
             let value = voicePrefs.shortcut(for: kind)?.displayLabel ?? "Non défini"
             let label = recordingVoiceShortcut == kind ? "Appuyez…" : value

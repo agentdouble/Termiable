@@ -6,7 +6,8 @@ final class SettingsSearchTests: XCTestCase {
     func testSearchIgnoresCaseAndAccentsAndMatchesPageNames() {
         XCTAssertEqual(SettingsSearchEntry.matching("theme").map(\.label), ["Thème et couleurs du terminal"])
         XCTAssertEqual(SettingsSearchEntry.matching("ARCHIVES").map(\.pane), [.general, .general])
-        XCTAssertEqual(SettingsSearchEntry.matching("raccourcis").count, ShortcutAction.allCases.count + CTOVoiceShortcutKind.allCases.count)
+        XCTAssertEqual(SettingsSearchEntry.matching("raccourcis").count, ShortcutAction.allCases.count + CTOVoiceShortcutKind.allCases.count + 1)
+        XCTAssertEqual(SettingsSearchEntry.matching("bascule").map(\.pane), [.shortcuts])
         XCTAssertEqual(SettingsSearchEntry.matching("goal").map(\.label), [CTOVoiceShortcutKind.goal.title])
         XCTAssertEqual(SettingsSearchEntry.matching("goal").map(\.pane), [.shortcuts])
         XCTAssertEqual(SettingsSearchEntry.matching("mcp").map(\.pane), [.mcp, .mcp])

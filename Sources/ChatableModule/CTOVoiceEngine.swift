@@ -19,6 +19,18 @@ public enum CTOVoiceTriggerMode: String, Codable, Equatable, CaseIterable, Senda
     }
 }
 
+public enum CTOVoicePushToTalkMode: String, Codable, Equatable, CaseIterable, Sendable {
+    case holdToTalk
+    case toggle
+
+    public var title: String {
+        switch self {
+        case .holdToTalk: return "Maintenir appuyé"
+        case .toggle: return "Appuyer pour démarrer / arrêter"
+        }
+    }
+}
+
 public enum CTOVoiceKeyTransition: Equatable, Sendable {
     case none
     case pressed
@@ -252,6 +264,7 @@ public enum CTOVoiceTTSMode: String, Codable, Equatable, CaseIterable, Sendable 
 
 public struct CTOVoicePreferences: Equatable, Sendable {
     public var triggerMode: CTOVoiceTriggerMode
+    public var pushToTalkMode: CTOVoicePushToTalkMode
     public var pushToTalkKey: CTOVoiceKeyBinding
     /// Optional second global shortcut that starts CTO voice dictation in `/goal` mode.
     public var goalPushToTalkKey: CTOVoiceKeyBinding?
@@ -270,6 +283,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
 
     public init(
         triggerMode: CTOVoiceTriggerMode = .pushToTalk,
+        pushToTalkMode: CTOVoicePushToTalkMode = .holdToTalk,
         pushToTalkKey: CTOVoiceKeyBinding = .rightOption,
         goalPushToTalkKey: CTOVoiceKeyBinding? = nil,
         doubleTapToLock: Bool = false,
@@ -285,6 +299,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         localeIdentifier: String = "fr-FR"
     ) {
         self.triggerMode = triggerMode
+        self.pushToTalkMode = pushToTalkMode
         self.pushToTalkKey = pushToTalkKey
         self.goalPushToTalkKey = goalPushToTalkKey
         self.doubleTapToLock = doubleTapToLock
@@ -341,6 +356,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     private enum Keys {
         static let prefsVersion = "termia.cto.voice.prefsVersion"
         static let triggerMode = "termia.cto.voice.triggerMode"
+        static let pushToTalkMode = "termia.cto.voice.pushToTalkMode"
         static let pushToTalkKey = "termia.cto.voice.pushToTalkKey"
         static let goalPushToTalkKey = "termia.cto.voice.goalPushToTalkKey"
         static let doubleTapToLock = "termia.cto.voice.doubleTapToLock"
@@ -361,6 +377,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     public static func load(from defaults: UserDefaults = .standard) -> CTOVoicePreferences {
         let storedVersion = defaults.integer(forKey: Keys.prefsVersion)
         let trigger = defaults.string(forKey: Keys.triggerMode).flatMap(CTOVoiceTriggerMode.init(rawValue:)) ?? .pushToTalk
+        let pttMode = defaults.string(forKey: Keys.pushToTalkMode).flatMap(CTOVoicePushToTalkMode.init(rawValue:)) ?? .holdToTalk
         let pttKey: CTOVoiceKeyBinding
         if let data = defaults.data(forKey: Keys.pushToTalkKey),
            let decoded = try? JSONDecoder().decode(CTOVoiceKeyBinding.self, from: data) {
@@ -414,6 +431,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
 
         let prefs = CTOVoicePreferences(
             triggerMode: trigger,
+            pushToTalkMode: pttMode,
             pushToTalkKey: pttKey,
             goalPushToTalkKey: goalKey,
             doubleTapToLock: defaults.bool(forKey: Keys.doubleTapToLock),
@@ -441,6 +459,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     public func save(to defaults: UserDefaults = .standard) {
         defaults.set(Self.currentPrefsVersion, forKey: Keys.prefsVersion)
         defaults.set(triggerMode.rawValue, forKey: Keys.triggerMode)
+        defaults.set(pushToTalkMode.rawValue, forKey: Keys.pushToTalkMode)
         if let encoded = try? JSONEncoder().encode(pushToTalkKey) {
             defaults.set(encoded, forKey: Keys.pushToTalkKey)
         }
@@ -499,6 +518,7 @@ public enum CTOVoicePhase: Equatable, Sendable {
     case starting(String)
     case listening
     case readyToHold(String)
+    case readyToToggle(String)
     case userSpeaking
     case dictationLocked
     case transcribing
@@ -518,6 +538,7 @@ public enum CTOVoicePhase: Equatable, Sendable {
         case .starting(let detail): return detail
         case .listening: return "À l’écoute…"
         case .readyToHold(let keyLabel): return "Maintenir \(keyLabel) pour parler"
+        case .readyToToggle(let keyLabel): return "Appuyer sur \(keyLabel) pour parler"
         case .userSpeaking: return "Enregistrement…"
         case .dictationLocked: return "Enregistrement mains libres…"
         case .transcribing: return "Transcription…"

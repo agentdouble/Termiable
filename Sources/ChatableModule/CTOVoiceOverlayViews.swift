@@ -115,7 +115,7 @@ final class CTOVoicePhaseIconView: NSView {
             case .muted: (symbolName, color) = ("mic.slash.fill", WorkspaceTheme.muted)
             case .error: (symbolName, color) = ("exclamationmark.triangle.fill", WorkspaceTheme.attention)
             case .starting, .transcribing, .thinking: (symbolName, color) = ("ellipsis", WorkspaceTheme.text)
-            case .listening, .readyToHold, .off: (symbolName, color) = ("mic", WorkspaceTheme.muted)
+            case .listening, .readyToHold, .readyToToggle, .off: (symbolName, color) = ("mic", WorkspaceTheme.muted)
             }
         }
         imageView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?

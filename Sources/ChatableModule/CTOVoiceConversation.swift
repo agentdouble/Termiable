@@ -177,7 +177,10 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         self.speechOutput = speechOutput ?? CTOSpeechPlayer(daemon: daemon)
         self.speechFloor = speechFloor
         self.dictationRouter = dictationRouter
-        gesture = CTOPushToTalkGesture(isDoubleTapEnabled: preferences.doubleTapToLock)
+        gesture = CTOPushToTalkGesture(
+            mode: preferences.pushToTalkMode,
+            isDoubleTapEnabled: preferences.doubleTapToLock
+        )
         vadMachine = CTOVADStateMachine(silenceDuration: preferences.silenceDuration)
         daemon.onCapabilitiesChanged = { [weak self] in self?.handleCapabilities($0) }
         daemon.onVADResult = { [weak self] probability, _ in self?.handleVADProbability(probability) }
@@ -276,9 +279,11 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         let previous = preferences
         preferences = updated
         lock.withLock { vadMachine.silenceDuration = updated.silenceDuration }
+        gesture.mode = updated.pushToTalkMode
         gesture.isDoubleTapEnabled = updated.doubleTapToLock
         guard phase.isActive else { return }
         if updated.triggerMode != previous.triggerMode
+            || updated.pushToTalkMode != previous.pushToTalkMode
             || updated.pushToTalkKey != previous.pushToTalkKey
             || updated.goalPushToTalkKey != previous.goalPushToTalkKey
             || updated.doubleTapToLock != previous.doubleTapToLock {
@@ -352,7 +357,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         } else if isCTOThinking {
             phase = .thinking
         } else if preferences.triggerMode == .pushToTalk {
-            phase = .readyToHold(preferences.pushToTalkKey.displayLabel)
+            let label = preferences.pushToTalkKey.displayLabel
+            phase = preferences.pushToTalkMode == .toggle ? .readyToToggle(label) : .readyToHold(label)
         } else {
             phase = .listening
         }
@@ -490,13 +496,13 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         }
         pendingGestureIntent = activeGestureIntent ?? intent
         perform(gesture.press(at: time))
-        if !gesture.isRecording { activeGestureIntent = nil }
+        if !gesture.isRecording && !gesture.isKeyDown { activeGestureIntent = nil }
         return true
     }
 
     func releasePushToTalk(at time: TimeInterval) {
         perform(gesture.release(at: time))
-        if !gesture.isRecording { activeGestureIntent = nil }
+        if !gesture.isRecording && !gesture.isKeyDown { activeGestureIntent = nil }
     }
 
     private func perform(_ actions: [CTOPushToTalkGesture.Action]) {
@@ -524,7 +530,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
                 guard let self, self.gesture.deadline == deadline else { return }
                 self.perform(self.gesture.expire(at: ProcessInfo.processInfo.systemUptime))
-                if !self.gesture.isRecording { self.activeGestureIntent = nil }
+                if !self.gesture.isRecording && !self.gesture.isKeyDown { self.activeGestureIntent = nil }
             }
         }
     }
@@ -661,7 +667,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             // so e.g. `⌥ G` (Goal) cleanly takes over if `Option droite` (standard) started first.
             if let goalBinding,
                goalBinding.matchesKeyDown(keyCode: event.keyCode, flags: event.modifierFlags, isRepeat: event.isARepeat) {
-                if gesture.isHolding, activeGestureIntent == .standard, standardBinding?.isModifierOnly == true {
+                if gesture.isInterruptibleInitialPress, activeGestureIntent == .standard, standardBinding?.isModifierOnly == true {
                     perform(gesture.interruptPress())
                     activeGestureIntent = nil
                 }
@@ -671,7 +677,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             }
             if let standardBinding,
                standardBinding.matchesKeyDown(keyCode: event.keyCode, flags: event.modifierFlags, isRepeat: event.isARepeat) {
-                if gesture.isHolding, activeGestureIntent == .goal, goalBinding?.isModifierOnly == true {
+                if gesture.isInterruptibleInitialPress, activeGestureIntent == .goal, goalBinding?.isModifierOnly == true {
                     perform(gesture.interruptPress())
                     activeGestureIntent = nil
                 }
@@ -683,7 +689,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
                 if active.isModifierOnly {
                     // The modifier is being used for a shortcut or a special character, not to speak.
                     perform(gesture.interruptPress())
-                    if !gesture.isRecording { activeGestureIntent = nil }
+                    if !gesture.isRecording && !gesture.isKeyDown { activeGestureIntent = nil }
                     return false
                 }
                 return gesture.isKeyDown && event.keyCode == active.keyCode

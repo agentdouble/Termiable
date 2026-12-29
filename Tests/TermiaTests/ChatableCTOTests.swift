@@ -1217,12 +1217,13 @@ final class ChatableCTOTests: XCTestCase {
         overlay.show()
         XCTAssertEqual(overlay.icon.symbolName, "mic.fill")
         XCTAssertTrue(overlay.textArea.isHidden)
-        XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 36, height: 32))
+        XCTAssertFalse(overlay.cancelRecordingButton.isHidden)
+        XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 68, height: 32))
 
         overlay.updateLiveTranscript("Lance les tests")
         XCTAssertEqual(overlay.panel.frame.height, 32)
         let width = overlay.panel.frame.width
-        XCTAssertLessThan(width, 340)
+        XCTAssertLessThan(width, 380)
 
         let sentence = "Lance les tests puis corrige la dictée avant de publier. "
         var heights: [CGFloat] = []

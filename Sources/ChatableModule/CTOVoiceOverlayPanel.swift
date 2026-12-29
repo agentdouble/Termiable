@@ -6,6 +6,7 @@ import AppUI
 public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     public var onSendDraft: ((String) -> Void)?
     public var onCancelDraft: (() -> Void)?
+    public var onCancelRecording: (() -> Void)?
     public var onInterruptSpeech: (() -> Void)?
     public var onFocusCTO: (() -> Void)?
     public var onHideOverlay: (() -> Void)?
@@ -45,6 +46,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", symbolSize: 11)
     private let openCTOButton = WorkspaceButton(symbol: "arrow.up.forward.square", help: "Ouvrir l’onglet CTO", symbolSize: 11)
     private let hideButton = WorkspaceButton(symbol: "xmark", help: "Masquer l’overlay flottant", symbolSize: 10)
+    let cancelRecordingButton = WorkspaceButton(symbol: "xmark", help: "Annuler l’enregistrement (Échap)", symbolSize: 10)
     let cancelDraftButton = WorkspaceButton(symbol: "xmark", help: "Annuler (Échap)", title: "Annuler", symbolSize: 9.5)
     let sendDraftButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", emphasized: true, symbolSize: 11)
 
@@ -298,16 +300,18 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         countdownLine.isHidden = true
         backdrop.addSubview(countdownLine)
 
+        cancelRecordingButton.setAccessibilityIdentifier("chatable.voice.overlay.cancelRecording")
         cancelDraftButton.font = WorkspaceTheme.ui(11, weight: .medium)
         cancelDraftButton.setAccessibilityIdentifier("chatable.voice.overlay.cancelDraft")
         sendDraftButton.setAccessibilityIdentifier("chatable.voice.overlay.sendDraft")
 
         let actions: [(WorkspaceButton, Selector)] = [
             (interruptButton, #selector(interruptTapped)), (openCTOButton, #selector(openCTOTapped)),
-            (hideButton, #selector(hideTapped)), (cancelDraftButton, #selector(cancelDraftTapped)),
-            (sendDraftButton, #selector(sendDraftTapped)),
+            (hideButton, #selector(hideTapped)), (cancelRecordingButton, #selector(cancelRecordingTapped)),
+            (cancelDraftButton, #selector(cancelDraftTapped)), (sendDraftButton, #selector(sendDraftTapped)),
         ]
         for (button, action) in actions {
+            button.acceptsClickWhenInactive = true
             button.target = self
             button.action = action
             backdrop.addSubview(button)
@@ -380,15 +384,20 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
 
     /// Buttons only appear on hover, except those the current state calls for. Returns the width they need.
     private func placeControls(startingAt start: CGFloat) -> CGFloat {
+        let isRecordingPhase = phase == .userSpeaking || phase == .dictationLocked
         let shown: [NSView]
         if hasPendingDraft {
             shown = [cancelDraftButton, sendDraftButton]
+        } else if isRecordingPhase {
+            shown = (isHovered && !workersLabel.stringValue.isEmpty ? [workersLabel] : [])
+                + (isHovered ? [openCTOButton] : [])
+                + [cancelRecordingButton]
         } else {
             shown = (isHovered && !workersLabel.stringValue.isEmpty ? [workersLabel] : [])
                 + (phase == .assistantSpeaking ? [interruptButton] : [])
                 + (isHovered ? [openCTOButton, hideButton] : [])
         }
-        for view in [workersLabel, interruptButton, openCTOButton, hideButton, cancelDraftButton, sendDraftButton] {
+        for view in [workersLabel, interruptButton, openCTOButton, hideButton, cancelRecordingButton, cancelDraftButton, sendDraftButton] {
             view.isHidden = !shown.contains(view)
         }
         guard !shown.isEmpty else { return 0 }
@@ -513,6 +522,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
 
     @objc private func sendDraftTapped() { confirmCurrentDraft() }
     @objc private func cancelDraftTapped() { cancelCurrentDraft() }
+    @objc private func cancelRecordingTapped() { onCancelRecording?() }
     @objc private func interruptTapped() { onInterruptSpeech?() }
     @objc private func openCTOTapped() { onFocusCTO?() }
     @objc private func hideTapped() {

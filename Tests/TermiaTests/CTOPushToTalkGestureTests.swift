@@ -173,6 +173,88 @@ final class CTOPushToTalkGestureTests: XCTestCase {
         XCTAssertEqual(gesture.press(at: 21), [.start])
     }
 
+    // MARK: - Toggle mode ("Appuyer pour démarrer / arrêter")
+
+    func testToggleModeStartsOnFirstPressAndStopsOnSecondPress() {
+        var gesture = CTOPushToTalkGesture(mode: .toggle)
+        XCTAssertEqual(gesture.press(at: 0), [.start, .lock])
+        XCTAssertTrue(gesture.isRecording)
+        XCTAssertTrue(gesture.isLocked)
+        XCTAssertTrue(gesture.isKeyDown)
+        XCTAssertTrue(gesture.isInterruptibleInitialPress)
+        XCTAssertNil(gesture.deadline)
+
+        // Releasing the key after the first press keeps recording hands-free.
+        XCTAssertEqual(gesture.release(at: 0.1), [])
+        XCTAssertTrue(gesture.isRecording)
+        XCTAssertTrue(gesture.isLocked)
+        XCTAssertFalse(gesture.isKeyDown)
+        XCTAssertFalse(gesture.isInterruptibleInitialPress)
+
+        // Second press stops and sends immediately (without release tail).
+        XCTAssertEqual(gesture.press(at: 5.0), [.send(withTail: false)])
+        XCTAssertFalse(gesture.isRecording)
+        XCTAssertTrue(gesture.isKeyDown)
+
+        // Releasing the second press settles cleanly.
+        XCTAssertEqual(gesture.release(at: 5.15), [])
+        XCTAssertFalse(gesture.isRecording)
+        XCTAssertFalse(gesture.isKeyDown)
+
+        // A third press starts a new recording.
+        XCTAssertEqual(gesture.press(at: 6.0), [.start, .lock])
+        XCTAssertTrue(gesture.isRecording)
+    }
+
+    func testToggleModeIgnoresKeyRepeatDuringFirstAndSecondPress() {
+        var gesture = CTOPushToTalkGesture(mode: .toggle)
+        // First press + key-repeats while held
+        XCTAssertEqual(gesture.press(at: 0), [.start, .lock])
+        XCTAssertEqual(gesture.press(at: 0.2), [])
+        XCTAssertEqual(gesture.press(at: 0.3), [])
+        XCTAssertTrue(gesture.isRecording)
+
+        XCTAssertEqual(gesture.release(at: 0.4), [])
+        XCTAssertTrue(gesture.isRecording)
+
+        // Second press + key-repeats while held must NOT start a new recording
+        XCTAssertEqual(gesture.press(at: 2.0), [.send(withTail: false)])
+        XCTAssertFalse(gesture.isRecording)
+        XCTAssertEqual(gesture.press(at: 2.2), [])
+        XCTAssertEqual(gesture.press(at: 2.3), [])
+        XCTAssertFalse(gesture.isRecording)
+
+        XCTAssertEqual(gesture.release(at: 2.4), [])
+        XCTAssertEqual(gesture.press(at: 2.6), [.start, .lock])
+        XCTAssertTrue(gesture.isRecording)
+    }
+
+    func testToggleModeInterruptsOnlyDuringInitialKeyPressAndSurvivesAfterRelease() {
+        var gesture = CTOPushToTalkGesture(mode: .toggle)
+        // Pressing another key while still holding the initial modifier cancels the accidental start
+        XCTAssertEqual(gesture.press(at: 0), [.start, .lock])
+        XCTAssertEqual(gesture.interruptPress(), [.discard])
+        XCTAssertFalse(gesture.isRecording)
+        XCTAssertEqual(gesture.release(at: 0.1), [])
+
+        // Once released, other keys do not interrupt the active toggle recording
+        XCTAssertEqual(gesture.press(at: 1.0), [.start, .lock])
+        XCTAssertEqual(gesture.release(at: 1.1), [])
+        XCTAssertEqual(gesture.interruptPress(), [])
+        XCTAssertTrue(gesture.isRecording)
+    }
+
+    func testToggleModeResetCancelsAndAllowsImmediateRestart() {
+        var gesture = CTOPushToTalkGesture(mode: .toggle)
+        XCTAssertEqual(gesture.press(at: 0), [.start, .lock])
+        XCTAssertEqual(gesture.release(at: 0.1), [])
+        gesture.reset()
+        XCTAssertFalse(gesture.isRecording)
+        XCTAssertFalse(gesture.isKeyDown)
+        XCTAssertEqual(gesture.press(at: 0.5), [.start, .lock])
+        XCTAssertTrue(gesture.isRecording)
+    }
+
     // MARK: - Setting
 
     func testPreferenceIsOffByDefaultAndPersists() throws {
@@ -181,9 +263,13 @@ final class CTOPushToTalkGestureTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         var preferences = CTOVoicePreferences.load(from: defaults)
         XCTAssertFalse(preferences.doubleTapToLock)
+        XCTAssertEqual(preferences.pushToTalkMode, .holdToTalk)
         preferences.doubleTapToLock = true
+        preferences.pushToTalkMode = .toggle
         preferences.save(to: defaults)
-        XCTAssertTrue(CTOVoicePreferences.load(from: defaults).doubleTapToLock)
+        let reloaded = CTOVoicePreferences.load(from: defaults)
+        XCTAssertTrue(reloaded.doubleTapToLock)
+        XCTAssertEqual(reloaded.pushToTalkMode, .toggle)
     }
 
     @MainActor func testSettingsCheckboxChangesThePreference() throws {
@@ -197,9 +283,23 @@ final class CTOPushToTalkGestureTests: XCTestCase {
             $0.accessibilityIdentifier() == "chatable.voice.doubleTap"
         } as? NSButton)
         XCTAssertEqual(checkbox.state, .off)
+        XCTAssertFalse(checkbox.isHidden)
         checkbox.performClick(nil)
         XCTAssertEqual(received?.doubleTapToLock, true)
         XCTAssertLessThanOrEqual(stack.fittingSize.height + 24, CTOVoiceSettingsController.preferredSize.height)
         XCTAssertLessThanOrEqual(checkbox.fittingSize.width, CTOVoiceSettingsController.preferredSize.width - 28)
+
+        // Switching the shortcut mode popup to toggle updates preferences and hides the redundant double-tap checkbox.
+        func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants(of:)) }
+        let modePopup = try XCTUnwrap(descendants(of: controller.view).first {
+            $0.accessibilityIdentifier() == "chatable.voice.pushToTalkMode"
+        } as? NSPopUpButton)
+        let toggleIdx = try XCTUnwrap(modePopup.itemArray.firstIndex {
+            ($0.representedObject as? String) == CTOVoicePushToTalkMode.toggle.rawValue
+        })
+        modePopup.selectItem(at: toggleIdx)
+        modePopup.sendAction(modePopup.action, to: modePopup.target)
+        XCTAssertEqual(received?.pushToTalkMode, .toggle)
+        XCTAssertTrue(checkbox.isHidden)
     }
 }

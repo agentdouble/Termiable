@@ -147,6 +147,13 @@ public final class WorkspaceButton: NSButton {
     public var emphasized: Bool { didSet { needsDisplay = true } }
     /// Titled buttons draw an outline unless they sit inside a segmented pill.
     public var outlined = true { didSet { needsDisplay = true } }
+    /// Allows first-click and hover interaction inside non-activating floating panels without stealing focus.
+    public var acceptsClickWhenInactive = false {
+        didSet {
+            guard oldValue != acceptsClickWhenInactive else { return }
+            updateTrackingAreas()
+        }
+    }
     private var hover = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
 
@@ -200,10 +207,19 @@ public final class WorkspaceButton: NSButton {
         return NSSize(width: ceil(width) + 20, height: 28)
     }
 
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        acceptsClickWhenInactive || super.acceptsFirstMouse(for: event)
+    }
+
+    public override var mouseDownCanMoveWindow: Bool {
+        !acceptsClickWhenInactive && super.mouseDownCanMoveWindow
+    }
+
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow],
+        let activeOption: NSTrackingArea.Options = acceptsClickWhenInactive ? .activeAlways : .activeInKeyWindow
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, activeOption],
                                   owner: self)
         tracking = area
         addTrackingArea(area)

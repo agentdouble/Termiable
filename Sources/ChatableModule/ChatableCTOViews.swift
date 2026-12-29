@@ -553,7 +553,7 @@ final class CTOVoiceBarView: NSView {
         switch phase {
         case .userSpeaking, .dictationLocked, .transcribing, .assistantSpeaking, .error:
             return true
-        case .off, .starting, .listening, .readyToHold, .thinking, .muted:
+        case .off, .starting, .listening, .readyToHold, .readyToToggle, .thinking, .muted:
             return false
         }
     }
@@ -699,13 +699,14 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     var onKeyCaptureActiveChanged: ((Bool) -> Void)?
     var onPreviewVoice: (() -> Void)?
     var canPreviewVoice = false
-    static let preferredSize = NSSize(width: 390, height: 488)
+    static let preferredSize = NSSize(width: 390, height: 524)
     var onInstallRuntime: ((@escaping @Sendable (String) -> Void, @escaping @Sendable (Bool, String) -> Void) -> Void)?
 
     private var preferences: CTOVoicePreferences
     private var capabilities: CTOVoiceCapabilities
 
     private let triggerPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    private let pushToTalkModePopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let keyBindButton = WorkspaceButton("", emphasized: false)
     private let goalKeyBindButton = WorkspaceButton("", emphasized: false)
     private let clearGoalKeyButton = WorkspaceButton(symbol: "xmark", help: "Effacer le raccourci Mode Goal", symbolSize: 10)
@@ -755,6 +756,14 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         }
         triggerPopup.target = self
         triggerPopup.action = #selector(changed)
+
+        for mode in CTOVoicePushToTalkMode.allCases {
+            pushToTalkModePopup.addItem(withTitle: mode.title)
+            pushToTalkModePopup.lastItem?.representedObject = mode.rawValue
+        }
+        pushToTalkModePopup.target = self
+        pushToTalkModePopup.action = #selector(changed)
+        pushToTalkModePopup.setAccessibilityIdentifier("chatable.voice.pushToTalkMode")
 
         keyBindButton.target = self
         keyBindButton.action = #selector(toggleStandardKeyCaptureTapped)
@@ -832,6 +841,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         let stack = NSStackView(views: [
             title,
             row("Déclenchement", triggerPopup),
+            row("Mode raccourci", pushToTalkModePopup),
             row("Touche PTT", keyBindButton),
             row("Touche Goal", goalKeyBindButton, clearGoalKeyButton),
             shortcutConflictLabel,
@@ -928,6 +938,9 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         if let idx = triggerPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.triggerMode.rawValue }) {
             triggerPopup.selectItem(at: idx)
         }
+        if let idx = pushToTalkModePopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.pushToTalkMode.rawValue }) {
+            pushToTalkModePopup.selectItem(at: idx)
+        }
         if let idx = reviewPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == preferences.reviewMode.rawValue }) {
             reviewPopup.selectItem(at: idx)
         }
@@ -947,8 +960,14 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         }
 
         let isPTT = preferences.triggerMode == .pushToTalk
+        let isToggle = preferences.pushToTalkMode == .toggle
+        pushToTalkModePopup.isEnabled = isPTT || preferences.goalPushToTalkKey != nil
         keyBindButton.isEnabled = isPTT
-        doubleTapCheckbox.isEnabled = isPTT
+        keyBindButton.toolTip = isToggle
+            ? "Cliquez puis appuyez sur la touche à utiliser pour démarrer et arrêter la dictée"
+            : "Cliquez puis appuyez sur la touche à maintenir pour parler (ex. Option droite, Fn, F5…)"
+        doubleTapCheckbox.isHidden = isToggle
+        doubleTapCheckbox.isEnabled = isPTT && !isToggle
         doubleTapCheckbox.state = preferences.doubleTapToLock ? .on : .off
         keyBindButton.title = capturingTarget == .standard ? "Appuyez sur une touche…" : preferences.pushToTalkKey.displayLabel
         keyBindButton.emphasized = capturingTarget == .standard
@@ -1041,6 +1060,9 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     @objc private func changed() {
         if let raw = triggerPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceTriggerMode(rawValue: raw) {
             preferences.triggerMode = mode
+        }
+        if let raw = pushToTalkModePopup.selectedItem?.representedObject as? String, let mode = CTOVoicePushToTalkMode(rawValue: raw) {
+            preferences.pushToTalkMode = mode
         }
         if let raw = reviewPopup.selectedItem?.representedObject as? String, let mode = CTOVoiceReviewMode(rawValue: raw) {
             preferences.reviewMode = mode

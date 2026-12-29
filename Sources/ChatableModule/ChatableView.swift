@@ -2805,6 +2805,9 @@ public final class ChatableView: NSView {
             self?.ctoVoiceBar.updateTranscript("")
             self?.voiceOverlay?.hide()
         }
+        overlay.onCancelRecording = { [weak self] in
+            self?.voiceEngine?.cancelActiveDictation()
+        }
         overlay.onDraftEditingChanged = { [weak self] editing in
             self?.voiceEngine?.isSuspendingHotkeys = editing
         }

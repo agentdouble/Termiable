@@ -1,6 +1,7 @@
 import AppKit
 import AppUI
 import XCTest
+@testable import Termia
 @testable import ChatableModule
 
 final class CTOVoiceCancelTests: XCTestCase {
@@ -326,35 +327,255 @@ final class CTOVoiceCancelTests: XCTestCase {
         XCTAssertEqual(streamed, ["C’est terminé."])
     }
 
-    // MARK: - 6. Visual snapshots of the voice pill with Annuler button
+    // MARK: - 6. Toggle mode (Standard & Goal), key-repeat, pill × cancel, Escape cancel & mid-recording mode switch
+
+    @MainActor func testToggleModeStandardAndGoalShortcutsAndKeyRepeat() throws {
+        _ = NSApplication.shared
+        let floor = CTOSpeechFloor()
+        let router = CTODictationRouter()
+        let optionG = CTOVoiceKeyBinding(
+            keyCode: 5,
+            isModifierOnly: false,
+            modifierMaskRawValue: NSEvent.ModifierFlags.option.rawValue,
+            displayLabel: "⌥ G"
+        )
+        let prefs = CTOVoicePreferences(
+            triggerMode: .pushToTalk,
+            pushToTalkMode: .toggle,
+            pushToTalkKey: .rightOption,
+            goalPushToTalkKey: optionG,
+            reviewMode: .immediate
+        )
+        let tab = FakeVoiceTab(prefs, floor: floor, router: router)
+        tab.visibility = .focused
+        defer { tab.engine.stop() }
+
+        // Standard shortcut (Right Option): 1st press starts, release keeps recording, 2nd press stops & sends
+        var t = ProcessInfo.processInfo.systemUptime
+        let optDown1 = try makeKeyEvent(type: .flagsChanged, keyCode: 61, modifiers: [.option], timestamp: t)
+        tab.engine.handlePushToTalkKeyEvent(optDown1)
+        settle(0.03)
+        XCTAssertEqual(tab.engine.phase, .dictationLocked)
+        XCTAssertEqual(tab.engine.activeDictationIntent, .standard)
+
+        t += 0.1
+        let optUp1 = try makeKeyEvent(type: .flagsChanged, keyCode: 61, modifiers: [], timestamp: t)
+        tab.engine.handlePushToTalkKeyEvent(optUp1)
+        settle(0.05)
+        XCTAssertEqual(tab.engine.phase, .dictationLocked, "Releasing key in toggle mode must keep recording")
+        XCTAssertTrue(tab.transcriptions.isEmpty)
+
+        t += 0.5
+        let optDown2 = try makeKeyEvent(type: .flagsChanged, keyCode: 61, modifiers: [.option], timestamp: t)
+        tab.engine.handlePushToTalkKeyEvent(optDown2)
+        settle(0.05)
+        XCTAssertEqual(tab.transcriptions.count, 1)
+
+        t += 0.1
+        let optUp2 = try makeKeyEvent(type: .flagsChanged, keyCode: 61, modifiers: [], timestamp: t)
+        tab.engine.handlePushToTalkKeyEvent(optUp2)
+        tab.transcriptions[0]("Vérifie le statut Git")
+        settle(0.03)
+        XCTAssertEqual(tab.sent, ["Vérifie le statut Git"])
+
+        // Goal shortcut (⌥ G): Right Option down followed by G takes over as Goal, key-repeats ignored, 2nd ⌥ G stops & sends /goal
+        t += 0.5
+        let optDownGoal = try makeKeyEvent(type: .flagsChanged, keyCode: 61, modifiers: [.option], timestamp: t)
+        let gDown1 = try makeKeyEvent(type: .keyDown, keyCode: 5, modifiers: [.option], characters: "g", timestamp: t + 0.02)
+        let gRepeat1 = try makeKeyEvent(type: .keyDown, keyCode: 5, modifiers: [.option], characters: "g", timestamp: t + 0.15, isRepeat: true)
+        let gUp1 = try makeKeyEvent(type: .keyUp, keyCode: 5, modifiers: [.option], characters: "g", timestamp: t + 0.25)
+        let optUpGoal = try makeKeyEvent(type: .flagsChanged, keyCode: 61, modifiers: [], timestamp: t + 0.3)
+
+        tab.engine.handlePushToTalkKeyEvent(optDownGoal)
+        XCTAssertTrue(tab.engine.handlePushToTalkKeyEvent(gDown1))
+        XCTAssertTrue(tab.engine.handlePushToTalkKeyEvent(gRepeat1), "Key-repeat must be swallowed without stopping")
+        settle(0.03)
+        XCTAssertEqual(tab.engine.phase, .dictationLocked)
+        XCTAssertEqual(tab.engine.activeDictationIntent, .goal)
+        XCTAssertEqual(tab.transcriptions.count, 1)
+
+        XCTAssertTrue(tab.engine.handlePushToTalkKeyEvent(gUp1))
+        tab.engine.handlePushToTalkKeyEvent(optUpGoal)
+        settle(0.05)
+        XCTAssertEqual(tab.engine.phase, .dictationLocked, "Releasing Goal shortcut in toggle mode keeps recording")
+
+        // 2nd press of ⌥ G stops and transcribes in Goal mode; key-repeat on 2nd press must not restart
+        t += 0.8
+        let optDownGoal2 = try makeKeyEvent(type: .flagsChanged, keyCode: 61, modifiers: [.option], timestamp: t)
+        let gDown2 = try makeKeyEvent(type: .keyDown, keyCode: 5, modifiers: [.option], characters: "g", timestamp: t + 0.02)
+        let gRepeat2 = try makeKeyEvent(type: .keyDown, keyCode: 5, modifiers: [.option], characters: "g", timestamp: t + 0.15, isRepeat: true)
+        let gUp2 = try makeKeyEvent(type: .keyUp, keyCode: 5, modifiers: [.option], characters: "g", timestamp: t + 0.25)
+
+        tab.engine.handlePushToTalkKeyEvent(optDownGoal2)
+        XCTAssertTrue(tab.engine.handlePushToTalkKeyEvent(gDown2))
+        XCTAssertTrue(tab.engine.handlePushToTalkKeyEvent(gRepeat2))
+        XCTAssertTrue(tab.engine.handlePushToTalkKeyEvent(gUp2))
+        settle(0.05)
+        XCTAssertEqual(tab.transcriptions.count, 2)
+        tab.transcriptions[1]("Ajoute le mode bascule")
+        settle(0.03)
+        XCTAssertEqual(tab.sent, ["Vérifie le statut Git", "/goal Ajoute le mode bascule"])
+        XCTAssertEqual(tab.engine.phase, .readyToToggle(CTOVoiceKeyBinding.rightOption.displayLabel))
+    }
+
+    @MainActor func testFloatingPillCancelButtonWorksNonActivatingAndModeSwitchMidRecordingDiscards() throws {
+        _ = NSApplication.shared
+        let floor = CTOSpeechFloor()
+        let router = CTODictationRouter()
+        let prefs = CTOVoicePreferences(
+            triggerMode: .pushToTalk,
+            pushToTalkMode: .toggle,
+            pushToTalkKey: .rightOption,
+            reviewMode: .autoGrace
+        )
+        let tab = FakeVoiceTab(prefs, floor: floor, router: router)
+        tab.visibility = .focused
+        let overlay = CTOVoiceOverlayController()
+        defer { tab.engine.stop(); overlay.hide() }
+
+        var cancelCount = 0
+        overlay.onCancelRecording = {
+            tab.engine.cancelActiveDictation()
+        }
+        tab.engine.onDictationCancelled = {
+            cancelCount += 1
+            overlay.cancelCurrentDraft()
+            overlay.hide()
+        }
+
+        // Verify non-activating panel and first-click-without-focus-stealing button properties
+        XCTAssertTrue(overlay.panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(overlay.panel.becomesKeyOnlyIfNeeded)
+        XCTAssertFalse(overlay.panel.canBecomeMain)
+        XCTAssertTrue(overlay.cancelRecordingButton.acceptsFirstMouse(for: nil))
+        XCTAssertFalse(overlay.cancelRecordingButton.mouseDownCanMoveWindow)
+        XCTAssertFalse(overlay.cancelRecordingButton.needsPanelToBecomeKey)
+
+        // Start toggle recording -> pill shows clickable × button
+        var t = ProcessInfo.processInfo.systemUptime
+        tab.engine.pressPushToTalk(at: t)
+        tab.engine.releasePushToTalk(at: t + 0.08)
+        settle(0.03)
+        XCTAssertEqual(tab.engine.phase, .dictationLocked)
+        overlay.update(phase: tab.engine.phase, isMuted: false)
+        overlay.show()
+        XCTAssertFalse(overlay.cancelRecordingButton.isHidden)
+        XCTAssertTrue(overlay.panel.isVisible)
+
+        // Click × on the pill -> cancels cleanly with nothing transcribed or sent
+        overlay.cancelRecordingButton.performClick(nil)
+        settle(0.05)
+        XCTAssertEqual(cancelCount, 1)
+        XCTAssertFalse(overlay.panel.isVisible)
+        XCTAssertEqual(tab.engine.phase, .readyToToggle(CTOVoiceKeyBinding.rightOption.displayLabel))
+        XCTAssertTrue(tab.transcriptions.isEmpty)
+        XCTAssertTrue(tab.sent.isEmpty)
+
+        // Start another toggle recording and cancel via Escape
+        t += 0.5
+        tab.engine.pressPushToTalk(at: t)
+        tab.engine.releasePushToTalk(at: t + 0.08)
+        settle(0.03)
+        XCTAssertEqual(tab.engine.phase, .dictationLocked)
+        let esc = try makeKeyEvent(type: .keyDown, keyCode: 53, characters: "\u{1B}", timestamp: t + 0.2)
+        XCTAssertTrue(tab.engine.handlePushToTalkKeyEvent(esc))
+        settle(0.05)
+        XCTAssertEqual(cancelCount, 2)
+        XCTAssertTrue(tab.transcriptions.isEmpty)
+
+        // Switching mode mid-recording cleanly discards the recording and updates idle phase
+        t += 0.5
+        tab.engine.pressPushToTalk(at: t)
+        tab.engine.releasePushToTalk(at: t + 0.08)
+        settle(0.03)
+        XCTAssertEqual(tab.engine.phase, .dictationLocked)
+        var updated = prefs
+        updated.pushToTalkMode = .holdToTalk
+        tab.engine.updatePreferences(updated)
+        settle(0.05)
+        XCTAssertEqual(tab.engine.phase, .readyToHold(CTOVoiceKeyBinding.rightOption.displayLabel))
+        XCTAssertTrue(tab.transcriptions.isEmpty)
+    }
+
+    @MainActor func testMainSettingsShortcutsPaneExposesPushToTalkModeSelector() throws {
+        _ = NSApplication.shared
+        let suite = "Termia.ToggleModeSettings.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = TermiaSettings(defaults: defaults)
+        let controller = SettingsController(settings: settings)
+        controller.view.setFrameSize(NSSize(width: 720, height: 600))
+        controller.select(.shortcuts)
+        controller.view.layoutSubtreeIfNeeded()
+
+        func descendants(of view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants(of:)) }
+        let modePopup = try XCTUnwrap(descendants(of: controller.view).first {
+            $0.accessibilityIdentifier() == "settings.voiceShortcut.mode"
+        } as? NSPopUpButton)
+        XCTAssertEqual(modePopup.selectedItem?.representedObject as? String, CTOVoicePushToTalkMode.holdToTalk.rawValue)
+
+        let toggleIdx = try XCTUnwrap(modePopup.itemArray.firstIndex {
+            ($0.representedObject as? String) == CTOVoicePushToTalkMode.toggle.rawValue
+        })
+        modePopup.selectItem(at: toggleIdx)
+        modePopup.sendAction(modePopup.action, to: modePopup.target)
+        XCTAssertEqual(settings.ctoVoicePreferences.pushToTalkMode, .toggle)
+        XCTAssertEqual(CTOVoicePreferences.load(from: defaults).pushToTalkMode, .toggle)
+    }
+
+    // MARK: - 7. Visual snapshots of the voice pill (recording × + grace cancel) and Settings selector
 
     @MainActor func testRenderVoicePillCancelSnapshots() throws {
         guard let directory = ProcessInfo.processInfo.environment["CTO_SNAPSHOT_DIR"], !directory.isEmpty else {
             return
         }
         _ = NSApplication.shared
+        defer { NSApp.appearance = nil }
 
         let appearances: [(String, NSAppearance.Name)] = [
             ("light", .aqua),
             ("dark", .darkAqua),
         ]
 
+        let optionG = CTOVoiceKeyBinding(
+            keyCode: 5,
+            isModifierOnly: false,
+            modifierMaskRawValue: NSEvent.ModifierFlags.option.rawValue,
+            displayLabel: "⌥ G"
+        )
+
         for (name, appearanceName) in appearances {
             let appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
             NSApp.appearance = appearance
 
+            func captureView(_ view: NSView, _ filename: String, size: NSSize) throws {
+                let window = NSWindow(
+                    contentRect: NSRect(origin: .zero, size: size),
+                    styleMask: [.borderless],
+                    backing: .buffered,
+                    defer: false
+                )
+                window.appearance = appearance
+                window.contentView = view
+                window.setContentSize(size)
+                view.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: directory).appendingPathComponent("\(filename)-\(name).png")
+                )
+                window.contentView = nil
+            }
+
             func captureOverlay(
                 _ filename: String,
-                text: String,
-                intent: CTOVoiceDictationIntent,
+                setup: (CTOVoiceOverlayController) -> Void,
                 canvasSize: NSSize
             ) throws {
                 let overlay = CTOVoiceOverlayController()
                 defer { overlay.hide() }
-                overlay.updateDictationIntent(intent)
-                overlay.presentEditableDraft(text, mode: .autoGrace, graceDuration: 1.2, intent: intent)
-                // Let the countdown tick slightly so the progress bar shows an in-progress fraction (~75%)
-                settle(0.28)
+                setup(overlay)
                 overlay.refreshThemeColors()
 
                 let canvas = NSView(frame: NSRect(origin: .zero, size: canvasSize))
@@ -369,36 +590,70 @@ final class CTOVoiceCancelTests: XCTestCase {
                     )
                     canvas.addSubview(overlayContent)
                 }
-
-                let window = NSWindow(
-                    contentRect: NSRect(origin: .zero, size: canvasSize),
-                    styleMask: [.borderless],
-                    backing: .buffered,
-                    defer: false
-                )
-                window.appearance = appearance
-                window.contentView = canvas
-                canvas.layoutSubtreeIfNeeded()
-                let rep = try XCTUnwrap(canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds))
-                canvas.cacheDisplay(in: canvas.bounds, to: rep)
-                try rep.representation(using: .png, properties: [:])?.write(
-                    to: URL(fileURLWithPath: directory).appendingPathComponent("\(filename)-\(name).png")
-                )
-                window.contentView = nil
+                try captureView(canvas, filename, size: canvasSize)
             }
 
+            // 1. Voice pill during toggle recording with clickable × button (standard & Goal)
+            try captureOverlay(
+                "voice-pill-recording-cancel",
+                setup: { overlay in
+                    overlay.updateDictationIntent(.standard)
+                    overlay.update(phase: .dictationLocked, isMuted: false)
+                    overlay.updateLiveTranscript("Lance les tests unitaires sur Termiable")
+                    overlay.updateLevel(0.68)
+                },
+                canvasSize: NSSize(width: 440, height: 84)
+            )
+            try captureOverlay(
+                "voice-pill-goal-recording-cancel",
+                setup: { overlay in
+                    overlay.updateDictationIntent(.goal)
+                    overlay.update(phase: .dictationLocked, isMuted: false)
+                    overlay.updateLiveTranscript("Ajoute le mode bascule avec croix d’annulation")
+                    overlay.updateLevel(0.72)
+                },
+                canvasSize: NSSize(width: 500, height: 84)
+            )
+
+            // 2. Voice pill during grace countdown with Annuler button
             try captureOverlay(
                 "voice-pill-grace-cancel",
-                text: "Lance les tests unitaires sur Termiable et vérifie le build",
-                intent: .standard,
+                setup: { overlay in
+                    overlay.updateDictationIntent(.standard)
+                    overlay.presentEditableDraft("Lance les tests unitaires sur Termiable et vérifie le build", mode: .autoGrace, graceDuration: 1.2, intent: .standard)
+                    settle(0.28)
+                },
                 canvasSize: NSSize(width: 520, height: 100)
             )
             try captureOverlay(
                 "voice-pill-goal-grace-cancel",
-                text: "Corrige l’annulation vocale avec délai de grâce",
-                intent: .goal,
+                setup: { overlay in
+                    overlay.updateDictationIntent(.goal)
+                    overlay.presentEditableDraft("Corrige l’annulation vocale avec délai de grâce", mode: .autoGrace, graceDuration: 1.2, intent: .goal)
+                    settle(0.28)
+                },
                 canvasSize: NSSize(width: 580, height: 100)
             )
+
+            // 3. CTO Voice Settings popover with Toggle mode selected
+            let voicePrefs = CTOVoicePreferences(
+                triggerMode: .pushToTalk,
+                pushToTalkMode: .toggle,
+                pushToTalkKey: .rightOption,
+                goalPushToTalkKey: optionG
+            )
+            let voiceSettings = CTOVoiceSettingsController(preferences: voicePrefs, capabilities: CTOVoiceCapabilities())
+            try captureView(voiceSettings.view, "voice-settings-toggle-mode", size: CTOVoiceSettingsController.preferredSize)
+
+            // 4. Main macOS Settings -> Raccourcis with Toggle mode selected
+            let suite = "Termia.ToggleSnapshot.\(UUID())"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = TermiaSettings(defaults: defaults)
+            settings.ctoVoicePreferences = voicePrefs
+            let settingsController = SettingsController(settings: settings)
+            settingsController.select(.shortcuts)
+            try captureView(settingsController.view, "settings-shortcuts-toggle-mode", size: NSSize(width: 760, height: 520))
         }
     }
 }
