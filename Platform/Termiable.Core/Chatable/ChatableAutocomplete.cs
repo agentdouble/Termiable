@@ -11,7 +11,8 @@ namespace Termiable.Core.Chatable;
 public enum ChatableTriggerKind
 {
     File,
-    Slash
+    Slash,
+    Project
 }
 
 public sealed record ChatableAutocompleteTrigger(
@@ -29,7 +30,9 @@ public enum ChatableSlashActionKind
     OpenEffortPicker,
     OpenHistory,
     OpenTerminal,
-    Skill
+    Skill,
+    Goal,
+    Help
 }
 
 public sealed record ChatableSlashCommand(

@@ -1,3 +1,4 @@
+using System.Windows;
 using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
@@ -49,6 +50,21 @@ internal sealed partial class MainWindow
     internal void PreviewDictatedText(string words) => EnsureCtoPanel().InsertDictation(words);
 
     internal GlobalDictation PreviewGlobalDictation => globalDictation!;
+
+    internal FrameworkElement PreviewCtoSettings() => EnsureCtoPanel().PreviewSettings();
+
+    internal int PreviewCtoSettingsOpened => EnsureCtoPanel().SettingsOpened;
+
+    internal IReadOnlyList<System.Windows.Controls.MenuItem> PreviewCtoHistory() => EnsureCtoPanel().HistoryItems();
+
+    internal void PreviewCtoProject(ProjectState project, bool enabled) =>
+        EnsureCtoScope().SetEnabled(state.Projects.Single(candidate => candidate.Id == project.Id), enabled);
+
+    internal void PreviewCtoComposer(string text) => EnsureCtoPanel().PreviewComposer(text);
+
+    /// <summary>What CTO does when it asks for a worker without choosing its agent.</summary>
+    internal Task<CtoWorkerRecord> PreviewSpawnWorker(string prompt) =>
+        EnsureCtoWorkerManager().SpawnWorkerAsync(new CtoWorkerSpawnOptions(prompt));
 
     /// <summary>Loading a profile cancels its running workers: put one back at work for the picture.</summary>
     internal void PreviewRunningWorker(string name, string activity)

@@ -1,4 +1,6 @@
+using System.IO;
 using System.Windows;
+using Microsoft.Win32;
 using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Workspace;
@@ -11,6 +13,7 @@ namespace Mimpli.Windows.Cto;
 internal sealed class CtoScope(Window owner, WorkspaceState workspace)
 {
     internal event Action? Changed;
+    internal event Action<string>? Noticed;
 
     internal bool IsEnabled(ProjectState project) => workspace.Cto.EnabledProjectIds.Contains(project.Id);
 
@@ -60,5 +63,38 @@ internal sealed class CtoScope(Window owner, WorkspaceState workspace)
                 : null
         });
         Changed?.Invoke();
+    }
+
+    internal ProjectFolderImportResult? ImportProjectsFolder()
+    {
+        var initialDirectory = Directory.Exists(workspace.Preferences.ProjectsRoot)
+            ? workspace.Preferences.ProjectsRoot
+            : ExecutionLocation.Home.Directory;
+
+        var picker = new OpenFolderDialog
+        {
+            Title = "Ajouter un dossier de projets",
+            InitialDirectory = initialDirectory
+        };
+        if (picker.ShowDialog(owner) != true || string.IsNullOrWhiteSpace(picker.FolderName))
+            return null;
+
+        try
+        {
+            var result = ProjectFolderImporter.ImportLocalSubfolders(workspace, picker.FolderName);
+            if (result.AddedProjects.Count > 0)
+            {
+                workspace.Cto.CollapsedMachineKeys.RemoveAll(
+                    static key => key.Equals("local", StringComparison.OrdinalIgnoreCase));
+                Changed?.Invoke();
+            }
+            Noticed?.Invoke(ProjectFolderImporter.FormatSummary(result));
+            return result;
+        }
+        catch (Exception error)
+        {
+            Noticed?.Invoke(error.GetBaseException().Message);
+            return null;
+        }
     }
 }

@@ -29,18 +29,28 @@ public sealed class ChatableAgentKindJsonConverter : JsonConverter<ChatableAgent
 public enum ChatableMessageRole
 {
     User,
-    Assistant
+    Assistant,
+    /// <summary>Something that happened in the conversation, said by nobody.</summary>
+    System
 }
 
 public sealed class ChatableMessageRoleJsonConverter : JsonConverter<ChatableMessageRole>
 {
     public override ChatableMessageRole Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        string.Equals(reader.GetString(), "assistant", StringComparison.OrdinalIgnoreCase)
-            ? ChatableMessageRole.Assistant
-            : ChatableMessageRole.User;
+        reader.GetString()?.ToLowerInvariant() switch
+        {
+            "assistant" => ChatableMessageRole.Assistant,
+            "system" => ChatableMessageRole.System,
+            _ => ChatableMessageRole.User
+        };
 
     public override void Write(Utf8JsonWriter writer, ChatableMessageRole value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value == ChatableMessageRole.Assistant ? "assistant" : "user");
+        writer.WriteStringValue(value switch
+        {
+            ChatableMessageRole.Assistant => "assistant",
+            ChatableMessageRole.System => "system",
+            _ => "user"
+        });
 }
 
 /// <summary>

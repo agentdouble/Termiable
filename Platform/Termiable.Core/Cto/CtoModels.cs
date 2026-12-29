@@ -163,6 +163,8 @@ public sealed class CtoWorkerTurn
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Prompt { get; set; } = "";
     public string Response { get; set; } = "";
+    /// <summary>Its last message, without the steps announced before; null for turns saved before this was kept.</summary>
+    public string? Conclusion { get; set; }
     public List<string> Activities { get; set; } = [];
     public string? Error { get; set; }
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -296,6 +298,9 @@ public sealed class CtoWorkerRecord
             LiveOutputPreview = null;
             LastError ??= "Interrompu lors de la fermeture de Termiable.";
         }
+        // Before turns kept their conclusion, the summary was all the worker had written, steps first.
+        if (Turns.LastOrDefault() is { Conclusion: null, Activities.Count: > 0 } last && LastSummary == last.Response.Trim())
+            LastSummary = CtoText.ConclusionIn(LastSummary);
     }
 
     public Dictionary<string, object?> ToControlDictionary(bool includeTranscript = false, int maxChars = 8000)
@@ -349,11 +354,7 @@ public sealed class CtoWorkerRecord
         return dict;
     }
 
-    private static string Truncate(string text, int limit)
-    {
-        var trimmed = (text ?? "").Trim();
-        return trimmed.Length <= limit ? trimmed : trimmed[..limit] + "\n… [tronqué]";
-    }
+    private static string Truncate(string text, int limit) => CtoText.Shorten(text, limit, "\n… [tronqué]");
 }
 
 /// <summary>
@@ -378,6 +379,12 @@ public sealed class CtoState
     public List<CtoScopeTarget> ExtraTargets { get; set; } = [];
     public List<string> CollapsedMachineKeys { get; set; } = [];
     public List<CtoWorkerRecord> Workers { get; set; } = [];
+
+    /// <summary>Where CTO itself runs.</summary>
+    [JsonIgnore]
+    public ExecutionLocation OrchestratorLocation => string.IsNullOrWhiteSpace(OrchestratorDistribution)
+        ? ExecutionLocation.Home
+        : new ExecutionLocation(HostKind.Wsl, "~", OrchestratorDistribution.Trim());
 
     [JsonIgnore]
     public ChatableAgentKind AgentKind
@@ -404,6 +411,13 @@ public sealed class CtoState
         ModelOverrides.TryGetValue(agent.ToWireName(), out var raw) && !string.IsNullOrWhiteSpace(raw)
             ? raw.Trim()
             : null;
+
+    /// <summary>Gives CTO's agent a model, and drops the recorded effort when this model refuses it.</summary>
+    public void ChooseModel(ChatableAgentKind agent, string? model, ChatableAgentConfigSnapshot? snapshot)
+    {
+        SetModelOverride(agent, model);
+        SetEffortOverride(agent, CtoAgentChoices.AcceptedEffort(agent, model, GetEffortOverride(agent), snapshot));
+    }
 
     public void SetModelOverride(ChatableAgentKind agent, string? model)
     {

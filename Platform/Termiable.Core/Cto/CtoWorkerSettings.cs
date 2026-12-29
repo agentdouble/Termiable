@@ -3,6 +3,8 @@ using Termiable.Core.Chatable;
 
 namespace Termiable.Core.Cto;
 
+using Snapshots = IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>;
+
 [JsonConverter(typeof(JsonStringEnumConverter<CtoTaskComplexity>))]
 public enum CtoTaskComplexity
 {
@@ -49,11 +51,25 @@ public sealed class CtoWorkerProfileChoice
     public string? Effort { get; set; }
 }
 
+/// <summary>Agent, model and effort in use for one complexity level.</summary>
+/// <param name="Model"><c>null</c> = the agent's own default model.</param>
+/// <param name="Effort"><c>null</c> = the model accepts no effort.</param>
+/// <param name="UnavailableModel">The expected model the agent no longer offers, replaced here by <paramref name="Model"/>.</param>
+/// <param name="UnavailableAgent">The expected agent, not installed or signed out, replaced here by <paramref name="Agent"/>.</param>
 public sealed record CtoWorkerProfile(
     CtoTaskComplexity Complexity,
     ChatableAgentKind Agent,
     string? Model,
-    string? Effort);
+    string? Effort,
+    string? UnavailableModel = null,
+    ChatableAgentKind? UnavailableAgent = null)
+{
+    /// <summary>What the user should know when the level does not run as it was set.</summary>
+    public string? Notice =>
+        UnavailableAgent is { } agent ? $"{agent.DisplayTitle()} n’est pas disponible."
+        : UnavailableModel is not null ? $"Le modèle {UnavailableModel} n’est pas disponible."
+        : null;
+}
 
 public sealed record CtoWorkerLaunch(
     ChatableAgentKind Agent,
@@ -61,19 +77,35 @@ public sealed record CtoWorkerLaunch(
     string? Effort,
     string? Notice = null);
 
+/// <summary>
+/// Agent, model and effort CTO gives to the workers it launches.
+/// Mirrors <c>Sources/ChatableModule/CTOWorkerSettings.swift</c>.
+/// </summary>
 public sealed class CtoWorkerSettings
 {
+    /// <summary>Fixed agent, used when <see cref="IsDynamic"/> is off. <c>null</c> lets CTO pick for each task.</summary>
     public ChatableAgentKind? Agent { get; set; }
+    /// <summary>CTO follows the grid: one agent, model and effort per level of complexity.</summary>
     public bool IsDynamic { get; set; }
     public Dictionary<string, string> Models { get; set; } = [];
     public Dictionary<string, string> Efforts { get; set; } = [];
+    /// <summary>Changed levels of the grid (missing = <see cref="Preferred"/> for the grid's agent).</summary>
     public Dictionary<string, CtoWorkerProfileChoice> Grid { get; set; } = [];
+    /// <summary>Agent whose default models fill the levels left unchanged (<c>null</c> = the orchestrator's).</summary>
+    public ChatableAgentKind? GridAgent { get; set; }
 
     public string? GetModel(ChatableAgentKind agent) =>
         Models.TryGetValue(agent.ToWireName(), out var m) && !string.IsNullOrWhiteSpace(m) ? m.Trim() : null;
 
     public string? GetEffort(ChatableAgentKind agent) =>
         Efforts.TryGetValue(agent.ToWireName(), out var e) && !string.IsNullOrWhiteSpace(e) ? e.Trim() : null;
+
+    /// <summary>Gives the fixed agent a model, and drops the recorded effort when this model refuses it.</summary>
+    public void ChooseModel(ChatableAgentKind agent, string? model, ChatableAgentConfigSnapshot? snapshot)
+    {
+        SetModel(agent, model);
+        SetEffort(agent, CtoAgentChoices.AcceptedEffort(agent, model, GetEffort(agent), snapshot));
+    }
 
     public void SetModel(ChatableAgentKind agent, string? model)
     {
@@ -102,108 +134,170 @@ public sealed class CtoWorkerSettings
         _ => new(level, agent, "gpt-6.3-astra", "high")
     };
 
-    public IReadOnlyList<CtoWorkerProfile> ResolveProfiles(ChatableAgentKind orchestrator)
+    /// <summary>Choosing another fixed agent later leaves a grid already in use as it is.</summary>
+    public void SetDynamic(bool dynamic)
     {
-        var baseAgent = Agent ?? orchestrator;
+        IsDynamic = dynamic;
+        if (dynamic) GridAgent ??= Agent;
+    }
+
+    private ChatableAgentKind BaseAgent(ChatableAgentKind orchestrator) => GridAgent ?? Agent ?? orchestrator;
+
+    /// <summary>The grid really in use: the user's choices, else the defaults, limited to what the machine offers.</summary>
+    public IReadOnlyList<CtoWorkerProfile> ResolveProfiles(ChatableAgentKind orchestrator, Snapshots? snapshots = null)
+    {
+        var known = snapshots ?? CtoAgentChoices.Unknown;
+        var baseAgent = BaseAgent(orchestrator);
         return CtoTaskComplexityExtensions.All.Select(level =>
         {
-            if (Grid.TryGetValue(level.ToKey(), out var choice) && !string.IsNullOrWhiteSpace(choice.Model))
-                return new CtoWorkerProfile(level, choice.Agent, choice.Model.Trim(), string.IsNullOrWhiteSpace(choice.Effort) ? null : choice.Effort.Trim());
-            return Preferred(baseAgent, level);
+            var choice = Grid.TryGetValue(level.ToKey(), out var saved) && !string.IsNullOrWhiteSpace(saved.Model) ? saved : null;
+            var wanted = choice?.Agent ?? baseAgent;
+            if (CtoAgentChoices.IsAvailable(wanted, known))
+                return Profile(level, wanted, choice, known);
+            var other = CtoAgentChoices.Replacement(wanted, known, baseAgent, orchestrator);
+            return Profile(level, other, null, known) with { UnavailableAgent = wanted };
         }).ToArray();
     }
 
+    private static CtoWorkerProfile Profile(CtoTaskComplexity level, ChatableAgentKind agent, CtoWorkerProfileChoice? choice, Snapshots snapshots)
+    {
+        var snapshot = snapshots.GetValueOrDefault(agent);
+        CtoWorkerProfile With(string? model, string? effort, string? unavailable = null) => new(
+            level, agent, model, CtoAgentChoices.CompatibleEffort(agent, model, effort, level, snapshot), unavailable);
+
+        var standard = Preferred(agent, level);
+        var chosen = CtoAgentChoices.Clean(choice?.Model);
+        if (chosen is not null)
+        {
+            if (snapshot?.OptionNamed(chosen) is { } option)
+                return With(option.Id, choice!.Effort);
+            // Until the list is known, the model picked from it earlier is trusted.
+            if (!CtoAgentChoices.IsMissing(chosen, agent, snapshots))
+                return new CtoWorkerProfile(level, agent, chosen, CtoAgentChoices.Clean(choice!.Effort));
+        }
+
+        var fallback = snapshot?.Option(standard.Model)?.Id;
+        var missing = chosen ?? (fallback is null && snapshot?.HasModelCatalog == true ? standard.Model : null);
+        return With(fallback ?? snapshot?.FallbackModel, standard.Effort, missing);
+    }
+
+    /// <summary>What a level becomes when it is given to <paramref name="agent"/>: that agent's own model and effort for it.</summary>
+    public static CtoWorkerProfile DefaultProfile(ChatableAgentKind agent, CtoTaskComplexity level, Snapshots snapshots) =>
+        Profile(level, agent, null, snapshots);
+
+    /// <summary>Records a level; choosing its default values again leaves nothing recorded.</summary>
+    public void SetProfile(
+        CtoTaskComplexity level, ChatableAgentKind agent, string model, string? effort,
+        ChatableAgentKind orchestrator, Snapshots snapshots)
+    {
+        var baseAgent = BaseAgent(orchestrator);
+        var compatible = CtoAgentChoices.CompatibleEffort(agent, model, effort, level, snapshots.GetValueOrDefault(agent));
+        var standard = Preferred(baseAgent, level);
+        if (standard.Agent == agent && standard.Model == model && standard.Effort == compatible)
+            Grid.Remove(level.ToKey());
+        else
+            Grid[level.ToKey()] = new CtoWorkerProfileChoice { Agent = agent, Model = model, Effort = compatible };
+        GridAgent = baseAgent;
+    }
+
+    [JsonIgnore]
+    public bool HasCustomGrid => Grid.Count > 0;
+
+    public void ResetGrid(ChatableAgentKind orchestrator)
+    {
+        GridAgent = BaseAgent(orchestrator);
+        Grid.Clear();
+    }
+
+    /// <summary>
+    /// Settles what a worker runs with, from these settings and what the orchestrator asked for.
+    /// <list type="bullet">
+    /// <item>Dynamic: the orchestrator's choices apply; without any, the Standard level does.</item>
+    /// <item>Fixed with a chosen agent: the settings always win.</item>
+    /// <item>Fixed without a chosen agent: the orchestrator's choices apply.</item>
+    /// </list>
+    /// An agent left out is the one offering the model. What the machine cannot run is replaced by a default, with a notice.
+    /// </summary>
     public CtoWorkerLaunch ResolveLaunch(
         ChatableAgentKind orchestrator,
         ChatableAgentKind? requestedAgent,
         string? requestedModel,
-        string? requestedEffort)
+        string? requestedEffort,
+        Snapshots? snapshots = null)
     {
-        if (IsDynamic)
-        {
-            var profiles = ResolveProfiles(orchestrator);
-            var cleanModel = string.IsNullOrWhiteSpace(requestedModel) ? null : requestedModel.Trim();
-            var cleanEffort = string.IsNullOrWhiteSpace(requestedEffort) ? null : requestedEffort.Trim();
+        var known = snapshots ?? CtoAgentChoices.Unknown;
+        if (!IsDynamic && Agent is { } fixedAgent)
+            return Launch(fixedAgent, GetModel(fixedAgent), GetEffort(fixedAgent), [], orchestrator, known);
 
-            if (cleanModel is not null)
+        var levels = IsDynamic ? ResolveProfiles(orchestrator, known) : [];
+        var standard = levels.FirstOrDefault(static level => level.Complexity == CtoTaskComplexity.Standard);
+        var model = CtoAgentChoices.Clean(requestedModel);
+        var effort = CtoAgentChoices.Clean(requestedEffort);
+
+        ChatableAgentKind agent;
+        if (requestedAgent is { } asked)
+        {
+            agent = asked;
+        }
+        else if (model is not null)
+        {
+            var fallback = standard?.Agent ?? orchestrator;
+            if (Owner(model, effort, levels, fallback, known) is not { } owner)
             {
-                var matched = profiles.FirstOrDefault(p =>
-                    string.Equals(p.Model, cleanModel, StringComparison.OrdinalIgnoreCase) &&
-                    (!requestedAgent.HasValue || p.Agent == requestedAgent.Value));
-                if (matched is not null)
-                    return new CtoWorkerLaunch(matched.Agent, matched.Model, cleanEffort ?? matched.Effort);
+                return new CtoWorkerLaunch(fallback, standard?.Model, standard?.Effort,
+                    $"Le modèle {model} existe chez plusieurs agents : précise `agent`. Réglage par défaut appliqué.");
             }
-
-            var standard = profiles.First(p => p.Complexity == CtoTaskComplexity.Standard);
-            return new CtoWorkerLaunch(
-                requestedAgent ?? standard.Agent,
-                cleanModel ?? standard.Model,
-                cleanEffort ?? standard.Effort);
+            agent = owner;
         }
-
-        if (Agent is { } fixedAgent)
+        else if (standard is not null)
         {
-            return new CtoWorkerLaunch(fixedAgent, GetModel(fixedAgent), GetEffort(fixedAgent));
+            return Launch(standard.Agent, standard.Model, effort ?? standard.Effort, levels, orchestrator, known);
         }
-
-        var chosen = requestedAgent ?? orchestrator;
-        return new CtoWorkerLaunch(
-            chosen,
-            string.IsNullOrWhiteSpace(requestedModel) ? GetModel(chosen) : requestedModel.Trim(),
-            string.IsNullOrWhiteSpace(requestedEffort) ? GetEffort(chosen) : requestedEffort.Trim());
+        else
+        {
+            agent = orchestrator;
+        }
+        return Launch(agent, model, effort, levels, orchestrator, known);
     }
-}
 
-[JsonConverter(typeof(JsonStringEnumConverter<CtoComputerUseStrategy>))]
-public enum CtoComputerUseStrategy
-{
-    FastDefault,
-    SameAsCto,
-    Custom
-}
-
-public sealed class CtoComputerUseSettings
-{
-    public CtoComputerUseStrategy Strategy { get; set; } = CtoComputerUseStrategy.FastDefault;
-    public ChatableAgentKind? Agent { get; set; }
-    public Dictionary<string, string> Models { get; set; } = [];
-    public Dictionary<string, string> Efforts { get; set; } = [];
-
-    [JsonIgnore]
-    public bool UsesDedicatedFastModel => Strategy != CtoComputerUseStrategy.SameAsCto;
-
-    public CtoWorkerLaunch Resolve(
-        ChatableAgentKind orchestrator,
-        string? orchestratorModel = null,
-        string? orchestratorEffort = null)
+    private static CtoWorkerLaunch Launch(
+        ChatableAgentKind agent, string? model, string? effort,
+        IReadOnlyList<CtoWorkerProfile> levels, ChatableAgentKind orchestrator, Snapshots snapshots)
     {
-        return Strategy switch
+        if (!CtoAgentChoices.IsAvailable(agent, snapshots))
         {
-            CtoComputerUseStrategy.SameAsCto =>
-                new CtoWorkerLaunch(orchestrator, orchestratorModel, orchestratorEffort),
+            var standard = levels.FirstOrDefault(static level => level.Complexity == CtoTaskComplexity.Standard);
+            var other = standard?.Agent ?? CtoAgentChoices.Replacement(agent, snapshots, orchestrator);
+            return other == agent
+                ? new CtoWorkerLaunch(agent, model, effort)
+                : new CtoWorkerLaunch(other, standard?.Model, standard?.Effort,
+                    $"{agent.DisplayTitle()} n’est pas disponible : {other.DisplayTitle()} le remplace.");
+        }
 
-            CtoComputerUseStrategy.Custom => ResolveCustom(orchestrator),
+        var launch = CtoAgentChoices.Validate(agent, model, effort, snapshots);
+        if (launch.Effort is not null || launch.Model is null) return launch;
+        var level = levels.FirstOrDefault(level => level.Agent == agent && CtoAgentChoices.Same(level.Model, launch.Model));
+        return launch with { Effort = level?.Effort };
+    }
 
-            _ => ResolveFast(orchestrator)
+    /// <summary>The agent a model belongs to, <paramref name="fallback"/> when nobody knows it, <c>null</c> when several others offer it.</summary>
+    private static ChatableAgentKind? Owner(
+        string model, string? effort, IReadOnlyList<CtoWorkerProfile> levels, ChatableAgentKind fallback, Snapshots snapshots)
+    {
+        var matching = levels.Where(level => CtoAgentChoices.Same(level.Model, model)).ToArray();
+        var exact = matching.Where(level => effort is not null && CtoAgentChoices.Same(level.Effort, effort)).ToArray();
+        foreach (var candidates in new[] { exact, matching })
+        {
+            if (candidates.Select(static level => level.Agent).Distinct().Count() == 1)
+                return candidates[0].Agent;
+        }
+
+        var owners = CtoAgentChoices.Agents.Where(agent => CtoAgentChoices.Knows(agent, model, snapshots)).ToArray();
+        return owners.Length switch
+        {
+            1 => owners[0],
+            0 => CtoAgentChoices.Family(model) ?? fallback,
+            _ => owners.Contains(fallback) ? fallback : null
         };
-    }
-
-    private CtoWorkerLaunch ResolveFast(ChatableAgentKind agent)
-    {
-        var pref = CtoWorkerSettings.Preferred(agent, CtoTaskComplexity.Simple);
-        return new CtoWorkerLaunch(agent, pref.Model, pref.Effort);
-    }
-
-    private CtoWorkerLaunch ResolveCustom(ChatableAgentKind orchestrator)
-    {
-        var chosen = Agent ?? orchestrator;
-        var pref = CtoWorkerSettings.Preferred(chosen, CtoTaskComplexity.Simple);
-        var model = Models.TryGetValue(chosen.ToWireName(), out var m) && !string.IsNullOrWhiteSpace(m)
-            ? m.Trim()
-            : pref.Model;
-        var effort = Efforts.TryGetValue(chosen.ToWireName(), out var e) && !string.IsNullOrWhiteSpace(e)
-            ? e.Trim()
-            : pref.Effort;
-        return new CtoWorkerLaunch(chosen, model, effort);
     }
 }

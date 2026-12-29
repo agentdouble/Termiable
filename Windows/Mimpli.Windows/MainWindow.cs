@@ -11,6 +11,7 @@ using Mimpli.Windows.Terminal;
 using Mimpli.Windows.Voice;
 using Termiable.Core.Agents;
 using Termiable.Core.Chatable;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Explorer;
 using Termiable.Core.Identity;
@@ -92,8 +93,11 @@ internal sealed partial class MainWindow : Window
     private bool shutdownComplete;
     private bool updatingSidebar;
 
-    internal MainWindow(WorkspaceStore store, DictationEngine? dictationEngine = null)
+    /// <param name="dictationEngine">Stands in for the microphone and the speech model, in self-tests.</param>
+    /// <param name="agentCatalog">Stands in for the models of the accounts of this PC, in previews and self-tests.</param>
+    internal MainWindow(WorkspaceStore store, DictationEngine? dictationEngine = null, CtoAgentCatalog? agentCatalog = null)
     {
+        this.agentCatalog = agentCatalog;
         this.store = store;
         dictation = new DictationService(Dispatcher, dictationEngine);
         state = store.Load();

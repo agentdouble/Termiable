@@ -14,6 +14,7 @@ namespace Mimpli.Windows;
 internal sealed partial class MainWindow
 {
     private CtoWorkerManager? ctoWorkerManager;
+    private readonly CtoAgentCatalog? agentCatalog;
     private CtoPanel? ctoPanel;
     private CtoSidebarPanel? ctoSidebarPanel;
     private CtoScope? ctoScope;
@@ -25,6 +26,7 @@ internal sealed partial class MainWindow
         ctoScope = new CtoScope(this, state);
         ctoScope.Changed += () =>
         {
+            RenderSidebar();
             ctoSidebarPanel?.Refresh();
             ctoPanel?.RefreshScope();
             QueueSave();
@@ -37,7 +39,7 @@ internal sealed partial class MainWindow
         if (ctoWorkerManager is not null)
             return ctoWorkerManager;
 
-        ctoWorkerManager = new CtoWorkerManager(state)
+        ctoWorkerManager = new CtoWorkerManager(state, agentCatalog)
         {
             TargetsProvider = BuildEnabledCtoTargets,
             ExtraEnvironmentProvider = BuildCtoExtraEnvironment,
@@ -62,7 +64,8 @@ internal sealed partial class MainWindow
             _ = Dispatcher.InvokeAsync(() =>
             {
                 if (closing) return;
-                ctoPanel?.NotifyWorkerFinished(worker);
+                // Whatever page is shown, even before the CTO page was ever opened.
+                EnsureCtoPanel().NotifyWorkerFinished(worker);
                 RenderAgentsPanel();
                 RenderRail();
                 QueueSave();
@@ -86,7 +89,17 @@ internal sealed partial class MainWindow
             machineColor: MachineColor,
             queueSave: QueueSave,
             openLink: OpenCtoProofLink,
-            dictationClient: dictation.NewClient());
+            dictationClient: dictation.NewClient(),
+            resumeInTerminal: ResumeCtoInTerminal);
+    }
+
+    private void ResumeCtoInTerminal(ChatableAgentKind agent, string conversationId, ExecutionLocation location)
+    {
+        SwitchView(WorkspaceViewKind.Projects);
+        var session = AddSession(location, requestedName: "CTO");
+        var pane = Pane(session, session.ActiveTab, session.ActiveTab.ActivePane);
+        _ = SendCommandWhenRunningAsync(
+            pane, ChatableAgentClient.BuildResumeTerminalCommand(agent.ToWireName(), conversationId, location));
     }
 
     private CtoSidebarPanel EnsureCtoSidebarPanel()

@@ -35,12 +35,16 @@ public sealed class CtoWorkerManager : IDisposable
     public Func<IReadOnlyDictionary<string, string?>>? ExtraEnvironmentProvider { get; set; }
     public Func<CtoPeekabooStatus>? PeekabooStatusProvider { get; set; }
 
+    /// <summary>Models and efforts the workers can be given.</summary>
+    public CtoAgentCatalog Catalog { get; }
+
     public event Action<bool>? WorkersChanged;
     public event Action<CtoWorkerRecord>? WorkerFinished;
 
-    public CtoWorkerManager(WorkspaceState workspace)
+    public CtoWorkerManager(WorkspaceState workspace, CtoAgentCatalog? catalog = null)
     {
         this.workspace = workspace;
+        Catalog = catalog ?? new CtoAgentCatalog();
         foreach (var w in workspace.Cto.Workers)
             w.RestoreFromDisk();
     }
@@ -83,16 +87,20 @@ public sealed class CtoWorkerManager : IDisposable
             machineName = target.MachineName ?? target.Distribution;
         }
 
+        await Catalog.EnsureLoadedAsync(cto.OrchestratorLocation, workspace.Connections, cancellation).ConfigureAwait(false);
+        var snapshots = Catalog.For(baseLocation);
         var launch = options.ComputerUse
             ? cto.ComputerUseSettings.Resolve(
                 cto.AgentKind,
                 cto.GetModelOverride(cto.AgentKind),
-                cto.GetEffortOverride(cto.AgentKind))
+                cto.GetEffortOverride(cto.AgentKind),
+                snapshots)
             : cto.WorkerSettings.ResolveLaunch(
                 cto.AgentKind,
                 options.Agent,
                 options.Model,
-                options.Effort);
+                options.Effort,
+                snapshots);
 
         var workerId = Guid.NewGuid();
         var displayName = !string.IsNullOrWhiteSpace(options.Name)
@@ -338,12 +346,15 @@ public sealed class CtoWorkerManager : IDisposable
                             : ok.Result.ResponseText;
                         if (ok.Result.Usage is { } u)
                             worker.Usage = worker.Usage is null ? u : worker.Usage.Merged(u);
-                        worker.LastSummary = turn.Response.Trim();
+                        turn.Conclusion = string.IsNullOrWhiteSpace(ok.Result.Conclusion)
+                            ? CtoText.ConclusionIn(turn.Response)
+                            : ok.Result.Conclusion.Trim();
+                        worker.LastSummary = turn.Conclusion;
                         worker.LastError = null;
                         worker.Status = CtoWorkerStatus.Done;
                         worker.ClosedAt = DateTimeOffset.UtcNow;
 
-                        var extracted = CtoWorkerArtifactsExtractor.Extract(turn.Response, worker.EffectiveDirectory);
+                        var extracted = CtoWorkerArtifactsExtractor.Extract($"{turn.Response}\n\n{turn.Conclusion}", worker.EffectiveDirectory);
                         if (!extracted.IsEmpty)
                         {
                             worker.TestLinks = CtoWorkerArtifactsExtractor.DeduplicateLinks(extracted.Links.Concat(worker.TestLinks));
@@ -354,12 +365,15 @@ public sealed class CtoWorkerManager : IDisposable
 
                     case ChatableTurnOutcome.Failed fail:
                         turn.Error = fail.ErrorMessage;
+                        // How far it got, rather than the result of an earlier turn.
+                        worker.LastSummary = CtoText.ConclusionIn(turn.Response);
                         worker.LastError = fail.ErrorMessage;
                         worker.Status = CtoWorkerStatus.Error;
                         notifyFinished = true;
                         break;
 
                     case ChatableTurnOutcome.Cancelled:
+                        worker.LastSummary = CtoText.ConclusionIn(turn.Response);
                         worker.Status = CtoWorkerStatus.Cancelled;
                         break;
                 }

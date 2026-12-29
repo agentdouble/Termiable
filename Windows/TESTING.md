@@ -31,7 +31,7 @@ $app = 'dist\windows\win-x64\Mimpli.exe'
 Start-Process $app -ArgumentList '--capture-preview', "$env:TEMP\termiable-captures" -Wait
 ```
 
-Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, la dictée (enregistrement, transcription, microphone absent), l’indicateur flottant et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
+Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, les menus `@` et `/`, ses réglages sur chaque agent et en mode dynamique, la dictée (enregistrement, transcription, microphone absent), l’indicateur flottant et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
 
 ## Dictée vocale
 
@@ -67,6 +67,33 @@ Réglages, **Dictée à CTO** : choisir la combinaison, le mode, puis essayer de
 ## Conversation avec CTO
 
 `Mimpli.exe --verify-cto-conversation` ouvre la vraie fenêtre sur un profil jetable et parle au CTO par son compositeur : message tapé, texte dicté, arrêt suivi d’un nouvel envoi, puis dictée par le raccourci global (page CTO masquée, message mis en attente, `Échap`, raccourci déjà pris). Le dernier point demande le bureau : par SSH, il est annoncé comme ignoré. Un faux agent et un faux moteur de dictée répondent, sans réseau, compte ni microphone. `build-windows.ps1 -Smoke` lance cette vérification, qui fonctionne aussi par SSH.
+
+### Agents, modèles et efforts
+
+La même commande ouvre ensuite les réglages du CTO et passe de AGY à Claude, à Codex, puis de nouveau à AGY, pour l’orchestrateur, les workers fixes et la grille dynamique. À chaque bascule, elle contrôle la liste des modèles, le modèle et l’effort retenus, le fichier enregistré et la commande réellement lancée vers trois faux agents. Les listes y sont fixes (`CtoSampleCatalog`) ; les règles sont couvertes par `CtoAgentChoicesTests`.
+
+Dans l’application, les listes viennent du PC : `agy models`, les alias de Claude et `~/.codex/models_cache.json`. À vérifier à la main après un changement de découverte :
+
+- ouvrir la pastille de l’agent en haut à droite du CTO : les modèles des trois agents correspondent à ceux des CLI ;
+- un modèle AGY porte son effort dans son nom, le menu Effort disparaît donc ;
+- un agent absent ou déconnecté est signalé, et la grille le remplace.
+
+### `@projet` et commandes `/`
+
+La même commande tape aussi dans le compositeur : liste et filtre des projets, `↑` `↓` `Entrée` `Tab` `Échap` et clic, puis l’effet de chaque commande. Le faux `codex` garde ce qui lui est demandé, ce qui prouve la directive du mode Goal, son rappel après un worker et la reprise d’une conversation. Les règles sont couvertes par `CtoCommandsTests`.
+
+- `/` propose les commandes en début de message ou après un espace. Une commande choisie en cours de phrase passe en tête, là où elle prend effet ; un chemin comme `/etc` ne propose rien.
+- `/new`, `/clear`, `/history`, `/model`, `/effort`, `/terminal` et `/help` agissent aussi pendant une réponse. `/new` et `/clear` gardent la conversation quittée dans `/history`.
+- Après `/goal`, CTO reçoit en plus la consigne de vérifier ses critères à chaque fin de worker. Un message sans `/goal`, l’arrêt de la réponse ou une nouvelle conversation y met fin.
+
+### Fin d’un worker
+
+La même commande lance des workers dont le faux agent écrit une étape puis une conclusion. Elle contrôle ce que CTO reçoit, la ligne `↳` et la synthèse affichées, l’attente et le regroupement quand CTO répond déjà, et le repli quand CTO échoue. Les règles sont couvertes par `CtoCompletionsTests`.
+
+- Un worker terminé ou en erreur réveille CTO avec sa **conclusion**, c’est-à-dire le texte écrit après son dernier outil. Le `result` de AGY contient aussi les étapes : il ne suffit pas.
+- Les workers qui finissent à moins de 350 ms d’écart, ou pendant une réponse, sont annoncés ensemble. Un message déjà en attente passe avant eux. Un worker arrêté à la main ne réveille pas CTO.
+- Si CTO échoue, la conversation montre la conclusion des workers et l’erreur.
+- Aucun aperçu ne coupe un mot (`CtoText`).
 
 ## Couverture de la suite automatique (`Mimpli.Smoke`)
 
