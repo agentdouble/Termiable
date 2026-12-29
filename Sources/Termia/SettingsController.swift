@@ -31,8 +31,12 @@ final class SettingsController: NSViewController {
     private let recordingStatus = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private let resetStatus = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private var shortcutButtons: [ShortcutAction: WorkspaceButton] = [:]
+    private var voiceShortcutButtons: [CTOVoiceShortcutKind: WorkspaceButton] = [:]
+    private let clearGoalVoiceShortcutButton = WorkspaceButton(symbol: "xmark", help: "Effacer le raccourci Mode Goal", symbolSize: 10)
     private var monitor: Any?
     private var recording: ShortcutAction?
+    private var recordingVoiceShortcut: CTOVoiceShortcutKind?
+    private var voiceCaptureSession = CTOVoiceKeyCaptureSession()
 
     /// Shortcut groups, in display order; actions added later land in the last group.
     private static let shortcutGroups: [(title: String, actions: [ShortcutAction])] = [
@@ -64,6 +68,9 @@ final class SettingsController: NSViewController {
 
     deinit {
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if recordingVoiceShortcut != nil {
+            CTOVoiceEngine.setGlobalHotkeysSuspended(false)
+        }
     }
 
     override func loadView() {
@@ -112,8 +119,14 @@ final class SettingsController: NSViewController {
     func cancelRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if recordingVoiceShortcut != nil {
+            CTOVoiceEngine.setGlobalHotkeysSuspended(false)
+        }
         recording = nil
+        recordingVoiceShortcut = nil
+        voiceCaptureSession.reset()
         recordingStatus.stringValue = ""
+        recordingStatus.textColor = WorkspaceTheme.muted
         recordingStatus.removeFromSuperview()
         updateShortcutLabels()
     }
@@ -140,7 +153,9 @@ final class SettingsController: NSViewController {
         case .sidebar:
             sidebarSettings.refresh()
             display(sidebarSettings, title: pane.title)
-        case .shortcuts: display(keyboard, title: pane.title)
+        case .shortcuts:
+            updateShortcutLabels()
+            display(keyboard, title: pane.title)
         case .notifications:
             notificationSettings.refresh()
             display(notificationSettings, title: pane.title)
@@ -220,6 +235,27 @@ final class SettingsController: NSViewController {
             label.lineBreakMode = .byTruncatingTail
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
+        clearGoalVoiceShortcutButton.target = self
+        clearGoalVoiceShortcutButton.action = #selector(clearGoalVoiceShortcut)
+        clearGoalVoiceShortcutButton.setAccessibilityIdentifier("settings.voiceShortcut.goal.clear")
+
+        let voiceRows = CTOVoiceShortcutKind.allCases.map { kind -> NSView in
+            let button = WorkspaceButton()
+            button.font = WorkspaceTheme.ui(12, weight: .medium)
+            button.tag = CTOVoiceShortcutKind.allCases.firstIndex(of: kind) ?? 0
+            button.target = self
+            button.action = #selector(recordVoiceShortcut(_:))
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true
+            button.setAccessibilityIdentifier("settings.voiceShortcut.\(kind.rawValue)")
+            voiceShortcutButtons[kind] = button
+            let views: [NSView] = kind == .goal ? [button, clearGoalVoiceShortcutButton] : [button]
+            let controls = NSStackView(views: views)
+            controls.spacing = 8
+            controls.detachesHiddenViews = true
+            return SettingsLayout.row(kind.title, controls)
+        }
+        add(SettingsLayout.section("Dictée CTO", rows: voiceRows), to: keyboard)
+
         var groups = Self.shortcutGroups
         let listed = Set(groups.flatMap(\.actions))
         groups[groups.count - 1].actions += ShortcutAction.allCases.filter { !listed.contains($0) }
@@ -316,6 +352,7 @@ final class SettingsController: NSViewController {
                 return nil
             }
             if let conflict = settings.conflict(for: shortcut, excluding: recording) {
+                recordingStatus.textColor = WorkspaceTheme.attention
                 recordingStatus.stringValue = "\(shortcut.label) est déjà utilisé par \(conflict)."
                 return nil
             }
@@ -325,6 +362,50 @@ final class SettingsController: NSViewController {
         }
     }
 
+    @objc private func recordVoiceShortcut(_ sender: NSButton) {
+        let kind = CTOVoiceShortcutKind.allCases[sender.tag]
+        cancelRecording()
+        resetStatus.stringValue = ""
+        recordingVoiceShortcut = kind
+        voiceCaptureSession.reset()
+        CTOVoiceEngine.setGlobalHotkeysSuspended(true)
+        recordingStatus.textColor = WorkspaceTheme.muted
+        recordingStatus.stringValue = "Appuyez sur une touche ou combinaison, ou sur Échap pour annuler."
+        (sender.superview as? NSStackView)?.insertArrangedSubview(recordingStatus, at: 0)
+        updateShortcutLabels()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown]) { [weak self] event in
+            guard let self, let activeKind = recordingVoiceShortcut else { return event }
+            if event.type == .leftMouseDown {
+                cancelRecording()
+                return event
+            }
+            guard view.window?.isKeyWindow == true else { return event }
+            switch voiceCaptureSession.process(event) {
+            case .none:
+                return event.type == .keyDown ? nil : event
+            case .cancelled:
+                cancelRecording()
+                return nil
+            case .captured(let captured):
+                if let conflict = settings.voiceShortcutConflict(for: captured, kind: activeKind) {
+                    recordingStatus.textColor = WorkspaceTheme.attention
+                    recordingStatus.stringValue = "\(captured.displayLabel) est déjà utilisé par \(conflict)."
+                    return event.type == .keyDown ? nil : event
+                }
+                settings.setVoiceShortcut(captured, for: activeKind)
+                cancelRecording()
+                return event.type == .keyDown ? nil : event
+            }
+        }
+    }
+
+    @objc private func clearGoalVoiceShortcut() {
+        cancelRecording()
+        resetStatus.stringValue = ""
+        settings.setVoiceShortcut(nil, for: .goal)
+        updateShortcutLabels()
+    }
+
     private func updateShortcutLabels() {
         for (action, button) in shortcutButtons {
             let label = recording == action ? "Appuyez…" : (settings.shortcut(for: action)?.label ?? "—")
@@ -332,6 +413,15 @@ final class SettingsController: NSViewController {
             button.setAccessibilityLabel("\(action.title) : \(label)")
             button.emphasized = recording == action
         }
+        let voicePrefs = settings.ctoVoicePreferences
+        for (kind, button) in voiceShortcutButtons {
+            let value = voicePrefs.shortcut(for: kind)?.displayLabel ?? "Non défini"
+            let label = recordingVoiceShortcut == kind ? "Appuyez…" : value
+            button.title = label
+            button.setAccessibilityLabel("\(kind.title) : \(label)")
+            button.emphasized = recordingVoiceShortcut == kind
+        }
+        clearGoalVoiceShortcutButton.isHidden = voicePrefs.goalPushToTalkKey == nil
     }
 
     @objc private func resetShortcuts() {

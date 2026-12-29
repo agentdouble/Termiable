@@ -55,6 +55,8 @@ struct SettingsSearchEntry: Equatable {
         .init(label: "Uniquement quand Termiable est en arrière-plan", pane: .notifications),
         .init(label: "Connexions SSH", pane: .connections),
         .init(label: "Autoriser les agents à utiliser Chrome", pane: .agents),
+        .init(label: CTOVoiceShortcutKind.standard.title, pane: .shortcuts),
+        .init(label: CTOVoiceShortcutKind.goal.title, pane: .shortcuts),
     ] + ShortcutAction.allCases.map { .init(label: $0.title, pane: .shortcuts) }
 
     /// Ignores case and accents, so « theme » finds « Thème ». Every word has to match.

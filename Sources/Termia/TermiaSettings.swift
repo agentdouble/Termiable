@@ -62,6 +62,7 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
     static let defaultRoot = "~/Projects"
 
     var onShortcutsChanged: (() -> Void)?
+    var onCTOVoicePreferencesChanged: ((CTOVoicePreferences) -> Void)?
     var onSidebarPreferencesChanged: ((SidebarPreferences) -> Void)?
     var onCTONotificationPreferencesChanged: ((CTONotificationPreferences) -> Void)?
     var onProjectsRootChanged: (() -> Void)?
@@ -134,6 +135,40 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
         }
     }
 
+    var ctoVoicePreferences: CTOVoicePreferences {
+        get { CTOVoicePreferences.load(from: defaults) }
+        set {
+            guard newValue != ctoVoicePreferences else { return }
+            newValue.save(to: defaults)
+            onCTOVoicePreferencesChanged?(newValue)
+        }
+    }
+
+    func voiceShortcut(for kind: CTOVoiceShortcutKind) -> CTOVoiceKeyBinding? {
+        ctoVoicePreferences.shortcut(for: kind)
+    }
+
+    func voiceShortcutConflict(for candidate: CTOVoiceKeyBinding, kind: CTOVoiceShortcutKind) -> String? {
+        if let voiceConflict = ctoVoicePreferences.shortcutConflict(for: candidate, kind: kind) {
+            return voiceConflict
+        }
+        if !candidate.isModifierOnly, let appShortcut = Self.equivalentAppShortcut(for: candidate) {
+            if let item = ShortcutAction.allCases.first(where: { self.shortcut(for: $0) == appShortcut }) {
+                return item.title
+            }
+            if let reserved = Self.reservedSystemShortcutTitle(for: appShortcut) {
+                return reserved
+            }
+        }
+        return nil
+    }
+
+    func setVoiceShortcut(_ binding: CTOVoiceKeyBinding?, for kind: CTOVoiceShortcutKind) {
+        var updated = ctoVoicePreferences
+        updated.setShortcut(binding, for: kind)
+        ctoVoicePreferences = updated
+    }
+
     var sidebarAgentsCollapsed: Bool {
         get { defaults.bool(forKey: "sidebarAgentsCollapsed") }
         set { defaults.set(newValue, forKey: "sidebarAgentsCollapsed") }
@@ -180,12 +215,37 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
         if let item = ShortcutAction.allCases.first(where: { $0 != action && self.shortcut(for: $0) == shortcut }) {
             return item.title
         }
+        if let reserved = Self.reservedSystemShortcutTitle(for: shortcut) {
+            return reserved
+        }
+        for kind in CTOVoiceShortcutKind.allCases {
+            if let voice = voiceShortcut(for: kind),
+               !voice.isModifierOnly,
+               Self.equivalentAppShortcut(for: voice) == shortcut {
+                return kind.title
+            }
+        }
+        return nil
+    }
+
+    private static func reservedSystemShortcutTitle(for shortcut: Shortcut) -> String? {
         let reserved = ["a": "Tout sélectionner", "c": "Copier", "h": "Masquer", "q": "Quitter",
                         "v": "Coller", "x": "Couper", "z": "Annuler"]
         if shortcut.modifiers == .command { return reserved[shortcut.key] }
         if shortcut == Shortcut("z", [.command, .shift]) { return "Rétablir" }
         if shortcut == Shortcut("h", [.command, .option]) { return "Masquer les autres" }
         return nil
+    }
+
+    private static func equivalentAppShortcut(for binding: CTOVoiceKeyBinding) -> Shortcut? {
+        guard !binding.isModifierOnly else { return nil }
+        let modifiers = NSEvent.ModifierFlags(rawValue: binding.modifierMaskRawValue)
+            .intersection([.command, .control, .option, .shift])
+        guard modifiers.contains(.command) else { return nil }
+        let suffix = binding.displayLabel.split(separator: " ").last.map(String.init)?.lowercased() ?? ""
+        guard suffix.utf8.count == 1, let byte = suffix.utf8.first,
+              (97...122).contains(byte) || (48...57).contains(byte) else { return nil }
+        return Shortcut(suffix, modifiers)
     }
 
     func setShortcut(_ shortcut: Shortcut, for action: ShortcutAction) {
@@ -197,6 +257,10 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
     func resetShortcuts() {
         shortcuts.removeAll()
         defaults.removeObject(forKey: Self.shortcutKey)
+        var voice = ctoVoicePreferences
+        voice.pushToTalkKey = .rightOption
+        voice.goalPushToTalkKey = nil
+        ctoVoicePreferences = voice
         onShortcutsChanged?()
     }
 }

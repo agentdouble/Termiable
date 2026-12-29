@@ -13,6 +13,7 @@ public enum ChatableAutocompleteTrigger: Equatable, Sendable {
 }
 
 public enum ChatableSlashAction: Equatable, Sendable {
+    case goal
     case newConversation
     case compact
     case plan
@@ -202,6 +203,13 @@ public enum ChatableAutocompleteParser {
 // MARK: - Slash Command & Local Skills Catalog
 
 public enum ChatableSlashCatalog {
+    public static let goalCommand = ChatableSlashCommand(
+        command: "/goal",
+        subtitle: "Poursuivre jusqu’à validation complète des critères",
+        symbol: "target",
+        action: .goal
+    )
+
     public static let builtInCommands: [ChatableSlashCommand] = [
         ChatableSlashCommand(command: "/compact", subtitle: "Résumer et compacter le contexte", symbol: "arrow.down.right.and.arrow.up.left", action: .compact),
         ChatableSlashCommand(command: "/plan", subtitle: "Demander un plan avant d’implémenter", symbol: "list.bullet.clipboard", action: .plan),
@@ -213,8 +221,15 @@ public enum ChatableSlashCatalog {
         ChatableSlashCommand(command: "/terminal", subtitle: "Reprendre dans un terminal", symbol: "terminal", action: .openTerminal),
     ]
 
-    public static func discoverAll(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ChatableSlashCommand] {
-        var result = builtInCommands
+    public static func builtInCommands(for mode: ChatableMode) -> [ChatableSlashCommand] {
+        mode == .cto ? [goalCommand] + builtInCommands : builtInCommands
+    }
+
+    public static func discoverAll(
+        mode: ChatableMode = .direct,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [ChatableSlashCommand] {
+        var result = builtInCommands(for: mode)
         var seen = Set(result.map { $0.command.lowercased() })
 
         let skillRoots: [URL] = [

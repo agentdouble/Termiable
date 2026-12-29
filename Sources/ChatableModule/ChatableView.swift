@@ -165,6 +165,7 @@ public final class ChatableView: NSView {
     private var isPopulatingPopup = false
     private var appearanceObservation: NSKeyValueObservation?
     private var ctoSystemPromptSentForAgents: Set<SessionAgent> = []
+    private var ctoGoalModeActive = false
     private var pendingCTOWorkerCompletions: [CTOWorkerRecord] = []
     private var ctoCompletionDebounceWork: DispatchWorkItem?
     private var ctoLastRunningCount = 0
@@ -189,6 +190,7 @@ public final class ChatableView: NSView {
         self.connection = connection
         self.transcriptStore = transcriptStore
         self.agentClient = agentClient
+        self.slashCommands = ChatableSlashCatalog.builtInCommands(for: state.mode)
         folderBadge = ChatHeaderPill(symbol: connection == nil ? "folder" : MachinePresentation.remoteSymbol)
         super.init(frame: .zero)
         setAccessibilityRole(.group)
@@ -535,6 +537,17 @@ public final class ChatableView: NSView {
         let expandedPrompt = expandSlashPromptIfNeeded(trimmed)
         let dispatchedPrompt: String
         if state.mode == .cto {
+            let parsedGoal = CTOGoalCommand.parse(trimmed)
+            let isGoalTurn = parsedGoal.isGoal
+            ctoGoalModeActive = isGoalTurn
+            let promptBodyForCTO: String
+            if isGoalTurn {
+                promptBodyForCTO = parsedGoal.body.isEmpty
+                    ? "Applique le mode Goal à l’objectif courant."
+                    : parsedGoal.body
+            } else {
+                promptBodyForCTO = expandedPrompt
+            }
             if ctoProjects.isEmpty && connection == nil && !state.ctoProjectsOnly {
                 ctoProjects = CTOScopeResolver.discoverLocalProjects(in: state.directory)
             }
@@ -546,7 +559,7 @@ public final class ChatableView: NSView {
             ctoSystemPromptSentForAgents.insert(state.agent)
             let peekabooStatus = state.screenAccessMode == .off ? nil : CTOPeekabooStatus.inspect()
             dispatchedPrompt = CTOPromptBuilder.wrapUserPrompt(
-                expandedPrompt,
+                promptBodyForCTO,
                 tabID: state.id,
                 rootDirectory: state.directory,
                 projects: ctoProjects,
@@ -558,6 +571,7 @@ public final class ChatableView: NSView {
                 orchestrationGuide: ctoOrchestrationGuide,
                 voiceMode: isVoiceModeActive,
                 detailedReplies: state.ctoDetailedReplies,
+                goalMode: isGoalTurn,
                 screenAccessMode: state.screenAccessMode,
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: state.ctoComputerUseSettings,
@@ -713,6 +727,7 @@ public final class ChatableView: NSView {
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
         ctoSystemPromptSentForAgents.removeAll()
+        ctoGoalModeActive = false
         state.agent = archived.agent
         state.conversationIDs = archived.conversationIDs
         state.title = archived.title
@@ -1802,8 +1817,9 @@ public final class ChatableView: NSView {
     // MARK: - Autocomplete (@files, /commands) & Prompt Recall (↑/↓)
 
     private func loadSlashCatalogAsync() {
+        let mode = state.mode
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let all = ChatableSlashCatalog.discoverAll()
+            let all = ChatableSlashCatalog.discoverAll(mode: mode)
             DispatchQueue.main.async {
                 self?.slashCommands = all
             }
@@ -1901,6 +1917,9 @@ public final class ChatableView: NSView {
 
         case .slash(let cmd):
             switch cmd.action {
+            case .goal:
+                setInputTextProgrammatically("/goal ")
+                focus()
             case .newConversation:
                 setInputTextProgrammatically("")
                 resetTapped()
@@ -2268,6 +2287,7 @@ public final class ChatableView: NSView {
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
         ctoSystemPromptSentForAgents.removeAll()
+        ctoGoalModeActive = false
         ctoCompletionDebounceWork?.cancel()
         ctoCompletionDebounceWork = nil
         pendingCTOWorkerCompletions.removeAll()
@@ -2467,6 +2487,7 @@ public final class ChatableView: NSView {
             tabID: state.id,
             voiceMode: isVoiceModeActive,
             detailedReplies: state.ctoDetailedReplies,
+            goalMode: ctoGoalModeActive,
             workerDirective: ctoWorkerDirective
         )
 
@@ -2822,12 +2843,18 @@ public final class ChatableView: NSView {
         engine.onPhaseChanged = { [weak self, weak engine] phase in
             guard let self, let engine else { return }
             self.ctoVoiceBar.update(phase: phase, isMuted: engine.isMuted)
+            self.ctoVoiceBar.updateIntent(engine.activeDictationIntent)
             self.ctoVoiceBar.isHidden = !CTOVoiceBarView.shouldBeVisible(for: phase)
+            self.voiceOverlay?.updateDictationIntent(engine.activeDictationIntent)
             self.voiceOverlay?.update(phase: phase, isMuted: engine.isMuted)
             if !phase.isActive {
                 self.voiceOverlay?.hide()
             }
             self.updateVoiceButtonAppearance()
+        }
+        engine.onDictationIntentChanged = { [weak self] intent in
+            self?.ctoVoiceBar.updateIntent(intent)
+            self?.voiceOverlay?.updateDictationIntent(intent)
         }
         engine.onLiveTranscriptChanged = { [weak self] text in
             self?.ctoVoiceBar.updateTranscript(text)
@@ -2844,6 +2871,20 @@ public final class ChatableView: NSView {
         engine.onUtteranceReady = { [weak self] spokenText in
             guard let self else { return }
             self.submit(prompt: spokenText)
+        }
+        engine.onIntentDraftReadyForReview = { [weak self] draftText, mode, intent in
+            guard let self else { return }
+            if self.voiceEngine?.preferences.showFloatingOverlay != false {
+                let overlay = self.voiceOverlay ?? self.makeVoiceOverlay()
+                self.voiceOverlay = overlay
+                overlay.presentEditableDraft(draftText, mode: mode, intent: intent)
+                self.updateVoiceButtonAppearance()
+            } else if mode == .manual {
+                self.setInputTextProgrammatically(CTOVoiceEngine.formattedUtterance(draftText, intent: intent))
+                self.focus()
+            } else {
+                self.submit(prompt: CTOVoiceEngine.formattedUtterance(draftText, intent: intent))
+            }
         }
         engine.onDraftReadyForReview = { [weak self] draftText, mode in
             guard let self else { return }

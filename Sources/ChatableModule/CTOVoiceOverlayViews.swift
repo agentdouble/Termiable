@@ -150,6 +150,81 @@ final class CTOVoicePhaseIconView: NSView {
     }
 }
 
+/// Compact pill badge shown on the floating voice overlay, composer voice bar, and `/goal` user bubbles.
+final class CTOVoiceGoalBadgeView: NSView {
+    private let iconView = NSImageView()
+    private let label: NSTextField
+    private static let badgeHeight: CGFloat = 20
+    private static let leadingPadding: CGFloat = 6
+    private static let trailingPadding: CGFloat = 7
+    private static let spacing: CGFloat = 4
+    private static let iconSize: CGFloat = 12
+
+    init(title: String = "Goal", frame: NSRect = .zero) {
+        self.label = WorkspaceTheme.label(title, size: 11, color: WorkspaceTheme.accent, weight: .semibold)
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel("Mode Goal")
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+
+        iconView.imageScaling = .scaleNone
+        addSubview(iconView)
+        addSubview(label)
+
+        refreshAppearance()
+        self.frame.size = intrinsicContentSize
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var mouseDownCanMoveWindow: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+
+    override var intrinsicContentSize: NSSize {
+        let labelSize = label.fittingSize
+        let width = ceil(Self.leadingPadding + Self.iconSize + Self.spacing + labelSize.width + Self.trailingPadding)
+        return NSSize(width: width, height: Self.badgeHeight)
+    }
+
+    override var fittingSize: NSSize { intrinsicContentSize }
+
+    override func layout() {
+        super.layout()
+        let labelSize = label.fittingSize
+        iconView.frame = NSRect(
+            x: Self.leadingPadding,
+            y: floor((bounds.height - Self.iconSize) / 2),
+            width: Self.iconSize,
+            height: Self.iconSize
+        )
+        label.frame = NSRect(
+            x: Self.leadingPadding + Self.iconSize + Self.spacing,
+            y: floor((bounds.height - labelSize.height) / 2),
+            width: ceil(labelSize.width),
+            height: ceil(labelSize.height)
+        )
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
+
+    func refreshAppearance() {
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.accent.withAlphaComponent(0.18))
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.accent.withAlphaComponent(0.42))
+        iconView.image = WorkspaceTheme.symbol("target", size: 10, weight: .semibold, color: WorkspaceTheme.accent)
+        label.textColor = WorkspaceTheme.accent
+        needsLayout = true
+    }
+}
+
 final class CTOVoiceOverlayTextView: NSTextView {
     var onClickToEdit: (() -> Void)?
 

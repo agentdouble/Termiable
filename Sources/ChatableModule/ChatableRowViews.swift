@@ -101,10 +101,22 @@ final class ChatableMessageRowView: NSView {
 
         let cleanedText = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanedText.isEmpty {
-            let label = ChatableUserMessageLabel(text: cleanedText)
-            label.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
-            contentStack.addArrangedSubview(label)
-            wrappingLabels.append((label, { $0 * Self.bubbleShare - Self.bubblePadding * 2 }))
+            let parsedGoal = CTOGoalCommand.parse(cleanedText)
+            if parsedGoal.isGoal {
+                let badge = Self.makeGoalBadgeView()
+                contentStack.addArrangedSubview(badge)
+                if !parsedGoal.body.isEmpty {
+                    let label = ChatableUserMessageLabel(text: parsedGoal.body)
+                    label.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
+                    contentStack.addArrangedSubview(label)
+                    wrappingLabels.append((label, { $0 * Self.bubbleShare - Self.bubblePadding * 2 }))
+                }
+            } else {
+                let label = ChatableUserMessageLabel(text: cleanedText)
+                label.onOpenURL = { [weak self] url in self?.onOpenURL?(url) }
+                contentStack.addArrangedSubview(label)
+                wrappingLabels.append((label, { $0 * Self.bubbleShare - Self.bubblePadding * 2 }))
+            }
         }
 
         bubble.addSubview(contentStack)
@@ -121,6 +133,13 @@ final class ChatableMessageRowView: NSView {
             bubble.topAnchor.constraint(equalTo: topAnchor),
             bubble.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+    }
+
+    private static func makeGoalBadgeView() -> NSView {
+        let pill = CTOVoiceGoalBadgeView(title: "/goal")
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pill.setAccessibilityIdentifier("chatable.userBubble.goalBadge")
+        return pill
     }
 
     private func buildAssistantLayout(

@@ -206,6 +206,9 @@ final class WorkspaceController: NSSplitViewController {
             self?.sidebar.apply(preferences)
             self?.rail.showsUsage = preferences.showsUsage
         }
+        settings.onCTOVoicePreferencesChanged = { preferences in
+            CTOVoiceEngine.broadcastPreferences(preferences)
+        }
         sidebar.onSelectAgent = { [weak self] sessionID, paneID in
             self?.openAgentPane(sessionID: sessionID, paneID: paneID)
         }

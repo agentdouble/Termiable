@@ -543,9 +543,11 @@ final class CTOVoiceBarView: NSView {
     var onInterruptSpeech: (() -> Void)?
 
     let levelMeter = CTOVoiceLevelMeterView()
+    let goalBadge = CTOVoiceGoalBadgeView()
     let transcriptLabel = WorkspaceTheme.label("", size: 13, color: WorkspaceTheme.text, weight: .regular)
     let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", symbolSize: 11)
     private var currentPhase: CTOVoicePhase = .off
+    private var currentIntent: CTOVoiceDictationIntent = .standard
 
     static func shouldBeVisible(for phase: CTOVoicePhase) -> Bool {
         switch phase {
@@ -563,12 +565,16 @@ final class CTOVoiceBarView: NSView {
         transcriptLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         transcriptLabel.isHidden = true
 
+        goalBadge.translatesAutoresizingMaskIntoConstraints = false
+        goalBadge.isHidden = true
+        goalBadge.setAccessibilityIdentifier("chatable.voice.bar.goalBadge")
+
         interruptButton.target = self
         interruptButton.action = #selector(interruptTapped)
         interruptButton.isHidden = true
         interruptButton.setAccessibilityIdentifier("chatable.voice.interrupt")
 
-        let leftStack = NSStackView(views: [levelMeter, transcriptLabel])
+        let leftStack = NSStackView(views: [levelMeter, goalBadge, transcriptLabel])
         leftStack.orientation = .horizontal
         leftStack.alignment = .centerY
         leftStack.spacing = 10
@@ -614,7 +620,24 @@ final class CTOVoiceBarView: NSView {
         if phase != .assistantSpeaking {
             levelMeter.update(level: 0)
         }
+        syncGoalBadge()
         setAccessibilityLabel(phase.displayLabel)
+    }
+
+    func updateIntent(_ intent: CTOVoiceDictationIntent) {
+        currentIntent = intent
+        syncGoalBadge()
+    }
+
+    private func syncGoalBadge() {
+        let activeDictation: Bool
+        switch currentPhase {
+        case .userSpeaking, .dictationLocked, .transcribing:
+            activeDictation = true
+        default:
+            activeDictation = false
+        }
+        goalBadge.isHidden = !(activeDictation && currentIntent == .goal)
     }
 
     func updateTranscript(_ text: String) {
@@ -676,7 +699,7 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     var onKeyCaptureActiveChanged: ((Bool) -> Void)?
     var onPreviewVoice: (() -> Void)?
     var canPreviewVoice = false
-    static let preferredSize = NSSize(width: 390, height: 442)
+    static let preferredSize = NSSize(width: 390, height: 488)
     var onInstallRuntime: ((@escaping @Sendable (String) -> Void, @escaping @Sendable (Bool, String) -> Void) -> Void)?
 
     private var preferences: CTOVoicePreferences
@@ -684,6 +707,9 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
 
     private let triggerPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let keyBindButton = WorkspaceButton("", emphasized: false)
+    private let goalKeyBindButton = WorkspaceButton("", emphasized: false)
+    private let clearGoalKeyButton = WorkspaceButton(symbol: "xmark", help: "Effacer le raccourci Mode Goal", symbolSize: 10)
+    private let shortcutConflictLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.attention, weight: .regular)
     private let doubleTapCheckbox = NSButton(checkboxWithTitle: "Double-appui pour dicter sans maintenir la touche", target: nil, action: nil)
     private let reviewPopup = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let overlayCheckbox = NSButton(checkboxWithTitle: "Afficher l’overlay flottant sur tout l’écran", target: nil, action: nil)
@@ -695,7 +721,8 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
     private let vocabField = NSTextField()
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .regular)
     private let installButton = WorkspaceButton("Installer le moteur local", emphasized: false)
-    private var isCapturingKey = false
+    private var capturingTarget: CTOVoiceShortcutKind?
+    private var captureSession = CTOVoiceKeyCaptureSession()
     private var captureMonitor: Any?
 
     init(preferences: CTOVoicePreferences, capabilities: CTOVoiceCapabilities) {
@@ -730,8 +757,23 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         triggerPopup.action = #selector(changed)
 
         keyBindButton.target = self
-        keyBindButton.action = #selector(toggleKeyCaptureTapped)
+        keyBindButton.action = #selector(toggleStandardKeyCaptureTapped)
         keyBindButton.toolTip = "Cliquez puis appuyez sur la touche à maintenir pour parler (ex. Option droite, Fn, F5…)"
+        keyBindButton.setAccessibilityIdentifier("chatable.voice.standardKeyBind")
+
+        goalKeyBindButton.target = self
+        goalKeyBindButton.action = #selector(toggleGoalKeyCaptureTapped)
+        goalKeyBindButton.toolTip = "Cliquez puis appuyez sur la touche ou combinaison pour dicter directement en mode /goal"
+        goalKeyBindButton.setAccessibilityIdentifier("chatable.voice.goalKeyBind")
+
+        clearGoalKeyButton.target = self
+        clearGoalKeyButton.action = #selector(clearGoalKeyTapped)
+        clearGoalKeyButton.setAccessibilityIdentifier("chatable.voice.goalKeyClear")
+
+        shortcutConflictLabel.maximumNumberOfLines = 2
+        shortcutConflictLabel.lineBreakMode = .byWordWrapping
+        shortcutConflictLabel.isHidden = true
+        shortcutConflictLabel.setAccessibilityIdentifier("chatable.voice.shortcutConflict")
 
         doubleTapCheckbox.target = self
         doubleTapCheckbox.action = #selector(changed)
@@ -791,6 +833,8 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
             title,
             row("Déclenchement", triggerPopup),
             row("Touche PTT", keyBindButton),
+            row("Touche Goal", goalKeyBindButton, clearGoalKeyButton),
+            shortcutConflictLabel,
             doubleTapCheckbox,
             row("Envoi dictée", reviewPopup),
             overlayCheckbox,
@@ -906,7 +950,11 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         keyBindButton.isEnabled = isPTT
         doubleTapCheckbox.isEnabled = isPTT
         doubleTapCheckbox.state = preferences.doubleTapToLock ? .on : .off
-        keyBindButton.title = isCapturingKey ? "Appuyez sur une touche…" : preferences.pushToTalkKey.displayLabel
+        keyBindButton.title = capturingTarget == .standard ? "Appuyez sur une touche…" : preferences.pushToTalkKey.displayLabel
+        keyBindButton.emphasized = capturingTarget == .standard
+        goalKeyBindButton.title = capturingTarget == .goal ? "Appuyez sur une touche…" : (preferences.goalPushToTalkKey?.displayLabel ?? "Non défini")
+        goalKeyBindButton.emphasized = capturingTarget == .goal
+        clearGoalKeyButton.isHidden = preferences.goalPushToTalkKey == nil
         silencePopup.isEnabled = !isPTT
 
         var parts: [String] = []
@@ -922,30 +970,59 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
         onPreferencesChanged?(preferences)
     }
 
-    @objc private func toggleKeyCaptureTapped() {
-        if isCapturingKey {
+    @objc private func toggleStandardKeyCaptureTapped() {
+        toggleKeyCapture(for: .standard)
+    }
+
+    @objc private func toggleGoalKeyCaptureTapped() {
+        toggleKeyCapture(for: .goal)
+    }
+
+    @objc private func clearGoalKeyTapped() {
+        stopKeyCapture()
+        shortcutConflictLabel.stringValue = ""
+        shortcutConflictLabel.isHidden = true
+        preferences.goalPushToTalkKey = nil
+        onPreferencesChanged?(preferences)
+        syncControls()
+    }
+
+    private func toggleKeyCapture(for target: CTOVoiceShortcutKind) {
+        if capturingTarget == target {
             stopKeyCapture()
             syncControls()
             return
         }
-        isCapturingKey = true
+        stopKeyCapture()
+        shortcutConflictLabel.stringValue = ""
+        shortcutConflictLabel.isHidden = true
+        capturingTarget = target
+        captureSession.reset()
         onKeyCaptureActiveChanged?(true)
         syncControls()
         captureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
-            guard let self, self.isCapturingKey else { return event }
-            if event.type == .keyDown && event.keyCode == 53 {
+            guard let self, let activeTarget = self.capturingTarget else { return event }
+            switch self.captureSession.process(event) {
+            case .none:
+                return event.type == .keyDown ? nil : event
+            case .cancelled:
                 self.stopKeyCapture()
                 self.syncControls()
                 return nil
-            }
-            if let captured = CTOVoiceKeyBinding.capture(from: event) {
-                self.preferences.pushToTalkKey = captured
+            case .captured(let captured):
+                if let conflict = self.preferences.shortcutConflict(for: captured, kind: activeTarget) {
+                    self.shortcutConflictLabel.stringValue = "\(captured.displayLabel) est déjà utilisé par \(conflict)."
+                    self.shortcutConflictLabel.isHidden = false
+                    return event.type == .keyDown ? nil : event
+                }
+                self.shortcutConflictLabel.stringValue = ""
+                self.shortcutConflictLabel.isHidden = true
+                self.preferences.setShortcut(captured, for: activeTarget)
                 self.stopKeyCapture()
                 self.onPreferencesChanged?(self.preferences)
                 self.syncControls()
                 return event.type == .keyDown ? nil : event
             }
-            return event
         }
     }
 
@@ -954,8 +1031,9 @@ final class CTOVoiceSettingsController: NSViewController, NSTextFieldDelegate {
             NSEvent.removeMonitor(monitor)
             captureMonitor = nil
         }
-        if isCapturingKey {
-            isCapturingKey = false
+        captureSession.reset()
+        if capturingTarget != nil {
+            capturingTarget = nil
             onKeyCaptureActiveChanged?(false)
         }
     }

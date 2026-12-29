@@ -8,6 +8,7 @@ import Speech
 /// Everything runs on the main queue except the audio tap and the voice detector, which share `lock`.
 public final class CTOVoiceEngine: @unchecked Sendable {
     public var onPhaseChanged: ((CTOVoicePhase) -> Void)?
+    public var onDictationIntentChanged: ((CTOVoiceDictationIntent) -> Void)?
     public var onLiveTranscriptChanged: ((String) -> Void)?
     public var onAudioLevelChanged: ((Float) -> Void)?
     public var onSpeechLevelChanged: ((Float) -> Void)?
@@ -15,6 +16,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     public var onUtteranceReady: ((String) -> Void)?
     /// Fired when a finalized utterance is ready for optional user editing (in `.autoGrace` or `.manual` review mode).
     public var onDraftReadyForReview: ((String, CTOVoiceReviewMode) -> Void)?
+    /// Intent-aware review callback used by CTO views to display a Goal badge while editing the draft.
+    public var onIntentDraftReadyForReview: ((String, CTOVoiceReviewMode, CTOVoiceDictationIntent) -> Void)?
     /// Project names, worker names and SSH machines, to recognize them inside French sentences.
     public var dynamicVocabularyTerms: [String] = []
 
@@ -25,12 +28,39 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             DispatchQueue.main.async { [weak self, phase] in self?.onPhaseChanged?(phase) }
         }
     }
+    public private(set) var activeDictationIntent: CTOVoiceDictationIntent = .standard {
+        didSet {
+            guard oldValue != activeDictationIntent else { return }
+            DispatchQueue.main.async { [weak self, activeDictationIntent] in
+                self?.onDictationIntentChanged?(activeDictationIntent)
+            }
+        }
+    }
     public private(set) var capabilities = CTOVoiceCapabilities(appleSpeechAvailable: CTOVoiceDaemonClient.isAppleSpeechSupported())
     public private(set) var isMuted = false
     public private(set) var isCTOThinking = false
     private var gesture: CTOPushToTalkGesture
+    /// Intent of the currently active Push-to-Talk gesture (standard vs Goal shortcut).
+    private var activeGestureIntent: CTOVoiceDictationIntent?
+    /// Intent to use for the next recording started by `perform(.start)`.
+    private var pendingGestureIntent: CTOVoiceDictationIntent = .standard
     /// Temporarily pauses Push-to-Talk hotkey handling while the user types or binds a new key.
     public var isSuspendingHotkeys = false
+
+    public static func broadcastPreferences(_ preferences: CTOVoicePreferences) {
+        CTODictationRouter.shared.broadcastPreferences(preferences)
+    }
+
+    public static func setGlobalHotkeysSuspended(_ suspended: Bool) {
+        CTODictationRouter.shared.setHotkeysSuspended(suspended)
+    }
+
+    public static func formattedUtterance(_ text: String, intent: CTOVoiceDictationIntent) -> String {
+        switch intent {
+        case .standard: return text
+        case .goal: return CTOGoalCommand.prefixedPrompt(text)
+        }
+    }
 
     /// The dictated text is on screen and leaves by itself in a moment: its answer comes first, not another voice.
     public var isDraftAboutToBeSent = false {
@@ -53,6 +83,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     /// One sentence spoken by the user, with its own recognizer. Its audio and text never outlive it.
     private final class Utterance {
         var samples: [Int16]
+        let intent: CTOVoiceDictationIntent
         var transcriber: CTOLiveTranscriber?
         var maximumSamples = CTOVoiceEngine.maxUtteranceSamples
         let startedAt = ProcessInfo.processInfo.systemUptime
@@ -60,7 +91,10 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         /// Nothing more is recorded after that.
         var deadline: TimeInterval { startedAt + Double(maximumSamples) / Double(CTOVoiceEngine.sampleRate) }
 
-        init(samples: [Int16]) { self.samples = samples }
+        init(samples: [Int16], intent: CTOVoiceDictationIntent = .standard) {
+            self.samples = samples
+            self.intent = intent
+        }
     }
 
     private static let sampleRate = 16_000
@@ -115,6 +149,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private var microphoneLevel: Float = 0
 
     private var transcriptionsInProgress = 0
+    private var goalTranscriptionsInProgress = 0
     private var transcriptionDeadline: TimeInterval = 0
     private var draftDeadline: TimeInterval = 0
     /// Replaces speech recognition in tests.
@@ -166,7 +201,11 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         session += 1
         isMuted = false
         gesture.reset()
+        activeGestureIntent = nil
+        pendingGestureIntent = .standard
         transcriptionsInProgress = 0
+        goalTranscriptionsInProgress = 0
+        activeDictationIntent = .standard
         daemonRestarts = 0
         speechFloor.join(speakerID, output: speechOutput) { [weak self] in self?.handleSpeechFloor($0) }
         phase = .starting("Préparation du micro…")
@@ -183,6 +222,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         case .preferences(let updated):
             adopt(updated)
             onPreferencesAdopted?()
+        case .hotkeysSuspended(let suspended):
+            isSuspendingHotkeys = suspended
         }
     }
 
@@ -204,9 +245,13 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             mustHearSilenceFirst = false
         }
         gesture.reset()
+        activeGestureIntent = nil
+        pendingGestureIntent = .standard
         isMuted = false
         isCTOThinking = false
         transcriptionsInProgress = 0
+        goalTranscriptionsInProgress = 0
+        activeDictationIntent = .standard
         smoothedSpeechLevel = 0
         phase = .off
         DispatchQueue.main.async { [weak self] in
@@ -229,9 +274,13 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         lock.withLock { vadMachine.silenceDuration = updated.silenceDuration }
         gesture.isDoubleTapEnabled = updated.doubleTapToLock
         guard phase.isActive else { return }
-        if updated.triggerMode != previous.triggerMode || updated.pushToTalkKey != previous.pushToTalkKey
+        if updated.triggerMode != previous.triggerMode
+            || updated.pushToTalkKey != previous.pushToTalkKey
+            || updated.goalPushToTalkKey != previous.goalPushToTalkKey
             || updated.doubleTapToLock != previous.doubleTapToLock {
             gesture.reset()
+            activeGestureIntent = nil
+            pendingGestureIntent = .standard
             discardRecording()
             refreshKeyMonitors()
             refreshIdlePhase()
@@ -263,6 +312,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         isMuted.toggle()
         if isMuted {
             gesture.reset()
+            activeGestureIntent = nil
+            pendingGestureIntent = .standard
             discardRecording()
             onLiveTranscriptChanged?("")
         }
@@ -273,7 +324,17 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         guard phase.isActive else { return }
         holdSpeechWhileDictating()
         reportActivity()
-        let isRecording = lock.withLock { recording != nil }
+        let activeRecording = lock.withLock { recording }
+        let isRecording = activeRecording != nil
+        if let activeRecording {
+            activeDictationIntent = activeRecording.intent
+        } else if goalTranscriptionsInProgress > 0 {
+            activeDictationIntent = .goal
+        } else if gesture.isRecording, let activeGestureIntent {
+            activeDictationIntent = activeGestureIntent
+        } else {
+            activeDictationIntent = .standard
+        }
         if isMuted {
             phase = .muted
         } else if gesture.isLocked {
@@ -416,22 +477,28 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     /// Returns whether the press is meant for this tab, even when it cannot record.
     @discardableResult
-    func pressPushToTalk(at time: TimeInterval) -> Bool {
+    func pressPushToTalk(at time: TimeInterval, intent: CTOVoiceDictationIntent = .standard) -> Bool {
         guard dictationRouter.recipient(forPressAt: time) == speakerID || gesture.isRecording else { return false }
         if !gesture.isRecording {
             guard phase.isActive, !isMuted else { return true }
             if case .error = phase { return true }
+            activeGestureIntent = intent
         }
+        pendingGestureIntent = activeGestureIntent ?? intent
         perform(gesture.press(at: time))
+        if !gesture.isRecording { activeGestureIntent = nil }
         return true
     }
 
-    func releasePushToTalk(at time: TimeInterval) { perform(gesture.release(at: time)) }
+    func releasePushToTalk(at time: TimeInterval) {
+        perform(gesture.release(at: time))
+        if !gesture.isRecording { activeGestureIntent = nil }
+    }
 
     private func perform(_ actions: [CTOPushToTalkGesture.Action]) {
         for action in actions {
             switch action {
-            case .start: startDictation()
+            case .start: startDictation(intent: pendingGestureIntent)
             case .lock:
                 lock.withLock { recording?.maximumSamples = Self.maxLockedSamples }
                 refreshIdlePhase()
@@ -453,17 +520,19 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
                 guard let self, self.gesture.deadline == deadline else { return }
                 self.perform(self.gesture.expire(at: ProcessInfo.processInfo.systemUptime))
+                if !self.gesture.isRecording { self.activeGestureIntent = nil }
             }
         }
     }
 
-    private func startDictation() {
+    private func startDictation(intent: CTOVoiceDictationIntent = .standard) {
         // Pressed again before the end of the previous tail: that sentence is complete.
         finishRecording()
         // The voice stops before the recording starts, so that it is not part of it.
         speechFloor.hold(until: ProcessInfo.processInfo.systemUptime + Self.releaseTail, by: speakerID)
-        guard lock.withLock({ startRecordingLocked() }) else {
+        guard lock.withLock({ startRecordingLocked(intent: intent) }) else {
             gesture.reset()
+            activeGestureIntent = nil
             return refreshIdlePhase()
         }
         attachTranscriber()
@@ -483,7 +552,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     private func refreshKeyMonitors() {
         removeKeyMonitors()
-        guard phase.isActive, preferences.triggerMode == .pushToTalk else { return }
+        guard phase.isActive, preferences.triggerMode == .pushToTalk || preferences.goalPushToTalkKey != nil else { return }
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp]
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             self?.handlePushToTalkKeyEvent(event) == true ? nil : event
@@ -499,39 +568,103 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         globalKeyMonitor = nil
     }
 
+    private func activeShortcutBinding() -> CTOVoiceKeyBinding? {
+        switch activeGestureIntent {
+        case .goal:
+            return preferences.goalPushToTalkKey
+        case .standard:
+            return preferences.triggerMode == .pushToTalk ? preferences.pushToTalkKey : nil
+        case nil:
+            return nil
+        }
+    }
+
     /// Returns whether the event belongs to the voice mode and must not reach the focused view.
     @discardableResult
-    private func handlePushToTalkKeyEvent(_ event: NSEvent) -> Bool {
-        guard phase.isActive, preferences.triggerMode == .pushToTalk, !isSuspendingHotkeys else { return false }
+    func handlePushToTalkKeyEvent(_ event: NSEvent) -> Bool {
+        let standardBinding: CTOVoiceKeyBinding? = preferences.triggerMode == .pushToTalk ? preferences.pushToTalkKey : nil
+        let goalBinding = preferences.goalPushToTalkKey
+        guard phase.isActive, standardBinding != nil || goalBinding != nil, !isSuspendingHotkeys else { return false }
         // The user is correcting a draft, maybe the one of another tab: keys are for typing.
         if NSApp.keyWindow is CTOVoiceFloatingPanel, !gesture.isRecording { return false }
-        let binding = preferences.pushToTalkKey
+
         switch event.type {
         case .flagsChanged:
-            switch binding.transitionForFlagsChanged(keyCode: event.keyCode, flags: event.modifierFlags) {
-            case .pressed: pressPushToTalk(at: event.timestamp)
-            case .released: releasePushToTalk(at: event.timestamp)
-            case .none: break
+            if let active = activeShortcutBinding(), let activeIntent = activeGestureIntent {
+                switch active.transitionForFlagsChanged(keyCode: event.keyCode, flags: event.modifierFlags) {
+                case .pressed: pressPushToTalk(at: event.timestamp, intent: activeIntent)
+                case .released: releasePushToTalk(at: event.timestamp)
+                case .none: break
+                }
+                return false
+            }
+            if let goalBinding {
+                switch goalBinding.transitionForFlagsChanged(keyCode: event.keyCode, flags: event.modifierFlags) {
+                case .pressed:
+                    pressPushToTalk(at: event.timestamp, intent: .goal)
+                    return false
+                case .released:
+                    releasePushToTalk(at: event.timestamp)
+                    return false
+                case .none:
+                    break
+                }
+            }
+            if let standardBinding {
+                switch standardBinding.transitionForFlagsChanged(keyCode: event.keyCode, flags: event.modifierFlags) {
+                case .pressed: pressPushToTalk(at: event.timestamp, intent: .standard)
+                case .released: releasePushToTalk(at: event.timestamp)
+                case .none: break
+                }
             }
             return false // never swallow modifiers
+
         case .keyDown:
             if event.keyCode == 53, gesture.isHolding {
                 perform(gesture.interruptPress())
+                if !gesture.isRecording { activeGestureIntent = nil }
                 return true
             }
-            if binding.matchesKeyDown(keyCode: event.keyCode, flags: event.modifierFlags, isRepeat: event.isARepeat) {
-                return pressPushToTalk(at: event.timestamp)
+            // Check explicit key-combination bindings before interrupting a modifier-only hold
+            // so e.g. `⌥ G` (Goal) cleanly takes over if `Option droite` (standard) started first.
+            if let goalBinding,
+               goalBinding.matchesKeyDown(keyCode: event.keyCode, flags: event.modifierFlags, isRepeat: event.isARepeat) {
+                if gesture.isHolding, activeGestureIntent == .standard, standardBinding?.isModifierOnly == true {
+                    perform(gesture.interruptPress())
+                    activeGestureIntent = nil
+                }
+                if activeGestureIntent == nil || activeGestureIntent == .goal {
+                    return pressPushToTalk(at: event.timestamp, intent: .goal)
+                }
             }
-            if binding.isModifierOnly {
-                // The modifier is being used for a shortcut or a special character, not to speak.
-                perform(gesture.interruptPress())
-                return false
+            if let standardBinding,
+               standardBinding.matchesKeyDown(keyCode: event.keyCode, flags: event.modifierFlags, isRepeat: event.isARepeat) {
+                if gesture.isHolding, activeGestureIntent == .goal, goalBinding?.isModifierOnly == true {
+                    perform(gesture.interruptPress())
+                    activeGestureIntent = nil
+                }
+                if activeGestureIntent == nil || activeGestureIntent == .standard {
+                    return pressPushToTalk(at: event.timestamp, intent: .standard)
+                }
             }
-            return gesture.isKeyDown && event.keyCode == binding.keyCode
+            if let active = activeShortcutBinding() {
+                if active.isModifierOnly {
+                    // The modifier is being used for a shortcut or a special character, not to speak.
+                    perform(gesture.interruptPress())
+                    if !gesture.isRecording { activeGestureIntent = nil }
+                    return false
+                }
+                return gesture.isKeyDown && event.keyCode == active.keyCode
+            }
+            return false
+
         case .keyUp:
-            guard binding.matchesKeyUp(keyCode: event.keyCode), gesture.isKeyDown else { return false }
+            guard let active = activeShortcutBinding(),
+                  active.matchesKeyUp(keyCode: event.keyCode),
+                  gesture.isKeyDown else { return false }
             releasePushToTalk(at: event.timestamp)
             return true
+
         default:
             return false
         }
@@ -540,9 +673,9 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     // MARK: - Utterances
 
     /// Fails when another tab is the one listening.
-    private func startRecordingLocked() -> Bool {
+    private func startRecordingLocked(intent: CTOVoiceDictationIntent = .standard) -> Bool {
         guard dictationRouter.begin(by: speakerID) else { return false }
-        recording = Utterance(samples: preRoll)
+        recording = Utterance(samples: preRoll, intent: intent)
         preRoll.removeAll(keepingCapacity: true)
         return true
     }
@@ -581,14 +714,21 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         guard let utterance = takeRecording() else { return }
         utterance.transcriber?.onPartialText = nil
         transcriptionsInProgress += 1
+        if utterance.intent == .goal {
+            goalTranscriptionsInProgress += 1
+        }
         transcriptionDeadline = ProcessInfo.processInfo.systemUptime + Self.maximumTranscriptionDelay
             + Double(utterance.samples.count / Self.sampleRate) / 5
         refreshIdlePhase()
         let current = session
+        let intent = utterance.intent
         transcribe(utterance) { [weak self] text in
             guard let self, self.session == current else { return }
             self.transcriptionsInProgress -= 1
-            self.deliver(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            if intent == .goal {
+                self.goalTranscriptionsInProgress = max(0, self.goalTranscriptionsInProgress - 1)
+            }
+            self.deliver(text.trimmingCharacters(in: .whitespacesAndNewlines), intent: intent)
         }
     }
 
@@ -633,22 +773,26 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         }
     }
 
-    private func deliver(_ text: String) {
+    private func deliver(_ text: String, intent: CTOVoiceDictationIntent) {
         refreshIdlePhase()
         guard phase.isActive, !isMuted, !text.isEmpty else {
             if !gesture.isRecording { onLiveTranscriptChanged?("") }
             return
         }
+        let formatted = Self.formattedUtterance(text, intent: intent)
         // Already speaking again: the previous sentence cannot be reviewed any more, so it goes as it would have.
         let isRecordingAgain = lock.withLock { recording != nil }
         if preferences.reviewMode == .immediate || (isRecordingAgain && preferences.reviewMode == .autoGrace) {
             if !isRecordingAgain { onLiveTranscriptChanged?("") }
-            onUtteranceReady?(text)
-        } else if let onDraftReadyForReview {
+            onUtteranceReady?(formatted)
+        } else if let onIntentDraftReadyForReview {
             onLiveTranscriptChanged?(text)
-            onDraftReadyForReview(text, preferences.reviewMode)
+            onIntentDraftReadyForReview(text, preferences.reviewMode, intent)
+        } else if let onDraftReadyForReview {
+            onLiveTranscriptChanged?(formatted)
+            onDraftReadyForReview(formatted, preferences.reviewMode)
         } else {
-            onUtteranceReady?(text)
+            onUtteranceReady?(formatted)
         }
     }
 
@@ -772,6 +916,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     /// Nothing more can be recorded: what was said before is transcribed, and the dictation is over.
     func failMicrophone(_ message: String) {
         gesture.reset()
+        activeGestureIntent = nil
         finishRecording()
         phase = .error(message)
     }

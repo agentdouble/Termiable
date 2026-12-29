@@ -961,6 +961,20 @@ public enum CTOPromptBuilder {
     Le message vient d’une dictée : si un mot technique semble mal transcrit, déduis-le du contexte ; ne demande une précision que si l’action change vraiment.
     """
 
+    public static let goalModeDirective = """
+    [Mode Goal actif]
+    L’utilisateur a activé le mode Goal : cette demande exige un pilotage approfondi jusqu’à atteinte complète de tous les critères.
+    1. Critères de validation : définis dès le départ des critères de validation concrets, observables et vérifiables qui intègrent explicitement ceux de l’utilisateur ainsi que les contrôles techniques pertinents (compilation, tests, non-régression, rendu ou comportement réel).
+    2. Délégation approfondie aux workers : lance les workers en mode exigeant en inscrivant explicitement dans leur prompt l’objectif, la liste complète des critères de validation, la boucle de vérification complète (implémentation, tests, vérifications réelles) et les preuves attendues (commandes, sorties, liens et/ou captures).
+    3. Boucle de vérification jusqu’à validation : à chaque retour d’un worker, contrôle rigoureusement chaque critère. Tant qu’un critère reste non atteint, non prouvé ou en échec, reprends le worker existant (`cto_worker_send`) ou lance la correction nécessaire sans conclure prématurément.
+    4. Clôture : ne conclus que lorsque tous les critères sont atteints et prouvés (ou signale clairement un blocage réel impossible à lever sans l’utilisateur).
+    """
+
+    public static let goalWorkerCompletionReminder = """
+    [Mode Goal actif]
+    Évalue chaque critère de validation établi pour l’objectif en cours avec des preuves concrètes. Tant qu’un critère n’est pas atteint ou vérifié, reprends le worker (`cto_worker_send`) pour corriger et revérifier avant de conclure.
+    """
+
     public static func responseStyleDirectives(
         detailedReplies: Bool,
         voiceMode: Bool
@@ -988,6 +1002,7 @@ public enum CTOPromptBuilder {
         orchestrationGuide: (filename: String, content: String)? = nil,
         voiceMode: Bool = false,
         detailedReplies: Bool = false,
+        goalMode: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
         peekabooStatus: CTOPeekabooStatus? = nil,
         computerUseSettings: CTOComputerUseSettings? = nil,
@@ -1005,6 +1020,7 @@ public enum CTOPromptBuilder {
                 orchestrationGuide: orchestrationGuide,
                 voiceMode: voiceMode,
                 detailedReplies: detailedReplies,
+                goalMode: goalMode,
                 screenAccessMode: screenAccessMode,
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: computerUseSettings,
@@ -1020,6 +1036,9 @@ public enum CTOPromptBuilder {
 
         var sections: [String] = []
         sections.append(contentsOf: responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode))
+        if goalMode {
+            sections.append(goalModeDirective)
+        }
         sections.append("[Consigne] \(workerDisclosureRule)\n\(workerVerificationProofRule)")
         if !isRemoteSSH, let screenDirective = screenAccessDirective(
             mode: screenAccessMode,
@@ -1063,6 +1082,7 @@ public enum CTOPromptBuilder {
         orchestrationGuide: (filename: String, content: String)? = nil,
         voiceMode: Bool = false,
         detailedReplies: Bool = false,
+        goalMode: Bool = false,
         screenAccessMode: CTOScreenAccessMode = .off,
         peekabooStatus: CTOPeekabooStatus? = nil,
         computerUseSettings: CTOComputerUseSettings? = nil,
@@ -1154,6 +1174,7 @@ public enum CTOPromptBuilder {
             """
         }
         let styleSection = "\n\n" + responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode).joined(separator: "\n\n")
+        let goalSection = goalMode ? "\n\n\(goalModeDirective)" : ""
         let workerSettingsSection = workerDirective.map { "\n\n\($0)" } ?? ""
         let screenSection: String
         if !isRemoteSSH, let dir = screenAccessDirective(
@@ -1188,7 +1209,7 @@ public enum CTOPromptBuilder {
         10. \(workerDisclosureRule)
         11. \(workerVerificationProofRule)
 
-        \(toolingSection)\(workerSettingsSection)\(screenSection)\(styleSection)
+        \(toolingSection)\(workerSettingsSection)\(screenSection)\(styleSection)\(goalSection)
         """
     }
 
@@ -1297,6 +1318,7 @@ public enum CTOPromptBuilder {
         tabID: UUID,
         voiceMode: Bool = false,
         detailedReplies: Bool = false,
+        goalMode: Bool = false,
         workerDirective: String? = nil
     ) -> String {
         let running = allWorkers.filter { $0.status == .running }
@@ -1346,7 +1368,8 @@ public enum CTOPromptBuilder {
         case (true, false):
             closingAction = "Transmets un compte-rendu complet et détaillé à l’utilisateur en relayant les liens cliquables et/ou captures fournis pour tester le résultat. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
         }
-        let closingInstruction = "\(styleBlock)\n\n\(closingAction)"
+        let goalReminder = goalMode ? "\n\n\(goalWorkerCompletionReminder)" : ""
+        let closingInstruction = "\(styleBlock)\(goalReminder)\n\n\(closingAction)"
 
         return """
         [Événement CTO — Fin d’exécution d’agent(s) (tab_id=\(tabID.uuidString))]
