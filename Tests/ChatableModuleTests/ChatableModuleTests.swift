@@ -30,6 +30,72 @@ final class ChatableModuleTests: XCTestCase {
             ChatableAutocompleteParser.activeTrigger(in: "Regarde @Package.sw", caretLocation: 19),
             .file(query: "Package.sw", range: NSRange(location: 8, length: 11))
         )
+        // Start of input, newline, and punctuation boundaries
+        XCTAssertEqual(
+            ChatableAutocompleteParser.activeTrigger(in: "@", caretLocation: 1),
+            .file(query: "", range: NSRange(location: 0, length: 1))
+        )
+        XCTAssertEqual(
+            ChatableAutocompleteParser.activeTrigger(in: "@term", caretLocation: 5),
+            .file(query: "term", range: NSRange(location: 0, length: 5))
+        )
+        XCTAssertEqual(
+            ChatableAutocompleteParser.activeTrigger(in: "Bonjour,\n@for", caretLocation: 13),
+            .file(query: "for", range: NSRange(location: 9, length: 4))
+        )
+        XCTAssertEqual(
+            ChatableAutocompleteParser.activeTrigger(in: "Voir,@bref", caretLocation: 10),
+            .file(query: "bref", range: NSRange(location: 5, length: 5))
+        )
+        XCTAssertEqual(
+            ChatableAutocompleteParser.activeTrigger(in: "(@ter", caretLocation: 5),
+            .file(query: "ter", range: NSRange(location: 1, length: 4))
+        )
+        XCTAssertEqual(
+            ChatableAutocompleteParser.activeTrigger(in: "projet:@mar", caretLocation: 11),
+            .file(query: "mar", range: NSRange(location: 7, length: 4))
+        )
+        // Must not trigger inside emails, identifiers, or repeated '@'
+        XCTAssertNil(ChatableAutocompleteParser.activeTrigger(in: "test@example.com", caretLocation: 16))
+        XCTAssertNil(ChatableAutocompleteParser.activeTrigger(in: "user1@domain", caretLocation: 12))
+        XCTAssertNil(ChatableAutocompleteParser.activeTrigger(in: "foo_@bar", caretLocation: 8))
+        XCTAssertNil(ChatableAutocompleteParser.activeTrigger(in: "@@termia", caretLocation: 8))
+    }
+
+    func testCTOProjectMentionCatalogFiltersRanksAndFormatsMentions() {
+        let radisID = UUID()
+        let agentiaID = UUID()
+        let targets: [CTOScopeTarget] = [
+            CTOScopeTarget(label: "termia", directory: "/Users/jeremy/Projets/termia"),
+            CTOScopeTarget(label: "radis:formable", directory: "/Users/radis/Projets/formable", connectionID: radisID, connectionName: "radis"),
+            CTOScopeTarget(label: "radis:marcelina", directory: "/Users/radis/Projets/marcelina", connectionID: radisID, connectionName: "radis"),
+            CTOScopeTarget(label: "agentia:lumiable", directory: "/home/agentia/Projects/lumiable", connectionID: agentiaID, connectionName: "agentia"),
+            CTOScopeTarget(label: "Mon Projet", directory: "/Users/jeremy/Projets/Mon Projet"),
+        ]
+
+        let projects = ChatableProjectMentionCatalog.projects(targets: targets, projectsOnly: true)
+        XCTAssertEqual(projects.map(\.name), ["termia", "formable", "marcelina", "lumiable", "Mon Projet"])
+        XCTAssertNil(projects[0].machineLabel)
+        XCTAssertEqual(projects[1].machineLabel, "radis")
+        XCTAssertEqual(projects[3].machineLabel, "agentia")
+        XCTAssertEqual(projects[0].mentionToken, "@termia")
+        XCTAssertEqual(projects[1].mentionToken, "@formable")
+        XCTAssertEqual(projects[4].mentionToken, "@\"Mon Projet\"")
+
+        // Empty query preserves enabled project order
+        XCTAssertEqual(ChatableProjectMentionCatalog.filter(projects, query: "").map(\.name), ["termia", "formable", "marcelina", "lumiable", "Mon Projet"])
+
+        // Prefix match on project name
+        XCTAssertEqual(ChatableProjectMentionCatalog.filter(projects, query: "for").map(\.name), ["formable"])
+
+        // Machine name filtering returns remote projects on that machine
+        XCTAssertEqual(ChatableProjectMentionCatalog.filter(projects, query: "rad").map(\.name), ["formable", "marcelina"])
+
+        // Case-insensitive substring match
+        XCTAssertEqual(ChatableProjectMentionCatalog.filter(projects, query: "ABLE").map(\.name), ["formable", "lumiable"])
+
+        // Non-matching query returns empty
+        XCTAssertTrue(ChatableProjectMentionCatalog.filter(projects, query: "zzzz").isEmpty)
     }
 
     func testOrchestratorIsToldNotToDiscloseWorkerAgentModelOrEffort() {
