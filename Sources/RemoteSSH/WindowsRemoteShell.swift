@@ -52,32 +52,64 @@ public enum WindowsRemoteShell {
         return "[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('\(encoded)'))"
     }
 
+    /// Maximum safe Windows command-line length for SSH `exec` requests.
+    /// Win32 `CreateProcessW` caps command lines at 32,767 characters and `cmd.exe`
+    /// (Windows OpenSSH's factory default shell) caps them at 8,191 characters.
+    public static let maxCommandLength = 8_000
+
+    private static let deflateBootstrapPrefix = "$m=[IO.MemoryStream]::new([Convert]::FromBase64String('"
+    private static let deflateBootstrapSuffix = "'));$s=[IO.StreamReader]::new([IO.Compression.DeflateStream]::new($m,[IO.Compression.CompressionMode]::Decompress),[Text.UTF8Encoding]::new($false));$c=$s.ReadToEnd();$s.Close();. ([ScriptBlock]::Create($c))"
+    private static let deflateThresholdChars = 7_000
+
     /// Encodes a PowerShell script as UTF-16LE Base64 for `-EncodedCommand`.
     /// Because Base64 uses only `[A-Za-z0-9+/=]`, this command works identically whether the
     /// remote OpenSSH DefaultShell is `powershell.exe`, `pwsh.exe`, or `cmd.exe`.
+    /// Scripts whose plain `-EncodedCommand` would exceed `deflateThresholdChars` are
+    /// transparently wrapped in a .NET `DeflateStream` bootstrap so they stay well under
+    /// both `cmd.exe`'s 8,191-char limit and Win32 `CreateProcessW`'s 32,767-char limit.
     public static func encodedCommand(
         _ script: String,
         nonInteractive: Bool = true,
         noExit: Bool = false
     ) -> String {
         let fullScript = nonInteractive ? (utf8Header + "\n" + script) : script
-        let utf16LE = encodeUTF16LE(fullScript)
-        let payload = utf16LE.base64EncodedString()
+        let prefix: String
         if noExit {
-            return "powershell.exe -NoLogo -NoExit -EncodedCommand \(payload)"
+            prefix = "powershell.exe -NoLogo -NoExit -EncodedCommand "
+        } else if nonInteractive {
+            prefix = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
+        } else {
+            prefix = "powershell.exe -NoProfile -EncodedCommand "
         }
-        if nonInteractive {
-            return "powershell.exe -NoProfile -NonInteractive -EncodedCommand \(payload)"
+
+        let plainCommand = prefix + encodeUTF16LE(fullScript).base64EncodedString()
+        guard plainCommand.count > deflateThresholdChars,
+              let compressed = try? (Data(fullScript.utf8) as NSData).compressed(using: .zlib) as Data else {
+            return plainCommand
         }
-        return "powershell.exe -NoProfile -EncodedCommand \(payload)"
+        let bootstrap = deflateBootstrapPrefix + compressed.base64EncodedString() + deflateBootstrapSuffix
+        let compressedCommand = prefix + encodeUTF16LE(bootstrap).base64EncodedString()
+        return compressedCommand.count < plainCommand.count ? compressedCommand : plainCommand
     }
 
-    /// Decodes a `powershell.exe ... -EncodedCommand <base64>` string back to its script text.
+    /// Decodes a `powershell.exe ... -EncodedCommand <base64>` string back to its script text,
+    /// transparently inflating compressed `DeflateStream` wrappers when present.
     public static func decodeEncodedCommand(_ command: String) -> String? {
         guard let range = command.range(of: "-EncodedCommand ") else { return nil }
         let base64 = command[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = Data(base64Encoded: base64) else { return nil }
-        return String(data: data, encoding: .utf16LittleEndian)
+        guard let data = Data(base64Encoded: base64),
+              let decoded = String(data: data, encoding: .utf16LittleEndian) else { return nil }
+        if decoded.hasPrefix(deflateBootstrapPrefix), decoded.hasSuffix(deflateBootstrapSuffix) {
+            let start = decoded.index(decoded.startIndex, offsetBy: deflateBootstrapPrefix.count)
+            let end = decoded.index(decoded.endIndex, offsetBy: -deflateBootstrapSuffix.count)
+            let innerB64 = String(decoded[start..<end])
+            guard let compressed = Data(base64Encoded: innerB64),
+                  let inflated = try? (compressed as NSData).decompressed(using: .zlib) as Data else {
+                return decoded
+            }
+            return String(decoding: inflated, as: UTF8.self)
+        }
+        return decoded
     }
 
     /// Probing a Windows host verifies PowerShell responsiveness and returns the computer name.
@@ -261,14 +293,17 @@ public enum WindowsRemoteShell {
     /// Strips PowerShell `#< CLIXML` wrappers from stderr so error messages stay readable.
     public static func cleanStderr(_ stderr: String) -> String {
         let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("#< CLIXML") else { return trimmed }
+        guard let clixmlRange = trimmed.range(of: "#< CLIXML") else { return trimmed }
+        let leading = String(trimmed[..<clixmlRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let xmlPart = String(trimmed[clixmlRange.lowerBound...])
         var extracted: [String] = []
+        if !leading.isEmpty { extracted.append(leading) }
         let pattern = #"<S S="Error">(.*?)</S>"#
         if let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) {
-            let range = NSRange(trimmed.startIndex..., in: trimmed)
-            for match in regex.matches(in: trimmed, options: [], range: range) {
-                if let textRange = Range(match.range(at: 1), in: trimmed) {
-                    let piece = String(trimmed[textRange])
+            let range = NSRange(xmlPart.startIndex..., in: xmlPart)
+            for match in regex.matches(in: xmlPart, options: [], range: range) {
+                if let textRange = Range(match.range(at: 1), in: xmlPart) {
+                    let piece = String(xmlPart[textRange])
                         .replacingOccurrences(of: "_x000D__x000A_", with: "\n")
                         .replacingOccurrences(of: "_x000A_", with: "\n")
                         .replacingOccurrences(of: "&lt;", with: "<")
@@ -280,7 +315,7 @@ public enum WindowsRemoteShell {
                 }
             }
         }
-        let joined = extracted.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let joined = extracted.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return joined.isEmpty ? "" : joined
     }
 

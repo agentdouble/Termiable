@@ -69,6 +69,7 @@ public struct RemoteReconnectPolicy: Equatable, Sendable {
             "saisissez un chemin distant absolu",
             "no such identity",
             "bad configuration option",
+            "exec request failed",
         ]
         return markers.contains { lower.contains($0) }
     }

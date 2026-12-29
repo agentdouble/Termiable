@@ -785,7 +785,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         }
         self.remoteCancelExecutor = remoteCancelExecutor ?? { connection, runID in
             DispatchQueue.global(qos: .utility).async {
-                if RemoteExecution.isWindows(connection) {
+                if RemoteExecution.isWindows(connection, detectIfNeeded: true) {
                     _ = try? RemoteExecution.runRaw(
                         connection,
                         command: WindowsRemoteAgentSupport.remoteCancelCommand(runID: runID),
@@ -896,6 +896,15 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             args.append("-")
             return (args, finalPrompt)
         }
+    }
+
+    public static func parseRemoteRunStartedSentinel(_ data: Data) -> Bool {
+        guard !data.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["__termia_remote_run_started__"] as? Bool) == true else {
+            return false
+        }
+        return true
     }
 
     public static func parseRemoteRunDoneSentinel(_ data: Data) -> RemoteRunDoneSentinel? {
@@ -1559,6 +1568,9 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             directory: request.directory,
             detectIfNeeded: !usesCustomSSHFactory
         )
+        if isWindows && !usesCustomSSHFactory {
+            RemoteExecution.cachePlatform(.windows, for: valid)
+        }
 
         let requestedRunID = request.runID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let isResumingExisting = (requestedRunID?.isEmpty == false)
@@ -1596,7 +1608,13 @@ public final class ChatableCLIClient: ChatableAgentRunning {
                 return
             }
             let remotePrompt = Self.promptWithImageContext(request.prompt, imagePaths: remoteImages, agent: request.agent)
-            remotePromptData = Data(remotePrompt.utf8)
+            remotePromptData = isWindows
+                ? WindowsRemoteAgentSupport.remoteRunStdinData(
+                    for: request,
+                    remoteImagePaths: remoteImages,
+                    prompt: remotePrompt
+                )
+                : Data(remotePrompt.utf8)
         }
 
         onUpdate(.remoteRunStarted(runID: runID))
@@ -1607,6 +1625,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         var confirmedOffset: Int64 = request.resumeOffset
         var remoteStarted = isResumingExisting
         var reconnectAttempt = 0
+        var showingReconnectActivity = false
 
         while true {
             if handle.isCancelled {
@@ -1687,6 +1706,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
 
             var pending = Data()
             var doneSentinel: RemoteRunDoneSentinel?
+            var sawAttemptReady = false
             let stdoutReader = StreamingPipeReader(
                 pipe: stdoutPipe,
                 label: "com.agentdouble.termia.chatable.remote.stdout"
@@ -1695,12 +1715,26 @@ public final class ChatableCLIClient: ChatableAgentRunning {
                 while let newline = pending.firstIndex(of: 0x0a) {
                     let lineData = Data(pending[..<newline])
                     pending.removeSubrange(...newline)
+                    if Self.parseRemoteRunStartedSentinel(lineData) {
+                        remoteStarted = true
+                        sawAttemptReady = true
+                        if showingReconnectActivity {
+                            showingReconnectActivity = false
+                            onUpdate(.activity(nil))
+                        }
+                        continue
+                    }
                     if let sentinel = Self.parseRemoteRunDoneSentinel(lineData) {
                         doneSentinel = sentinel
                         continue
                     }
                     confirmedOffset += Int64(lineData.count + 1)
                     remoteStarted = true
+                    sawAttemptReady = true
+                    if showingReconnectActivity {
+                        showingReconnectActivity = false
+                        onUpdate(.activity(nil))
+                    }
                     accumulator.handleLine(lineData)
                     onUpdate(.remoteRunProgress(runID: runID, stdoutOffset: confirmedOffset))
                 }
@@ -1728,7 +1762,8 @@ public final class ChatableCLIClient: ChatableAgentRunning {
                 return
             }
             if !attachOnly,
-               (process.terminationStatus == 1 || process.terminationStatus == 2 || process.terminationStatus == 127),
+               !remoteStarted,
+               (process.terminationStatus == 1 || process.terminationStatus == 2 || process.terminationStatus == 126 || process.terminationStatus == 127),
                !sshStderr.isEmpty {
                 onComplete(.failure(sshStderr))
                 return
@@ -1736,11 +1771,12 @@ public final class ChatableCLIClient: ChatableAgentRunning {
 
             // SSH dropped while the detached remote worker is still running on the remote host.
             // Reconnect seamlessly from `confirmedOffset` without losing output or cancelling the agent.
-            if confirmedOffset > offsetBeforeAttempt || Date().timeIntervalSince(attemptStartedAt) >= 5 {
+            if sawAttemptReady || confirmedOffset > offsetBeforeAttempt || Date().timeIntervalSince(attemptStartedAt) >= 5 {
                 reconnectAttempt = 0
             }
             let delay = reconnectDelays[min(reconnectAttempt, reconnectDelays.count - 1)]
             reconnectAttempt += 1
+            showingReconnectActivity = true
             onUpdate(.activity("Connexion coupée — l’agent continue sur \(valid.name), reconnexion…"))
             waiter.wait(timeout: delay, shouldStop: { handle.isCancelled })
         }

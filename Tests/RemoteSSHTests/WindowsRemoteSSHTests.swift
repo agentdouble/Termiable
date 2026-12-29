@@ -246,6 +246,37 @@ final class WindowsRemoteSSHTests: XCTestCase {
         """
         XCTAssertEqual(WindowsRemoteShell.cleanStderr(progressOnly), "")
         XCTAssertEqual(WindowsRemoteShell.cleanStderr("plain stderr\n"), "plain stderr")
+
+        let mixed = "exec request failed on channel 0\n" + progressOnly
+        XCTAssertEqual(WindowsRemoteShell.cleanStderr(mixed), "exec request failed on channel 0")
+    }
+
+    func testEncodedCommandCompressesLargeScriptsBelowWindowsLimitAndRoundTrips() throws {
+        let small = WindowsRemoteShell.encodedCommand("[Console]::Out.WriteLine('ok')")
+        let smallRawPayload = try XCTUnwrap(small.components(separatedBy: "-EncodedCommand ").last)
+        let smallDecodedRaw = String(data: try XCTUnwrap(Data(base64Encoded: smallRawPayload)), encoding: .utf16LittleEndian)
+        XCTAssertFalse(smallDecodedRaw?.contains("DeflateStream") == true)
+
+        let body = (0..<120).map { "Write-Output 'ligne numéro \($0) avec accents éàç'" }.joined(separator: "\n")
+        let large = WindowsRemoteShell.encodedCommand(body)
+        XCTAssertLessThanOrEqual(
+            large.count,
+            WindowsRemoteShell.maxCommandLength,
+            "Large PowerShell commands must compress below Windows cmd.exe/CreateProcess limits (got \(large.count))"
+        )
+        let rawPayload = try XCTUnwrap(large.components(separatedBy: "-EncodedCommand ").last)
+        let rawBootstrap = try XCTUnwrap(String(data: try XCTUnwrap(Data(base64Encoded: rawPayload)), encoding: .utf16LittleEndian))
+        XCTAssertTrue(rawBootstrap.contains("DeflateStream"))
+
+        let roundTripped = try XCTUnwrap(WindowsRemoteShell.decodeEncodedCommand(large))
+        XCTAssertTrue(roundTripped.contains(WindowsRemoteShell.utf8Header))
+        XCTAssertTrue(roundTripped.contains("ligne numéro 0 avec accents éàç"))
+        XCTAssertTrue(roundTripped.contains("ligne numéro 119 avec accents éàç"))
+    }
+
+    func testExecRequestFailedIsClassifiedAsPermanentFailure() {
+        XCTAssertTrue(RemoteReconnectPolicy.isPermanentFailureMessage("exec request failed on channel 0"))
+        XCTAssertTrue(RemoteReconnectPolicy.isPermanentFailure(RemoteFailure("exec request failed on channel 0")))
     }
 
     // MARK: - Windows JSON folder parsing

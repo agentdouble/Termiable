@@ -5,6 +5,39 @@ import RemoteSSH
 /// Pure PowerShell (`-EncodedCommand`) builders enabling full Chatable and CTO worker support
 /// on remote Windows OpenSSH hosts (PowerShell 5.1+ / 7+, no Python or POSIX shell required).
 public enum WindowsRemoteAgentSupport {
+    /// Stdin framing prefix for delivering launch metadata + `worker.ps1` ahead of the raw UTF-8
+    /// prompt on `start` invocations, keeping the SSH `-EncodedCommand` constant-size and well
+    /// below Windows' `cmd.exe` (8,191) and `CreateProcessW` (32,767) limits.
+    public static let workerStdinPrefix = "__TERMIA_RUN_INIT__:"
+
+    /// Builds the UTF-8 stdin payload for starting a detached Windows remote run:
+    /// line 1 carries `workerStdinPrefix` + compact JSON (`agent`, `directory`, `cid`, `images`,
+    /// `model`, `effort`, `worker_b64`, `tail_b64`), followed by `\n` and the raw UTF-8 prompt of arbitrary length.
+    public static func remoteRunStdinData(
+        for request: ChatableTurnRequest,
+        remoteImagePaths: [String] = [],
+        prompt: String
+    ) -> Data {
+        let meta: [String: Any] = [
+            "agent": request.agent.rawValue,
+            "directory": request.directory,
+            "cid": request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            "images": remoteImagePaths,
+            "model": request.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            "effort": request.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            "worker_b64": Data(workerScriptSource.utf8).base64EncodedString(),
+            "tail_b64": Data(remoteTailScript().utf8).base64EncodedString(),
+        ]
+        let metaData = (try? JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys])) ?? Data("{}".utf8)
+        var data = Data()
+        data.reserveCapacity(workerStdinPrefix.utf8.count + metaData.count + 1 + prompt.utf8.count)
+        data.append(contentsOf: workerStdinPrefix.utf8)
+        data.append(metaData)
+        data.append(0x0a)
+        data.append(contentsOf: prompt.utf8)
+        return data
+    }
+
     /// Detached worker script executed via WMI (`Win32_Process.Create`) so SSH disconnects
     /// never kill running Windows agents. Streams child stdout/stderr unbuffered into
     /// `stdout.jsonl` and `stderr.log` with `FileShare.ReadWrite` so the SSH tailer can read live.
@@ -23,16 +56,43 @@ public enum WindowsRemoteAgentSupport {
     $metaPath = Join-Path $RunDir 'meta.json'
     $donePath = Join-Path $RunDir 'done.json'
 
-    function Write-AtomicUtf8([string]$path, [string]$content) {
-        $tmp = $path + '.tmp'
-        [System.IO.File]::WriteAllText($tmp, $content, $utf8NoBom)
-        if (Test-Path -LiteralPath $path) {
-            [System.IO.File]::Delete($path)
+    try {
+        $runsRoot = Split-Path -Parent $RunDir
+        $selfName = Split-Path -Leaf $RunDir
+        $cutoff = (Get-Date).AddHours(-24)
+        Get-ChildItem -LiteralPath $runsRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Name -ne $selfName) {
+                $dm = Join-Path $_.FullName 'done.json'
+                if ((Test-Path -LiteralPath $dm) -and ((Get-Item -LiteralPath $dm).LastWriteTime -lt $cutoff)) {
+                    Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
         }
-        [System.IO.File]::Move($tmp, $path)
+    } catch {}
+
+    function Write-AtomicUtf8([string]$path, [string]$content) {
+        $tmp = $path + '.' + $PID + '.tmp'
+        [System.IO.File]::WriteAllText($tmp, $content, $utf8NoBom)
+        for ($attempt = 0; $attempt -lt 5; $attempt++) {
+            try {
+                if (Test-Path -LiteralPath $path) {
+                    [System.IO.File]::Delete($path)
+                }
+                [System.IO.File]::Move($tmp, $path)
+                return
+            } catch {
+                if ($attempt -eq 4) {
+                    [System.IO.File]::WriteAllText($path, $content, $utf8NoBom)
+                    try { [System.IO.File]::Delete($tmp) } catch {}
+                    return
+                }
+                Start-Sleep -Milliseconds 25
+            }
+        }
     }
 
     function Write-Done([int]$rc, [bool]$cancelled = $false) {
+        if (Test-Path -LiteralPath $donePath) { return }
         $epoch = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $json = (@{ exit_code = $rc; cancelled = $cancelled; finished_at = $epoch } | ConvertTo-Json -Compress)
         Write-AtomicUtf8 $donePath $json
@@ -177,6 +237,8 @@ public enum WindowsRemoteAgentSupport {
         try { $errTask.Wait(5000) | Out-Null } catch {}
         $outStream.Flush()
         $errStream.Flush()
+        $outStream.Close(); $outStream = $null
+        $errStream.Close(); $errStream = $null
         Write-Done $proc.ExitCode $false
     } catch {
         try {
@@ -184,10 +246,12 @@ public enum WindowsRemoteAgentSupport {
             if ($errStream) {
                 $errStream.Write($msgBytes, 0, $msgBytes.Length)
                 $errStream.Flush()
+                $errStream.Close(); $errStream = $null
             } else {
                 [System.IO.File]::AppendAllText($stderrPath, $_.Exception.Message + "`n", $utf8NoBom)
             }
         } catch {}
+        if ($outStream) { try { $outStream.Flush(); $outStream.Close() } catch {}; $outStream = $null }
         Write-Done 1 $false
     } finally {
         if ($outStream) { try { $outStream.Close() } catch {} }
@@ -195,7 +259,97 @@ public enum WindowsRemoteAgentSupport {
     }
     """#
 
+    /// Shared PowerShell tailer + liveness monitor for both `start` and `attach` commands.
+    /// Streams complete `\n`-terminated chunks from `stdout.jsonl` at byte `$offset`,
+    /// emits `__termia_remote_run_started__` once attached, and emits `__termia_remote_run_done__`
+    /// once `done.json` appears or the detached worker process exits unexpectedly.
+    private static func remoteTailScript() -> String {
+        """
+        $outRaw = [Console]::OpenStandardOutput()
+        function Write-Out([byte[]]$b, [int]$n) {
+            if ($n -gt 0) { try { $outRaw.Write($b, 0, $n); $outRaw.Flush() } catch [IO.IOException] { exit 0 } }
+        }
+        function Emit-Json([hashtable]$p) {
+            $b = $u8.GetBytes(($p | ConvertTo-Json -Compress) + "`n"); Write-Out $b $b.Length
+        }
+        function Read-Err {
+            try {
+                if (-not (Test-Path -LiteralPath $errP)) { return '' }
+                $s = [IO.FileStream]::new($errP, 3, 1, 7)
+                try {
+                    $l = $s.Length; $st = [Math]::Max([int64]0, $l - 16384); $null = $s.Seek($st, 0)
+                    $b = New-Object byte[] ($l - $st); $r = $s.Read($b, 0, $b.Length)
+                    return $u8.GetString($b, 0, $r).Trim()
+                } finally { $s.Close() }
+            } catch { return '' }
+        }
+        function Emit-Done([int]$rc, [string]$e = '', [bool]$m = $false) {
+            Emit-Json @{ __termia_remote_run_done__ = $true; exit_code = $rc; stderr = $e; missing = $m }
+        }
+        $fs = $null; $pos = $offset; $pend = [IO.MemoryStream]::new(); $buf = New-Object byte[] 65536
+        function Drain-Out([bool]$fin = $false) {
+            if ($null -eq $script:fs -and (Test-Path -LiteralPath $outP)) {
+                try { $script:fs = [IO.FileStream]::new($outP, 3, 1, 7) } catch {}
+            }
+            if ($null -ne $script:fs) {
+                while ($true) {
+                    $null = $script:fs.Seek($script:pos, 0)
+                    $r = $script:fs.Read($buf, 0, $buf.Length)
+                    if ($r -le 0) { break }
+                    $script:pos += $r
+                    $nl = [Array]::LastIndexOf($buf, [byte]10, $r - 1, $r)
+                    if ($nl -lt 0) { $pend.Write($buf, 0, $r) }
+                    else {
+                        $n = $nl + 1
+                        if ($pend.Length -eq 0) { Write-Out $buf $n }
+                        else { $pend.Write($buf, 0, $n); $a = $pend.ToArray(); $pend.SetLength(0); Write-Out $a $a.Length }
+                        if ($n -lt $r) { $pend.Write($buf, $n, $r - $n) }
+                    }
+                }
+            }
+            if ($fin -and $pend.Length -gt 0) { $pend.WriteByte(10); $a = $pend.ToArray(); $pend.SetLength(0); Write-Out $a $a.Length }
+        }
+        Emit-Json @{ __termia_remote_run_started__ = $true }
+        $lastA = Get-Date; $t0 = Get-Date
+        try {
+            while ($true) {
+                Drain-Out $false
+                if (Test-Path -LiteralPath $doneP) {
+                    Drain-Out $true; $rc = 0
+                    try { $rc = [int](([IO.File]::ReadAllText($doneP, $u8) | ConvertFrom-Json).exit_code) } catch {}
+                    Emit-Done $rc (Read-Err) $false; exit 0
+                }
+                $now = Get-Date
+                if (($now - $lastA).TotalSeconds -ge 1) {
+                    $lastA = $now
+                    $pf = if (Test-Path -LiteralPath $metaP) { $metaP } elseif (Test-Path -LiteralPath $spawnP) { $spawnP } else { $null }
+                    if ($pf) {
+                        try {
+                            $wp = [int](([IO.File]::ReadAllText($pf, $u8) | ConvertFrom-Json).pid)
+                            if ($wp -gt 0 -and -not (Get-Process -Id $wp -EA SilentlyContinue)) {
+                                Start-Sleep -Milliseconds 150
+                                if (-not (Test-Path -LiteralPath $doneP)) {
+                                    Drain-Out $true; $e = Read-Err; if (-not $e) { $e = 'Le processus distant s''est arrete de facon inattendue.' }
+                                    Emit-Done 1 $e $false; exit 0
+                                }
+                            }
+                        } catch {}
+                    } elseif (($now - $t0).TotalSeconds -ge 15) {
+                        Drain-Out $true; $e = Read-Err; if (-not $e) { $e = 'Le processus distant s''est arrete de facon inattendue.' }
+                        Emit-Done 1 $e $false; exit 0
+                    }
+                }
+                Start-Sleep -Milliseconds 50
+            }
+        } finally { if ($null -ne $script:fs) { try { $script:fs.Close() } catch {} } }
+        """
+    }
+
     /// Builds an idempotent detached runner & byte-offset tail command for Windows OpenSSH hosts.
+    /// - When `attachOnly == true`, emits a lean tail-only script (no worker payload, no stdin).
+    /// - When `attachOnly == false`, reads launch metadata + `worker.ps1` + prompt from stdin
+    ///   (`remoteRunStdinData(for:remoteImagePaths:prompt:)`), spawns a detached `Win32_Process`,
+    ///   and tails from `offset`. Both modes stay well below `WindowsRemoteShell.maxCommandLength`.
     public static func remoteRunCommand(
         for request: ChatableTurnRequest,
         remoteImagePaths: [String] = [],
@@ -203,268 +357,93 @@ public enum WindowsRemoteAgentSupport {
         offset: Int64 = 0,
         attachOnly: Bool = false
     ) -> String {
-        let cid = request.conversationID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let model = request.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let effort = request.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let imagesJSON = (try? String(data: JSONSerialization.data(withJSONObject: remoteImagePaths), encoding: .utf8)) ?? "[]"
-        let mode = attachOnly ? "attach" : "start"
-        let workerEncoded = Data(workerScriptSource.utf8).base64EncodedString()
+        let safeRunID = runID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let runIDExpr = WindowsRemoteShell.literalExpression(safeRunID)
+        let tailScript = remoteTailScript()
 
-        let agentExpr = WindowsRemoteShell.literalExpression(request.agent.rawValue)
-        let dirExpr = WindowsRemoteShell.literalExpression(request.directory)
-        let cidExpr = WindowsRemoteShell.literalExpression(cid)
-        let imagesExpr = WindowsRemoteShell.literalExpression(imagesJSON)
-        let modelExpr = WindowsRemoteShell.literalExpression(model)
-        let effortExpr = WindowsRemoteShell.literalExpression(effort)
-        let runIDExpr = WindowsRemoteShell.literalExpression(runID)
-        let modeExpr = WindowsRemoteShell.literalExpression(mode)
-        let invalidRunMsg = WindowsRemoteShell.literalExpression("Identifiant de session distante invalide.")
-        let missingRunMsg = WindowsRemoteShell.literalExpression("La session distante n'existe plus sur cette machine.")
-        let unexpectedExitMsg = WindowsRemoteShell.literalExpression("Le processus distant s'est arrete de facon inattendue.")
+        if attachOnly {
+            let attachScript = """
+            $u8 = [Text.UTF8Encoding]::new($false)
+            $runId = \(runIDExpr)
+            $offset = [int64]\(max(0, offset))
+            if ($runId -notmatch '^[a-z0-9-]+$') { [Console]::Error.WriteLine('Identifiant de session distante invalide.'); exit 2 }
+            $runDir = Join-Path (Join-Path $HOME '.local\\state\\termish\\chatable-runs') $runId
+            $metaP = Join-Path $runDir 'meta.json'; $spawnP = Join-Path $runDir 'spawn.json'
+            $doneP = Join-Path $runDir 'done.json'; $outP = Join-Path $runDir 'stdout.jsonl'; $errP = Join-Path $runDir 'stderr.log'
+            if (-not (Test-Path -LiteralPath $runDir -PathType Container)) {
+                $b = $u8.GetBytes((@{ __termia_remote_run_done__ = $true; exit_code = 1; stderr = 'La session distante n''existe plus sur cette machine.'; missing = $true } | ConvertTo-Json -Compress) + "`n")
+                $o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length); $o.Flush(); exit 0
+            }
+            \(tailScript)
+            """
+            return WindowsRemoteShell.encodedCommand(attachScript, nonInteractive: true, noExit: false)
+        }
 
-        let script = """
+        let prefixLen = workerStdinPrefix.utf8.count
+        let startScript = """
         \(WindowsRemoteShell.resolvePathHelper)
         \(WindowsRemoteShell.resolveAgentHelper)
-        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-        $agent = \(agentExpr)
-        $directory = \(dirExpr)
-        $cid = \(cidExpr)
-        $imagesJson = \(imagesExpr)
-        $model = \(modelExpr)
-        $effort = \(effortExpr)
+        $u8 = [Text.UTF8Encoding]::new($false)
         $runId = \(runIDExpr)
         $offset = [int64]\(max(0, offset))
-        $attachOnly = ((\(modeExpr)) -eq 'attach')
-        $workerB64 = '\(workerEncoded)'
-
-        if ($runId -notmatch '^[a-z0-9-]+$') {
-            [Console]::Error.WriteLine(\(invalidRunMsg))
-            exit 2
-        }
-
+        if ($runId -notmatch '^[a-z0-9-]+$') { [Console]::Error.WriteLine('Identifiant de session distante invalide.'); exit 2 }
         $runsRoot = Join-Path $HOME '.local\\state\\termish\\chatable-runs'
-        New-Item -ItemType Directory -Path $runsRoot -Force -ErrorAction Stop | Out-Null
+        New-Item -ItemType Directory -Path $runsRoot -Force -EA Stop | Out-Null
         $runDir = Join-Path $runsRoot $runId
-
-        if (-not $attachOnly) {
-            $cutoff = (Get-Date).AddHours(-24)
-            try {
-                Get-ChildItem -LiteralPath $runsRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-                    if ($_.Name -ne $runId) {
-                        $dm = Join-Path $_.FullName 'done.json'
-                        if ((Test-Path -LiteralPath $dm) -and ((Get-Item -LiteralPath $dm).LastWriteTime -lt $cutoff)) {
-                            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
-                        }
-                    }
-                }
-            } catch {}
-        }
-
-        $metaPath = Join-Path $runDir 'meta.json'
-        $donePath = Join-Path $runDir 'done.json'
-        $stdoutPath = Join-Path $runDir 'stdout.jsonl'
-        $stderrPath = Join-Path $runDir 'stderr.log'
-        $promptPath = Join-Path $runDir 'prompt.txt'
-        $lockPath = Join-Path $runDir 'started.lock'
-        $workerPath = Join-Path $runDir 'worker.ps1'
-        $configPath = Join-Path $runDir 'config.json'
-
-        $outRaw = [Console]::OpenStandardOutput()
-
-        function Write-StdoutBytes([byte[]]$bytes, [int]$count) {
-            if ($count -gt 0) {
-                $outRaw.Write($bytes, 0, $count)
-                $outRaw.Flush()
+        $metaP = Join-Path $runDir 'meta.json'; $spawnP = Join-Path $runDir 'spawn.json'
+        $doneP = Join-Path $runDir 'done.json'; $outP = Join-Path $runDir 'stdout.jsonl'; $errP = Join-Path $runDir 'stderr.log'
+        $tailP = Join-Path $runDir 'tail.ps1'
+        New-Item -ItemType Directory -Path $runDir -Force -EA Stop | Out-Null
+        $created = $false
+        try { $lf = [IO.File]::Open((Join-Path $runDir 'started.lock'), 1, 2); $lf.Close(); $created = $true } catch [IO.IOException] { $created = $false }
+        if ($created) {
+            $rd = [IO.StreamReader]::new([Console]::OpenStandardInput(), $u8)
+            $fl = $rd.ReadLine()
+            if ($null -eq $fl -or -not $fl.StartsWith('\(workerStdinPrefix)')) {
+                Remove-Item -LiteralPath $runDir -Recurse -Force -EA SilentlyContinue
+                [Console]::Error.WriteLine('Payload de demarrage distant manquant sur stdin.'); exit 2
             }
-        }
-
-        function Read-StderrTail {
-            try {
-                if (-not (Test-Path -LiteralPath $stderrPath)) { return '' }
-                $fs = [System.IO.FileStream]::new($stderrPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
-                try {
-                    $len = $fs.Length
-                    $start = [Math]::Max([int64]0, $len - 16384)
-                    $null = $fs.Seek($start, [System.IO.SeekOrigin]::Begin)
-                    $buf = New-Object byte[] ($len - $start)
-                    $read = $fs.Read($buf, 0, $buf.Length)
-                    return $utf8NoBom.GetString($buf, 0, $read).Trim()
-                } finally {
-                    $fs.Close()
-                }
-            } catch {
-                return ''
+            $init = $fl.Substring(\(prefixLen)) | ConvertFrom-Json
+            $prompt = $rd.ReadToEnd()
+            $agent = [string]$init.agent
+            $target = Resolve-TermiaPath ([string]$init.directory)
+            if (-not (Test-Path -LiteralPath $target -PathType Container)) {
+                Remove-Item -LiteralPath $runDir -Recurse -Force -EA SilentlyContinue
+                [Console]::Error.WriteLine('Dossier introuvable : ' + $target); exit 1
             }
-        }
-
-        function Emit-Done([int]$exitCode, [string]$stderrText = '', [bool]$missing = $false) {
-            $payload = (@{
-                __termia_remote_run_done__ = $true
-                exit_code = $exitCode
-                stderr = $stderrText
-                missing = $missing
-            } | ConvertTo-Json -Compress) + "`n"
-            $bytes = $utf8NoBom.GetBytes($payload)
-            Write-StdoutBytes $bytes $bytes.Length
-        }
-
-        if ($attachOnly) {
-            if (-not (Test-Path -LiteralPath $runDir -PathType Container)) {
-                Emit-Done 1 (\(missingRunMsg)) $true
-                exit 0
+            $targetFull = (Get-Item -LiteralPath $target -Force -EA Stop).FullName
+            $exe = Resolve-TermiaAgent $agent
+            if (-not $exe) {
+                Remove-Item -LiteralPath $runDir -Recurse -Force -EA SilentlyContinue
+                [Console]::Error.WriteLine('La commande `' + $agent + '` est introuvable sur cette machine.'); exit 127
             }
+            $imgs = @(); if ($init.images) { $imgs = @($init.images | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+            $addD = @($imgs | ForEach-Object { Split-Path -Parent $_ } | Where-Object { $_ } | Sort-Object -Unique)
+            [IO.File]::WriteAllText((Join-Path $runDir 'prompt.txt'), $prompt, $u8)
+            if (-not (Test-Path -LiteralPath $outP)) { [IO.File]::WriteAllBytes($outP, [byte[]]@()) }
+            if (-not (Test-Path -LiteralPath $errP)) { [IO.File]::WriteAllBytes($errP, [byte[]]@()) }
+            $cfgJ = (@{ agent = $agent; exe = $exe; target = $targetFull; cid = [string]$init.cid; images = @($imgs); add_dirs = @($addD); model = [string]$init.model; effort = [string]$init.effort; path_env = $env:PATH } | ConvertTo-Json -Compress -Depth 4)
+            [IO.File]::WriteAllText((Join-Path $runDir 'config.json'), $cfgJ, $u8)
+            $wPath = Join-Path $runDir 'worker.ps1'
+            [IO.File]::WriteAllText($wPath, $u8.GetString([Convert]::FromBase64String([string]$init.worker_b64)), $u8)
+            [IO.File]::WriteAllText($tailP, $u8.GetString([Convert]::FromBase64String([string]$init.tail_b64)), $u8)
+            $cl = 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $wPath + '" "' + $runDir + '"'
+            $spid = 0
+            try { $wr = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cl } -EA Stop; if ($wr.ReturnValue -eq 0) { $spid = [int]$wr.ProcessId } } catch {}
+            if ($spid -le 0) { $sp = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',$wPath,$runDir) -WindowStyle Hidden -PassThru; if ($sp) { $spid = [int]$sp.Id } }
+            if ($spid -gt 0) { try { [IO.File]::WriteAllText($spawnP, (@{ pid = $spid; started_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } | ConvertTo-Json -Compress), $u8) } catch {} }
+            $dl = (Get-Date).AddSeconds(8)
+            while ((Get-Date) -lt $dl -and -not (Test-Path -LiteralPath $metaP) -and -not (Test-Path -LiteralPath $doneP)) { Start-Sleep -Milliseconds 30 }
+        }
+        $wdl = (Get-Date).AddSeconds(8)
+        while (-not (Test-Path -LiteralPath $tailP) -and (Get-Date) -lt $wdl) { Start-Sleep -Milliseconds 30 }
+        if (Test-Path -LiteralPath $tailP) {
+            . ([ScriptBlock]::Create([IO.File]::ReadAllText($tailP, $u8)))
         } else {
-            New-Item -ItemType Directory -Path $runDir -Force -ErrorAction Stop | Out-Null
-            $created = $false
-            try {
-                $lf = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
-                $lf.Close()
-                $created = $true
-            } catch [System.IO.IOException] {
-                $created = $false
-            }
-
-            if ($created) {
-                $reader = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8NoBom)
-                $prompt = $reader.ReadToEnd()
-                $target = Resolve-TermiaPath $directory
-                if (-not (Test-Path -LiteralPath $target -PathType Container)) {
-                    Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue
-                    [Console]::Error.WriteLine(('Dossier introuvable : ' + $target))
-                    exit 1
-                }
-                $targetFull = (Get-Item -LiteralPath $target -Force -ErrorAction Stop).FullName
-                $exe = Resolve-TermiaAgent $agent
-                if (-not $exe) {
-                    Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue
-                    [Console]::Error.WriteLine(('La commande `' + $agent + '` est introuvable sur cette machine.'))
-                    exit 127
-                }
-                $images = @()
-                try {
-                    $parsedImages = $imagesJson | ConvertFrom-Json
-                    if ($parsedImages) { $images = @($parsedImages | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
-                } catch {}
-                $addDirs = @($images | ForEach-Object { Split-Path -Parent $_ } | Where-Object { $_ } | Sort-Object -Unique)
-
-                [System.IO.File]::WriteAllText($promptPath, $prompt, $utf8NoBom)
-                if (-not (Test-Path -LiteralPath $stdoutPath)) { [System.IO.File]::WriteAllBytes($stdoutPath, [byte[]]@()) }
-                if (-not (Test-Path -LiteralPath $stderrPath)) { [System.IO.File]::WriteAllBytes($stderrPath, [byte[]]@()) }
-                $cfgJson = (@{
-                    agent = $agent
-                    exe = $exe
-                    target = $targetFull
-                    cid = $cid
-                    images = @($images)
-                    add_dirs = @($addDirs)
-                    model = $model
-                    effort = $effort
-                    path_env = $env:PATH
-                } | ConvertTo-Json -Compress -Depth 4)
-                [System.IO.File]::WriteAllText($configPath, $cfgJson, $utf8NoBom)
-                $workerText = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($workerB64))
-                [System.IO.File]::WriteAllText($workerPath, $workerText, $utf8NoBom)
-
-                $cmdLine = 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $workerPath + '" "' + $runDir + '"'
-                $spawned = $false
-                try {
-                    $wmiRes = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine } -ErrorAction Stop
-                    if ($wmiRes.ReturnValue -eq 0) { $spawned = $true }
-                } catch {}
-                if (-not $spawned) {
-                    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', $workerPath, $runDir) -WindowStyle Hidden | Out-Null
-                }
-
-                $deadline = (Get-Date).AddSeconds(8)
-                while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $metaPath) -and -not (Test-Path -LiteralPath $donePath)) {
-                    Start-Sleep -Milliseconds 30
-                }
-            }
-        }
-
-        $waitDeadline = (Get-Date).AddSeconds(8)
-        while (-not (Test-Path -LiteralPath $stdoutPath) -and -not (Test-Path -LiteralPath $donePath) -and (Get-Date) -lt $waitDeadline) {
-            Start-Sleep -Milliseconds 30
-        }
-
-        $fs = $null
-        $pos = $offset
-        $pending = [System.Collections.Generic.List[byte]]::new()
-        $chunkBuf = New-Object byte[] 65536
-        $lastAlive = Get-Date
-
-        function Drain-Stdout([bool]$final = $false) {
-            if ($null -eq $script:fs -and (Test-Path -LiteralPath $stdoutPath)) {
-                $script:fs = [System.IO.FileStream]::new($stdoutPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
-            }
-            if ($null -ne $script:fs) {
-                while ($true) {
-                    $null = $script:fs.Seek($script:pos, [System.IO.SeekOrigin]::Begin)
-                    $read = $script:fs.Read($chunkBuf, 0, $chunkBuf.Length)
-                    if ($read -le 0) { break }
-                    $script:pos += $read
-                    for ($i = 0; $i -lt $read; $i++) {
-                        $b = $chunkBuf[$i]
-                        $pending.Add($b)
-                        if ($b -eq 10) {
-                            $arr = $pending.ToArray()
-                            $pending.Clear()
-                            Write-StdoutBytes $arr $arr.Length
-                        }
-                    }
-                }
-            }
-            if ($final -and $pending.Count -gt 0) {
-                $pending.Add(10)
-                $arr = $pending.ToArray()
-                $pending.Clear()
-                Write-StdoutBytes $arr $arr.Length
-            }
-        }
-
-        try {
-            while ($true) {
-                Drain-Stdout $false
-                if (Test-Path -LiteralPath $donePath) {
-                    Drain-Stdout $true
-                    $rc = 0
-                    try {
-                        $doneInfo = [System.IO.File]::ReadAllText($donePath, $utf8NoBom) | ConvertFrom-Json
-                        $rc = [int]$doneInfo.exit_code
-                    } catch {}
-                    Emit-Done $rc (Read-StderrTail) $false
-                    exit 0
-                }
-                $now = Get-Date
-                if (($now - $lastAlive).TotalSeconds -ge 1.0) {
-                    $lastAlive = $now
-                    if (Test-Path -LiteralPath $metaPath) {
-                        try {
-                            $meta = [System.IO.File]::ReadAllText($metaPath, $utf8NoBom) | ConvertFrom-Json
-                            $wpid = [int]$meta.pid
-                            if ($wpid -gt 0) {
-                                $alive = Get-Process -Id $wpid -ErrorAction SilentlyContinue
-                                if (-not $alive) {
-                                    Start-Sleep -Milliseconds 150
-                                    if (-not (Test-Path -LiteralPath $donePath)) {
-                                        Drain-Stdout $true
-                                        $errText = Read-StderrTail
-                                        if (-not $errText) { $errText = \(unexpectedExitMsg) }
-                                        Emit-Done 1 $errText $false
-                                        exit 0
-                                    }
-                                }
-                            }
-                        } catch {}
-                    }
-                }
-                Start-Sleep -Milliseconds 50
-            }
-        } finally {
-            if ($null -ne $script:fs) { try { $script:fs.Close() } catch {} }
+            [Console]::Error.WriteLine('Script de suivi distant introuvable.'); exit 1
         }
         """
-        return WindowsRemoteShell.encodedCommand(script, nonInteractive: true, noExit: false)
+        return WindowsRemoteShell.encodedCommand(startScript, nonInteractive: true, noExit: false)
     }
 
     /// Cancels a detached Windows remote run by killing its process tree and writing `done.json`.
@@ -476,10 +455,12 @@ public enum WindowsRemoteAgentSupport {
         if ($runId -notmatch '^[a-z0-9-]+$') { exit 0 }
         $runDir = Join-Path (Join-Path $HOME '.local\\state\\termish\\chatable-runs') $runId
         $metaPath = Join-Path $runDir 'meta.json'
+        $spawnPath = Join-Path $runDir 'spawn.json'
         $donePath = Join-Path $runDir 'done.json'
-        if (-not (Test-Path -LiteralPath $metaPath)) { exit 0 }
+        $pidFile = if (Test-Path -LiteralPath $metaPath) { $metaPath } elseif (Test-Path -LiteralPath $spawnPath) { $spawnPath } else { $null }
+        if (-not $pidFile) { exit 0 }
         try {
-            $meta = [System.IO.File]::ReadAllText($metaPath, $utf8NoBom) | ConvertFrom-Json
+            $meta = [System.IO.File]::ReadAllText($pidFile, $utf8NoBom) | ConvertFrom-Json
             foreach ($p in @($meta.child_pid, $meta.pid)) {
                 if ($p -and ([int]$p) -gt 0) {
                     & taskkill.exe /PID ([int]$p) /T /F 2>$null | Out-Null
