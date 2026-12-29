@@ -5,7 +5,9 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Termiable.Core.Execution;
+using Termiable.Core.Identity;
 using Termiable.Core.Terminal;
+using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows.Terminal;
 
@@ -206,7 +208,7 @@ internal static class TerminalSelfTest
         }
     }
 
-    private static void PumpWpfRender()
+    internal static void PumpWpfRender()
     {
         var frame = new DispatcherFrame();
         _ = Dispatcher.CurrentDispatcher.BeginInvoke(

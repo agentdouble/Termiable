@@ -30,8 +30,8 @@ internal sealed class ChatablePanel : IDisposable
     private readonly Action<string, string, ExecutionLocation> resumeInTerminal;
     private readonly Action<string> openLink;
 
-    private readonly Dictionary<ChatableAgentKind, Button> agentButtons = [];
-    private readonly ComboBox modelCombo = new() { MinWidth = 130, MaxWidth = 210, Margin = new Thickness(4, 0, 4, 0) };
+    private readonly ContentControl agentSlot = new() { Focusable = false };
+    private readonly ComboBox modelCombo = new() { MinWidth = 130, MaxWidth = 210, Margin = new Thickness(8, 0, 6, 0) };
     private readonly ComboBox effortCombo = new() { MinWidth = 92, MaxWidth = 130, Margin = new Thickness(0, 0, 6, 0) };
     private readonly Button historyBtn;
 
@@ -44,7 +44,7 @@ internal sealed class ChatablePanel : IDisposable
     {
         MaxWidth = 820,
         HorizontalAlignment = HorizontalAlignment.Stretch,
-        Margin = new Thickness(18, 16, 18, 24)
+        Margin = new Thickness(24, 20, 24, 24)
     };
     private readonly Button scrollToBottomBtn;
 
@@ -59,17 +59,8 @@ internal sealed class ChatablePanel : IDisposable
     private readonly StackPanel queuedItemsStack = new();
 
     private readonly WrapPanel pendingAttachmentsPanel = new() { Margin = new Thickness(0, 0, 0, 6), Visibility = Visibility.Collapsed };
-    private readonly TextBox composer = new()
-    {
-        AcceptsReturn = true,
-        TextWrapping = TextWrapping.Wrap,
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        VerticalContentAlignment = VerticalAlignment.Top,
-        MinHeight = 46,
-        MaxHeight = 160,
-        FontSize = 13.5,
-        Padding = new Thickness(10, 8, 10, 8)
-    };
+    private readonly TextBox composer = Ui.ComposerField();
+    private readonly TextBlock composerHint;
     private readonly Popup autocompletePopup = new()
     {
         Placement = PlacementMode.Top,
@@ -78,7 +69,7 @@ internal sealed class ChatablePanel : IDisposable
     };
     private readonly ListBox autocompleteList = new() { MinWidth = 340, MaxHeight = 230 };
 
-    private readonly TextBlock usageGaugeText = new() { FontFamily = Ui.MonoFont, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock usageGaugeText = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button stopTurnBtn;
     private readonly Button sendTurnBtn;
 
@@ -106,6 +97,7 @@ internal sealed class ChatablePanel : IDisposable
 
     private AgentProgramState liveAgentState = AgentProgramState.Idle;
     private DateTimeOffset activitySince = DateTimeOffset.UtcNow;
+    private bool turnRunning;
     private bool pinnedToBottom = true;
     private bool suppressPickers;
     private bool suppressAutocomplete;
@@ -152,11 +144,12 @@ internal sealed class ChatablePanel : IDisposable
             FlushStreamingMarkdown();
         };
 
-        historyBtn = Ui.Button("Historique", ShowHistoryMenu, "Conversations archivées de ce dossier");
-        scrollToBottomBtn = Ui.Button("↓ Bas", ScrollToBottom, "Revenir en bas");
-        stopTurnBtn = Ui.DangerButton("Stop", CancelActiveTurn, "Arrêter la génération en cours");
-        stopTurnBtn.Visibility = Visibility.Collapsed;
-        sendTurnBtn = Ui.PrimaryButton("Envoyer ↑", SubmitFromComposer, "Envoyer (Entrée)");
+        historyBtn = Ui.IconButton(Icons.History, ShowHistoryMenu, "Conversations de ce dossier", iconSize: 16);
+        scrollToBottomBtn = Ui.Button(Ui.StrokeIcon(Icons.ChevronDown, 14), ScrollToBottom, "Revenir en bas");
+        composer.Padding = new Thickness(8, 13, 4, 13);
+        composerHint = Ui.Placeholder(composer, "");
+        (sendTurnBtn, stopTurnBtn) = Ui.ComposerButtons(composer, SubmitFromComposer, CancelActiveTurn);
+        composer.TextChanged += (_, _) => UpdateComposerButtons();
 
         BuildLayout();
         RenderTranscript();
@@ -201,37 +194,25 @@ internal sealed class ChatablePanel : IDisposable
 
         var dock = new DockPanel();
 
-        // Top toolbar
-        var topBorder = new Border
+        // Toolbar: who answers on the left, what to do with the conversation on the right.
+        var toolbar = new Border
         {
+            Height = 44,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(12, 6, 12, 6)
+            Padding = new Thickness(12, 0, 8, 0)
         };
-        topBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
-        topBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+        toolbar.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
 
-        var topCenter = new DockPanel { MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Stretch };
-
+        var toolbarRow = new DockPanel();
         var rightActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         rightActions.Children.Add(historyBtn);
-        rightActions.Children.Add(Ui.Button("Nouveau", StartNewConversation, "Archiver et démarrer une nouvelle conversation"));
-        rightActions.Children.Add(Ui.Button("Reprendre dans un terminal", ResumeCurrentInTerminal, "Continuer cette session dans un onglet Terminal interactif"));
+        rightActions.Children.Add(Ui.IconButton(Icons.Terminal, ResumeCurrentInTerminal, "Reprendre dans un terminal", iconSize: 16));
+        rightActions.Children.Add(Ui.IconButton(Icons.Plus, StartNewConversation, "Nouvelle conversation"));
         DockPanel.SetDock(rightActions, Dock.Right);
-        topCenter.Children.Add(rightActions);
+        toolbarRow.Children.Add(rightActions);
 
-        var leftControls = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        foreach (var kind in new[] { ChatableAgentKind.Agy, ChatableAgentKind.Claude, ChatableAgentKind.Codex })
-        {
-            var content = new StackPanel { Orientation = Orientation.Horizontal };
-            content.Children.Add(Ui.AgentIcon(kind.ToWireName(), 13));
-            var lbl = Ui.Label(kind.DisplayTitle(), size: 12.5);
-            lbl.Margin = new Thickness(5, 0, 0, 0);
-            content.Children.Add(lbl);
-
-            var btn = Ui.FlatButton(content, () => SwitchAgent(kind), $"Basculer vers {kind.DisplayTitle()}");
-            agentButtons[kind] = btn;
-            leftControls.Children.Add(btn);
-        }
+        var leftControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        leftControls.Children.Add(agentSlot);
 
         modelCombo.SelectionChanged += (_, _) =>
         {
@@ -251,43 +232,24 @@ internal sealed class ChatablePanel : IDisposable
 
         leftControls.Children.Add(modelCombo);
         leftControls.Children.Add(effortCombo);
-        topCenter.Children.Add(leftControls);
-        topBorder.Child = topCenter;
+        toolbarRow.Children.Add(leftControls);
+        toolbar.Child = toolbarRow;
+        DockPanel.SetDock(toolbar, Dock.Top);
+        dock.Children.Add(toolbar);
 
-        DockPanel.SetDock(topBorder, Dock.Top);
-        dock.Children.Add(topBorder);
-
-        // Composer area at bottom (centered 820px column)
-        var bottomOuter = new Border
-        {
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(18, 10, 18, 12)
-        };
-        bottomOuter.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
-        bottomOuter.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
-
-        var composerColumn = new StackPanel
-        {
-            MaxWidth = 820,
-            HorizontalAlignment = HorizontalAlignment.Stretch
-        };
-
+        // Composer: one frame holds the attachments, the field and its actions.
+        var composerColumn = new StackPanel { MaxWidth = 820, Margin = new Thickness(24, 6, 24, 10) };
         queuedBar.SetResourceReference(Border.BackgroundProperty, Ui.KeyCard);
         queuedBar.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
         queuedBar.Child = queuedItemsStack;
         composerColumn.Children.Add(queuedBar);
-        composerColumn.Children.Add(pendingAttachmentsPanel);
 
-        var inputRow = new DockPanel();
-        var attachBtn = Ui.Button("+", PickImageAttachments, "Joindre une image (ou Ctrl+V pour coller une capture)");
-        attachBtn.Width = 34;
-        attachBtn.Height = 34;
-        attachBtn.VerticalAlignment = VerticalAlignment.Bottom;
-        attachBtn.Margin = new Thickness(0, 0, 8, 0);
-        DockPanel.SetDock(attachBtn, Dock.Left);
-        inputRow.Children.Add(attachBtn);
-        inputRow.Children.Add(composer);
-        composerColumn.Children.Add(inputRow);
+        var attachBtn = Ui.IconButton(Icons.Attach, PickImageAttachments, "Joindre une image", iconSize: 17, size: 32);
+        var composerStack = new StackPanel();
+        pendingAttachmentsPanel.Margin = new Thickness(12, 10, 12, 0);
+        composerStack.Children.Add(pendingAttachmentsPanel);
+        composerStack.Children.Add(Ui.ComposerRow(attachBtn, composer, composerHint, sendTurnBtn, stopTurnBtn));
+        composerColumn.Children.Add(Ui.ComposerFrame(composerStack));
 
         // Autocomplete popup attached above composer
         autocompletePopup.PlacementTarget = composer;
@@ -300,27 +262,20 @@ internal sealed class ChatablePanel : IDisposable
         composer.SelectionChanged += (_, _) => UpdateAutocompletePopup();
         composer.PreviewKeyDown += OnComposerPreviewKeyDown;
 
-        // Footer bar under composer
-        var footerRow = new DockPanel { Margin = new Thickness(0, 7, 0, 0) };
-        var rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
-        rightBtns.Children.Add(stopTurnBtn);
-        rightBtns.Children.Add(sendTurnBtn);
-        DockPanel.SetDock(rightBtns, Dock.Right);
-        footerRow.Children.Add(rightBtns);
-
-        var leftInfo = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var folderPill = Ui.Label($"📁 {tabState.GetFolderName()}", size: 11.5, muted: true, mono: true);
-        folderPill.ToolTip = EffectiveLocation.Directory;
-        folderPill.Margin = new Thickness(0, 0, 12, 0);
+        var info = new DockPanel { Margin = new Thickness(12, 7, 12, 0), LastChildFill = true };
         usageGaugeText.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyMuted);
-        leftInfo.Children.Add(folderPill);
-        leftInfo.Children.Add(usageGaugeText);
-        footerRow.Children.Add(leftInfo);
-
-        composerColumn.Children.Add(footerRow);
-        bottomOuter.Child = composerColumn;
-        DockPanel.SetDock(bottomOuter, Dock.Bottom);
-        dock.Children.Add(bottomOuter);
+        DockPanel.SetDock(usageGaugeText, Dock.Right);
+        info.Children.Add(usageGaugeText);
+        var folderIcon = Ui.MutedIcon(Icons.Folder, 12);
+        folderIcon.Margin = new Thickness(0, 0, 6, 0);
+        info.Children.Add(folderIcon);
+        var folder = Ui.Label(tabState.GetFolderName(), size: 11.5, muted: true);
+        folder.ToolTip = EffectiveLocation.Directory;
+        folder.TextTrimming = TextTrimming.CharacterEllipsis;
+        info.Children.Add(folder);
+        composerColumn.Children.Add(info);
+        DockPanel.SetDock(composerColumn, Dock.Bottom);
+        dock.Children.Add(composerColumn);
 
         // Center transcript ScrollViewer + Floating "↓ Bas" button
         transcriptScroll.Content = transcriptStack;
@@ -363,8 +318,23 @@ internal sealed class ChatablePanel : IDisposable
     private void SyncAgentButtonSelection()
     {
         var current = tabState.GetAgentKind();
-        foreach (var (kind, button) in agentButtons)
-            Ui.SetButtonSelected(button, kind == current);
+        agentSlot.Content = Ui.Segmented(
+            [.. new[] { ChatableAgentKind.Agy, ChatableAgentKind.Claude, ChatableAgentKind.Codex }.Select(static kind => (kind.DisplayTitle(), kind))],
+            current,
+            kind => _ = View.Dispatcher.InvokeAsync(() => SwitchAgent(kind)));
+        composerHint.Text = $"Écrire à {current.DisplayTitle()}…";
+    }
+
+    /// <summary>
+    /// An answer in progress shows stop, until something is typed: sending then queues the message.
+    /// </summary>
+    private void UpdateComposerButtons()
+    {
+        var hasDraft = !string.IsNullOrWhiteSpace(composer.Text) || pendingAttachments.Count > 0;
+        var showStop = turnRunning && !hasDraft;
+        stopTurnBtn.Visibility = showStop ? Visibility.Visible : Visibility.Collapsed;
+        sendTurnBtn.Visibility = showStop ? Visibility.Collapsed : Visibility.Visible;
+        sendTurnBtn.IsEnabled = hasDraft;
     }
 
     private void RefreshAgentConfigPickers()
@@ -402,8 +372,8 @@ internal sealed class ChatablePanel : IDisposable
         var modelOverride = tabState.GetModelOverride(agent);
         modelCombo.Items.Clear();
         var defaultModelLabel = string.IsNullOrEmpty(config.ConfiguredModel)
-            ? "Model: Default"
-            : $"Default ({config.ConfiguredModel})";
+            ? "Modèle par défaut"
+            : $"Par défaut ({config.ConfiguredModel})";
         var defaultModelOpt = new OptionItem(null, defaultModelLabel);
         modelCombo.Items.Add(defaultModelOpt);
 
@@ -428,7 +398,7 @@ internal sealed class ChatablePanel : IDisposable
         var effortOverride = tabState.GetEffortOverride(agent);
         effortCombo.Items.Clear();
         var defaultEffortLabel = string.IsNullOrEmpty(config.ConfiguredEffort)
-            ? "Effort: Auto"
+            ? "Effort auto"
             : $"Auto ({ChatableAgentConfig.FormatEffortLabel(config.ConfiguredEffort)})";
         var defaultEffortOpt = new OptionItem(null, defaultEffortLabel);
         effortCombo.Items.Add(defaultEffortOpt);
@@ -589,7 +559,7 @@ internal sealed class ChatablePanel : IDisposable
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Attach Image",
+            Title = "Joindre une image",
             Multiselect = true,
             Filter = "Images (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tiff;*.heic)|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.heic"
         };
@@ -613,6 +583,7 @@ internal sealed class ChatablePanel : IDisposable
 
     private void RenderPendingAttachments()
     {
+        UpdateComposerButtons();
         pendingAttachmentsPanel.Children.Clear();
         pendingAttachmentsPanel.Visibility = pendingAttachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1065,7 +1036,8 @@ internal sealed class ChatablePanel : IDisposable
         streamingMessage = assistantMessage;
         currentLiveActivity = "Réflexion en cours…";
         currentLiveOutput = null;
-        stopTurnBtn.Visibility = Visibility.Visible;
+        turnRunning = true;
+        UpdateComposerButtons();
         liveAgentState = AgentProgramState.Working;
         activitySince = DateTimeOffset.UtcNow;
         RenderTranscript();
@@ -1184,7 +1156,8 @@ internal sealed class ChatablePanel : IDisposable
         currentLiveActivity = null;
         currentLiveOutput = null;
         transcript.ActiveRemoteRun = null;
-        stopTurnBtn.Visibility = Visibility.Collapsed;
+        turnRunning = false;
+        UpdateComposerButtons();
 
         switch (outcome)
         {
@@ -1278,7 +1251,7 @@ internal sealed class ChatablePanel : IDisposable
                 Margin = new Thickness(0, 80, 0, 40)
             };
             var agent = tabState.GetAgentKind();
-            var iconHost = Ui.AgentIcon(agent.ToWireName(), 28, Ui.Brush(Ui.Theme.Accent));
+            var iconHost = Ui.AgentIcon(agent.ToWireName(), 28);
             iconHost.HorizontalAlignment = HorizontalAlignment.Center;
             iconHost.Margin = new Thickness(0, 0, 0, 12);
             welcome.Children.Add(iconHost);
@@ -1311,15 +1284,13 @@ internal sealed class ChatablePanel : IDisposable
     {
         var bubble = new Border
         {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(13, 9, 13, 9),
-            Margin = new Thickness(80, 4, 0, 14),
+            CornerRadius = new CornerRadius(18),
+            Padding = new Thickness(16, 9, 16, 10),
+            Margin = new Thickness(60, 0, 0, 20),
             HorizontalAlignment = HorizontalAlignment.Right,
-            MaxWidth = 680
+            MaxWidth = 615
         };
-        bubble.SetResourceReference(Border.BackgroundProperty, Ui.KeySelected);
-        bubble.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+        bubble.SetResourceReference(Border.BackgroundProperty, Ui.KeyMessage);
 
         var body = new StackPanel();
         if (msg.Attachments.Count > 0)
@@ -1378,7 +1349,7 @@ internal sealed class ChatablePanel : IDisposable
         // Agent header
         var agent = msg.Agent ?? tabState.GetAgentKind();
         var headerRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-        headerRow.Children.Add(Ui.AgentIcon(agent.ToWireName(), 14, Ui.Brush(Ui.Theme.Accent)));
+        headerRow.Children.Add(Ui.AgentIcon(agent.ToWireName(), 13));
         var nameLbl = Ui.Label(agent.DisplayTitle(), size: 12.5, bold: true);
         nameLbl.Margin = new Thickness(6, 0, 8, 0);
         headerRow.Children.Add(nameLbl);

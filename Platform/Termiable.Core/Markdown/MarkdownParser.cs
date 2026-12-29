@@ -72,7 +72,7 @@ public sealed record MarkdownDetectedChoice(
     bool IsRecommended = false);
 
 /// <summary>
-/// Strongly-typed GFM Markdown parser for Kanban task sheets and Chatable assistant transcripts.
+/// Strongly-typed GFM Markdown parser for Chatable and CTO assistant transcripts.
 /// Preserves <c>snake_case_identifiers</c> without false italic splitting.
 /// </summary>
 public static partial class MarkdownParser
@@ -265,7 +265,7 @@ public static partial class MarkdownParser
     }
 
     /// <summary>
-    /// Converts raw Markdown into a clean, compact plain-text preview for Kanban task cards.
+    /// Converts raw Markdown into a clean, compact plain-text preview for worker summaries and previews.
     /// </summary>
     public static string StripMarkdownPreview(string? markdown, int maxChars = 180)
     {

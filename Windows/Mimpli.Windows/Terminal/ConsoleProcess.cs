@@ -144,7 +144,11 @@ internal sealed class ConsoleProcess : ITerminalProcess
             Check(UpdateProcThreadAttribute(attributes, 0, PseudoconsoleAttribute, console, (nuint)nint.Size, 0, 0));
             var info = new StartupInfoEx
             {
-                Startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfoEx>() },
+                Startup = new StartupInfo
+                {
+                    Size = Marshal.SizeOf<StartupInfoEx>(),
+                    Flags = StartfUseStdHandles
+                },
                 Attributes = attributes
             };
             if (command.Environment is { Count: > 0 } variables)

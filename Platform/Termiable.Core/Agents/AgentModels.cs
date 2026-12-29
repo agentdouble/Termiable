@@ -130,11 +130,11 @@ public static class AgentProgramStateExtensions
     public static string ToStatusLabel(this AgentProgramState state) => state switch
     {
         AgentProgramState.Approval => "Action à valider",
-        AgentProgramState.Blocked => "Waiting for input",
-        AgentProgramState.Error => "Error",
-        AgentProgramState.Done => "Finished · waiting for reply",
-        AgentProgramState.Working => "Working",
-        _ => "Idle"
+        AgentProgramState.Blocked => "En attente d’une réponse",
+        AgentProgramState.Error => "Erreur",
+        AgentProgramState.Done => "Terminé",
+        AgentProgramState.Working => "En cours",
+        _ => "Inactif"
     };
 
     public static int SortPriority(this AgentProgramState state) => state switch
@@ -209,4 +209,7 @@ public sealed record LiveAgentEntry(
     Guid? ConnectionId,
     string? Distribution,
     DateTimeOffset ActivitySince,
-    bool IsChatable);
+    bool IsChatable,
+    bool IsCtoWorker = false,
+    Guid? CtoWorkerId = null,
+    Guid? CtoTabId = null);

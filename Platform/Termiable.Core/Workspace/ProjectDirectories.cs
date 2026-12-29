@@ -44,11 +44,29 @@ public static class ProjectDirectories
             return location with { Directory = expanded };
         }
 
+        if (location.Kind == HostKind.Ssh && SshSessions.IsWindowsHost(location.Connection(connections)))
+        {
+            var conn = location.Connection(connections);
+            var winCmd = WindowsRemoteShell.ValidateFolderCommand(location.Directory);
+            var res = await CommandRunner.Execute(new(ExecutionLocation.SshExe, [.. conn.Arguments(false), winCmd]))
+                .ConfigureAwait(false);
+            if (res.ExitCode != 0)
+            {
+                var err = WindowsRemoteShell.CleanStderr(res.StderrText);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "Le dossier distant n’existe pas." : err);
+            }
+            return location with { Directory = res.StdoutText.TrimEnd('\r', '\n') };
+        }
+
+        var normalizedDir = location.Kind == HostKind.Wsl
+            ? WslPaths.ResolveWslDirectory(location.Directory)
+            : location.Directory;
+
         var home = location with { Directory = "~" };
         const string script = "set -eu\ncd -- \"$1\"\npwd -P";
-        var target = location.Directory == "~" || location.Directory.StartsWith("~/", StringComparison.Ordinal)
+        var target = normalizedDir == "~" || normalizedDir.StartsWith("~/", StringComparison.Ordinal)
             ? null
-            : location.Directory;
+            : normalizedDir;
         byte[] output;
         if (target is not null)
         {
@@ -57,7 +75,7 @@ public static class ProjectDirectories
         }
         else
         {
-            var suffix = location.Directory.Length > 2 ? location.Directory[2..] : "";
+            var suffix = normalizedDir.Length > 2 ? normalizedDir[2..] : "";
             const string homeScript = "set -eu\ncd -- \"$HOME${1:+/$1}\"\npwd -P";
             output = await CommandRunner.Run(home.Command(connections, "/bin/sh", "-c", homeScript, "mimpli", suffix))
                 .ConfigureAwait(false);
@@ -77,14 +95,32 @@ public static class ProjectDirectories
             return parent with { Directory = created };
         }
 
+        if (parent.Kind == HostKind.Ssh && SshSessions.IsWindowsHost(parent.Connection(connections)))
+        {
+            var conn = parent.Connection(connections);
+            var winCmd = WindowsRemoteShell.CreateFolderCommand(parent.Directory, name);
+            var res = await CommandRunner.Execute(new(ExecutionLocation.SshExe, [.. conn.Arguments(false), winCmd]))
+                .ConfigureAwait(false);
+            if (res.ExitCode != 0)
+            {
+                var err = WindowsRemoteShell.CleanStderr(res.StderrText);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "Création du dossier distant impossible." : err);
+            }
+            return parent with { Directory = res.StdoutText.TrimEnd('\r', '\n') };
+        }
+
+        var parentDir = parent.Kind == HostKind.Wsl
+            ? WslPaths.ResolveWslDirectory(parent.Directory)
+            : parent.Directory;
+
         var home = parent with { Directory = "~" };
-        var baseDir = parent.Directory == "~" ? "$HOME" :
-            parent.Directory.StartsWith("~/", StringComparison.Ordinal) ? "$HOME/" + parent.Directory[2..] : parent.Directory;
-        var script = parent.Directory == "~" || parent.Directory.StartsWith("~/", StringComparison.Ordinal)
+        var baseDir = parentDir == "~" ? "$HOME" :
+            parentDir.StartsWith("~/", StringComparison.Ordinal) ? "$HOME/" + parentDir[2..] : parentDir;
+        var script = parentDir == "~" || parentDir.StartsWith("~/", StringComparison.Ordinal)
             ? "set -eu\nmkdir -p -- \"$HOME${1:+/$1}/$2\"\ncd -- \"$HOME${1:+/$1}/$2\"\npwd -P"
             : "set -eu\nmkdir -p -- \"$1/$2\"\ncd -- \"$1/$2\"\npwd -P";
-        var arg1 = parent.Directory == "~" ? "" :
-            parent.Directory.StartsWith("~/", StringComparison.Ordinal) ? parent.Directory[2..] : baseDir;
+        var arg1 = parentDir == "~" ? "" :
+            parentDir.StartsWith("~/", StringComparison.Ordinal) ? parentDir[2..] : baseDir;
         var output = await CommandRunner.Run(home.Command(connections, "/bin/sh", "-c", script, "mimpli", arg1, name))
             .ConfigureAwait(false);
         return parent with { Directory = CommandRunner.Decode(output).TrimEnd('\r', '\n') };
@@ -108,8 +144,34 @@ public static class ProjectDirectories
             return (full, parent, folders);
         }
 
+        if (location.Kind == HostKind.Ssh && SshSessions.IsWindowsHost(location.Connection(connections)))
+        {
+            var conn = location.Connection(connections);
+            var winCmd = WindowsRemoteShell.ListFoldersCommand(location.Directory);
+            var res = await CommandRunner.Execute(new(ExecutionLocation.SshExe, [.. conn.Arguments(false), winCmd]))
+                .ConfigureAwait(false);
+            if (res.ExitCode != 0)
+            {
+                var err = WindowsRemoteShell.CleanStderr(res.StderrText);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "Lecture du dossier distant impossible." : err);
+            }
+            using var winDoc = JsonDocument.Parse(res.StdoutText.Trim());
+            var winRoot = winDoc.RootElement;
+            var folderList = winRoot.TryGetProperty("folders", out var fl) && fl.ValueKind == JsonValueKind.Array
+                ? fl.EnumerateArray().Select(x => x.GetString()!).ToArray()
+                : [];
+            return (
+                winRoot.GetProperty("path").GetString()!,
+                winRoot.GetProperty("parent").GetString()!,
+                folderList);
+        }
+
+        var browseDir = location.Kind == HostKind.Wsl
+            ? WslPaths.ResolveWslDirectory(location.Directory)
+            : location.Directory;
+
         var home = location with { Directory = "~" };
-        var output = await CommandRunner.Run(home.Command(connections, "python3", "-c", BrowseScript, location.Directory))
+        var output = await CommandRunner.Run(home.Command(connections, "python3", "-c", BrowseScript, browseDir))
             .ConfigureAwait(false);
         using var doc = JsonDocument.Parse(output);
         var root = doc.RootElement;

@@ -13,6 +13,7 @@ internal sealed class ArchivedProjectsPanel
     private readonly WorkspaceState workspace;
     private readonly Action<ProjectState> onRestore;
     private readonly Func<ProjectState, Task> onRemove;
+    private readonly Func<ExecutionLocation, uint> machineColor;
     private readonly StackPanel listStack = new()
     {
         MaxWidth = 860,
@@ -31,29 +32,30 @@ internal sealed class ArchivedProjectsPanel
     internal ArchivedProjectsPanel(
         WorkspaceState workspace,
         Action<ProjectState> onRestore,
-        Func<ProjectState, Task> onRemove)
+        Func<ProjectState, Task> onRemove,
+        Func<ExecutionLocation, uint> machineColor)
     {
         this.workspace = workspace;
         this.onRestore = onRestore;
         this.onRemove = onRemove;
+        this.machineColor = machineColor;
 
         View.SetResourceReference(Panel.BackgroundProperty, Ui.KeyCanvas);
         countBadge.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyMuted);
 
+        // Same top band as every other page; the space on the right belongs to the caption buttons.
+        var title = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(Ui.Label("Projets archivés", size: 12.5, bold: true));
+        countBadge.Margin = new Thickness(8, 0, 0, 0);
+        title.Children.Add(countBadge);
         var headerBorder = new Border
         {
+            Height = MainWindow.BandHeight,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(16, 9, 16, 9)
+            Padding = new Thickness(16, 0, MainWindow.CaptionReserve, 0),
+            Child = title
         };
-        headerBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
         headerBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
-
-        var headerRow = new DockPanel();
-        DockPanel.SetDock(countBadge, Dock.Right);
-        headerRow.Children.Add(countBadge);
-        headerRow.Children.Add(Ui.Label("Archived Projects", size: 14, bold: true));
-        headerBorder.Child = headerRow;
-
         DockPanel.SetDock(headerBorder, Dock.Top);
         View.Children.Add(headerBorder);
 
@@ -84,18 +86,10 @@ internal sealed class ArchivedProjectsPanel
 
         if (archived.Count == 0)
         {
-            var empty = new StackPanel
-            {
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 64, 0, 0)
-            };
-            var title = Ui.Label("No archived projects", size: 15, bold: true);
-            title.HorizontalAlignment = HorizontalAlignment.Center;
-            empty.Children.Add(title);
-            var hint = Ui.Label("Archived projects stay hidden from the active sidebar until restored.", size: 12.5, muted: true);
-            hint.Margin = new Thickness(0, 6, 0, 0);
-            hint.HorizontalAlignment = HorizontalAlignment.Center;
-            empty.Children.Add(hint);
+            var empty = Ui.Label("Aucun projet archivé", size: 18, mono: true);
+            empty.FontWeight = FontWeights.Medium;
+            empty.HorizontalAlignment = HorizontalAlignment.Center;
+            empty.Margin = new Thickness(0, 180, 0, 0);
             listStack.Children.Add(empty);
             return;
         }
@@ -110,8 +104,8 @@ internal sealed class ArchivedProjectsPanel
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            actions.Children.Add(Ui.PrimaryButton("Restore", () => onRestore(captured), "Restore project to the active sidebar"));
-            actions.Children.Add(Ui.DangerButton("Remove…", () => _ = onRemove(captured), "Remove project from Termiable"));
+            actions.Children.Add(Ui.Button("Restaurer", () => onRestore(captured)));
+            actions.Children.Add(Ui.DangerButton("Retirer…", () => _ = onRemove(captured)));
             DockPanel.SetDock(actions, Dock.Right);
             row.Children.Add(actions);
 
@@ -120,7 +114,7 @@ internal sealed class ArchivedProjectsPanel
             titleRow.Children.Add(Ui.Label(captured.Name, size: 13.5, bold: true));
 
             var machineName = captured.Location.Label(workspace.Connections);
-            var accentRgb = ResolveMachineColor(captured.Location);
+            var accentRgb = machineColor(captured.Location);
             var machineBadge = new Border
             {
                 CornerRadius = new CornerRadius(4),
@@ -148,7 +142,7 @@ internal sealed class ArchivedProjectsPanel
 
             if (captured.ArchivedAt is { } ts)
             {
-                var dateLabel = Ui.Label($"Archived {ts.ToLocalTime():yyyy-MM-dd HH:mm}", size: 11, muted: true);
+                var dateLabel = Ui.Label($"Archivé le {ts.ToLocalTime():d MMMM yyyy}", size: 11, muted: true);
                 dateLabel.Margin = new Thickness(0, 2, 0, 0);
                 info.Children.Add(dateLabel);
             }
@@ -156,18 +150,5 @@ internal sealed class ArchivedProjectsPanel
             row.Children.Add(info);
             listStack.Children.Add(Ui.Card(row));
         }
-    }
-
-    private uint ResolveMachineColor(ExecutionLocation location)
-    {
-        var isNight = Ui.Theme.IsNight;
-        if (location.Kind == HostKind.Ssh && location.ConnectionId is Guid connId)
-            return WorkspaceTheme.AccentForMachine(connId).Color(isNight);
-        if (location.Kind == HostKind.Wsl && !string.IsNullOrWhiteSpace(location.Distribution))
-        {
-            var hash = Math.Abs(StringComparer.OrdinalIgnoreCase.GetHashCode(location.Distribution));
-            return WorkspaceTheme.AccentForMachine(1 + (hash % 5)).Color(isNight);
-        }
-        return WorkspaceTheme.AccentForMachine(0).Color(isNight);
     }
 }

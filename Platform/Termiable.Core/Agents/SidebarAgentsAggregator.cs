@@ -13,9 +13,9 @@ public static class SidebarAgentGroupKindExtensions
 {
     public static string ToTitle(this SidebarAgentGroupKind group) => group switch
     {
-        SidebarAgentGroupKind.Waiting => "Waiting",
-        SidebarAgentGroupKind.Working => "Working",
-        _ => "Idle"
+        SidebarAgentGroupKind.Waiting => "En attente",
+        SidebarAgentGroupKind.Working => "En cours",
+        _ => "Inactifs"
     };
 
     public static SidebarAgentGroupKind GroupFor(AgentProgramState state) =>
@@ -54,7 +54,8 @@ public static class SidebarAgentsAggregator
         WorkspaceState workspace,
         IReadOnlyDictionary<Guid, LivePaneAgentInfo>? livePanes = null,
         IReadOnlyDictionary<Guid, LiveChatableAgentInfo>? liveChatableTabs = null,
-        DateTimeOffset? defaultActivityTimestamp = null)
+        DateTimeOffset? defaultActivityTimestamp = null,
+        IReadOnlyList<LiveAgentEntry>? ctoWorkers = null)
     {
         ArgumentNullException.ThrowIfNull(workspace);
 
@@ -131,6 +132,16 @@ public static class SidebarAgentsAggregator
                     Distribution: session.Location.Distribution,
                     ActivitySince: activitySince,
                     IsChatable: true));
+            }
+        }
+
+        if (ctoWorkers is { Count: > 0 })
+        {
+            var seen = new HashSet<string>(entries.Select(e => e.Key), StringComparer.Ordinal);
+            foreach (var worker in ctoWorkers)
+            {
+                if (seen.Add(worker.Key))
+                    entries.Add(worker);
             }
         }
 

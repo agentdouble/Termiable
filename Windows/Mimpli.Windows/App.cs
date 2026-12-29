@@ -15,6 +15,9 @@ internal static class App
         if (arguments.Length >= 1 && arguments[0] == "--verify-terminal-render")
             return Terminal.TerminalSelfTest.Run();
 
+        if (arguments.Length >= 2 && arguments[0] == "--capture-preview")
+            return WindowPreviews.Capture(arguments[1]);
+
         var directory = arguments.Length >= 2 && arguments[0] == "--data"
             ? Path.GetFullPath(arguments[1])
             : WorkspaceStore.DefaultDirectory;

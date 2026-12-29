@@ -41,7 +41,7 @@ internal sealed class TerminalPane : IDisposable
     private string previousRawState = "";
     private string previousDirectory = "";
 
-    internal DockPanel View { get; } = new() { LastChildFill = true };
+    internal DockPanel View { get; } = new() { LastChildFill = true, Background = System.Windows.Media.Brushes.Transparent };
     internal Guid? InheritDirectoryFromPaneId { get; set; }
     internal string? InheritWslTtyDevice { get; set; }
     internal Action? Changed { get; set; }
@@ -121,7 +121,7 @@ internal sealed class TerminalPane : IDisposable
 
     private void ShowOpen()
     {
-        var open = Ui.Button("Open Terminal", Activate);
+        var open = Ui.Button("Ouvrir le terminal", Activate);
         open.HorizontalAlignment = HorizontalAlignment.Center;
         open.VerticalAlignment = VerticalAlignment.Center;
         content.Content = open;
@@ -207,7 +207,16 @@ internal sealed class TerminalPane : IDisposable
             var initialCols = canvas.Columns;
             var initialRows = canvas.Rows;
             var saved = model.EffectiveConversation;
-            var command = restored.Shell(workspace.Connections, model.Id, saved?.Agent, saved?.Id);
+            bool? remoteIsWin = restored.Kind == HostKind.Ssh
+                ? SshSessions.IsWindowsHost(restored.Connection(workspace.Connections))
+                : null;
+            var command = restored.Shell(
+                workspace.Connections,
+                model.Id,
+                saved?.Agent,
+                saved?.Id,
+                shellPreference: workspace.Preferences.WindowsShell,
+                remoteIsWindows: remoteIsWin);
             var configured = ConfigureLaunch?.Invoke(restored, command) ?? command;
 
             process = ConsoleProcess.Start(
@@ -533,7 +542,7 @@ internal sealed class TerminalPane : IDisposable
                 model.EffectiveConversation = null;
         }
 
-        Report(exit.Error?.Message ?? "Terminal closed.");
+        Report(exit.Error?.Message ?? "Le terminal est fermé.");
         DestroyCanvasAndShowOpen();
         Changed?.Invoke();
 
@@ -628,7 +637,7 @@ internal sealed class TerminalPane : IDisposable
         if (process is null)
             return;
         if (!process.Send(bytes))
-            Report("The terminal input buffer is full.");
+            Report("Le tampon de saisie du terminal est plein.");
     }
 
     internal void Send(string text) => SendBytes(Encoding.UTF8.GetBytes(text));

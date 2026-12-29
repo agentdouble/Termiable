@@ -41,6 +41,13 @@ internal static class DesktopJourney
                     if (!chat.TryGetProperty("tab_id", out _))
                         throw new InvalidOperationException("chatable_open did not return tab_id.");
 
+                    await Call(access, "view", new { view = "cto" });
+                    var ctoState = await Call(access, "state", new { });
+                    var ctoTabId = ctoState.GetProperty("cto").GetProperty("tab_id").GetGuid();
+                    var ctoList = await Call(access, "cto_worker_list", new { tab_id = ctoTabId });
+                    if (!ctoList.TryGetProperty("workers", out _))
+                        throw new InvalidOperationException("cto_worker_list did not return workers array.");
+
                     await Call(access, "view", new { view = "settings" });
                     await Call(access, "view", new { view = "projects" });
 

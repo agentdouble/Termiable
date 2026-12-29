@@ -12,6 +12,27 @@ namespace Mimpli.Windows;
 
 internal sealed partial class MainWindow
 {
+    private void NewHomeTerminal()
+    {
+        if (state.ActiveConnectionId is Guid connId && state.Connections.FirstOrDefault(c => c.Id == connId) is { } conn)
+        {
+            AddSession(new ExecutionLocation(HostKind.Ssh, "~", ConnectionId: conn.Id));
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(state.ActiveDistribution))
+        {
+            AddSession(new ExecutionLocation(HostKind.Wsl, "~", state.ActiveDistribution));
+            return;
+        }
+        AddSession(ExecutionLocation.Home);
+    }
+
+    private void NewWslTerminal(string distribution, string? directory = null)
+    {
+        var wslDir = string.IsNullOrWhiteSpace(directory) ? "~" : WslPaths.ResolveWslDirectory(directory);
+        AddSession(new ExecutionLocation(HostKind.Wsl, wslDir, distribution));
+    }
+
     private void NewTerminal()
     {
         var project = state.Projects.FirstOrDefault(candidate => !candidate.IsArchived && candidate.Id == active?.ProjectId);
@@ -85,7 +106,7 @@ internal sealed partial class MainWindow
             return;
         var focused = Keyboard.FocusedElement as UIElement;
         ParkBrowsers(body);
-        body.Content = BuildDock(session, DockLayout.Ensure(session));
+        body.Content = BuildDock(session, DockLayout.Ensure(session), underCaption: true);
         _ = Dispatcher.InvokeAsync(() =>
         {
             if (focused?.IsVisible == true && IsActive && focused.IsDescendantOf(body))
@@ -99,16 +120,7 @@ internal sealed partial class MainWindow
         {
             var terminal = Pane(session, tab, model);
             Detach(terminal.View);
-            var border = new Border
-            {
-                Margin = new Thickness(2),
-                CornerRadius = new CornerRadius(5),
-                BorderThickness = new Thickness(1),
-                Child = terminal.View
-            };
-            border.SetResourceReference(Border.BackgroundProperty, Ui.KeyCanvas);
-            border.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
-            return border;
+            return terminal.View;
         }
 
         if (node.Split is not { } split)
@@ -133,6 +145,10 @@ internal sealed partial class MainWindow
         GridLength A() => new(weight, GridUnitType.Star);
         GridLength B() => new(1 - weight, GridUnitType.Star);
 
+        // A hairline to look at, with a wider invisible grip over it.
+        const double grip = 7;
+        var line = new Border { IsHitTestVisible = false };
+        line.SetResourceReference(Border.BackgroundProperty, Ui.KeyBorder);
         var splitter = new GridSplitter
         {
             Background = Brushes.Transparent,
@@ -141,22 +157,27 @@ internal sealed partial class MainWindow
             VerticalAlignment = VerticalAlignment.Stretch,
             ResizeBehavior = GridResizeBehavior.PreviousAndNext
         };
+        Panel.SetZIndex(splitter, 1);
 
         if (vertical)
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = A(), MinHeight = 45 });
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
             grid.RowDefinitions.Add(new RowDefinition { Height = B(), MinHeight = 45 });
             splitter.ResizeDirection = GridResizeDirection.Rows;
+            splitter.Margin = new Thickness(0, (1 - grip) / 2, 0, (1 - grip) / 2);
+            Grid.SetRow(line, 1);
             Grid.SetRow(splitter, 1);
             Grid.SetRow(second, 2);
         }
         else
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = A(), MinWidth = 60 });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = B(), MinWidth = 60 });
             splitter.ResizeDirection = GridResizeDirection.Columns;
+            splitter.Margin = new Thickness((1 - grip) / 2, 0, (1 - grip) / 2, 0);
+            Grid.SetColumn(line, 1);
             Grid.SetColumn(splitter, 1);
             Grid.SetColumn(second, 2);
         }
@@ -170,6 +191,7 @@ internal sealed partial class MainWindow
         };
 
         grid.Children.Add(first);
+        grid.Children.Add(line);
         grid.Children.Add(splitter);
         grid.Children.Add(second);
         return grid;
@@ -229,24 +251,24 @@ internal sealed partial class MainWindow
         };
 
         var menu = new ContextMenu();
-        menu.Items.Add(Ui.Item("Copy", pane.Copy, "Ctrl+Shift+C"));
-        menu.Items.Add(Ui.Item("Paste", pane.Paste, "Ctrl+Shift+V"));
+        menu.Items.Add(Ui.Item("Copier", pane.Copy, "Ctrl+Shift+C"));
+        menu.Items.Add(Ui.Item("Coller", pane.Paste, "Ctrl+Shift+V"));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Ui.Item("Split Right", () => Split(false, session, tab, model)));
-        menu.Items.Add(Ui.Item("Split Down", () => Split(true, session, tab, model)));
-        menu.Items.Add(Ui.Item("Close Pane", () => _ = ClosePane(session, tab, model)));
-        menu.Items.Add(Ui.Item("Restart Pane", () =>
+        menu.Items.Add(Ui.Item("Diviser à droite", () => Split(false, session, tab, model)));
+        menu.Items.Add(Ui.Item("Diviser en bas", () => Split(true, session, tab, model)));
+        menu.Items.Add(Ui.Item("Fermer le panneau", () => _ = ClosePane(session, tab, model)));
+        menu.Items.Add(Ui.Item("Redémarrer le panneau", () =>
         {
             pane.Stop();
             pane.Activate();
         }));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Ui.Item("Open in Explorer", () =>
+        menu.Items.Add(Ui.Item("Afficher dans l’Explorateur", () =>
         {
             var liveDir = pane.TryGetLiveDirectory() ?? session.Location.Directory;
             RevealLocationInExplorer(session.Location with { Directory = liveDir }, session);
         }));
-        menu.Items.Add(Ui.Item("Create Project from Folder", () =>
+        menu.Items.Add(Ui.Item("Créer un projet depuis ce dossier", () =>
             _ = CreateProjectFromPaneFolderAsync(session, model, pane)));
 
         pane.View.ContextMenu = menu;
@@ -515,6 +537,7 @@ internal sealed partial class MainWindow
         };
         window.SetResourceReference(BackgroundProperty, Ui.KeyCanvas);
         window.SetResourceReference(ForegroundProperty, Ui.KeyText);
+        Ui.ThemeTitleBar(window);
 
         floating[session.Id] = window;
         RedrawSession(session);
@@ -539,7 +562,7 @@ internal sealed partial class MainWindow
         if (floating.TryGetValue(session.Id, out var window))
         {
             ParkBrowsers(window);
-            window.Content = BuildDock(session, DockLayout.Ensure(session));
+            window.Content = BuildDock(session, DockLayout.Ensure(session), underCaption: false);
         }
         else if (active == session && activeView == WorkspaceViewKind.Projects)
         {

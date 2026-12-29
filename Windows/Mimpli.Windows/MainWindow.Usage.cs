@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Shapes;
 using System.Windows.Threading;
 using Termiable.Core.Agents;
 using Termiable.Core.Execution;
@@ -17,90 +16,64 @@ internal sealed partial class MainWindow
     private readonly DispatcherTimer usageClock = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(5) };
     private readonly Dictionary<string, Dictionary<SessionAgentKind, AgentUsageSnapshot>> usageCache = new(StringComparer.Ordinal);
     private readonly HashSet<string> usagePending = new(StringComparer.Ordinal);
-    private readonly Dictionary<SessionAgentKind, UsageRingItem> usageRings = [];
+    private readonly Dictionary<SessionAgentKind, UsageMeter> usageMeters = [];
 
-    private sealed class UsageRingItem
+    private const double UsageBarWidth = 28;
+
+    /// <summary>Rail meter: the agent name over a bar that fills up as the quota is used.</summary>
+    private sealed class UsageMeter
     {
         public required SessionAgentKind Agent { get; init; }
-        public required Border ButtonHost { get; init; }
-        public required Ellipse TrackCircle { get; init; }
-        public required Path ProgressArc { get; init; }
-        public required Grid IconSlot { get; init; }
+        public required Button Host { get; init; }
+        public required Border Fill { get; init; }
         public AgentUsageSnapshot? Latest { get; set; }
     }
 
-    private void BuildUsageRings()
+    private void BuildUsageMeters()
     {
-        usageRings.Clear();
+        usageMeters.Clear();
         foreach (var agent in SessionAgentKindExtensions.All)
         {
-            var captured = agent;
-            var host = new Border
+            var name = new TextBlock
             {
-                Width = 36,
-                Height = 36,
-                CornerRadius = new CornerRadius(8),
-                Background = Brushes.Transparent,
-                Margin = new Thickness(0, 2, 0, 2),
-                Cursor = Cursors.Hand,
+                Text = agent.ToDisplayName().Split(' ')[0],
+                FontSize = 10,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
-            host.MouseEnter += (_, _) => host.SetResourceReference(Border.BackgroundProperty, Ui.KeyHover);
-            host.MouseLeave += (_, _) => host.Background = Brushes.Transparent;
+            name.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyMuted);
 
-            var canvas = new Grid { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var track = new Ellipse
+            var fill = new Border
             {
-                Width = 28,
-                Height = 28,
-                StrokeThickness = 2.4,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                Height = 4,
+                CornerRadius = new CornerRadius(2),
+                HorizontalAlignment = HorizontalAlignment.Left
             };
-            track.SetResourceReference(Shape.StrokeProperty, Ui.KeyBorder);
+            var track = new Border { Height = 4, CornerRadius = new CornerRadius(2), Opacity = 0.18 };
+            track.SetResourceReference(Border.BackgroundProperty, Ui.KeyText);
+            var bar = new Grid { Width = UsageBarWidth, Margin = new Thickness(0, 5, 0, 0) };
+            bar.Children.Add(track);
+            bar.Children.Add(fill);
 
-            var arc = new Path
+            var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            column.Children.Add(name);
+            column.Children.Add(bar);
+
+            var meter = new UsageMeter
             {
-                Width = 32,
-                Height = 32,
-                StrokeThickness = 2.4,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
+                Agent = agent,
+                Fill = fill,
+                Host = new Button
+                {
+                    Content = new Grid { Width = 47, Height = 32, Background = Brushes.Transparent, Children = { column } },
+                    Template = BareTemplate,
+                    Cursor = Cursors.Hand,
+                    FocusVisualStyle = Ui.ShellStyle("FocusVisual")
+                }
             };
-
-            var iconSlot = new Grid
-            {
-                Width = 14,
-                Height = 14,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            iconSlot.Children.Add(Ui.AgentIcon(captured, 13.5));
-
-            canvas.Children.Add(track);
-            canvas.Children.Add(arc);
-            canvas.Children.Add(iconSlot);
-            host.Child = canvas;
-
-            var ringItem = new UsageRingItem
-            {
-                Agent = captured,
-                ButtonHost = host,
-                TrackCircle = track,
-                ProgressArc = arc,
-                IconSlot = iconSlot
-            };
-            usageRings[captured] = ringItem;
-
-            host.MouseLeftButtonUp += (_, e) =>
-            {
-                ShowUsagePopup(ringItem);
-                e.Handled = true;
-            };
-
-            UpdateRingVisual(ringItem, null);
+            ToolTipService.SetPlacement(meter.Host, PlacementMode.Right);
+            meter.Host.Click += (_, _) => ShowUsagePopup(meter);
+            usageMeters[agent] = meter;
+            UpdateMeter(meter, null);
         }
 
         usageClock.Tick += (_, _) =>
@@ -110,14 +83,10 @@ internal sealed partial class MainWindow
         };
     }
 
-    private void RefreshUsageRingVisuals()
+    private void RefreshUsageMeters()
     {
-        foreach (var ring in usageRings.Values)
-        {
-            ring.IconSlot.Children.Clear();
-            ring.IconSlot.Children.Add(Ui.AgentIcon(ring.Agent, 13.5));
-            UpdateRingVisual(ring, ring.Latest);
-        }
+        foreach (var meter in usageMeters.Values)
+            UpdateMeter(meter, meter.Latest);
     }
 
     private ExecutionLocation UsageEnvironment()
@@ -134,7 +103,7 @@ internal sealed partial class MainWindow
 
     private async Task RefreshUsage(bool force = false)
     {
-        if (usageRings.Count == 0 || closing)
+        if (usageMeters.Count == 0 || closing)
             return;
 
         var location = UsageEnvironment();
@@ -177,8 +146,8 @@ internal sealed partial class MainWindow
             usageCache[key] = dict;
         }
         dict[agent] = snap;
-        if (!closing && UsageKey(UsageEnvironment()) == key && usageRings.TryGetValue(agent, out var ring))
-            UpdateRingVisual(ring, snap);
+        if (!closing && UsageKey(UsageEnvironment()) == key && usageMeters.TryGetValue(agent, out var ring))
+            UpdateMeter(ring, snap);
         return snap;
     }
 
@@ -219,72 +188,36 @@ internal sealed partial class MainWindow
 
     private void ApplyUsageSnapshots(IReadOnlyDictionary<SessionAgentKind, AgentUsageSnapshot> map)
     {
-        foreach (var (agent, ring) in usageRings)
+        foreach (var (agent, ring) in usageMeters)
         {
             map.TryGetValue(agent, out var snap);
-            UpdateRingVisual(ring, snap);
+            UpdateMeter(ring, snap);
         }
     }
 
-    private static void UpdateRingVisual(UsageRingItem ring, AgentUsageSnapshot? snapshot)
+    private static void UpdateMeter(UsageMeter meter, AgentUsageSnapshot? snapshot)
     {
-        ring.Latest = snapshot;
-        var now = DateTimeOffset.UtcNow;
-        var remaining = snapshot?.CurrentRemainingPercent(now)
+        meter.Latest = snapshot;
+        var remaining = snapshot?.CurrentRemainingPercent(DateTimeOffset.UtcNow)
             ?? (snapshot?.IsSuccess == true ? snapshot.RemainingPercent : (int?)null);
 
-        if (remaining is int pct)
+        var name = meter.Agent.ToDisplayName();
+        if (remaining is int left)
         {
-            var clamped = Math.Clamp(pct, 0, 100);
-            var lowQuota = clamped <= 10;
-            ring.ProgressArc.Stroke = Ui.Brush(lowQuota ? Ui.Theme.Attention : Ui.Theme.Accent);
-            ring.ProgressArc.Data = BuildCircularArcGeometry(16, 16, 12.8, clamped / 100.0);
-            ring.ButtonHost.ToolTip = $"{ring.Agent.ToDisplayName()} · {clamped}% remaining";
+            var used = 100 - Math.Clamp(left, 0, 100);
+            meter.Fill.Width = used == 0 ? 0 : Math.Max(4, UsageBarWidth * used / 100);
+            meter.Fill.Background = Ui.Brush(used >= 90 ? Ui.Theme.Attention : Ui.Theme.Text);
+            meter.Host.ToolTip = $"{name} · {used} % utilisés";
         }
         else
         {
-            ring.ProgressArc.Data = null;
-            var reason = snapshot?.ErrorMessage ?? "Click to check usage";
-            ring.ButtonHost.ToolTip = $"{ring.Agent.ToDisplayName()} · {reason}";
+            meter.Fill.Width = 0;
+            meter.Host.ToolTip = snapshot?.ErrorMessage is { Length: > 0 } reason ? $"{name} · {reason}" : name;
         }
+        System.Windows.Automation.AutomationProperties.SetName(meter.Host, "Quota " + meter.Host.ToolTip);
     }
 
-    private static Geometry? BuildCircularArcGeometry(double cx, double cy, double radius, double fraction)
-    {
-        if (fraction <= 0.002)
-            return null;
-
-        if (fraction >= 0.998)
-            return new EllipseGeometry(new Point(cx, cy), radius, radius);
-
-        var startAngleRad = -Math.PI / 2.0;
-        var sweepAngleRad = fraction * 2.0 * Math.PI;
-        var endAngleRad = startAngleRad + sweepAngleRad;
-
-        var startPt = new Point(cx + radius * Math.Cos(startAngleRad), cy + radius * Math.Sin(startAngleRad));
-        var endPt = new Point(cx + radius * Math.Cos(endAngleRad), cy + radius * Math.Sin(endAngleRad));
-
-        var figure = new PathFigure
-        {
-            StartPoint = startPt,
-            IsClosed = false,
-            IsFilled = false
-        };
-        figure.Segments.Add(new ArcSegment(
-            point: endPt,
-            size: new Size(radius, radius),
-            rotationAngle: 0,
-            isLargeArc: fraction > 0.5,
-            sweepDirection: SweepDirection.Clockwise,
-            isStroked: true));
-
-        var geo = new PathGeometry();
-        geo.Figures.Add(figure);
-        geo.Freeze();
-        return geo;
-    }
-
-    private void ShowUsagePopup(UsageRingItem ring)
+    private void ShowUsagePopup(UsageMeter ring)
     {
         var popupContentHost = new StackPanel { Width = 304, Margin = new Thickness(12) };
         var cardBorder = new Border
@@ -298,7 +231,7 @@ internal sealed partial class MainWindow
 
         var popup = new Popup
         {
-            PlacementTarget = ring.ButtonHost,
+            PlacementTarget = ring.Host,
             Placement = PlacementMode.Right,
             HorizontalOffset = 8,
             VerticalOffset = -12,
@@ -313,7 +246,7 @@ internal sealed partial class MainWindow
             popupContentHost.Children.Clear();
 
             var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var refreshBtn = Ui.FlatButton(loading ? "…" : "⟳ Refresh", async () =>
+            var refreshBtn = Ui.FlatButton(loading ? "…" : "Actualiser", async () =>
             {
                 Populate(ring.Latest, loading: true);
                 var updated = await RefreshSingleAgentUsageAsync(ring.Agent);
@@ -337,13 +270,13 @@ internal sealed partial class MainWindow
 
             if (snap is null)
             {
-                popupContentHost.Children.Add(Ui.Label(loading ? "Reading quota…" : "Quota not loaded yet.", size: 12, muted: true));
+                popupContentHost.Children.Add(Ui.Label(loading ? "Lecture du quota…" : "Le quota n’a pas encore été lu.", size: 12, muted: true));
                 return;
             }
 
             if (!snap.IsSuccess)
             {
-                var err = Ui.Label(snap.ErrorMessage ?? "Usage unavailable.", size: 12.5);
+                var err = Ui.Label(snap.ErrorMessage ?? "Le quota est indisponible.", size: 12.5);
                 err.TextWrapping = TextWrapping.Wrap;
                 err.SetResourceReference(TextBlock.ForegroundProperty, snap.NeedsSignIn ? Ui.KeyAccent : Ui.KeyMuted);
                 popupContentHost.Children.Add(err);
@@ -366,7 +299,7 @@ internal sealed partial class MainWindow
                     var pctColor = win.RemainingPercent <= 10 ? Ui.Theme.Attention : Ui.Theme.Text;
                     var pctLbl = new TextBlock
                     {
-                        Text = string.Create(CultureInfo.InvariantCulture, $"{win.RemainingPercent}% left"),
+                        Text = string.Create(CultureInfo.InvariantCulture, $"{win.RemainingPercent} % restants"),
                         FontFamily = Ui.MonoFont,
                         FontSize = 12,
                         FontWeight = FontWeights.SemiBold,
@@ -392,7 +325,7 @@ internal sealed partial class MainWindow
                     var barFill = new Border
                     {
                         CornerRadius = new CornerRadius(2.5),
-                        Background = Ui.Brush(win.RemainingPercent <= 10 ? Ui.Theme.Attention : Ui.Theme.Accent)
+                        Background = Ui.Brush(win.RemainingPercent <= 10 ? Ui.Theme.Attention : Ui.Theme.Text)
                     };
                     Grid.SetColumn(barFill, 0);
                     barGrid.Children.Add(barFill);
@@ -401,7 +334,7 @@ internal sealed partial class MainWindow
 
                     if (win.ResetsAt is { } resetAt)
                     {
-                        var resetText = $"Resets {resetAt.ToLocalTime():ddd HH:mm}";
+                        var resetText = $"Réinitialisation {resetAt.ToLocalTime():ddd HH:mm}";
                         winBlock.Children.Add(Ui.Label(resetText, size: 11, muted: true, mono: true));
                     }
 
@@ -409,7 +342,7 @@ internal sealed partial class MainWindow
                 }
             }
 
-            var updatedFooter = Ui.Label($"Updated {snap.UpdatedAt.ToLocalTime():HH:mm}", size: 10.5, muted: true, mono: true);
+            var updatedFooter = Ui.Label($"Lu à {snap.UpdatedAt.ToLocalTime():HH:mm}", size: 10.5, muted: true, mono: true);
             updatedFooter.Margin = new Thickness(0, 4, 0, 0);
             popupContentHost.Children.Add(updatedFooter);
         }

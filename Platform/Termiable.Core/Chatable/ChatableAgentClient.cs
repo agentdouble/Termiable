@@ -23,7 +23,9 @@ public sealed record ChatableTurnRequest(
     string? Effort = null,
     string? RunId = null,
     long ResumeOffset = 0,
-    string InitialResponseText = "")
+    string InitialResponseText = "",
+    IReadOnlyDictionary<string, string?>? ExtraEnvironment = null,
+    IReadOnlyList<string>? AdditionalDirectories = null)
 {
     /// <summary>
     /// Creates a re-attach request from a persisted <see cref="ChatableRemoteRunRef"/> after an app restart or tab reload.
@@ -272,17 +274,23 @@ public sealed partial class ChatableAgentClient
         IReadOnlyList<string> hostImagePaths,
         string? model,
         string? effort,
-        bool posixPaths)
+        bool posixPaths,
+        IReadOnlyList<string>? additionalDirectories = null)
     {
         var cid = string.IsNullOrWhiteSpace(conversationId) ? null : conversationId.Trim();
         var validModel = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
         var validEffort = string.IsNullOrWhiteSpace(effort) ? null : effort.Trim();
         var validImages = hostImagePaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToArray();
 
-        var imageDirs = validImages
+        var dirComparer = posixPaths
+            ? StringComparer.Ordinal
+            : (OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var addDirs = validImages
             .Select(p => posixPaths ? PosixDirName(p) : (Path.GetDirectoryName(p) ?? ""))
-            .Where(d => d.Length > 0)
-            .Distinct(posixPaths ? StringComparer.Ordinal : (OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+            .Concat(additionalDirectories ?? [])
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(d => d.Trim())
+            .Distinct(dirComparer)
             .OrderBy(d => d, StringComparer.Ordinal)
             .ToArray();
 
@@ -296,7 +304,7 @@ public sealed partial class ChatableAgentClient
                 if (cid is not null) args.AddRange(["--resume", cid]);
                 if (validModel is not null) args.AddRange(["--model", validModel]);
                 if (validEffort is not null) args.AddRange(["--effort", validEffort]);
-                foreach (var dir in imageDirs)
+                foreach (var dir in addDirs)
                     args.AddRange(["--add-dir", dir]);
                 args.AddRange(["-p", finalPrompt]);
                 return (args, null);
@@ -314,7 +322,7 @@ public sealed partial class ChatableAgentClient
                 if (cid is not null) args.AddRange(["--resume", cid]);
                 if (validModel is not null) args.AddRange(["--model", validModel]);
                 if (validEffort is not null) args.AddRange(["--effort", validEffort]);
-                foreach (var dir in imageDirs)
+                foreach (var dir in addDirs)
                     args.AddRange(["--add-dir", dir]);
                 args.AddRange(["--", finalPrompt]);
                 return (args, null);
@@ -358,19 +366,8 @@ public sealed partial class ChatableAgentClient
         return idx <= 0 ? (path.StartsWith('/') ? "/" : "") : path[..idx];
     }
 
-    public static string ConvertWindowsPathToWslMount(string path)
-    {
-        if (path.Length >= 3 &&
-            char.IsAsciiLetter(path[0]) &&
-            path[1] == ':' &&
-            path[2] is '\\' or '/')
-        {
-            var drive = char.ToLowerInvariant(path[0]);
-            var rest = path[3..].Replace('\\', '/');
-            return $"/mnt/{drive}/{rest}";
-        }
-        return path.Replace('\\', '/');
-    }
+    public static string ConvertWindowsPathToWslMount(string path) =>
+        WslPaths.ToWslPath(path);
 
     // -------------------------------------------------------------------------
     // Local, WSL, and Detached Remote SSH Turn Execution
@@ -417,7 +414,8 @@ public sealed partial class ChatableAgentClient
             request.ImagePaths ?? [],
             request.Model,
             request.Effort,
-            posixPaths: !OperatingSystem.IsWindows());
+            posixPaths: !OperatingSystem.IsWindows(),
+            additionalDirectories: request.AdditionalDirectories);
 
         var (resolvedExe, finalArgs) = ResolveWindowsCmdShimIfPossible(rawExe, cliArgs);
 
@@ -429,6 +427,11 @@ public sealed partial class ChatableAgentClient
             string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AGY_CLI_FORCE_FILE_TOKEN_STORAGE")))
         {
             env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1";
+        }
+        if (request.ExtraEnvironment is not null)
+        {
+            foreach (var (key, val) in request.ExtraEnvironment)
+                env[key] = val;
         }
 
         var cmd = new ConsoleCommand(resolvedExe, finalArgs, workDir, env);
@@ -456,11 +459,16 @@ public sealed partial class ChatableAgentClient
 
         var mappedImages = (request.ImagePaths ?? [])
             .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Select(p => OperatingSystem.IsWindows() ? ConvertWindowsPathToWslMount(p) : p)
+            .Select(WslPaths.ToWslPath)
             .ToArray();
 
-        // Expand `~` inside WSL before invoking codex -C or cd.
-        var wslDir = request.Location.Directory;
+        var mappedExtraDirs = (request.AdditionalDirectories ?? [])
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(WslPaths.ToWslPath)
+            .ToArray();
+
+        // Translate Windows drive/UNC paths and expand `~` inside WSL before invoking codex -C or cd.
+        var wslDir = WslPaths.ResolveWslDirectory(request.Location.Directory);
         var (cliArgs, stdinPrompt) = BuildCliInvocation(
             request.Agent,
             request.Prompt,
@@ -469,11 +477,28 @@ public sealed partial class ChatableAgentClient
             mappedImages,
             request.Model,
             request.Effort,
-            posixPaths: true);
+            posixPaths: true,
+            additionalDirectories: mappedExtraDirs);
 
         var agentExe = request.Agent.ToWireName();
-        var envSetup = ExecutionLocation.RemotePathExport +
-                       "export AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=\"${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-1}\"; ";
+        var extraEnvExports = new StringBuilder();
+        if (request.ExtraEnvironment is not null)
+        {
+            foreach (var (key, val) in request.ExtraEnvironment)
+            {
+                if (!string.IsNullOrWhiteSpace(key) && val is not null &&
+                    key.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+                {
+                    var mappedVal = key is "MIMPLI_CONTROL_EXE" or "MIMPLI_SHELL_ROOT"
+                        ? WslPaths.ToWslPath(val)
+                        : val;
+                    extraEnvExports.Append($"export {key}={Posix.Quote(mappedVal)}; ");
+                }
+            }
+        }
+        var envSetup = WslEnvironment.WslPathExport +
+                       "export AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=\"${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-1}\"; " +
+                       extraEnvExports;
         var shellCommand = envSetup +
                            $"cd {Posix.Path(wslDir)} && exec {Posix.Command([agentExe, .. cliArgs])}";
 

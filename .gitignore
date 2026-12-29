@@ -11,3 +11,5 @@ __pycache__/
 /Linux/**/obj/
 /Linux/Native/*.o
 /Linux/Native/*.so
+*.bin.part
+ggml-*.bin

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Terminal;
@@ -10,6 +11,7 @@ namespace Termiable.Core.Workspace;
 public enum WorkspaceViewKind
 {
     Projects,
+    Cto,
     Settings,
     ArchivedProjects
 }
@@ -24,6 +26,7 @@ public sealed class WorkspaceState
     public List<SshConnection> Connections { get; set; } = [];
     public List<ArchivedWorktree> Archives { get; set; } = [];
     public Preferences Preferences { get; set; } = new();
+    public CtoState Cto { get; set; } = new();
     public Guid? SelectedSession { get; set; }
     public Guid? ActiveConnectionId { get; set; }
     public string? ActiveDistribution { get; set; }
@@ -172,6 +175,7 @@ public sealed class ChatableTabState
     public string Directory { get; set; } = "";
     public string Agent { get; set; } = "agy";
     public string? Title { get; set; }
+    public bool IsCto { get; set; }
     public Dictionary<string, string> ConversationIds { get; set; } = [];
     public Dictionary<string, string> ModelOverrides { get; set; } = [];
     public Dictionary<string, string> EffortOverrides { get; set; } = [];
@@ -219,6 +223,8 @@ public sealed class Preferences
     public bool Dark { get; set; } = true;
     public string? Appearance { get; set; } // "system" | "day" | "night"
     public bool HideSidebar { get; set; }
+    public double SidebarWidth { get; set; } = 228.0;
+    public WindowsShellPreference WindowsShell { get; set; } = WindowsShellPreference.Auto;
     public bool AgentBrowser { get; set; }
     public string TerminalTheme { get; set; } = "Termiable";
     public TerminalColors? CustomColors { get; set; }

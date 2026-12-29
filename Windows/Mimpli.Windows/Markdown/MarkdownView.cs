@@ -132,6 +132,7 @@ internal sealed class MarkdownView : Border
         var header = new Border
         {
             BorderThickness = new Thickness(0, 0, 0, 1),
+            CornerRadius = new CornerRadius(5, 5, 0, 0),
             Padding = new Thickness(10, 4, 6, 4)
         };
         header.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
@@ -142,19 +143,19 @@ internal sealed class MarkdownView : Border
         var langLabel = Ui.Label(langText, size: 11.5, muted: true, mono: true);
 
         Button? copyButton = null;
-        copyButton = Ui.FlatButton("Copy", () =>
+        copyButton = Ui.FlatButton("Copier", () =>
         {
             try
             {
                 Clipboard.SetText(code.Code);
                 if (copyButton is not null)
                 {
-                    copyButton.Content = "Copied ✓";
+                    copyButton.Content = "Copié";
                     var reset = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.4) };
                     reset.Tick += (_, _) =>
                     {
                         reset.Stop();
-                        copyButton.Content = "Copy";
+                        copyButton.Content = "Copier";
                     };
                     reset.Start();
                 }
@@ -163,7 +164,7 @@ internal sealed class MarkdownView : Border
             {
                 // Ignore clipboard lock contention.
             }
-        }, "Copy code block");
+        }, "Copier le code");
         copyButton.FontSize = 11.5;
         copyButton.MinHeight = 22;
         copyButton.Padding = new Thickness(8, 2, 8, 2);
@@ -484,23 +485,26 @@ internal sealed class MarkdownView : Border
 
             case CodeInline c:
             {
+                var codeSize = Math.Max(11.0, fontSize - 1.2);
                 var pill = new Border
                 {
                     CornerRadius = new CornerRadius(4),
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(5, 0, 5, 1),
-                    Margin = new Thickness(1, 0, 1, -2),
+                    Margin = new Thickness(1, 0, 1, 0),
                     Child = new TextBlock
                     {
                         Text = c.Code,
                         FontFamily = Ui.MonoFont,
-                        FontSize = Math.Max(11.0, fontSize - 1.2)
+                        FontSize = codeSize
                     }
                 };
                 pill.SetResourceReference(Border.BackgroundProperty, Ui.KeySelected);
                 pill.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
                 ((TextBlock)pill.Child).SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyText);
-                return new InlineUIContainer(pill) { BaselineAlignment = BaselineAlignment.Center };
+                // Without it, the bottom of the pill sits on the baseline and lifts the code above the sentence.
+                TextBlock.SetBaselineOffset(pill, pill.BorderThickness.Top + codeSize * Ui.MonoFont.Baseline);
+                return new InlineUIContainer(pill) { BaselineAlignment = BaselineAlignment.Baseline };
             }
 
             case LinkInline link:

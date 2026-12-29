@@ -1,8 +1,9 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Shapes;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using Mimpli.Windows.Browser;
 using Mimpli.Windows.Chatable;
@@ -20,22 +21,25 @@ internal sealed partial class MainWindow
     private readonly Dictionary<Guid, FileExplorerPanel> explorers = [];
     private readonly Dictionary<Guid, GitDiffPanel> gitDiffs = [];
     private readonly Dictionary<Guid, ChatablePanel> chatables = [];
-    private readonly Dictionary<Guid, Button> browserLabels = [];
-    private readonly Dictionary<Guid, Button> chatableLabels = [];
+    private readonly Dictionary<Guid, ContentControl> browserLabels = [];
+    private readonly Dictionary<Guid, ContentControl> chatableLabels = [];
     private readonly Canvas parking = new() { IsHitTestVisible = false, Opacity = 0, ClipToBounds = true };
     private BrowserProfile? browserProfile;
     private const string DockFormat = "Mimpli.DockTab";
     private Point tabDragOrigin;
 
-    private FrameworkElement BuildDock(SessionState session, DockNode node)
+    /// <param name="underCaption">
+    /// True for the group at the top right of the main window: its tab strip leaves room for the caption buttons.
+    /// </param>
+    private FrameworkElement BuildDock(SessionState session, DockNode node, bool underCaption)
     {
         if (node.Split is { } split)
         {
             return BuildSplit(
                 split.Vertical,
                 split.Fraction,
-                BuildDock(session, split.First),
-                BuildDock(session, split.Second),
+                BuildDock(session, split.First, underCaption && split.Vertical),
+                BuildDock(session, split.Second, underCaption && !split.Vertical),
                 ratio =>
                 {
                     split.Fraction = ratio;
@@ -47,36 +51,44 @@ internal sealed partial class MainWindow
 
         var headerBorder = new Border
         {
+            Height = BandHeight,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(4, 3, 4, 3)
+            Padding = new Thickness(6, 0, underCaption ? CaptionReserve : 4, 0)
         };
         headerBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
         headerBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
 
         var header = new DockPanel();
-        var add = Ui.FlatButton("+", () => { }, "Open tab");
-        add.Padding = new Thickness(8, 2, 8, 2);
-        add.MinHeight = 26;
-        add.FontWeight = FontWeights.Bold;
-        add.Click += (_, _) =>
+        Button? add = null;
+        add = Ui.IconButton(Icons.Plus, () =>
         {
-            var terminalItem = Ui.Item("Terminal", () => AddTerminalTab(session, node));
-            var chatableItem = Ui.Item("Chatable", () => OpenChatable(session, node));
-            var chromeItem = Ui.Item("Chrome", () => AddBrowser(session, node));
-            chromeItem.IsEnabled = session.Location.Kind != HostKind.Ssh;
-            var explorerItem = Ui.Item("File Explorer", () => OpenExplorer(session, node));
-            var gitDiffItem = Ui.Item("Git Diff", () => OpenGitDiff(session, node));
-            Ui.Menu(add, terminalItem, chatableItem, chromeItem, explorerItem, gitDiffItem);
-        };
+            var chrome = Ui.Item("Navigateur", () => AddBrowser(session, node), icon: Ui.StrokeIcon(Icons.Globe, 14));
+            chrome.IsEnabled = session.Location.Kind != HostKind.Ssh;
+            Ui.Menu(
+                add!,
+                Ui.Item("Terminal", () => AddTerminalTab(session, node), icon: Ui.StrokeIcon(Icons.Terminal, 14)),
+                Ui.Item("Chatable", () => OpenChatable(session, node), icon: Ui.StrokeIcon(Icons.Chat, 14)),
+                chrome,
+                Ui.Item("Fichiers", () => OpenExplorer(session, node), icon: Ui.StrokeIcon(Icons.Folder, 14)),
+                Ui.Item("Git Diff", () => OpenGitDiff(session, node), icon: Ui.StrokeIcon(Icons.Diff, 14)));
+        }, "Nouvel onglet", iconSize: 14);
+        add.Margin = new Thickness(4, 0, 4, 0);
+        WindowChrome.SetIsHitTestVisibleInChrome(add, true);
         DockPanel.SetDock(add, Dock.Right);
         header.Children.Add(add);
 
-        var strip = new StackPanel { Orientation = Orientation.Horizontal };
+        var strip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var scroll = new ScrollViewer
         {
             Content = strip,
+            Focusable = false,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        scroll.PreviewMouseWheel += (_, e) =>
+        {
+            scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - e.Delta);
+            e.Handled = true;
         };
         header.Children.Add(scroll);
         headerBorder.Child = header;
@@ -87,25 +99,31 @@ internal sealed partial class MainWindow
         foreach (var id in node.Tabs)
             strip.Children.Add(TabButton(session, node, id));
 
-        var content = new Border
-        {
-            BorderThickness = new Thickness(2),
-            BorderBrush = Brushes.Transparent,
-            AllowDrop = true
-        };
+        var content = new Border { AllowDrop = true };
         content.SetResourceReference(Border.BackgroundProperty, Ui.KeyCanvas);
-        group.Children.Add(content);
+        var dropHint = new Border
+        {
+            Margin = new Thickness(4),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(2),
+            BorderBrush = Ui.Brush(Ui.Theme.Spark),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
+        };
+        var stage = new Grid();
+        stage.Children.Add(content);
+        stage.Children.Add(dropHint);
+        group.Children.Add(stage);
 
         content.DragOver += (_, e) =>
         {
-            if (!UpdateDrag(session, e, out Guid _))
-                return;
-            content.BorderBrush = Ui.Brush(Ui.Theme.Accent);
+            if (UpdateDrag(session, e, out Guid _))
+                dropHint.Visibility = Visibility.Visible;
         };
-        content.DragLeave += (_, _) => content.BorderBrush = Brushes.Transparent;
+        content.DragLeave += (_, _) => dropHint.Visibility = Visibility.Collapsed;
         content.Drop += (_, e) =>
         {
-            content.BorderBrush = Brushes.Transparent;
+            dropHint.Visibility = Visibility.Collapsed;
             if (!UpdateDrag(session, e, out var tab))
                 return;
             DockLayout.Move(session, tab, node, DropZone(e.GetPosition(content), content.RenderSize), null);
@@ -171,33 +189,13 @@ internal sealed partial class MainWindow
         var chrome = session.BrowserTabs.FirstOrDefault(tab => tab.Id == id);
         var isGitDiff = session.GitDiff.Open && session.GitDiff.Id == id;
 
-        object buttonContent;
-        string tooltip;
-        if (terminal is not null)
-        {
-            buttonContent = terminal.Name;
-            tooltip = terminal.Name;
-        }
-        else if (chatable is not null)
-        {
-            buttonContent = BuildChatableTabContent(chatable);
-            tooltip = $"{chatable.GetAgentKind().DisplayTitle()} · {chatable.Directory}";
-        }
-        else if (chrome is not null)
-        {
-            buttonContent = BuildBrowserTabContent(chrome);
-            tooltip = chrome.Url;
-        }
-        else if (isGitDiff)
-        {
-            buttonContent = "Git Diff";
-            tooltip = "Git Diff";
-        }
-        else
-        {
-            buttonContent = "File Explorer";
-            tooltip = "File Explorer";
-        }
+        var (tabContent, tooltip) =
+            terminal is not null ? (TabContent(Ui.StrokeIcon(Icons.Terminal, 13), terminal.Name), terminal.Name)
+            : chatable is not null ? (BuildChatableTabContent(chatable), $"{chatable.GetAgentKind().DisplayTitle()} · {chatable.Directory}")
+            : chrome is not null ? (BuildBrowserTabContent(chrome), chrome.Url)
+            : isGitDiff ? (TabContent(Ui.StrokeIcon(Icons.Diff, 13), "Git Diff"), "Git Diff")
+            : (TabContent(Ui.StrokeIcon(Icons.Folder, 13), "Fichiers"), "Fichiers");
+        var label = new ContentControl { Content = tabContent, Focusable = false, VerticalAlignment = VerticalAlignment.Center };
 
         var isSelected = node.Selected == id;
         void SelectThisTab()
@@ -216,14 +214,38 @@ internal sealed partial class MainWindow
             QueueSave();
         }
 
-        var button = isSelected
-            ? Ui.SelectedButton(buttonContent, SelectThisTab, tooltip)
-            : Ui.FlatButton(buttonContent, SelectThisTab, tooltip);
+        var close = Ui.IconButton(Icons.Close, () => _ = CloseAnyTabAsync(session, id), "Fermer l’onglet", iconSize: 9, size: 20);
+        close.Visibility = isSelected ? Visibility.Visible : Visibility.Hidden;
+        DockPanel.SetDock(close, Dock.Right);
 
-        button.MaxWidth = 210;
-        button.MinHeight = 26;
-        button.Padding = new Thickness(9, 3, 9, 3);
-        button.AllowDrop = true;
+        var tabRow = new DockPanel { LastChildFill = true, Background = Brushes.Transparent };
+        tabRow.Children.Add(close);
+        tabRow.Children.Add(label);
+
+        var button = new Button
+        {
+            Content = tabRow,
+            Style = Ui.ShellStyle("DockTab"),
+            ToolTip = tooltip,
+            AllowDrop = true
+        };
+        AutomationProperties.SetName(button, tooltip);
+        AutomationProperties.SetItemStatus(button, isSelected ? Ui.SelectedTabStatus : "");
+        WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+        button.Click += (_, _) => SelectThisTab();
+        button.MouseEnter += (_, _) => close.Visibility = Visibility.Visible;
+        button.MouseLeave += (_, _) =>
+        {
+            if (!isSelected) close.Visibility = Visibility.Hidden;
+        };
+        button.MouseDown += (_, e) =>
+        {
+            if (e.ChangedButton == MouseButton.Middle)
+            {
+                e.Handled = true;
+                _ = CloseAnyTabAsync(session, id);
+            }
+        };
 
         button.PreviewMouseLeftButtonDown += (_, e) => tabDragOrigin = e.GetPosition(this);
         button.MouseMove += (_, e) =>
@@ -254,81 +276,68 @@ internal sealed partial class MainWindow
         var menu = new ContextMenu();
         if (terminal is not null)
         {
-            menu.Items.Add(Ui.Item("Rename…", () =>
+            menu.Items.Add(Ui.Item("Renommer…", () =>
             {
-                if (Ui.Ask(this, "Rename Tab", "Name", terminal.Name) is not { } name)
+                if (Ui.Ask(this, "Renommer l’onglet", "Nom", terminal.Name) is not { } name)
                     return;
                 terminal.Name = name;
                 RedrawSession(session);
                 QueueSave();
             }));
-            if (session.Tabs.Count > 1)
-                menu.Items.Add(Ui.Item("Close Tab", () => _ = CloseTab(terminal, session)));
         }
         else if (chatable is not null)
         {
-            menu.Items.Add(Ui.Item("Rename…", () =>
+            menu.Items.Add(Ui.Item("Renommer…", () =>
             {
-                if (Ui.Ask(this, "Rename Chatable", "Title", chatable.GetTabTitle()) is not { } name)
+                if (Ui.Ask(this, "Renommer Chatable", "Titre", chatable.GetTabTitle()) is not { } name)
                     return;
                 chatable.Title = name;
                 RedrawSession(session);
                 RenderAgentsPanel();
                 QueueSave();
             }));
-            menu.Items.Add(Ui.Item("Close Tab", () => CloseDockTab(session, id)));
         }
-        else
+        menu.Items.Add(Ui.Item("Fermer", () => _ = CloseAnyTabAsync(session, id)));
+        if (node.Tabs.Count > 1)
         {
-            menu.Items.Add(Ui.Item("Close Tab", () => CloseDockTab(session, id)));
+            menu.Items.Add(Ui.Item("Fermer les autres", () => _ = CloseMultipleTabsAsync(session, node.Tabs.Where(t => t != id).ToArray())));
+            var idxInGroup = node.Tabs.IndexOf(id);
+            if (idxInGroup >= 0 && idxInGroup < node.Tabs.Count - 1)
+            {
+                var rightTabs = node.Tabs.Skip(idxInGroup + 1).ToArray();
+                menu.Items.Add(Ui.Item("Fermer les onglets à droite", () => _ = CloseMultipleTabsAsync(session, rightTabs)));
+            }
         }
 
         button.ContextMenu = menu;
         if (chrome is not null)
-            browserLabels[chrome.Id] = button;
+            browserLabels[chrome.Id] = label;
         if (chatable is not null)
-            chatableLabels[chatable.Id] = button;
+            chatableLabels[chatable.Id] = label;
         return button;
     }
 
-    private static StackPanel BuildChatableTabContent(ChatableTabState chatable)
+    private static DockPanel TabContent(FrameworkElement icon, string title)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(Ui.AgentIcon(chatable.GetAgentKind().ToWireName(), 12));
-        var txt = new TextBlock
-        {
-            Text = chatable.GetTabTitle(),
-            Margin = new Thickness(5, 0, 0, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 160,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        row.Children.Add(txt);
-        return row;
-    }
-
-    private static object BuildBrowserTabContent(BrowserTabState chrome)
-    {
-        if (!chrome.NeedsApproval)
-            return chrome.Title;
-
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(new Ellipse
-        {
-            Width = 7,
-            Height = 7,
-            Fill = Ui.Brush(Ui.Theme.Attention),
-            Margin = new Thickness(0, 0, 5, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        });
+        var row = new DockPanel();
+        icon.Margin = new Thickness(0, 0, 7, 0);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(icon);
         row.Children.Add(new TextBlock
         {
-            Text = chrome.Title,
+            Text = title,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 165
+            VerticalAlignment = VerticalAlignment.Center
         });
         return row;
     }
+
+    private static DockPanel BuildChatableTabContent(ChatableTabState chatable) =>
+        TabContent(Ui.AgentIcon(chatable.GetAgentKind().ToWireName(), 12), chatable.GetTabTitle());
+
+    private static DockPanel BuildBrowserTabContent(BrowserTabState chrome) => TabContent(
+        chrome.NeedsApproval ? Ui.SignView(ActivitySign.Waiting, 13) : Ui.StrokeIcon(Icons.Globe, 13),
+        chrome.Title);
 
     private sealed record TabDrag(Guid Session, Guid Tab);
 
@@ -402,8 +411,8 @@ internal sealed partial class MainWindow
             queueSave: QueueSave,
             stateChanged: () =>
             {
-                if (chatableLabels.TryGetValue(model.Id, out var btn))
-                    btn.Content = BuildChatableTabContent(model);
+                if (chatableLabels.TryGetValue(model.Id, out var label))
+                    label.Content = BuildChatableTabContent(model);
                 RenderAgentsPanel();
             },
             resumeInTerminal: (agent, conversationId, location) =>
@@ -628,6 +637,67 @@ internal sealed partial class MainWindow
             DockLayout.Add(session, session.Explorer.Id, group, select: true);
         RedrawSession(session);
         QueueSave();
+    }
+
+    private bool TabHasRunningActivity(SessionState session, Guid tabId)
+    {
+        if (session.Tabs.FirstOrDefault(t => t.Id == tabId) is { } termTab)
+        {
+            return termTab.Root.Panes().Any(p =>
+            {
+                var live = panes.GetValueOrDefault(p.Id);
+                return live is not null && (live.AgentKind.HasValue || live.Running);
+            });
+        }
+        if (chatables.TryGetValue(tabId, out var chat))
+            return chat.GetLiveAgentInfo().State == Termiable.Core.Agents.AgentProgramState.Working;
+        return false;
+    }
+
+    private async Task CloseAnyTabAsync(SessionState session, Guid tabId, bool confirm = true)
+    {
+        if (session.Tabs.FirstOrDefault(t => t.Id == tabId) is { } termTab)
+        {
+            if (session.Tabs.Count <= 1)
+            {
+                await RemoveSession(session, confirm: confirm);
+                return;
+            }
+            if (confirm && TabHasRunningActivity(session, tabId))
+            {
+                if (!Ui.Confirm(this, Title, $"Fermer l’onglet « {termTab.Name} » ? Les processus en cours seront arrêtés.", "Fermer", destructive: true))
+                    return;
+            }
+            await CloseTab(termTab, session);
+            return;
+        }
+
+        if (confirm && TabHasRunningActivity(session, tabId))
+        {
+            if (!Ui.Confirm(this, Title, "Un agent est encore en cours dans cet onglet. Fermer quand même ?", "Fermer", destructive: true))
+                return;
+        }
+        CloseDockTab(session, tabId);
+    }
+
+    private async Task CloseMultipleTabsAsync(SessionState session, IReadOnlyList<Guid> tabIds)
+    {
+        if (tabIds.Count == 0) return;
+        var activeCount = tabIds.Count(id => TabHasRunningActivity(session, id));
+        if (activeCount > 0)
+        {
+            var msg = activeCount == 1
+                ? "1 onglet contient un processus ou agent actif. Fermer ces onglets ?"
+                : $"{activeCount} onglets contiennent des processus ou agents actifs. Fermer ces onglets ?";
+            if (!Ui.Confirm(this, Title, msg, "Fermer", destructive: true))
+                return;
+        }
+
+        foreach (var id in tabIds)
+        {
+            if (!state.Sessions.Contains(session)) break;
+            await CloseAnyTabAsync(session, id, confirm: false);
+        }
     }
 
     private void CloseDockTab(SessionState session, Guid id, bool redraw = true)

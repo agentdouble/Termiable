@@ -9,6 +9,74 @@ public static class SshSessions
 {
     private static readonly ConcurrentDictionary<string, Task> InFlightPrepare = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, DateTimeOffset> PreparedAt = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, RemoteHostPlatform> DetectedPlatforms = new(StringComparer.Ordinal);
+
+    public static bool IsWindowsHost(SshConnection connection)
+    {
+        if (connection.Platform == RemoteHostPlatform.Windows)
+            return true;
+        if (connection.Platform == RemoteHostPlatform.Posix)
+            return false;
+        if (DetectedPlatforms.TryGetValue(Key(connection), out var detected))
+            return detected == RemoteHostPlatform.Windows;
+        return connection.LooksLikeWindows;
+    }
+
+    public static async Task<(RemoteHostPlatform Platform, string HostName)> ProbeAsync(
+        SshConnection connection,
+        CancellationToken cancellation = default)
+    {
+        var key = Key(connection);
+        if (connection.Platform == RemoteHostPlatform.Windows)
+        {
+            var winOut = await CommandRunner.Execute(
+                new(ExecutionLocation.SshExe, [.. connection.Arguments(false), WindowsRemoteShell.ProbeCommand()]),
+                seconds: 12,
+                cancellation: cancellation).ConfigureAwait(false);
+            if (winOut.ExitCode != 0)
+            {
+                var err = WindowsRemoteShell.CleanStderr(winOut.StderrText);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "Connexion SSH Windows échouée." : err);
+            }
+            DetectedPlatforms[key] = RemoteHostPlatform.Windows;
+            return (RemoteHostPlatform.Windows, winOut.StdoutText.Trim());
+        }
+
+        if (connection.Platform != RemoteHostPlatform.Windows)
+        {
+            var posix = await CommandRunner.Execute(
+                new(ExecutionLocation.SshExe, [.. connection.Arguments(false), "uname -s && hostname"]),
+                seconds: 12,
+                cancellation: cancellation).ConfigureAwait(false);
+            if (posix.ExitCode == 0)
+            {
+                var lines = posix.StdoutText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (lines.Length > 0 && !lines[0].Contains("Windows", StringComparison.OrdinalIgnoreCase))
+                {
+                    DetectedPlatforms[key] = RemoteHostPlatform.Posix;
+                    return (RemoteHostPlatform.Posix, lines.Length > 1 ? lines[1] : lines[0]);
+                }
+            }
+            if (connection.Platform == RemoteHostPlatform.Posix)
+            {
+                var msg = posix.StderrText.Trim();
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(msg) ? "Connexion SSH POSIX échouée." : msg);
+            }
+        }
+
+        var winProbe = await CommandRunner.Execute(
+            new(ExecutionLocation.SshExe, [.. connection.Arguments(false), WindowsRemoteShell.ProbeCommand()]),
+            seconds: 12,
+            cancellation: cancellation).ConfigureAwait(false);
+        if (winProbe.ExitCode == 0)
+        {
+            DetectedPlatforms[key] = RemoteHostPlatform.Windows;
+            return (RemoteHostPlatform.Windows, winProbe.StdoutText.Trim());
+        }
+
+        var cleanedErr = WindowsRemoteShell.CleanStderr(winProbe.StderrText);
+        throw new InvalidOperationException(string.IsNullOrWhiteSpace(cleanedErr) ? "Impossible de joindre l'hôte SSH." : cleanedErr);
+    }
 
     private const string InstallScript = """
         import base64, json, os, sys, tempfile
@@ -39,9 +107,15 @@ public static class SshSessions
     public static void InvalidatePrepared(SshConnection? connection = null)
     {
         if (connection is null)
+        {
             PreparedAt.Clear();
+            DetectedPlatforms.Clear();
+        }
         else
+        {
             PreparedAt.TryRemove(Key(connection), out _);
+            DetectedPlatforms.TryRemove(Key(connection), out _);
+        }
     }
 
     public static async Task Prepare(SshConnection connection, bool force = false)
@@ -66,6 +140,26 @@ public static class SshSessions
 
     private static async Task InstallAndRecord(SshConnection connection, string key)
     {
+        if (connection.Platform == RemoteHostPlatform.Auto && !DetectedPlatforms.ContainsKey(key))
+        {
+            try { await ProbeAsync(connection).ConfigureAwait(false); }
+            catch { /* fall through to install attempt */ }
+        }
+
+        if (IsWindowsHost(connection))
+        {
+            var res = await CommandRunner.Execute(
+                new(ExecutionLocation.SshExe, [.. connection.Arguments(false), WindowsRemoteShell.PrepareCommand()]),
+                seconds: 12).ConfigureAwait(false);
+            if (res.ExitCode != 0)
+            {
+                var err = WindowsRemoteShell.CleanStderr(res.StderrText);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "SSH Windows prepare failed." : err);
+            }
+            PreparedAt[key] = DateTimeOffset.UtcNow;
+            return;
+        }
+
         await Install(connection).ConfigureAwait(false);
         PreparedAt[key] = DateTimeOffset.UtcNow;
     }
@@ -134,6 +228,7 @@ public static class SshSessions
         var ids = panes.Select(id => id.ToString()).ToArray();
         if (ids.Length == 0 || location.Kind != HostKind.Ssh) return Task.CompletedTask;
         var connection = location.Connection(connections);
+        if (IsWindowsHost(connection)) return Task.CompletedTask;
         var script = ExecutionLocation.RemotePathExport +
             "for id do tmux -L termish kill-session -t \"=termish-$id\" 2>/dev/null || true; " +
             "rm -f \"$HOME/.local/state/termish/$id.osc\"; done";
@@ -146,6 +241,8 @@ public static class SshSessions
         IReadOnlyList<SshConnection> connections,
         IEnumerable<Guid> panes)
     {
+        if (location.Kind == HostKind.Ssh && IsWindowsHost(location.Connection(connections)))
+            return [];
         const string script = """
             import json, os, subprocess, sys
             found = {}

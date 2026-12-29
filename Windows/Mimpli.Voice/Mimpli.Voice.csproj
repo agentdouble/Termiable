@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Windows shows this name in its microphone privacy settings. -->
+    <AssemblyTitle>Termiable</AssemblyTitle>
+    <Product>Termiable</Product>
+    <ApplicationIcon>../Mimpli.Windows/Artwork/Mimpli.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Platform/Termiable.Core/Termiable.Core.csproj" />
+    <!-- whisper.cpp 1.9.6: Vulkan drives any recent GPU, and the plain runtime covers machines without one. -->
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.6" />
+  </ItemGroup>
+  <!-- The packages bring every platform along: publish the native libraries of this one only. -->
+  <Target Name="KeepOwnVoiceRuntime" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <_VoiceAsset Include="@(ResolvedFileToPublish)"
+                   Condition="$([System.String]::new('%(ResolvedFileToPublish.RelativePath)').Replace('\', '/').StartsWith('runtimes/')) and !$([System.String]::new('%(ResolvedFileToPublish.RelativePath)').Replace('\', '/').Contains('/$(RuntimeIdentifier)/'))" />
+      <_VoiceAsset Include="@(ResolvedFileToPublish)"
+                   Condition="'%(Extension)' == '.metal' or '%(Extension)' == '.h'" />
+      <ResolvedFileToPublish Remove="@(_VoiceAsset)" />
+    </ItemGroup>
+  </Target>
+</Project>

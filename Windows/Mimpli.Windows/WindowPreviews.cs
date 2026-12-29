@@ -1,0 +1,293 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Mimpli.Windows.Terminal;
+using Mimpli.Windows.Voice;
+using Termiable.Core.Chatable;
+using Termiable.Core.Cto;
+using Termiable.Core.Execution;
+using Termiable.Core.Identity;
+using Termiable.Core.Workspace;
+
+namespace Mimpli.Windows;
+
+/// <summary>
+/// <c>--capture-preview &lt;folder&gt;</c>: opens the real window on a disposable profile and saves
+/// its main views, in the night and day themes.
+/// </summary>
+internal static class WindowPreviews
+{
+    private const int PreviewWidth = 1280;
+    private const int PreviewHeight = 800;
+    private const string Distribution = "Ubuntu-24.04";
+    private const string RunningWorker = "Pont terminal WSL";
+
+    private static readonly Guid Server = Guid.NewGuid();
+    private static readonly Guid LocalSession = Guid.NewGuid();
+
+    internal static int Capture(string outputDirectory)
+    {
+        var profile = Directory.CreateTempSubdirectory("termiable-win-preview-");
+        try
+        {
+            Directory.CreateDirectory(outputDirectory);
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Ui.InstallApplicationStyles(app);
+
+            var data = Path.Combine(profile.FullName, "Profile");
+            var store = new WorkspaceStore(data);
+            var workspace = SampleWorkspace(SampleProject(profile.FullName));
+            store.Save(workspace);
+
+            var window = new MainWindow(store)
+            {
+                Width = PreviewWidth,
+                Height = PreviewHeight,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -2400,
+                Top = -2400,
+                ShowInTaskbar = false,
+                ShowActivated = false
+            };
+
+            try
+            {
+                window.Show();
+                PumpFor(TimeSpan.FromSeconds(3));
+                LayOut(window);
+                window.PreviewTerminalInput("cls; Get-ChildItem\r");
+                PumpFor(TimeSpan.FromSeconds(2));
+
+                foreach (var (mode, suffix) in new[]
+                         {
+                             (InterfaceAppearanceMode.Night, "night"),
+                             (InterfaceAppearanceMode.Day, "day")
+                         })
+                {
+                    void Save(string name)
+                    {
+                        PumpFor(TimeSpan.FromMilliseconds(200));
+                        LayOut(window);
+                        PumpFor(TimeSpan.FromMilliseconds(400));
+                        SavePng(window, Path.Combine(outputDirectory, $"termiable-windows-{name}-{suffix}.png"));
+                    }
+
+                    window.PreviewAppearance(mode);
+                    window.PreviewMachine(null, null);
+                    window.PreviewSession(LocalSession);
+                    window.SwitchView(WorkspaceViewKind.Projects);
+                    Save("terminals");
+
+                    window.PreviewToggleSidebar();
+                    Save("terminals-compact");
+                    window.PreviewToggleSidebar();
+
+                    window.PreviewMachine(null, Distribution);
+                    Save("wsl");
+
+                    window.PreviewCtoConversation([]);
+                    window.PreviewRunningWorker(RunningWorker, "Vérification des chemins Windows et WSL");
+                    Save("cto");
+
+                    window.PreviewCtoConversation(SampleConversation());
+                    Save("cto-conversation");
+
+                    window.PreviewDictation(DictationPhase.Recording);
+                    Save("cto-dictation");
+                    window.PreviewDictation(DictationPhase.Transcribing);
+                    Save("cto-transcription");
+                    window.PreviewDictation(DictationPhase.Idle, "Aucun microphone n’est branché.");
+                    Save("cto-no-microphone");
+                    window.PreviewDictation(DictationPhase.Idle);
+
+                    window.SwitchView(WorkspaceViewKind.Settings);
+                    Save("settings");
+                }
+            }
+            finally
+            {
+                window.Close();
+                PumpFor(TimeSpan.FromMilliseconds(300));
+                app.Shutdown();
+            }
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("Window previews FAILED: " + error);
+            return 1;
+        }
+        finally
+        {
+            try { profile.Delete(recursive: true); } catch { }
+        }
+    }
+
+    private static string SampleProject(string root)
+    {
+        var project = Directory.CreateDirectory(Path.Combine(root, "TermiableWin")).FullName;
+        foreach (var folder in new[] { "Platform", "Sources", "Windows" })
+            Directory.CreateDirectory(Path.Combine(project, folder));
+        File.WriteAllText(Path.Combine(project, "README.md"), "# TermiableWin\n");
+        File.WriteAllText(Path.Combine(project, "global.json"), "{}\n");
+        return project;
+    }
+
+    private static WorkspaceState SampleWorkspace(string directory)
+    {
+        var local = new ProjectState { Name = "TermiableWin", Location = new ExecutionLocation(HostKind.Local, directory) };
+        var site = new ProjectState { Name = "Documentation", Location = new ExecutionLocation(HostKind.Local, directory) };
+        var linux = new ProjectState
+        {
+            Name = "api-linux",
+            Location = new ExecutionLocation(HostKind.Wsl, "/home/dev/api-linux", Distribution: Distribution)
+        };
+        var remote = new ProjectState
+        {
+            Name = "prod-cluster",
+            Location = new ExecutionLocation(HostKind.Ssh, "/srv/prod-cluster", ConnectionId: Server)
+        };
+
+        SessionState Session(ProjectState project, string name, Guid? id = null) => new()
+        {
+            Id = id ?? Guid.NewGuid(),
+            Name = name,
+            ProjectId = project.Id,
+            Location = project.Location
+        };
+
+        var main = Session(local, "Refonte de l’interface", LocalSession);
+        main.Tabs = [new TerminalTabState(), new TerminalTabState { Name = "Tests" }];
+
+        var now = DateTimeOffset.UtcNow;
+        return new WorkspaceState
+        {
+            Preferences = new Preferences
+            {
+                AppearanceMode = InterfaceAppearanceMode.Night,
+                SidebarWidth = 232,
+                WindowsShell = WindowsShellPreference.Auto
+            },
+            Connections =
+            [
+                new SshConnection(Server, "serveur", "192.0.2.10", "dev", 22, "", "/srv", RemoteHostPlatform.Posix)
+            ],
+            Projects = [local, site, linux, remote],
+            Sessions =
+            [
+                main,
+                Session(local, "Moteur terminal"),
+                Session(site, "Guide d’installation"),
+                // No WSL session: opening one starts wsl.exe, which offers to install WSL where it is missing.
+                Session(remote, "Journaux")
+            ],
+            SelectedSession = main.Id,
+            Cto = new CtoState
+            {
+                ScreenAccessMode = CtoScreenAccessMode.ViewOnly,
+                EnabledProjectIds = [local.Id, linux.Id, remote.Id],
+                Workers =
+                [
+                    new CtoWorkerRecord
+                    {
+                        Name = RunningWorker,
+                        Agent = ChatableAgentKind.Agy,
+                        HostKind = HostKind.Wsl,
+                        Distribution = Distribution,
+                        Directory = linux.Location.Directory,
+                        CreatedAt = now.AddMinutes(-4)
+                    },
+                    new CtoWorkerRecord
+                    {
+                        Name = "Diagnostic SSH",
+                        Agent = ChatableAgentKind.Claude,
+                        HostKind = HostKind.Ssh,
+                        ConnectionId = Server,
+                        MachineName = "serveur",
+                        Directory = remote.Location.Directory,
+                        Status = CtoWorkerStatus.Cancelled,
+                        LastSummary = "En attente d’un accord pour redémarrer le service.",
+                        CreatedAt = now.AddMinutes(-9)
+                    },
+                    new CtoWorkerRecord
+                    {
+                        Name = "Tests du moteur",
+                        Agent = ChatableAgentKind.Codex,
+                        HostKind = HostKind.Local,
+                        Directory = directory,
+                        Status = CtoWorkerStatus.Done,
+                        LastSummary = "La suite passe sur cette machine.",
+                        CreatedAt = now.AddMinutes(-12)
+                    }
+                ]
+            }
+        };
+    }
+
+    private static ChatableMessage[] SampleConversation() =>
+    [
+        new() { Text = "Vérifie les chemins entre Windows et WSL, puis relance le diagnostic SSH." },
+        new()
+        {
+            Role = ChatableMessageRole.Assistant,
+            Agent = ChatableAgentKind.Agy,
+            Text = """
+                Deux workers avancent en parallèle.
+
+                - **Pont terminal WSL** vérifie la traduction des chemins dans `api-linux`.
+                - **Diagnostic SSH** attend ton accord avant de redémarrer le service.
+
+                ```powershell
+                wslpath -w /home/dev/api-linux
+                ```
+                """
+        },
+        new() { Text = "Tu peux redémarrer le service." },
+        new()
+        {
+            Role = ChatableMessageRole.Assistant,
+            Agent = ChatableAgentKind.Agy,
+            Text = "Le service redémarre. Je te préviens dès que la reconnexion est vérifiée."
+        }
+    ];
+
+    /// <summary>
+    /// Windows caps a window to the desktop, and an SSH session only gets a small one: lay the content
+    /// out at the preview size, whatever size the window obtained.
+    /// </summary>
+    private static void LayOut(Window window)
+    {
+        var content = (FrameworkElement)window.Content;
+        var size = new Size(PreviewWidth, PreviewHeight);
+        content.Measure(size);
+        content.Arrange(new Rect(size));
+        content.UpdateLayout();
+    }
+
+    private static void PumpFor(TimeSpan duration)
+    {
+        var deadline = DateTime.UtcNow + duration;
+        while (DateTime.UtcNow < deadline)
+        {
+            TerminalSelfTest.PumpWpfRender();
+            Thread.Sleep(25);
+        }
+    }
+
+    /// <summary>Renders the client area only, at twice its size. The native frame is not part of the visual tree.</summary>
+    private static void SavePng(Window window, string path)
+    {
+        var content = (FrameworkElement)window.Content;
+        var bitmap = new RenderTargetBitmap(
+            (int)Math.Ceiling(content.ActualWidth * 2),
+            (int)Math.Ceiling(content.ActualHeight * 2),
+            192, 192, PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = File.Create(path);
+        encoder.Save(file);
+        Console.WriteLine($"{path} ({content.ActualWidth:0}×{content.ActualHeight:0})");
+    }
+}

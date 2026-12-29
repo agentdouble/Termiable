@@ -1,0 +1,555 @@
+using System.IO;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Mimpli.Windows.Markdown;
+using Termiable.Core.Chatable;
+using Termiable.Core.Cto;
+using Termiable.Core.Execution;
+using Termiable.Core.Workspace;
+
+namespace Mimpli.Windows.Cto;
+
+/// <summary>
+/// The CTO page: a header band, the open workers, the conversation, and one composer.
+/// Mirrors <c>Sources/ChatableModule/ChatableCTOViews.swift</c>.
+/// </summary>
+internal sealed partial class CtoPanel : IDisposable
+{
+    private const double ColumnWidth = 820;
+
+    private readonly Window owner;
+    private readonly WorkspaceState workspace;
+    private readonly CtoWorkerManager workerManager;
+    private readonly ChatableStore chatableStore;
+    private readonly ChatableAgentClient agentClient = new();
+    private readonly CtoScope scope;
+    private readonly Func<IReadOnlyList<CtoScopeTarget>> getTargets;
+    private readonly Func<IReadOnlyList<string>> getWslDistributions;
+    private readonly Func<IReadOnlyDictionary<string, string?>> getExtraEnv;
+    private readonly Func<ExecutionLocation, uint> machineColor;
+    private readonly Action queueSave;
+    private readonly Action<string> openLink;
+
+    private readonly Grid root = new();
+    private readonly ScrollViewer transcriptScroll = new()
+    {
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Focusable = false
+    };
+    private readonly StackPanel transcriptStack = new()
+    {
+        MaxWidth = ColumnWidth,
+        Margin = new Thickness(24, 22, 24, 20)
+    };
+    private readonly StackPanel emptyState = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        Margin = new Thickness(24)
+    };
+    private readonly TextBox composer = Ui.ComposerField();
+    private readonly TextBlock composerHint;
+    private readonly Button sendButton;
+    private readonly Button stopButton;
+
+    private ChatableTranscriptDocument transcript;
+    private IChatableTurnHandle? activeTurn;
+    private ChatableMessage? streamingMessage;
+    private MarkdownView? streamingMarkdownView;
+    private TextBlock? streamingActivityText;
+    private readonly DispatcherTimer streamThrottle;
+    private bool disposed;
+
+    internal FrameworkElement View => root;
+
+    internal CtoPanel(
+        Window owner,
+        WorkspaceState workspace,
+        CtoWorkerManager workerManager,
+        ChatableStore chatableStore,
+        CtoScope scope,
+        Func<IReadOnlyList<CtoScopeTarget>> getTargets,
+        Func<IReadOnlyList<string>> getWslDistributions,
+        Func<IReadOnlyDictionary<string, string?>> getExtraEnv,
+        Func<ExecutionLocation, uint> machineColor,
+        Action queueSave,
+        Action<string> openLink)
+    {
+        this.owner = owner;
+        this.workspace = workspace;
+        this.workerManager = workerManager;
+        this.chatableStore = chatableStore;
+        this.scope = scope;
+        this.getTargets = getTargets;
+        this.getWslDistributions = getWslDistributions;
+        this.getExtraEnv = getExtraEnv;
+        this.machineColor = machineColor;
+        this.queueSave = queueSave;
+        this.openLink = openLink;
+
+        transcript = chatableStore.LoadTranscript(workspace.Cto.TabId);
+
+        streamThrottle = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(60) };
+        streamThrottle.Tick += (_, _) =>
+        {
+            streamThrottle.Stop();
+            if (streamingMarkdownView is not null && streamingMessage is not null)
+                streamingMarkdownView.SetMarkdown(streamingMessage.Text);
+        };
+
+        composer.Padding = new Thickness(18, 13, 4, 13);
+        composerHint = Ui.Placeholder(composer, "");
+        (sendButton, stopButton) = Ui.ComposerButtons(composer, SubmitFromComposer, CancelTurn);
+
+        (dictation, dictationBar, microphoneButton) = BuildDictation();
+
+        BuildLayout();
+        RefreshHeaderControls();
+        RenderWorkers();
+        RenderTranscript();
+    }
+
+    internal void ApplyTheme()
+    {
+        RefreshHeaderControls();
+        RenderWorkers();
+        if (activeTurn is null)
+            RenderTranscript();
+    }
+
+    internal void RefreshScope()
+    {
+        RefreshHeaderControls();
+        if (transcript.Messages.Count == 0)
+            RenderTranscript();
+    }
+
+    internal void RefreshWorkersUi() => RenderWorkers();
+
+    internal void RefreshRuntimeOptions() => RefreshHeaderControls();
+
+    internal void FocusComposer() => composer.Focus();
+
+    internal void NotifyWorkerFinished(CtoWorkerRecord worker)
+    {
+        var outcome = worker.Status switch
+        {
+            CtoWorkerStatus.Done => "a terminé.",
+            CtoWorkerStatus.Cancelled => "s’est arrêté.",
+            _ => "a rencontré une erreur."
+        };
+        var summary = string.IsNullOrWhiteSpace(worker.LastError)
+            ? Truncate(worker.LastSummary, 400)
+            : worker.LastError!;
+        transcript.Messages.Add(new ChatableMessage
+        {
+            Role = ChatableMessageRole.Assistant,
+            Agent = worker.Agent,
+            Text = $"**{worker.Name}** {outcome}\n\n{summary}".Trim()
+        });
+        chatableStore.SaveTranscript(workspace.Cto.TabId, transcript);
+        RenderWorkers();
+        // While an answer streams, its live view owns the end of the transcript.
+        if (activeTurn is null)
+            RenderTranscript();
+    }
+
+    internal void InspectWorker(Guid workerId)
+    {
+        if (workerManager.FindWorker(workerId) is { } worker)
+            ShowWorkerInspectorDialog(worker);
+    }
+
+    private void BuildLayout()
+    {
+        root.SetResourceReference(Panel.BackgroundProperty, Ui.KeyCanvas);
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        void Place(UIElement element, int row)
+        {
+            Grid.SetRow(element, row);
+            root.Children.Add(element);
+        }
+
+        Place(BuildHeader(), 0);
+        BuildWorkersStrip();
+        Place(workersStrip, 1);
+        transcriptScroll.Content = transcriptStack;
+        Place(transcriptScroll, 2);
+        Place(emptyState, 2);
+
+        composer.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+            {
+                e.Handled = true;
+                SubmitFromComposer();
+            }
+        };
+        var foot = new StackPanel { Margin = new Thickness(24, 6, 24, 16) };
+        foot.Children.Add(dictationNote);
+        foot.Children.Add(Ui.ComposerFrame(BuildComposerContent()));
+        Place(foot, 3);
+    }
+
+    private void ResetConversation()
+    {
+        CancelTurn();
+        workspace.Cto.ConversationIds.Clear();
+        transcript = new ChatableTranscriptDocument { ThreadId = workspace.Cto.TabId };
+        chatableStore.SaveTranscript(workspace.Cto.TabId, transcript);
+        RenderTranscript();
+        queueSave();
+    }
+
+    private void RenderTranscript()
+    {
+        transcriptStack.Children.Clear();
+        var empty = transcript.Messages.Count == 0;
+        emptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        transcriptScroll.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        if (empty)
+        {
+            RenderEmptyState();
+            return;
+        }
+
+        foreach (var message in transcript.Messages)
+            transcriptStack.Children.Add(BuildMessageElement(message));
+        transcriptScroll.ScrollToEnd();
+    }
+
+    private void RenderEmptyState()
+    {
+        emptyState.Children.Clear();
+        var heading = Ui.Label("Que veux-tu faire avancer ?", size: 18, mono: true);
+        heading.FontWeight = FontWeights.Medium;
+        heading.HorizontalAlignment = HorizontalAlignment.Center;
+        emptyState.Children.Add(heading);
+
+        var targets = getTargets();
+        if (targets.Count > 0)
+        {
+            var chips = new WrapPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 12, 0, 0),
+                MaxWidth = 560
+            };
+            const int shown = 6;
+            foreach (var target in targets.Take(shown))
+                chips.Children.Add(ScopeChip(target));
+            if (targets.Count > shown)
+            {
+                var rest = Ui.Label($"+{targets.Count - shown}", size: 11.5, muted: true);
+                rest.Margin = new Thickness(4, 0, 0, 0);
+                chips.Children.Add(rest);
+            }
+            emptyState.Children.Add(chips);
+        }
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 14, 0, 0)
+        };
+        buttons.Children.Add(Ui.PrimaryButton("Parler à CTO", FocusComposer));
+        if (targets.Count > 0)
+            buttons.Children.Add(Ui.Button("Faire le point", RequestBriefing));
+        emptyState.Children.Add(buttons);
+    }
+
+    private Border ScopeChip(CtoScopeTarget target)
+    {
+        var remote = target.HostKind != HostKind.Local;
+        var label = Ui.Label(target.EffectiveLabel, size: 11.5, muted: !remote);
+        var chip = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 1, 8, 2),
+            Margin = new Thickness(3, 0, 3, 6),
+            Child = label
+        };
+        if (remote)
+        {
+            var accent = machineColor(new ExecutionLocation(target.HostKind, target.Directory, target.Distribution, target.ConnectionId));
+            label.Foreground = Ui.Brush(accent);
+            chip.BorderBrush = Ui.Brush(accent, 0.36);
+        }
+        else
+        {
+            chip.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
+            chip.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+        }
+        return chip;
+    }
+
+    private FrameworkElement BuildMessageElement(ChatableMessage message)
+    {
+        if (message.Role == ChatableMessageRole.User)
+            return UserBubble(message.Text);
+
+        var container = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
+        container.Children.Add(new MarkdownView(message.Text, openLink));
+        if (!string.IsNullOrWhiteSpace(message.Error))
+        {
+            var error = Ui.Label(message.Error, size: 12.5);
+            error.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
+            error.TextWrapping = TextWrapping.Wrap;
+            container.Children.Add(error);
+        }
+        return container;
+    }
+
+    private static FrameworkElement UserBubble(string text)
+    {
+        var body = Ui.Label(text, size: 13.5);
+        body.TextWrapping = TextWrapping.Wrap;
+        body.LineHeight = 20;
+        var bubble = new Border
+        {
+            MaxWidth = ColumnWidth * 0.75,
+            CornerRadius = new CornerRadius(18),
+            Padding = new Thickness(16, 9, 16, 10),
+            Margin = new Thickness(60, 0, 0, 20),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Child = body
+        };
+        bubble.SetResourceReference(Border.BackgroundProperty, Ui.KeyMessage);
+        return bubble;
+    }
+
+    private void RequestBriefing() => SendPrompt(CtoPromptBuilder.BriefingRequest);
+
+    private void SubmitFromComposer()
+    {
+        var text = composer.Text.Trim();
+        if (text.Length == 0 || activeTurn is not null)
+            return;
+        composer.Text = "";
+        SendPrompt(text);
+    }
+
+    private void ShowTurnRunning(bool running)
+    {
+        sendButton.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+        stopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SendPrompt(string userPrompt)
+    {
+        if (activeTurn is not null)
+            return;
+
+        var cto = workspace.Cto;
+        var targets = getTargets();
+        var userMsg = new ChatableMessage
+        {
+            Role = ChatableMessageRole.User,
+            Agent = cto.AgentKind,
+            Text = userPrompt
+        };
+        transcript.Messages.Add(userMsg);
+
+        var assistantMsg = new ChatableMessage
+        {
+            Role = ChatableMessageRole.Assistant,
+            Agent = cto.AgentKind,
+            Text = ""
+        };
+        transcript.Messages.Add(assistantMsg);
+        streamingMessage = assistantMsg;
+        chatableStore.SaveTranscript(cto.TabId, transcript);
+
+        RenderTranscript();
+
+        // The last answer is still being written: show it live, with what the agent is doing under it.
+        var liveHost = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
+        streamingMarkdownView = new MarkdownView(null, openLink);
+        liveHost.Children.Add(streamingMarkdownView);
+        var activityRow = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var spinner = Ui.SignView(ActivitySign.Working, 14);
+        spinner.Margin = new Thickness(0, 0, 8, 0);
+        activityRow.Children.Add(spinner);
+        streamingActivityText = Ui.Label("Réflexion…", size: 12.5, muted: true);
+        streamingActivityText.TextTrimming = TextTrimming.CharacterEllipsis;
+        activityRow.Children.Add(streamingActivityText);
+        liveHost.Children.Add(activityRow);
+        if (transcriptStack.Children.Count > 0)
+            transcriptStack.Children[^1] = liveHost;
+
+        ShowTurnRunning(true);
+
+        var convId = cto.GetConversationId(cto.AgentKind);
+        var wrapped = CtoPromptBuilder.WrapUserPrompt(
+            userPrompt: userPrompt,
+            tabId: cto.TabId,
+            targets: targets,
+            workers: workerManager.Workers,
+            includeFullInstructions: string.IsNullOrWhiteSpace(convId),
+            detailedReplies: cto.DetailedReplies,
+            screenMode: cto.ScreenAccessMode,
+            peekabooStatus: CtoPeekabooBridge.Inspect(),
+            workerSettings: cto.WorkerSettings,
+            orchestrator: cto.AgentKind);
+
+        var useWslOrchestrator = !string.IsNullOrWhiteSpace(cto.OrchestratorDistribution);
+        var orchestratorLocation = useWslOrchestrator
+            ? new ExecutionLocation(HostKind.Wsl, "~", cto.OrchestratorDistribution!.Trim())
+            : ExecutionLocation.Home;
+
+        var extraDirs = useWslOrchestrator
+            ? targets
+                .Where(t => t.HostKind == HostKind.Local ||
+                            (t.HostKind == HostKind.Wsl && string.Equals(t.Distribution, cto.OrchestratorDistribution, StringComparison.OrdinalIgnoreCase)))
+                .Select(t => WslPaths.ToWslPath(t.Directory))
+                .ToArray()
+            : targets
+                .Where(static t => t.HostKind == HostKind.Local && Directory.Exists(t.Directory))
+                .Select(static t => t.Directory)
+                .ToArray();
+
+        var request = new ChatableTurnRequest(
+            Agent: cto.AgentKind,
+            Prompt: wrapped,
+            Location: orchestratorLocation,
+            Connections: workspace.Connections,
+            ConversationId: convId,
+            TabId: cto.TabId,
+            Model: cto.GetModelOverride(cto.AgentKind),
+            Effort: cto.GetEffortOverride(cto.AgentKind),
+            ExtraEnvironment: getExtraEnv(),
+            AdditionalDirectories: extraDirs);
+
+        var buf = new StringBuilder();
+        activeTurn = agentClient.StartTurn(
+            request,
+            update =>
+            {
+                _ = owner.Dispatcher.InvokeAsync(() =>
+                {
+                    if (disposed || streamingMessage != assistantMsg) return;
+                    switch (update)
+                    {
+                        case ChatableStreamUpdate.ConversationId cid:
+                            cto.SetConversationId(cto.AgentKind, cid.Id);
+                            queueSave();
+                            break;
+                        case ChatableStreamUpdate.TextDelta delta:
+                            buf.Append(delta.Delta);
+                            assistantMsg.Text = buf.ToString();
+                            if (!streamThrottle.IsEnabled)
+                                streamThrottle.Start();
+                            break;
+                        case ChatableStreamUpdate.Activity act:
+                            if (streamingActivityText is not null)
+                                streamingActivityText.Text = act.Label ?? "";
+                            break;
+                    }
+                }, DispatcherPriority.Background);
+            },
+            outcome =>
+            {
+                _ = owner.Dispatcher.InvokeAsync(() =>
+                {
+                    if (disposed) return;
+                    streamThrottle.Stop();
+                    activeTurn = null;
+                    streamingMessage = null;
+                    streamingMarkdownView = null;
+                    streamingActivityText = null;
+                    ShowTurnRunning(false);
+
+                    switch (outcome)
+                    {
+                        case ChatableTurnOutcome.Succeeded ok:
+                            if (!string.IsNullOrWhiteSpace(ok.Result.ConversationId))
+                                cto.SetConversationId(cto.AgentKind, ok.Result.ConversationId);
+                            assistantMsg.Text = string.IsNullOrWhiteSpace(ok.Result.ResponseText)
+                                ? buf.ToString()
+                                : ok.Result.ResponseText;
+                            _ = ExecuteInlineCtoActionsAsync(assistantMsg.Text);
+                            break;
+                        case ChatableTurnOutcome.Failed fail:
+                            assistantMsg.Error = fail.ErrorMessage;
+                            break;
+                        case ChatableTurnOutcome.Cancelled:
+                            if (string.IsNullOrWhiteSpace(assistantMsg.Text))
+                                assistantMsg.Text = "_Réponse arrêtée._";
+                            break;
+                    }
+
+                    chatableStore.SaveTranscript(cto.TabId, transcript);
+                    RenderTranscript();
+                    queueSave();
+                }, DispatcherPriority.Background);
+            });
+    }
+
+    private async Task ExecuteInlineCtoActionsAsync(string markdown)
+    {
+        var directives = CtoActionBlockParser.Parse(markdown);
+        foreach (var directive in directives)
+        {
+            try
+            {
+                switch (directive)
+                {
+                    case CtoActionDirective.Spawn sp:
+                        await workerManager.SpawnWorkerAsync(new CtoWorkerSpawnOptions(
+                            Prompt: sp.Prompt,
+                            Name: sp.Name,
+                            Path: sp.Path,
+                            Agent: sp.Agent,
+                            Model: sp.Model,
+                            Effort: sp.Effort,
+                            Isolated: sp.Isolated,
+                            TargetId: sp.TargetId,
+                            ComputerUse: sp.ComputerUse));
+                        break;
+                    case CtoActionDirective.Send sd:
+                        workerManager.SendToWorker(sd.WorkerId, sd.Prompt);
+                        break;
+                    case CtoActionDirective.Stop st:
+                        workerManager.StopWorker(st.WorkerId);
+                        break;
+                }
+            }
+            catch
+            {
+                // Surface errors on next turn if needed.
+            }
+        }
+    }
+
+    private void CancelTurn()
+    {
+        activeTurn?.Cancel();
+        activeTurn = null;
+        ShowTurnRunning(false);
+    }
+
+    private static string Truncate(string text, int max)
+    {
+        var clean = (text ?? "").Trim();
+        return clean.Length <= max ? clean : clean[..(max - 1)] + "…";
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        streamThrottle.Stop();
+        activeTurn?.Cancel();
+        dictationNoteTimer.Stop();
+        dictation.Dispose();
+    }
+}
