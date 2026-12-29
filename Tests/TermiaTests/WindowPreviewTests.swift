@@ -17,7 +17,7 @@ final class WindowPreviewTests: XCTestCase {
         }
         for mode in [InterfaceAppearance.night, .day] {
             for scene in ["session", "collapsed", "project", "remote", "empty"]
-                + ["cto", "cto-collapsed", "cto-empty", "cto-wide"]
+                + ["cto", "cto-collapsed", "cto-archived", "cto-empty", "cto-wide"]
                 + ["archives"] + SettingsPane.allCases.map({ "settings-\($0.rawValue)" }) {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
@@ -159,6 +159,12 @@ final class WindowPreviewTests: XCTestCase {
             let formable = WorkspaceProject(path: "/srv/formable", connectionID: radis.id)
             document.connections = [codein, radis]
             document.projects.append(formable)
+            if scene == "cto-archived" {
+                notes.archivedAt = Date()
+                let legacyRemote = WorkspaceProject(path: "/srv/marcelina", connectionID: radis.id)
+                legacyRemote.archivedAt = Date().addingTimeInterval(-60)
+                document.projects.append(legacyRemote)
+            }
             let data = FileManager.default.temporaryDirectory.appendingPathComponent("cto-preview-\(UUID())", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: data) }
             document.cto = CTOWorkspace(directory: data.path, folders: [CTOScopeTarget(directory: "/tmp/outils")])
@@ -178,9 +184,19 @@ final class WindowPreviewTests: XCTestCase {
             if scene == "cto-collapsed" {
                 detail.cto.sidebar.setCollapsedMachineKeys([CTOSidebarView.localMachineKey])
             }
-            detail.cto.sidebar.update(document.ctoSections, conversations: scene == "cto-empty" ? [] : [
-                .init(id: UUID(), title: "Pilotage", location: "mimpli · Pilotage"),
-            ]) { id in id.map { WorkspaceMachineAccent.color(for: $0, in: document.connections) } ?? WorkspaceTheme.spark }
+            if scene == "cto-archived" {
+                detail.cto.sidebar.setArchivedSectionExpanded(true)
+            }
+            detail.cto.sidebar.update(
+                document.ctoSections,
+                archivedProjects: document.ctoArchivedProjects,
+                conversations: scene == "cto-empty" ? [] : [
+                    .init(id: UUID(), title: "Pilotage", location: "mimpli · Pilotage"),
+                ]
+            ) { id in id.map { WorkspaceMachineAccent.color(for: $0, in: document.connections) } ?? WorkspaceTheme.spark }
+            if scene == "cto-archived", let firstProject = detail.cto.sidebar.projectButtons.first {
+                firstProject.setHovered(true)
+            }
         case "archives":
             sidebar.update(document)
             rail.setActiveTab(.archivedProjects)

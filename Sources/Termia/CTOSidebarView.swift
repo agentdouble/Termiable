@@ -19,18 +19,25 @@ final class CTOSidebarView: NSView {
     /// `nil` stands for this Mac.
     var onAddFolder: ((UUID?) -> Void)?
     var onForget: ((CTOScopeTarget) -> Void)?
+    var onArchiveProject: ((UUID) -> Void)?
+    var onRestoreProject: ((UUID) -> Void)?
+    var onRemoveProject: ((UUID) -> Void)?
     var onOpenConversation: ((UUID) -> Void)?
     var onCollapsedMachinesChanged: ((Set<String>) -> Void)?
 
     private(set) var collapsedMachineKeys: Set<String> = []
+    private(set) var isArchivedSectionExpanded = false
     private(set) var sectionHeaders: [UUID?: CTOMachineSectionHeader] = [:]
     private(set) var projectButtons: [CTOProjectButton] = []
+    private(set) var archivedSectionHeader: CTOArchivedSectionHeader?
+    private(set) var archivedProjectRows: [CTOArchivedProjectRow] = []
     private(set) var machineIcons: [NSImageView] = []
     private(set) var addButtons: [UUID?: WorkspaceButton] = [:]
     private(set) var conversationButtons: [SettingsNavigationButton] = []
     private let list = NSStackView()
     private let scroll = NSScrollView()
     private var sections: [CTOProjectSection]?
+    private var archivedProjects: [CTOArchivedProject] = []
     private var sectionColors: [UUID?: NSColor] = [:]
     private var conversations: [Conversation] = []
 
@@ -109,17 +116,43 @@ final class CTOSidebarView: NSView {
         onCollapsedMachinesChanged?(collapsedMachineKeys)
     }
 
-    func update(_ sections: [CTOProjectSection], conversations: [Conversation], accent: (UUID?) -> NSColor) {
+    func setArchivedSectionExpanded(_ expanded: Bool) {
+        guard isArchivedSectionExpanded != expanded else { return }
+        isArchivedSectionExpanded = expanded
+        if sections != nil, !archivedProjects.isEmpty {
+            rebuild()
+            syncRowsAndHeaders()
+        }
+    }
+
+    func toggleArchivedSection() {
+        guard !archivedProjects.isEmpty else { return }
+        setArchivedSectionExpanded(!isArchivedSectionExpanded)
+    }
+
+    func update(
+        _ sections: [CTOProjectSection],
+        archivedProjects: [CTOArchivedProject] = [],
+        conversations: [Conversation],
+        accent: (UUID?) -> NSColor
+    ) {
         var nextColors: [UUID?: NSColor] = [:]
         for section in sections {
             nextColors[section.connectionID] = section.connectionID == nil || !section.isAvailable
                 ? WorkspaceTheme.muted : accent(section.connectionID)
         }
-        guard sections != self.sections || conversations != self.conversations || nextColors != sectionColors else { return }
+        guard sections != self.sections
+                || archivedProjects != self.archivedProjects
+                || conversations != self.conversations
+                || nextColors != sectionColors else { return }
         let previousLayout = self.sections.map { layout($0) }
         let nextLayout = layout(sections)
-        let isSameList = previousLayout == nextLayout && conversations == self.conversations && nextColors == sectionColors
+        let isSameList = previousLayout == nextLayout
+            && archivedProjects == self.archivedProjects
+            && conversations == self.conversations
+            && nextColors == sectionColors
         self.sections = sections
+        self.archivedProjects = archivedProjects
         self.sectionColors = nextColors
         self.conversations = conversations
         // Rows are reused while the visible list stays the same: the focused one keeps the keyboard.
@@ -159,9 +192,13 @@ final class CTOSidebarView: NSView {
             return sectionHeaders.first(where: { $0.value.toggleButton === responder })?.key
         }()
 
+        let focusedArchivedHeader = window?.firstResponder === archivedSectionHeader
+
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         sectionHeaders = [:]
         projectButtons = []
+        archivedSectionHeader = nil
+        archivedProjectRows = []
         machineIcons = []
         addButtons = [:]
         conversationButtons = []
@@ -197,6 +234,8 @@ final class CTOSidebarView: NSView {
                     button.target = self
                     button.action = #selector(toggle(_:))
                     button.onForget = { [weak self] in self?.onForget?(row.target) }
+                    button.onArchive = { [weak self] in self?.onArchiveProject?(row.target.id) }
+                    button.onRemove = { [weak self] in self?.onRemoveProject?(row.target.id) }
                     button.show(row)
                     projectButtons.append(button)
                     append(button)
@@ -205,6 +244,26 @@ final class CTOSidebarView: NSView {
 
             if let last = list.arrangedSubviews.last {
                 list.setCustomSpacing(collapsed || section.rows.isEmpty ? 4 : 12, after: last)
+            }
+        }
+
+        if !archivedProjects.isEmpty {
+            if let last = list.arrangedSubviews.last { list.setCustomSpacing(10, after: last) }
+            let header = CTOArchivedSectionHeader(count: archivedProjects.count, isExpanded: isArchivedSectionExpanded)
+            header.onPress = { [weak self] in self?.toggleArchivedSection() }
+            archivedSectionHeader = header
+            append(header)
+            if isArchivedSectionExpanded {
+                for project in archivedProjects {
+                    let row = CTOArchivedProjectRow(project: project)
+                    row.onRestore = { [weak self] in self?.onRestoreProject?(project.id) }
+                    row.onRemove = { [weak self] in self?.onRemoveProject?(project.id) }
+                    archivedProjectRows.append(row)
+                    append(row)
+                }
+            }
+            if let last = list.arrangedSubviews.last {
+                list.setCustomSpacing(isArchivedSectionExpanded ? 12 : 4, after: last)
             }
         }
 
@@ -224,6 +283,8 @@ final class CTOSidebarView: NSView {
 
         if let focusedMachineID, let header = sectionHeaders[focusedMachineID], header.toggleButton.isEnabled {
             window?.makeFirstResponder(header.toggleButton)
+        } else if focusedArchivedHeader, let archivedSectionHeader {
+            window?.makeFirstResponder(archivedSectionHeader)
         }
     }
 
@@ -500,20 +561,42 @@ final class CTOActiveCountBadge: NSView {
 final class CTOProjectButton: NSButton {
     static let checkboxCenter: CGFloat = 24
     static let titleOrigin: CGFloat = 37
+    private static let actionButtonSize: CGFloat = 22
     let scopeTarget: CTOScopeTarget
+    let moreButton: WorkspaceButton
     var onForget: (() -> Void)?
+    var onArchive: (() -> Void)?
+    var onRemove: (() -> Void)?
     private(set) var isOn = false
-    private var isProject = true
-    private var hover = false { didSet { needsDisplay = true } }
+    private(set) var isProject = true
+    private var hover = false {
+        didSet {
+            moreButton.alphaValue = hover ? 1 : 0
+            needsDisplay = true
+        }
+    }
     private var tracking: NSTrackingArea?
 
     init(target: CTOScopeTarget) {
         scopeTarget = target
+        moreButton = WorkspaceButton(symbol: "ellipsis", help: "Options du projet", symbolSize: 11.5)
         super.init(frame: .zero)
         isBordered = false
         setButtonType(.momentaryPushIn)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         setAccessibilityRole(.checkBox)
+
+        moreButton.target = self
+        moreButton.action = #selector(openOptionsMenu)
+        moreButton.alphaValue = 0
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(moreButton)
+        NSLayoutConstraint.activate([
+            moreButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            moreButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            moreButton.widthAnchor.constraint(equalToConstant: Self.actionButtonSize),
+            moreButton.heightAnchor.constraint(equalToConstant: Self.actionButtonSize),
+        ])
     }
 
     required init?(coder: NSCoder) { nil }
@@ -523,20 +606,43 @@ final class CTOProjectButton: NSButton {
         toolTip = row.target.displaySubtitle
         isOn = row.isEnabled
         isProject = row.isProject
+        moreButton.toolTip = row.isProject ? "Options du projet" : "Options du dossier"
+        moreButton.setAccessibilityLabel(row.isProject ? "Options de \(title)" : "Options du dossier \(title)")
         setAccessibilityLabel(row.target.label)
         setAccessibilityValue(isOn ? 1 : 0)
         needsDisplay = true
     }
 
+    func setHovered(_ hovered: Bool) {
+        hover = hovered
+    }
+
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 28) }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        guard !isProject else { return nil }
+    func contextMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Retirer de la liste", action: #selector(forget), keyEquivalent: "").target = self
+        menu.autoenablesItems = false
+        menu.appearance = NSApp.effectiveAppearance
+        if isProject {
+            menu.addItem(withTitle: "Archiver le projet", action: #selector(archiveProject), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Retirer le projet…", action: #selector(removeProject), keyEquivalent: "").target = self
+        } else {
+            menu.addItem(withTitle: "Retirer de la liste", action: #selector(forget), keyEquivalent: "").target = self
+        }
         return menu
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        contextMenu()
+    }
+
+    @objc private func openOptionsMenu() {
+        let menu = contextMenu()
+        menu.popUp(positioning: nil, at: NSPoint(x: moreButton.frame.minX, y: moreButton.frame.minY), in: self)
+    }
+
+    @objc private func archiveProject() { onArchive?() }
+    @objc private func removeProject() { onRemove?() }
     @objc private func forget() { onForget?() }
 
     override func updateTrackingAreas() {
@@ -574,7 +680,200 @@ final class CTOProjectButton: NSButton {
             .foregroundColor: isOn || hover ? WorkspaceTheme.text : WorkspaceTheme.muted, .paragraphStyle: paragraph,
         ]
         let size = (title as NSString).size(withAttributes: attributes)
+        let trailingInset: CGFloat = hover ? (Self.actionButtonSize + 8) : 8
         (title as NSString).draw(in: NSRect(x: Self.titleOrigin, y: ((bounds.height - size.height) / 2).rounded(),
-                                            width: max(0, bounds.width - Self.titleOrigin - 8), height: size.height), withAttributes: attributes)
+                                            width: max(0, bounds.width - Self.titleOrigin - trailingInset), height: size.height), withAttributes: attributes)
     }
+}
+
+/// Collapsible disclosure header for archived projects at the bottom of the CTO project list.
+final class CTOArchivedSectionHeader: NSButton {
+    let chevronView = NSImageView()
+    let iconView = NSImageView()
+    let titleLabel: NSTextField
+    let count: Int
+    let isExpanded: Bool
+    var onPress: (() -> Void)?
+
+    private var isHovered = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    init(count: Int, isExpanded: Bool) {
+        self.count = count
+        self.isExpanded = isExpanded
+        let labelText = "Archivés (\(count))"
+        self.titleLabel = WorkspaceTheme.label(labelText, size: 11.5, color: WorkspaceTheme.muted, weight: .semibold)
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        setButtonType(.momentaryPushIn)
+        target = self
+        action = #selector(handlePress)
+        setAccessibilityRole(.button)
+        setAccessibilityIdentifier("cto.sidebar.archived")
+        setAccessibilityLabel(labelText)
+        setAccessibilityExpanded(isExpanded)
+        toolTip = isExpanded ? "Masquer les projets archivés" : "Afficher les projets archivés"
+
+        chevronView.image = NSImage(systemSymbolName: isExpanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        chevronView.symbolConfiguration = .init(pointSize: 8.5, weight: .semibold)
+        chevronView.contentTintColor = WorkspaceTheme.muted
+        chevronView.setAccessibilityElement(false)
+
+        iconView.image = NSImage(systemSymbolName: "archivebox", accessibilityDescription: nil)
+        iconView.symbolConfiguration = .init(pointSize: 11.5, weight: .medium)
+        iconView.contentTintColor = WorkspaceTheme.muted
+        iconView.setAccessibilityElement(false)
+
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setAccessibilityElement(false)
+
+        for child in [chevronView, iconView, titleLabel] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(child)
+            child.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
+        }
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 26),
+            chevronView.centerXAnchor.constraint(equalTo: leadingAnchor, constant: CTOMachineSectionHeader.chevronCenter),
+            iconView.centerXAnchor.constraint(equalTo: leadingAnchor, constant: CTOProjectButton.checkboxCenter),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: CTOProjectButton.titleOrigin),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHovered || isHighlighted else { return }
+        WorkspaceTheme.selected.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
+
+    @objc private func handlePress() { onPress?() }
+}
+
+/// One archived project row inside the CTO sidebar with one-click restore and remove actions.
+final class CTOArchivedProjectRow: NSView {
+    private static let actionButtonSize: CGFloat = 22
+    let project: CTOArchivedProject
+    let iconView = NSImageView()
+    let titleLabel: NSTextField
+    let restoreButton: WorkspaceButton
+    let removeButton: WorkspaceButton
+    var onRestore: (() -> Void)?
+    var onRemove: (() -> Void)?
+
+    private var isHovered = false {
+        didSet {
+            titleLabel.textColor = isHovered ? WorkspaceTheme.text : WorkspaceTheme.muted
+            restoreButton.alphaValue = isHovered ? 1 : 0.72
+            removeButton.alphaValue = isHovered ? 1 : 0.72
+            needsDisplay = true
+        }
+    }
+    private var tracking: NSTrackingArea?
+
+    init(project: CTOArchivedProject) {
+        self.project = project
+        self.titleLabel = WorkspaceTheme.label(project.name, size: 12.5, color: WorkspaceTheme.muted, weight: .regular)
+        self.restoreButton = WorkspaceButton(symbol: "arrow.uturn.backward", help: "Restaurer \(project.name)", symbolSize: 11)
+        self.removeButton = WorkspaceButton(symbol: "trash", help: "Retirer \(project.name)…", symbolSize: 11)
+        super.init(frame: .zero)
+        toolTip = project.subtitle
+        setAccessibilityIdentifier("cto.sidebar.archived.\(project.id.uuidString)")
+
+        iconView.image = NSImage(
+            systemSymbolName: project.connectionID == nil ? "archivebox" : "server.rack",
+            accessibilityDescription: nil
+        )
+        iconView.symbolConfiguration = .init(pointSize: 11, weight: .regular)
+        iconView.contentTintColor = WorkspaceTheme.muted
+        iconView.setAccessibilityElement(false)
+
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        restoreButton.target = self
+        restoreButton.action = #selector(restoreProject)
+        restoreButton.alphaValue = 0.72
+        restoreButton.setAccessibilityLabel("Restaurer \(project.name)")
+
+        removeButton.target = self
+        removeButton.action = #selector(removeProject)
+        removeButton.alphaValue = 0.72
+        removeButton.setAccessibilityLabel("Retirer \(project.name)")
+
+        for child in [iconView, titleLabel, restoreButton, removeButton] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(child)
+            child.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
+        }
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 28),
+            iconView.centerXAnchor.constraint(equalTo: leadingAnchor, constant: CTOProjectButton.checkboxCenter),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: CTOProjectButton.titleOrigin),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: restoreButton.leadingAnchor, constant: -4),
+            restoreButton.trailingAnchor.constraint(equalTo: removeButton.leadingAnchor, constant: -2),
+            restoreButton.widthAnchor.constraint(equalToConstant: Self.actionButtonSize),
+            restoreButton.heightAnchor.constraint(equalToConstant: Self.actionButtonSize),
+            removeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            removeButton.widthAnchor.constraint(equalToConstant: Self.actionButtonSize),
+            removeButton.heightAnchor.constraint(equalToConstant: Self.actionButtonSize),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.appearance = NSApp.effectiveAppearance
+        menu.addItem(withTitle: "Restaurer le projet", action: #selector(restoreProject), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Retirer le projet…", action: #selector(removeProject), keyEquivalent: "").target = self
+        return menu
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        contextMenu()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow], owner: self)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHovered else { return }
+        WorkspaceTheme.selected.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
+
+    @objc private func restoreProject() { onRestore?() }
+    @objc private func removeProject() { onRemove?() }
 }

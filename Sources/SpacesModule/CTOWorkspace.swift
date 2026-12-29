@@ -156,6 +156,29 @@ public struct CTOProjectSection: Equatable {
     public let rows: [Row]
 }
 
+/// An archived Termiable project shown in the collapsible Archived section of the CTO sidebar.
+public struct CTOArchivedProject: Equatable {
+    public let id: UUID
+    public let name: String
+    public let path: String
+    public let connectionID: UUID?
+    public let machineName: String?
+    public let archivedAt: Date
+
+    public init(id: UUID, name: String, path: String, connectionID: UUID?, machineName: String?, archivedAt: Date) {
+        self.id = id
+        self.name = name
+        self.path = path
+        self.connectionID = connectionID
+        self.machineName = machineName
+        self.archivedAt = archivedAt
+    }
+
+    public var subtitle: String {
+        [machineName, path].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 public extension WorkspaceDocument {
     func ctoTarget(for project: WorkspaceProject) -> CTOScopeTarget {
         CTOScopeTarget(id: project.id, projectName: project.name, path: project.path, connectionID: project.connectionID,
@@ -164,6 +187,22 @@ public extension WorkspaceDocument {
 
     var ctoProjectTargets: [CTOScopeTarget] { activeProjects.map(ctoTarget(for:)) }
     var allCTOProjectTargets: [CTOScopeTarget] { projects.map(ctoTarget(for:)) }
+
+    /// Archived Termiable projects ordered from most recently archived to oldest.
+    var ctoArchivedProjects: [CTOArchivedProject] {
+        projects.compactMap { project in
+            guard let archivedAt = project.archivedAt else { return nil }
+            return CTOArchivedProject(
+                id: project.id,
+                name: project.name,
+                path: project.path,
+                connectionID: project.connectionID,
+                machineName: connection(withID: project.connectionID)?.name,
+                archivedAt: archivedAt
+            )
+        }
+        .sorted { $0.archivedAt > $1.archivedAt }
+    }
 
     /// Everything CTO can reach is listed, including folders whose project was archived or whose machine is gone.
     var ctoSections: [CTOProjectSection] {

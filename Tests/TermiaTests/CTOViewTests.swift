@@ -168,7 +168,8 @@ final class CTOViewTests: XCTestCase {
         XCTAssertEqual(sidebar.projectButtons.map(\.title), ["app", "site", "elsewhere", "formable", "tools"])
         XCTAssertEqual(sidebar.projectButtons.map(\.isOn), [true, false, true, false, true])
         XCTAssertEqual(controller.document.projects.count, 3, "a folder is not a project")
-        XCTAssertNil(try button("app", in: controller).menu(for: NSEvent()))
+        XCTAssertEqual(try button("app", in: controller).menu(for: NSEvent())?.items.map(\.title),
+                       ["Archiver le projet", "Retirer le projet…"])
 
         try button("elsewhere", in: controller).performClick(nil)
         XCTAssertFalse(try button("elsewhere", in: controller).isOn)
@@ -528,5 +529,141 @@ final class CTOViewTests: XCTestCase {
         XCTAssertEqual(sidebar.projectButtons, [])
         XCTAssertFalse(collapsed.activeCountBadge.isHidden)
         XCTAssertEqual(collapsed.activeCountBadge.count, 1)
+    }
+
+    // MARK: Archive, Restore & Remove from CTO Sidebar
+
+    @MainActor func testCTOSidebarArchiveUnchecksScopePersistsAndRestoresLocalAndSSHProjects() throws {
+        let (doc, radis) = document()
+        let first = try makeController(doc)
+        let initialSelection = first.document.projects.first { $0.path == path("root/site") }
+        first.updateSidebar(selecting: initialSelection)
+        first.openCTO()
+
+        let sidebar = first.detail.cto.sidebar
+        XCTAssertNil(sidebar.archivedSectionHeader, "archived section stays hidden when empty")
+
+        // Hover reveals the discreet options button; menu exposes Archive & Remove for projects only.
+        let appButton = try button("app", in: first)
+        XCTAssertEqual(appButton.moreButton.alphaValue, 0)
+        appButton.setHovered(true)
+        XCTAssertEqual(appButton.moreButton.alphaValue, 1)
+        appButton.setHovered(false)
+        XCTAssertEqual(appButton.moreButton.alphaValue, 0)
+
+        first.addCTOFolder(at: path("elsewhere"), on: nil)
+        XCTAssertEqual(try button("elsewhere", in: first).contextMenu().items.map(\.title), ["Retirer de la liste"])
+        XCTAssertEqual(appButton.contextMenu().items.map(\.title), ["Archiver le projet", "Retirer le projet…"])
+
+        // Enable both local (`app`) and SSH (`formable`) projects in CTO scope.
+        try button("app", in: first).performClick(nil)
+        try button("formable", in: first).performClick(nil)
+        XCTAssertEqual(Set(first.detail.cto.chat?.ctoManager?.targets.map(\.label) ?? []), Set(["app", "elsewhere", "radis:formable"]))
+
+        // Archive local `app` through its context menu item.
+        let archiveApp = try XCTUnwrap(try button("app", in: first).contextMenu().items.first { $0.title == "Archiver le projet" })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(archiveApp.action), to: archiveApp.target, from: archiveApp))
+
+        XCTAssertEqual(first.activeTab, .cto, "archiving from CTO stays in CTO view")
+        XCTAssertFalse(sidebar.projectButtons.contains { $0.title == "app" })
+        XCTAssertFalse(first.detail.cto.chat?.ctoManager?.targets.contains { $0.directory == path("root/app") } == true,
+                       "archiving automatically unchecks the project from CTO scope")
+        XCTAssertEqual(first.sidebar.outline.row(forItem: first.document.projects.first { $0.path == path("root/app") } as Any), -1)
+
+        // Leaving CTO and returning preserves the pre-existing main sidebar selection.
+        first.showProjects()
+        XCTAssertTrue(first.sidebar.selection as? WorkspaceProject === initialSelection, "existing main sidebar selection is preserved")
+        first.openCTO()
+
+        // Archived section appears collapsed by default with count (1).
+        let archivedHeader1 = try XCTUnwrap(sidebar.archivedSectionHeader)
+        XCTAssertEqual(archivedHeader1.titleLabel.stringValue, "Archivés (1)")
+        XCTAssertFalse(sidebar.isArchivedSectionExpanded)
+        XCTAssertTrue(sidebar.archivedProjectRows.isEmpty)
+
+        // Archive SSH project `formable` as well.
+        let archiveRemote = try XCTUnwrap(try button("formable", in: first).contextMenu().items.first { $0.title == "Archiver le projet" })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(archiveRemote.action), to: archiveRemote.target, from: archiveRemote))
+        XCTAssertFalse(first.detail.cto.chat?.ctoManager?.targets.contains { $0.connectionID == radis.id && $0.directory == "/srv/formable" } == true)
+        XCTAssertEqual(sidebar.archivedSectionHeader?.titleLabel.stringValue, "Archivés (2)")
+
+        // Expand archived section and inspect rows.
+        sidebar.archivedSectionHeader?.performClick(nil)
+        XCTAssertTrue(sidebar.isArchivedSectionExpanded)
+        XCTAssertEqual(sidebar.archivedProjectRows.map(\.project.name), ["formable", "app"])
+        XCTAssertEqual(sidebar.archivedProjectRows[0].project.machineName, "radis")
+        XCTAssertEqual(sidebar.archivedProjectRows[0].contextMenu().items.map(\.title), ["Restaurer le projet", "Retirer le projet…"])
+        first.stopAll()
+
+        // Relaunch and verify persistence of archived state and unchecked CTO scope.
+        let second = try makeController()
+        defer { second.stopAll() }
+        second.openCTO()
+        let sidebar2 = second.detail.cto.sidebar
+        XCTAssertEqual(sidebar2.projectButtons.map(\.title), ["site", "elsewhere"])
+        XCTAssertEqual(second.detail.cto.chat?.ctoManager?.targets.map(\.directory), [path("elsewhere")])
+        XCTAssertEqual(sidebar2.archivedSectionHeader?.titleLabel.stringValue, "Archivés (2)")
+        XCTAssertFalse(sidebar2.isArchivedSectionExpanded)
+
+        // Expand and restore SSH project `formable` in one click.
+        sidebar2.archivedSectionHeader?.performClick(nil)
+        let remoteRow = try XCTUnwrap(sidebar2.archivedProjectRows.first { $0.project.name == "formable" })
+        remoteRow.restoreButton.performClick(nil)
+
+        XCTAssertEqual(second.activeTab, .cto, "restoring from CTO sidebar stays in CTO view")
+        XCTAssertTrue(sidebar2.projectButtons.contains { $0.title == "formable" && !$0.isOn })
+        XCTAssertEqual(sidebar2.archivedSectionHeader?.titleLabel.stringValue, "Archivés (1)")
+        let persistedRemote = try XCTUnwrap(try store.load().projects.first { $0.path == "/srv/formable" })
+        XCTAssertNil(persistedRemote.archivedAt)
+
+        // Restore local project `app`; archived section disappears when empty.
+        let localRow = try XCTUnwrap(sidebar2.archivedProjectRows.first { $0.project.name == "app" })
+        localRow.restoreButton.performClick(nil)
+        XCTAssertNil(sidebar2.archivedSectionHeader)
+        XCTAssertTrue(sidebar2.archivedProjectRows.isEmpty)
+        XCTAssertTrue(sidebar2.projectButtons.contains { $0.title == "app" && !$0.isOn })
+        XCTAssertEqual(try store.load().activeProjects.count, 3)
+    }
+
+    @MainActor func testCTOSidebarRemoveProjectFromActiveAndArchivedNeverDeletesDiskFiles() throws {
+        let sentinel = folder.appendingPathComponent("root/app/keep.txt")
+        try Data("important".utf8).write(to: sentinel)
+
+        let controller = try makeController(document().0)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = controller
+        defer {
+            controller.stopAll()
+            window.close()
+        }
+        controller.openCTO()
+
+        let sidebar = controller.detail.cto.sidebar
+        let appProject = try XCTUnwrap(controller.document.projects.first { $0.path == path("root/app") })
+        let siteProject = try XCTUnwrap(controller.document.projects.first { $0.path == path("root/site") })
+
+        // Archive `site` first, then remove `app` (active) and `site` (archived).
+        controller.setProjectArchived(siteProject, archived: true)
+        XCTAssertEqual(sidebar.archivedSectionHeader?.titleLabel.stringValue, "Archivés (1)")
+        sidebar.archivedSectionHeader?.performClick(nil)
+        XCTAssertEqual(sidebar.archivedProjectRows.map(\.project.id), [siteProject.id])
+
+        // Trigger removal callback via CTO sidebar (removing `app` directly through controller.removeProject to bypass modal sheet).
+        try button("app", in: controller).performClick(nil)
+        XCTAssertTrue(controller.detail.cto.chat?.ctoManager?.targets.contains { $0.id == appProject.id } == true)
+        controller.removeProject(appProject)
+        XCTAssertFalse(controller.document.projects.contains { $0.id == appProject.id })
+        XCTAssertFalse(sidebar.projectButtons.contains { $0.title == "app" })
+        XCTAssertFalse(controller.detail.cto.chat?.ctoManager?.targets.contains { $0.id == appProject.id } == true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sentinel.path), "project folder and files must never be deleted on disk")
+
+        // Remove archived `site` as well.
+        controller.removeProject(siteProject)
+        XCTAssertFalse(controller.document.projects.contains { $0.id == siteProject.id })
+        XCTAssertNil(sidebar.archivedSectionHeader)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path("root/site")), "archived project folder must remain on disk")
+        XCTAssertEqual(try store.load().projects.map(\.name), ["formable"])
     }
 }

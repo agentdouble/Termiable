@@ -400,16 +400,26 @@ extension WorkspaceController {
         }
         let previousArchive = project.archivedAt
         let previousSession = document.selectedSessionID
+        let previousCTO = document.cto
+        let archivedTarget = document.ctoTarget(for: project)
         project.archivedAt = archived ? Date() : nil
-        if archived, project.sessions.contains(where: { $0.id == previousSession }) { document.selectedSessionID = nil }
+        if archived {
+            document.cto?.removeProject(project, connectionName: archivedTarget.connectionName)
+            if project.sessions.contains(where: { $0.id == previousSession }) { document.selectedSessionID = nil }
+        }
         do { try store.save(document) }
         catch {
             project.archivedAt = previousArchive
             document.selectedSessionID = previousSession
+            document.cto = previousCTO
             showError(archived ? "Le projet n’a pas pu être archivé" : "Le projet n’a pas pu être restauré", error)
             return
         }
         if archived {
+            if let ctoID = document.cto?.conversation.id, let liveCTO = chatableViews[ctoID] {
+                liveCTO.removeCTOTargets { $0.id == project.id || $0.isSameFolder(as: archivedTarget) }
+            }
+            saveCTOState()
             let selected = sidebar.selection as AnyObject?
             let selectionIsArchived = selected === project || project.sessions.contains { $0 === selected }
             let fallback = document.space(withID: project.spaceID) as AnyObject?
@@ -418,6 +428,8 @@ extension WorkspaceController {
             if selectionIsArchived { composer = nil }
             updateSidebar(selecting: selectionIsArchived ? fallback : selected)
             render()
+        } else if isShowingCTO {
+            updateSidebar(selecting: sidebar.selection as AnyObject?)
         } else {
             controlRefresh(selecting: project, expanding: project)
         }

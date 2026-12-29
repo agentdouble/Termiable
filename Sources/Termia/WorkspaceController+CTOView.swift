@@ -13,6 +13,18 @@ extension WorkspaceController {
         panel.onToggle = { [weak self] target in self?.toggleCTOFolder(target) }
         panel.onAddFolder = { [weak self] connectionID in self?.browseForCTOFolder(on: connectionID) }
         panel.onForget = { [weak self] target in self?.forgetCTOFolder(target) }
+        panel.onArchiveProject = { [weak self] id in
+            guard let self, let project = document.projects.first(where: { $0.id == id }) else { return }
+            setProjectArchived(project, archived: true)
+        }
+        panel.onRestoreProject = { [weak self] id in
+            guard let self, let project = document.projects.first(where: { $0.id == id }) else { return }
+            setProjectArchived(project, archived: false)
+        }
+        panel.onRemoveProject = { [weak self] id in
+            guard let self, let project = document.projects.first(where: { $0.id == id }) else { return }
+            confirmProjectRemoval(project)
+        }
         panel.onOpenConversation = { [weak self] id in
             guard let self, selectChatableTab(id) else { return }
             chatableViews[id]?.focus()
@@ -339,7 +351,11 @@ extension WorkspaceController {
     func refreshCTOSidebar() {
         guard isShowingCTO else { return }
         let connections = document.connections
-        detail.cto.sidebar.update(document.ctoSections, conversations: ctoSessionConversations()) { id in
+        detail.cto.sidebar.update(
+            document.ctoSections,
+            archivedProjects: document.ctoArchivedProjects,
+            conversations: ctoSessionConversations()
+        ) { id in
             id.map { WorkspaceMachineAccent.color(for: $0, in: connections) } ?? WorkspaceTheme.spark
         }
     }
