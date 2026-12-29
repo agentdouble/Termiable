@@ -16,7 +16,7 @@ final class CTOVoiceOverlayBackdrop: NSView {
         blur.material = .hudWindow
         blur.blendingMode = .behindWindow
         blur.state = .active
-        blur.maskImage = Self.roundedMask(radius: 16)
+        blur.maskImage = Self.roundedMask(radius: 14)
         blur.frame = bounds
         blur.autoresizingMask = [.width, .height]
         addSubview(blur)
@@ -30,6 +30,7 @@ final class CTOVoiceOverlayBackdrop: NSView {
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onHoverChanged?(true) }
     override func mouseExited(with event: NSEvent) { onHoverChanged?(false) }
 
@@ -93,10 +94,11 @@ final class CTOVoicePhaseIconView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override var mouseDownCanMoveWindow: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
 
     func update(phase: CTOVoicePhase, isReviewing: Bool) {
-        // Called again for every dictated word: keep the halo at its current level.
+        // Called again for every dictated word: keep the meter at its current level.
         if let shown, shown == (phase, isReviewing) { return }
         shown = (phase, isReviewing)
         let color: NSColor
@@ -107,7 +109,7 @@ final class CTOVoicePhaseIconView: NSView {
         } else {
             switch phase {
             case .userSpeaking, .dictationLocked:
-                (symbolName, color) = ("mic.fill", WorkspaceTheme.accent)
+                (symbolName, color) = ("mic.fill", CTOVoiceLevelMeterView.recordingColor)
                 isRecording = true
             case .assistantSpeaking:
                 (symbolName, color) = ("speaker.wave.2.fill", CTOVoiceLevelMeterView.assistantSpeakingColor)
@@ -121,16 +123,20 @@ final class CTOVoicePhaseIconView: NSView {
         imageView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 11.5, weight: .medium))
         imageView.contentTintColor = color
-        imageView.isHidden = isAssistantSpeaking
-        speakingMeter.isHidden = !isAssistantSpeaking
-        speakingMeter.setMode(
-            isAssistantSpeaking ? .assistantSpeaking : .idle,
-            color: CTOVoiceLevelMeterView.assistantSpeakingColor
-        )
-        WorkspaceTheme.fill(halo, color: isAssistantSpeaking ? CTOVoiceLevelMeterView.assistantSpeakingColor : WorkspaceTheme.accent)
-        halo.isHidden = !(isRecording || isAssistantSpeaking)
-        halo.alphaValue = isAssistantSpeaking ? 0.14 : 0.16
-        ring.isHidden = isReviewing || phase != .dictationLocked
+        let showsMeter = isRecording || isAssistantSpeaking
+        imageView.isHidden = showsMeter
+        speakingMeter.isHidden = !showsMeter
+        if isRecording {
+            speakingMeter.setMode(.recording, color: CTOVoiceLevelMeterView.recordingColor)
+        } else if isAssistantSpeaking {
+            speakingMeter.setMode(.assistantSpeaking, color: CTOVoiceLevelMeterView.assistantSpeakingColor)
+        } else {
+            speakingMeter.setMode(.idle, color: WorkspaceTheme.muted)
+        }
+        WorkspaceTheme.fill(halo, color: CTOVoiceLevelMeterView.assistantSpeakingColor)
+        halo.isHidden = !isAssistantSpeaking
+        halo.alphaValue = 0.14
+        ring.isHidden = true
         let label = isReviewing ? "Texte à relire" : phase.displayLabel
         toolTip = label
         setAccessibilityLabel(label)
@@ -139,7 +145,8 @@ final class CTOVoicePhaseIconView: NSView {
 
     func updateLevel(_ level: Float) {
         guard isRecording else { return }
-        halo.alphaValue = CGFloat(0.16 + max(0, min(1, level)) * 0.34)
+        let clamped = max(0, min(1, level))
+        speakingMeter.update(level: clamped, activeColor: CTOVoiceLevelMeterView.recordingColor)
     }
 
     func updateSpeechLevel(_ level: Float) {

@@ -11,12 +11,15 @@ enum CTOVoiceOverlayContent: Equatable {
     static func resolve(phase: CTOVoicePhase, hasDraft: Bool, transcript: String, response: String) -> Self {
         if hasDraft { return .draft }
         if case .error(let message) = phase { return .status(message) }
-        if !transcript.isEmpty { return .transcript(transcript) }
+        // Keep the floating indicator ultra-compact (animated orange bars only) while recording or transcribing.
         switch phase {
-        case .starting(let detail): return .status(detail)
-        // The previous reply must not come back while a new sentence is on its way.
-        case .userSpeaking, .dictationLocked, .transcribing: return .none
-        default: return response.isEmpty ? .none : .response(response)
+        case .userSpeaking, .dictationLocked, .transcribing:
+            return .none
+        case .starting(let detail):
+            return .status(detail)
+        default:
+            if !transcript.isEmpty { return .transcript(transcript) }
+            return response.isEmpty ? .none : .response(response)
         }
     }
 
@@ -34,8 +37,8 @@ enum CTOVoiceOverlayContent: Equatable {
 /// text column, and its bottom edge (or its top edge in the upper half of the screen).
 struct CTOVoiceOverlayLayout: Equatable {
     static let lineHeight: CGFloat = 16
-    static let padding: CGFloat = 8
-    static let iconSize: CGFloat = 20
+    static let padding: CGFloat = 6
+    static let iconSize: CGFloat = 22
     static let badgeSpacing: CGFloat = 6
     static let textWidth: CGFloat = 280
     static let screenMargin: CGFloat = 8

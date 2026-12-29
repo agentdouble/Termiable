@@ -274,17 +274,17 @@ final class CTOVoiceLevelMeterView: NSView {
         case standard
         case compact
 
-        var barCount: Int { self == .standard ? 5 : 4 }
-        var barWidth: CGFloat { self == .standard ? 3.0 : 2.4 }
-        var spacing: CGFloat { self == .standard ? 2.5 : 2.0 }
-        var size: NSSize { self == .standard ? NSSize(width: 26, height: 18) : NSSize(width: 20, height: 20) }
-        var minHeight: CGFloat { self == .standard ? 3.5 : 3.0 }
-        var maxHeight: CGFloat { self == .standard ? 16.5 : 13.5 }
+        var barCount: Int { 5 }
+        var barWidth: CGFloat { self == .standard ? 3.0 : 2.0 }
+        var spacing: CGFloat { self == .standard ? 2.5 : 2.2 }
+        var size: NSSize { self == .standard ? NSSize(width: 26, height: 18) : NSSize(width: 22, height: 22) }
+        var minHeight: CGFloat { self == .standard ? 3.5 : 3.5 }
+        var maxHeight: CGFloat { self == .standard ? 16.5 : 14.5 }
         var weights: [CGFloat] {
-            self == .standard ? [0.54, 0.86, 1.0, 0.84, 0.52] : [0.66, 1.0, 0.94, 0.64]
+            self == .standard ? [0.54, 0.86, 1.0, 0.84, 0.52] : [0.46, 0.82, 1.0, 0.80, 0.44]
         }
         var opacities: [Float] {
-            self == .standard ? [0.74, 0.92, 1.0, 0.92, 0.74] : [0.78, 1.0, 1.0, 0.78]
+            self == .standard ? [0.74, 0.92, 1.0, 0.92, 0.74] : [0.78, 0.94, 1.0, 0.94, 0.78]
         }
     }
 
@@ -294,6 +294,8 @@ final class CTOVoiceLevelMeterView: NSView {
         case assistantSpeaking
     }
 
+    /// Signature solar orange for active user recording.
+    static let recordingColor = WorkspaceTheme.accent
     /// Distinct luminous teal for CTO speech, contrasting clearly with solar orange recording.
     static let assistantSpeakingColor = WorkspaceTheme.color(0x2dd4bf, day: 0x0d9488)
 
@@ -374,6 +376,9 @@ final class CTOVoiceLevelMeterView: NSView {
                 // Start mid-wave so the very first frame already reads as live speech.
                 phaseTime = 0.9
                 stepAnimation(dt: 0.04, immediate: true)
+            } else if newMode == .recording {
+                phaseTime = 0.45
+                stepAnimation(dt: 0.04, immediate: true)
             } else if newMode == .idle {
                 targetLevel = 0
                 stepAnimation(dt: 0.04, immediate: true)
@@ -394,6 +399,8 @@ final class CTOVoiceLevelMeterView: NSView {
         }
         if animationTimer == nil {
             stepAnimation(dt: 1.0 / 60.0, immediate: true)
+        } else if mode == .recording {
+            stepAnimation(dt: 1.0 / 60.0, immediate: false)
         }
         syncTimer()
     }
@@ -471,13 +478,18 @@ final class CTOVoiceLevelMeterView: NSView {
             }
 
         case .recording:
-            let level = CGFloat(targetLevel)
+            let rawLevel = CGFloat(targetLevel)
             return (0..<style.barCount).map { idx in
+                // Keep a subtle live floor during pauses so active recording is unmistakable at a glance.
+                let floor: CGFloat = reduceMotion
+                    ? 0.14
+                    : (0.12 + 0.05 * CGFloat(sin(t * 5.2 + Double(idx) * 0.95)))
+                let level = max(floor, rawLevel)
                 let ripple: CGFloat
-                if reduceMotion || level < 0.04 {
+                if reduceMotion || rawLevel < 0.04 {
                     ripple = 1
                 } else {
-                    ripple = 0.90 + 0.14 * CGFloat(sin(t * 11.0 + Double(idx) * 1.15))
+                    ripple = 0.88 + 0.16 * CGFloat(sin(t * 11.0 + Double(idx) * 1.15))
                 }
                 let energy = min(1, max(0, level * style.weights[idx] * ripple))
                 return style.minHeight + energy * span

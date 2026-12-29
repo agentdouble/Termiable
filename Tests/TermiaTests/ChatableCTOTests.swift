@@ -1180,8 +1180,8 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertEqual(resolve(.readyToHold("⌥")), .none)
         XCTAssertEqual(resolve(.userSpeaking, "", "Ancienne réponse"), .none)
         XCTAssertEqual(resolve(.dictationLocked, "", "Ancienne réponse"), .none)
-        XCTAssertEqual(resolve(.userSpeaking, "Bonjour", "Ancienne réponse"), .transcript("Bonjour"))
-        XCTAssertEqual(resolve(.transcribing, "Bonjour"), .transcript("Bonjour"))
+        XCTAssertEqual(resolve(.userSpeaking, "Bonjour", "Ancienne réponse"), .none)
+        XCTAssertEqual(resolve(.transcribing, "Bonjour"), .none)
         XCTAssertEqual(resolve(.listening, draft: true, "", "Réponse"), .draft)
         XCTAssertEqual(resolve(.assistantSpeaking, "", "Réponse"), .response("Réponse"))
         XCTAssertEqual(resolve(.error("Micro absent"), "Bonjour"), .status("Micro absent"))
@@ -1216,44 +1216,40 @@ final class ChatableCTOTests: XCTestCase {
         overlay.update(phase: .userSpeaking, isMuted: false)
         overlay.show()
         XCTAssertEqual(overlay.icon.symbolName, "mic.fill")
+        XCTAssertFalse(overlay.icon.speakingMeter.isHidden)
+        XCTAssertEqual(overlay.icon.speakingMeter.mode, .recording)
         XCTAssertTrue(overlay.textArea.isHidden)
         XCTAssertFalse(overlay.cancelRecordingButton.isHidden)
-        XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 68, height: 32))
+        let recordingSize = overlay.panel.frame.size
+        XCTAssertEqual(recordingSize, NSSize(width: 56, height: 28))
 
-        overlay.updateLiveTranscript("Lance les tests")
-        XCTAssertEqual(overlay.panel.frame.height, 32)
-        let width = overlay.panel.frame.width
-        XCTAssertLessThan(width, 380)
-
+        // Live transcript must not bloat the tiny orange recording indicator.
         let sentence = "Lance les tests puis corrige la dictée avant de publier. "
-        var heights: [CGFloat] = []
-        for count in 1...12 {
-            overlay.updateLiveTranscript(String(repeating: sentence, count: count))
-            heights.append(overlay.panel.frame.height)
-            XCTAssertEqual(overlay.panel.frame.width, width)
-            XCTAssertTrue(overlay.textArea.isAtEnd)
-        }
-        XCTAssertEqual(heights, heights.sorted())
-        XCTAssertEqual(heights.last, 4 * 16 + 16)
-        XCTAssertGreaterThan(overlay.textArea.contentView.bounds.minY, 0)
+        overlay.updateLiveTranscript(String(repeating: sentence, count: 6))
+        XCTAssertTrue(overlay.textArea.isHidden)
+        XCTAssertEqual(overlay.panel.frame.size, recordingSize)
+
+        overlay.updateLevel(0.85)
+        XCTAssertTrue(overlay.icon.speakingMeter.barHeights.contains { $0 > 7.0 })
 
         overlay.update(phase: .dictationLocked, isMuted: false)
-        XCTAssertEqual(overlay.icon.symbolName, "mic.fill")
-        XCTAssertFalse(overlay.textArea.isHidden)
+        XCTAssertEqual(overlay.icon.speakingMeter.mode, .recording)
+        XCTAssertTrue(overlay.textArea.isHidden)
+        XCTAssertEqual(overlay.panel.frame.size, recordingSize)
 
         overlay.update(phase: .transcribing, isMuted: false)
         XCTAssertEqual(overlay.icon.symbolName, "ellipsis")
-        XCTAssertFalse(overlay.textArea.isHidden)
+        XCTAssertTrue(overlay.textArea.isHidden)
 
         overlay.presentEditableDraft(String(repeating: sentence, count: 12), mode: .manual)
         XCTAssertTrue(overlay.textArea.textView.isEditable)
         XCTAssertTrue(overlay.textArea.isAtEnd)
-        XCTAssertEqual(overlay.panel.frame.height, 6 * 16 + 16)
+        XCTAssertEqual(overlay.panel.frame.height, 6 * 16 + 12)
 
         overlay.confirmCurrentDraft()
         overlay.update(phase: .thinking, isMuted: false)
         XCTAssertFalse(overlay.textArea.textView.isEditable)
-        XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 36, height: 32))
+        XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 34, height: 28))
 
         overlay.updateAssistantResponse("C’est lancé.", isStreaming: true)
         XCTAssertEqual(overlay.content, .response("C’est lancé."))

@@ -2739,12 +2739,12 @@ public final class ChatableView: NSView {
             engine.start()
             engine.setCTOThinking(isRunning)
             ctoVoiceBar.isHidden = !CTOVoiceBarView.shouldBeVisible(for: engine.phase)
-            if engine.preferences.showFloatingOverlay {
-                let overlay = voiceOverlay ?? makeVoiceOverlay()
-                voiceOverlay = overlay
-                overlay.updateActiveWorkersCount(ctoManager?.runningCount ?? 0)
-                overlay.show()
-            }
+            let overlay = voiceOverlay ?? makeVoiceOverlay()
+            voiceOverlay = overlay
+            overlay.updateDictationIntent(engine.activeDictationIntent)
+            overlay.update(phase: engine.phase, isMuted: engine.isMuted)
+            overlay.updateActiveWorkersCount(ctoManager?.runningCount ?? 0)
+            overlay.show()
             updateVoiceButtonAppearance()
         } else {
             activeVoiceSettingsPopover?.close()
@@ -2854,16 +2854,23 @@ public final class ChatableView: NSView {
             self.voiceOverlay?.update(phase: phase, isMuted: engine.isMuted)
             if !phase.isActive {
                 self.voiceOverlay?.hide()
-            } else if engine.preferences.showFloatingOverlay {
+            } else {
+                let alwaysShowForRecording = (phase == .userSpeaking || phase == .dictationLocked)
+                let shouldShow: Bool
                 switch phase {
-                case .userSpeaking, .dictationLocked, .transcribing, .assistantSpeaking:
+                case .userSpeaking, .dictationLocked:
+                    shouldShow = alwaysShowForRecording
+                case .transcribing, .assistantSpeaking:
+                    shouldShow = engine.preferences.showFloatingOverlay
+                default:
+                    shouldShow = false
+                }
+                if shouldShow {
                     let overlay = self.voiceOverlay ?? self.makeVoiceOverlay()
                     self.voiceOverlay = overlay
                     overlay.updateDictationIntent(engine.activeDictationIntent)
                     overlay.update(phase: phase, isMuted: engine.isMuted)
-                    if !overlay.isVisible { overlay.show() }
-                default:
-                    break
+                    overlay.show()
                 }
             }
             self.updateVoiceButtonAppearance()

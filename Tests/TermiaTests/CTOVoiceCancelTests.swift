@@ -524,7 +524,101 @@ final class CTOVoiceCancelTests: XCTestCase {
         XCTAssertEqual(CTOVoicePreferences.load(from: defaults).pushToTalkMode, .toggle)
     }
 
-    // MARK: - 7. Visual snapshots of the voice pill (recording × + grace cancel) and Settings selector
+    // MARK: - 7. Compact orange recording indicator: persistence, clamping, window level & Record button
+
+    @MainActor func testCompactOrangeRecordingIndicatorPositionPersistenceClampingAndWindowLevel() throws {
+        _ = NSApplication.shared
+        let suite = "Termia.CompactVoiceOverlay.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let overlay = CTOVoiceOverlayController(defaults: defaults)
+        defer { overlay.hide() }
+
+        // Always-on-top across all Spaces & fullscreen apps, draggable without stealing focus
+        XCTAssertEqual(overlay.panel.level, .statusBar)
+        XCTAssertTrue(overlay.panel.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(overlay.panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        XCTAssertTrue(overlay.panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(overlay.panel.isMovableByWindowBackground)
+        XCTAssertFalse(overlay.panel.hidesOnDeactivate)
+        XCTAssertTrue(overlay.panel.becomesKeyOnlyIfNeeded)
+        XCTAssertTrue(overlay.icon.acceptsFirstMouse(for: nil))
+
+        // Tiny orange voice-reactive bars during recording (no transcript bloat)
+        overlay.update(phase: .userSpeaking, isMuted: false)
+        overlay.updateLiveTranscript("Phrase longue qui ne doit pas agrandir la pilule pendant la dictée")
+        overlay.show()
+        XCTAssertFalse(overlay.icon.speakingMeter.isHidden)
+        XCTAssertEqual(overlay.icon.speakingMeter.mode, .recording)
+        XCTAssertEqual(overlay.icon.speakingMeter.barHeights.count, 5)
+        XCTAssertTrue(overlay.textArea.isHidden)
+        XCTAssertLessThanOrEqual(overlay.panel.frame.width, 64)
+        XCTAssertLessThanOrEqual(overlay.panel.frame.height, 30)
+
+        let quietMax = overlay.icon.speakingMeter.barHeights.max() ?? 0
+        overlay.updateLevel(0.92)
+        let loudMax = overlay.icon.speakingMeter.barHeights.max() ?? 0
+        XCTAssertGreaterThan(loudMax, quietMax + 3.0, "Orange bars must react dynamically to microphone level")
+
+        // Dragging saves anchor persistently in UserDefaults
+        let draggedOrigin = NSPoint(x: 320, y: 240)
+        overlay.panel.setFrameOrigin(draggedOrigin)
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: overlay.panel)
+        let persisted = try XCTUnwrap(defaults.array(forKey: CTOVoiceOverlayController.anchorDefaultsKey) as? [Double])
+        XCTAssertEqual(persisted.count, 2)
+        XCTAssertEqual(persisted[0], Double(overlay.savedAnchor.x), accuracy: 0.5)
+        XCTAssertEqual(persisted[1], Double(overlay.savedAnchor.y), accuracy: 0.5)
+
+        // Fresh overlay restores the saved position
+        let restored = CTOVoiceOverlayController(defaults: defaults)
+        defer { restored.hide() }
+        restored.update(phase: .userSpeaking, isMuted: false)
+        restored.show()
+        XCTAssertEqual(restored.savedAnchor.x, overlay.savedAnchor.x, accuracy: 0.5)
+        XCTAssertEqual(restored.savedAnchor.y, overlay.savedAnchor.y, accuracy: 0.5)
+
+        // Off-screen saved anchor is clamped cleanly into the visible screen
+        defaults.set([99999.0, -9999.0], forKey: CTOVoiceOverlayController.anchorDefaultsKey)
+        let clamped = CTOVoiceOverlayController(defaults: defaults)
+        defer { clamped.hide() }
+        clamped.update(phase: .userSpeaking, isMuted: false)
+        clamped.show()
+        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        XCTAssertTrue(visible.contains(clamped.panel.frame), "Off-screen anchor must clamp inside visible screen")
+    }
+
+    @MainActor func testRecordButtonShowsFloatingIndicatorImmediately() throws {
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cto-record-btn-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tab = ChatableTabState(directory: dir.path, agent: .claude, mode: .cto)
+        let view = ChatableView(
+            state: tab,
+            connection: nil,
+            transcriptStore: ChatableTranscriptStore(url: dir.appendingPathComponent("t.json"))
+        )
+        defer { view.setVoiceModeEnabled(false) }
+
+        XCTAssertNil(view.voiceOverlay)
+        view.voiceModeButton.performClick(nil)
+        settle(0.05)
+
+        let overlay = try XCTUnwrap(view.voiceOverlay)
+        XCTAssertTrue(overlay.isVisible)
+        XCTAssertTrue(overlay.panel.isVisible)
+        XCTAssertEqual(overlay.panel.level, .statusBar)
+
+        view.voiceModeButton.performClick(nil)
+        settle(0.05)
+        XCTAssertFalse(overlay.isVisible)
+        XCTAssertFalse(overlay.panel.isVisible)
+    }
+
+    // MARK: - 8. Visual snapshots of the compact orange recording pill, grace cancel, and Settings selector
 
     @MainActor func testRenderVoicePillCancelSnapshots() throws {
         guard let directory = ProcessInfo.processInfo.environment["CTO_SNAPSHOT_DIR"], !directory.isEmpty else {
@@ -593,16 +687,18 @@ final class CTOVoiceCancelTests: XCTestCase {
                 try captureView(canvas, filename, size: canvasSize)
             }
 
-            // 1. Voice pill during toggle recording with clickable × button (standard & Goal)
+            // 1. Ultra-compact orange voice-reactive recording pill (standard & Goal)
             try captureOverlay(
                 "voice-pill-recording-cancel",
                 setup: { overlay in
                     overlay.updateDictationIntent(.standard)
                     overlay.update(phase: .dictationLocked, isMuted: false)
                     overlay.updateLiveTranscript("Lance les tests unitaires sur Termiable")
-                    overlay.updateLevel(0.68)
+                    overlay.updateLevel(0.88)
+                    overlay.icon.speakingMeter.advance(dt: 0.06)
+                    overlay.icon.speakingMeter.advance(dt: 0.06)
                 },
-                canvasSize: NSSize(width: 440, height: 84)
+                canvasSize: NSSize(width: 140, height: 68)
             )
             try captureOverlay(
                 "voice-pill-goal-recording-cancel",
@@ -610,9 +706,11 @@ final class CTOVoiceCancelTests: XCTestCase {
                     overlay.updateDictationIntent(.goal)
                     overlay.update(phase: .dictationLocked, isMuted: false)
                     overlay.updateLiveTranscript("Ajoute le mode bascule avec croix d’annulation")
-                    overlay.updateLevel(0.72)
+                    overlay.updateLevel(0.84)
+                    overlay.icon.speakingMeter.advance(dt: 0.06)
+                    overlay.icon.speakingMeter.advance(dt: 0.06)
                 },
-                canvasSize: NSSize(width: 500, height: 84)
+                canvasSize: NSSize(width: 200, height: 68)
             )
 
             // 2. Voice pill during grace countdown with Annuler button

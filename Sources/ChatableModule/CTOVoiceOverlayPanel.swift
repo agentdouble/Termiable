@@ -46,7 +46,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", symbolSize: 11)
     private let openCTOButton = WorkspaceButton(symbol: "arrow.up.forward.square", help: "Ouvrir l’onglet CTO", symbolSize: 11)
     private let hideButton = WorkspaceButton(symbol: "xmark", help: "Masquer l’overlay flottant", symbolSize: 10)
-    let cancelRecordingButton = WorkspaceButton(symbol: "xmark", help: "Annuler l’enregistrement (Échap)", symbolSize: 10)
+    let cancelRecordingButton = WorkspaceButton(symbol: "xmark", help: "Annuler l’enregistrement (Échap)", symbolSize: 8.5)
     let cancelDraftButton = WorkspaceButton(symbol: "xmark", help: "Annuler (Échap)", title: "Annuler", symbolSize: 9.5)
     let sendDraftButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", emphasized: true, symbolSize: 11)
 
@@ -59,10 +59,12 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private var response = ""
     private var isHovered = false
 
+    private let defaults: UserDefaults
     private var anchor = NSPoint.zero
     private var appliedOrigin = NSPoint.zero
     private var isApplyingFrame = false
     private var moveObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
 
     public static let defaultGraceDuration: TimeInterval = 1.2
 
@@ -74,11 +76,12 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     }
     private var graceTotalDuration: TimeInterval = defaultGraceDuration
 
-    private static let anchorDefaultsKey = "termia.cto.voice.overlayAnchor"
+    static let anchorDefaultsKey = "termia.cto.voice.overlayAnchor"
     /// Bottom-left corner of the former 520 pt wide overlay.
     private static let legacyOriginDefaultsKey = "termia.cto.voice.overlayOrigin"
 
-    public override init() {
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         panel = CTOVoiceFloatingPanel(
             contentRect: NSRect(origin: .zero, size: CTOVoiceOverlayLayout().size),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -95,6 +98,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     deinit {
         cancelGraceTimer()
         if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         panel.orderOut(nil)
     }
 
@@ -118,7 +122,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private func syncPanelVisibility() {
         if !isVisible || !isOnStage {
             panel.orderOut(nil)
-        } else if !panel.isVisible {
+        } else {
             panel.orderFrontRegardless()
         }
     }
@@ -252,7 +256,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     // MARK: - Setup
 
     private func configurePanel() {
-        panel.level = .floating
+        panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
         panel.backgroundColor = .clear
@@ -266,7 +270,12 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         ) { [weak self] _ in
             guard let self, self.panel.isVisible, !self.isApplyingFrame else { return }
             self.adoptDraggedPosition()
-            UserDefaults.standard.set([Double(self.anchor.x), Double(self.anchor.y)], forKey: Self.anchorDefaultsKey)
+            self.defaults.set([Double(self.anchor.x), Double(self.anchor.y)], forKey: Self.anchorDefaultsKey)
+        }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.applyFrame()
         }
     }
 
@@ -409,13 +418,15 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
                 size = view.fittingSize
             } else if view === cancelDraftButton {
                 size = NSSize(width: ceil(cancelDraftButton.intrinsicContentSize.width) + 2, height: 22)
+            } else if view === cancelRecordingButton {
+                size = NSSize(width: 18, height: 18)
             } else {
                 size = NSSize(width: 24, height: 22)
             }
             view.frame = NSRect(x: x, y: (rowHeight - size.height) / 2, width: size.width, height: size.height)
-            x += size.width + 4
+            x += size.width + (view === cancelRecordingButton ? 2 : 4)
         }
-        return x - start + 4
+        return x - start + 2
     }
 
     private var screenFrame: NSRect {
@@ -442,7 +453,6 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     }
 
     private func restoreAnchor() {
-        let defaults = UserDefaults.standard
         if let saved = defaults.array(forKey: Self.anchorDefaultsKey) as? [Double], saved.count == 2 {
             anchor = NSPoint(x: saved[0], y: saved[1])
         } else if let old = defaults.array(forKey: Self.legacyOriginDefaultsKey) as? [Double], old.count == 2 {
@@ -452,6 +462,8 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
             anchor = NSPoint(x: screen.midX, y: screen.minY + 28)
         }
     }
+
+    var savedAnchor: NSPoint { anchor }
 
     // MARK: - Draft review
 
