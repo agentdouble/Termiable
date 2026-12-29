@@ -40,8 +40,8 @@ final class WorkspaceDetail: NSViewController {
     private var onCancel: (() -> Void)?
     private var onBrowse: (() -> Void)?
 
-    init(settings: TermiaSettings) {
-        settingsPanel = SettingsController(settings: settings)
+    init(settings: TermiaSettings, notifications: CTONotificationManager? = nil) {
+        settingsPanel = SettingsController(settings: settings, notifications: notifications)
         super.init(nibName: nil, bundle: nil)
     }
 

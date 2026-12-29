@@ -13,6 +13,10 @@ public final class ChatableView: NSView {
     public var onStatusChanged: ((TerminalProgramStatus?) -> Void)?
     /// Fired whenever the open CTO workers list or a worker's sidebar-relevant state changes.
     public var onWorkersChanged: (([CTOWorkerRecord]) -> Void)?
+    /// Fired when a CTO assistant response finishes successfully.
+    public var onCTOAssistantMessageFinished: ((_ messageID: UUID, _ text: String) -> Void)?
+    /// Fired when a CTO worker finishes a turn (`.done` or `.error`).
+    public var onCTOWorkerFinished: ((CTOWorkerRecord) -> Void)?
     public var onOpenInTerminal: ((ChatableTabState) -> Void)?
     public var onOpenWorkerInChatable: ((CTOWorkerRecord) -> Void)?
     public var onOpenWorkerInTerminal: ((CTOWorkerRecord) -> Void)?
@@ -161,6 +165,7 @@ public final class ChatableView: NSView {
     private var isPopulatingPopup = false
     private var appearanceObservation: NSKeyValueObservation?
     private var ctoSystemPromptSentForAgents: Set<SessionAgent> = []
+    private var ctoGoalModeActive = false
     private var pendingCTOWorkerCompletions: [CTOWorkerRecord] = []
     private var ctoCompletionDebounceWork: DispatchWorkItem?
     private var ctoLastRunningCount = 0
@@ -185,6 +190,7 @@ public final class ChatableView: NSView {
         self.connection = connection
         self.transcriptStore = transcriptStore
         self.agentClient = agentClient
+        self.slashCommands = ChatableSlashCatalog.builtInCommands(for: state.mode)
         folderBadge = ChatHeaderPill(symbol: connection == nil ? "folder" : MachinePresentation.remoteSymbol)
         super.init(frame: .zero)
         setAccessibilityRole(.group)
@@ -478,6 +484,18 @@ public final class ChatableView: NSView {
         return true
     }
 
+    /// Copies images into this conversation and leaves the composer's own attachments alone.
+    public func storeAttachments(from urls: [URL]) throws -> [ChatableImageAttachment] {
+        var stored: [ChatableImageAttachment] = []
+        do {
+            for url in urls { stored.append(try transcriptStore.copyAttachmentFile(from: url)) }
+            return stored
+        } catch {
+            for attachment in stored { try? FileManager.default.removeItem(atPath: attachment.localPath) }
+            throw error
+        }
+    }
+
     public func removePendingAttachment(id: UUID) {
         if let idx = pendingAttachments.firstIndex(where: { $0.id == id }) {
             let removed = pendingAttachments.remove(at: idx)
@@ -519,6 +537,17 @@ public final class ChatableView: NSView {
         let expandedPrompt = expandSlashPromptIfNeeded(trimmed)
         let dispatchedPrompt: String
         if state.mode == .cto {
+            let parsedGoal = CTOGoalCommand.parse(trimmed)
+            let isGoalTurn = parsedGoal.isGoal
+            ctoGoalModeActive = isGoalTurn
+            let promptBodyForCTO: String
+            if isGoalTurn {
+                promptBodyForCTO = parsedGoal.body.isEmpty
+                    ? "Applique le mode Goal à l’objectif courant."
+                    : parsedGoal.body
+            } else {
+                promptBodyForCTO = expandedPrompt
+            }
             if ctoProjects.isEmpty && connection == nil && !state.ctoProjectsOnly {
                 ctoProjects = CTOScopeResolver.discoverLocalProjects(in: state.directory)
             }
@@ -530,7 +559,7 @@ public final class ChatableView: NSView {
             ctoSystemPromptSentForAgents.insert(state.agent)
             let peekabooStatus = state.screenAccessMode == .off ? nil : CTOPeekabooStatus.inspect()
             dispatchedPrompt = CTOPromptBuilder.wrapUserPrompt(
-                expandedPrompt,
+                promptBodyForCTO,
                 tabID: state.id,
                 rootDirectory: state.directory,
                 projects: ctoProjects,
@@ -542,6 +571,7 @@ public final class ChatableView: NSView {
                 orchestrationGuide: ctoOrchestrationGuide,
                 voiceMode: isVoiceModeActive,
                 detailedReplies: state.ctoDetailedReplies,
+                goalMode: isGoalTurn,
                 screenAccessMode: state.screenAccessMode,
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: state.ctoComputerUseSettings,
@@ -697,6 +727,7 @@ public final class ChatableView: NSView {
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
         ctoSystemPromptSentForAgents.removeAll()
+        ctoGoalModeActive = false
         state.agent = archived.agent
         state.conversationIDs = archived.conversationIDs
         state.title = archived.title
@@ -983,7 +1014,8 @@ public final class ChatableView: NSView {
             self.refreshAutocomplete()
         }
         inputView.onSelectionChanged = { [weak self] in
-            self?.refreshAutocomplete()
+            guard let self, !self.isUpdatingInputProgrammatically else { return }
+            self.refreshAutocomplete()
         }
         inputView.onPasteImages = { [weak self] images, urls in
             guard let self else { return false }
@@ -1059,6 +1091,13 @@ public final class ChatableView: NSView {
         composerContentStack.addArrangedSubview(inputRow)
         composerFrame.addSubview(composerContentStack)
 
+        inlineMenu.machineColorProvider = { [weak self] connectionID, connectionName in
+            WorkspaceMachineAccent.color(
+                forConnectionID: connectionID,
+                name: connectionName,
+                in: self?.availableConnectionsProvider?() ?? []
+            )
+        }
         inlineMenu.onSelect = { [weak self] item in
             self?.applyAutocompleteItem(item)
         }
@@ -1312,8 +1351,7 @@ public final class ChatableView: NSView {
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
         WorkspaceTheme.fill(scrollToBottomButton, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(scrollToBottomButton, color: WorkspaceTheme.border)
-        WorkspaceTheme.fill(inlineMenu, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(inlineMenu, color: WorkspaceTheme.border)
+        inlineMenu.refreshAppearance()
         inputView.textColor = WorkspaceTheme.text
         inputView.insertionPointColor = WorkspaceTheme.spark
         inputView.typingAttributes = [
@@ -1675,6 +1713,7 @@ public final class ChatableView: NSView {
 
         if state.mode == .cto, let text = completedResponseText {
             executeCTOActionDirectives(in: text)
+            onCTOAssistantMessageFinished?(messageID, text)
         }
 
         voiceEngine?.setCTOThinking(false)
@@ -1778,8 +1817,9 @@ public final class ChatableView: NSView {
     // MARK: - Autocomplete (@files, /commands) & Prompt Recall (↑/↓)
 
     private func loadSlashCatalogAsync() {
+        let mode = state.mode
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let all = ChatableSlashCatalog.discoverAll()
+            let all = ChatableSlashCatalog.discoverAll(mode: mode)
             DispatchQueue.main.async {
                 self?.slashCommands = all
             }
@@ -1828,6 +1868,11 @@ public final class ChatableView: NSView {
             let matched = ChatableSlashCatalog.filter(slashCommands, query: query)
             inlineMenu.update(items: matched.map(ChatableAutocompleteItem.slash))
         case .file(let query, _):
+            if state.mode == .cto {
+                let matched = ChatableProjectMentionCatalog.filter(ctoAutocompleteProjects, query: query)
+                inlineMenu.update(items: matched.map(ChatableAutocompleteItem.project))
+                return
+            }
             if !indexedFiles.isEmpty {
                 let matched = ChatableFileIndex.filter(indexedFiles, query: query)
                 inlineMenu.update(items: matched.map(ChatableAutocompleteItem.file))
@@ -1858,8 +1903,23 @@ public final class ChatableView: NSView {
             }
             focus()
 
+        case .project(let project):
+            let token = "\(project.mentionToken) "
+            let current = inputView.string as NSString
+            if case .file(_, let range) = trigger, NSMaxRange(range) <= current.length {
+                let mutable = NSMutableString(string: current)
+                mutable.replaceCharacters(in: range, with: token)
+                setInputTextProgrammatically(mutable as String, cursorLocation: range.location + (token as NSString).length)
+            } else {
+                setInputTextProgrammatically(inputView.string + token)
+            }
+            focus()
+
         case .slash(let cmd):
             switch cmd.action {
+            case .goal:
+                setInputTextProgrammatically("/goal ")
+                focus()
             case .newConversation:
                 setInputTextProgrammatically("")
                 resetTapped()
@@ -2227,6 +2287,7 @@ public final class ChatableView: NSView {
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
         ctoSystemPromptSentForAgents.removeAll()
+        ctoGoalModeActive = false
         ctoCompletionDebounceWork?.cancel()
         ctoCompletionDebounceWork = nil
         pendingCTOWorkerCompletions.removeAll()
@@ -2383,6 +2444,9 @@ public final class ChatableView: NSView {
 
     private func handleCTOWorkerFinished(_ worker: CTOWorkerRecord) {
         guard state.mode == .cto else { return }
+        if worker.status == .done || worker.status == .error {
+            onCTOWorkerFinished?(worker)
+        }
         pendingCTOWorkerCompletions.removeAll { $0.id == worker.id }
         pendingCTOWorkerCompletions.append(worker)
         ctoCompletionDebounceWork?.cancel()
@@ -2423,6 +2487,7 @@ public final class ChatableView: NSView {
             tabID: state.id,
             voiceMode: isVoiceModeActive,
             detailedReplies: state.ctoDetailedReplies,
+            goalMode: ctoGoalModeActive,
             workerDirective: ctoWorkerDirective
         )
 
@@ -2612,6 +2677,9 @@ public final class ChatableView: NSView {
         onStateChanged?(state)
         syncHeader()
         refreshEmptyState()
+        if activeTrigger != nil {
+            refreshAutocomplete()
+        }
         return true
     }
 
@@ -2775,12 +2843,18 @@ public final class ChatableView: NSView {
         engine.onPhaseChanged = { [weak self, weak engine] phase in
             guard let self, let engine else { return }
             self.ctoVoiceBar.update(phase: phase, isMuted: engine.isMuted)
+            self.ctoVoiceBar.updateIntent(engine.activeDictationIntent)
             self.ctoVoiceBar.isHidden = !CTOVoiceBarView.shouldBeVisible(for: phase)
+            self.voiceOverlay?.updateDictationIntent(engine.activeDictationIntent)
             self.voiceOverlay?.update(phase: phase, isMuted: engine.isMuted)
             if !phase.isActive {
                 self.voiceOverlay?.hide()
             }
             self.updateVoiceButtonAppearance()
+        }
+        engine.onDictationIntentChanged = { [weak self] intent in
+            self?.ctoVoiceBar.updateIntent(intent)
+            self?.voiceOverlay?.updateDictationIntent(intent)
         }
         engine.onLiveTranscriptChanged = { [weak self] text in
             self?.ctoVoiceBar.updateTranscript(text)
@@ -2797,6 +2871,20 @@ public final class ChatableView: NSView {
         engine.onUtteranceReady = { [weak self] spokenText in
             guard let self else { return }
             self.submit(prompt: spokenText)
+        }
+        engine.onIntentDraftReadyForReview = { [weak self] draftText, mode, intent in
+            guard let self else { return }
+            if self.voiceEngine?.preferences.showFloatingOverlay != false {
+                let overlay = self.voiceOverlay ?? self.makeVoiceOverlay()
+                self.voiceOverlay = overlay
+                overlay.presentEditableDraft(draftText, mode: mode, intent: intent)
+                self.updateVoiceButtonAppearance()
+            } else if mode == .manual {
+                self.setInputTextProgrammatically(CTOVoiceEngine.formattedUtterance(draftText, intent: intent))
+                self.focus()
+            } else {
+                self.submit(prompt: CTOVoiceEngine.formattedUtterance(draftText, intent: intent))
+            }
         }
         engine.onDraftReadyForReview = { [weak self] draftText, mode in
             guard let self else { return }

@@ -97,6 +97,17 @@ public struct CTOVoiceKeyBinding: Codable, Equatable, Sendable {
         return incomingCode == keyCode
     }
 
+    public func isEquivalentShortcut(to other: CTOVoiceKeyBinding) -> Bool {
+        let significant: NSEvent.ModifierFlags = isModifierOnly
+            ? .deviceIndependentFlagsMask
+            : [.command, .option, .control, .shift]
+        let lhsFlags = NSEvent.ModifierFlags(rawValue: modifierMaskRawValue).intersection(significant)
+        let rhsFlags = NSEvent.ModifierFlags(rawValue: other.modifierMaskRawValue).intersection(significant)
+        return keyCode == other.keyCode
+            && isModifierOnly == other.isModifierOnly
+            && lhsFlags == rhsFlags
+    }
+
     public static func capture(from event: NSEvent) -> CTOVoiceKeyBinding? {
         if event.type == .flagsChanged {
             guard let info = modifierKeyCodes[event.keyCode] else { return nil }
@@ -242,6 +253,8 @@ public enum CTOVoiceTTSMode: String, Codable, Equatable, CaseIterable, Sendable 
 public struct CTOVoicePreferences: Equatable, Sendable {
     public var triggerMode: CTOVoiceTriggerMode
     public var pushToTalkKey: CTOVoiceKeyBinding
+    /// Optional second global shortcut that starts CTO voice dictation in `/goal` mode.
+    public var goalPushToTalkKey: CTOVoiceKeyBinding?
     /// A double tap on the Push-to-Talk key dictates hands-free.
     public var doubleTapToLock: Bool
     public var reviewMode: CTOVoiceReviewMode
@@ -258,6 +271,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     public init(
         triggerMode: CTOVoiceTriggerMode = .pushToTalk,
         pushToTalkKey: CTOVoiceKeyBinding = .rightOption,
+        goalPushToTalkKey: CTOVoiceKeyBinding? = nil,
         doubleTapToLock: Bool = false,
         reviewMode: CTOVoiceReviewMode = .autoGrace,
         showFloatingOverlay: Bool = true,
@@ -272,6 +286,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
     ) {
         self.triggerMode = triggerMode
         self.pushToTalkKey = pushToTalkKey
+        self.goalPushToTalkKey = goalPushToTalkKey
         self.doubleTapToLock = doubleTapToLock
         self.reviewMode = reviewMode
         self.showFloatingOverlay = showFloatingOverlay
@@ -285,12 +300,49 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         self.localeIdentifier = localeIdentifier
     }
 
+    /// Returns the conflicting shortcut title when `candidate` is already assigned to the other voice shortcut.
+    public func shortcutConflict(
+        for candidate: CTOVoiceKeyBinding,
+        kind: CTOVoiceShortcutKind
+    ) -> String? {
+        switch kind {
+        case .standard:
+            if let goal = goalPushToTalkKey, goal.isEquivalentShortcut(to: candidate) {
+                return CTOVoiceShortcutKind.goal.title
+            }
+        case .goal:
+            if pushToTalkKey.isEquivalentShortcut(to: candidate) {
+                return CTOVoiceShortcutKind.standard.title
+            }
+        }
+        return nil
+    }
+
+    public func shortcut(for kind: CTOVoiceShortcutKind) -> CTOVoiceKeyBinding? {
+        switch kind {
+        case .standard: return pushToTalkKey
+        case .goal: return goalPushToTalkKey
+        }
+    }
+
+    public mutating func setShortcut(_ binding: CTOVoiceKeyBinding?, for kind: CTOVoiceShortcutKind) {
+        switch kind {
+        case .standard:
+            if let binding {
+                pushToTalkKey = binding
+            }
+        case .goal:
+            goalPushToTalkKey = binding
+        }
+    }
+
     var isFrench: Bool { localeIdentifier.lowercased().hasPrefix("fr") }
 
     private enum Keys {
         static let prefsVersion = "termia.cto.voice.prefsVersion"
         static let triggerMode = "termia.cto.voice.triggerMode"
         static let pushToTalkKey = "termia.cto.voice.pushToTalkKey"
+        static let goalPushToTalkKey = "termia.cto.voice.goalPushToTalkKey"
         static let doubleTapToLock = "termia.cto.voice.doubleTapToLock"
         static let reviewMode = "termia.cto.voice.reviewMode"
         static let showFloatingOverlay = "termia.cto.voice.showFloatingOverlay"
@@ -315,6 +367,13 @@ public struct CTOVoicePreferences: Equatable, Sendable {
             pttKey = decoded
         } else {
             pttKey = .rightOption
+        }
+        let goalKey: CTOVoiceKeyBinding?
+        if let data = defaults.data(forKey: Keys.goalPushToTalkKey),
+           let decoded = try? JSONDecoder().decode(CTOVoiceKeyBinding.self, from: data) {
+            goalKey = decoded
+        } else {
+            goalKey = nil
         }
         let review = defaults.string(forKey: Keys.reviewMode).flatMap(CTOVoiceReviewMode.init(rawValue:)) ?? .autoGrace
         var overlay = defaults.object(forKey: Keys.showFloatingOverlay) as? Bool ?? true
@@ -356,6 +415,7 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         let prefs = CTOVoicePreferences(
             triggerMode: trigger,
             pushToTalkKey: pttKey,
+            goalPushToTalkKey: goalKey,
             doubleTapToLock: defaults.bool(forKey: Keys.doubleTapToLock),
             reviewMode: review,
             showFloatingOverlay: overlay,
@@ -383,6 +443,11 @@ public struct CTOVoicePreferences: Equatable, Sendable {
         defaults.set(triggerMode.rawValue, forKey: Keys.triggerMode)
         if let encoded = try? JSONEncoder().encode(pushToTalkKey) {
             defaults.set(encoded, forKey: Keys.pushToTalkKey)
+        }
+        if let goalPushToTalkKey, let encoded = try? JSONEncoder().encode(goalPushToTalkKey) {
+            defaults.set(encoded, forKey: Keys.goalPushToTalkKey)
+        } else {
+            defaults.removeObject(forKey: Keys.goalPushToTalkKey)
         }
         defaults.set(doubleTapToLock, forKey: Keys.doubleTapToLock)
         defaults.set(reviewMode.rawValue, forKey: Keys.reviewMode)

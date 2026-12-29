@@ -36,17 +36,34 @@ struct CTOVoiceOverlayLayout: Equatable {
     static let lineHeight: CGFloat = 16
     static let padding: CGFloat = 8
     static let iconSize: CGFloat = 20
+    static let badgeSpacing: CGFloat = 6
     static let textWidth: CGFloat = 280
     static let screenMargin: CGFloat = 8
     static let textX = padding + iconSize + padding
 
-    /// Zero when only the icon is shown.
+    /// Width of the optional mode badge (e.g. "Goal") shown beside the icon.
+    var badgeWidth: CGFloat = 0
+    /// Zero when only the icon (and optional badge) is shown.
     var textHeight: CGFloat = 0
     /// Added on the right so that the text never moves when buttons appear.
     var controlsWidth: CGFloat = 0
 
+    var badgeX: CGFloat {
+        Self.padding + Self.iconSize + Self.badgeSpacing
+    }
+
+    var textOriginX: CGFloat {
+        badgeWidth > 0 ? badgeX + badgeWidth + Self.padding : Self.textX
+    }
+
     var baseWidth: CGFloat {
-        textHeight > 0 ? Self.textX + Self.textWidth + Self.padding : Self.iconSize + Self.padding * 2
+        if textHeight > 0 {
+            return textOriginX + Self.textWidth + Self.padding
+        }
+        if badgeWidth > 0 {
+            return badgeX + badgeWidth + Self.padding
+        }
+        return Self.iconSize + Self.padding * 2
     }
 
     var size: NSSize {

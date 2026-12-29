@@ -45,7 +45,6 @@ final class WorkspaceRail: NSViewController {
         let topDivider = NSView()
         WorkspaceTheme.fill(topDivider, color: WorkspaceTheme.border)
         WorkspaceTheme.fill(machineDivider, color: WorkspaceTheme.border)
-        machineDivider.isHidden = true
         let utilityDivider = NSView()
         WorkspaceTheme.fill(utilityDivider, color: WorkspaceTheme.border)
 
@@ -79,7 +78,7 @@ final class WorkspaceRail: NSViewController {
         viewsStack.spacing = 6
         viewsStack.addArrangedSubview(ctoButton)
 
-        let topStack = NSStackView(views: [machinesStack, machineDivider, viewsStack])
+        let topStack = NSStackView(views: [viewsStack, machineDivider, machinesStack])
         topStack.orientation = .vertical
         topStack.alignment = .centerX
         topStack.spacing = 8
@@ -222,7 +221,6 @@ final class WorkspaceRail: NSViewController {
             machinesStack.addArrangedSubview(button)
             machineButtons.append(button)
         }
-        machineDivider.isHidden = connections.isEmpty
         projectsButton.toolTip = connections.isEmpty ? "Projets" : MachinePresentation.localName
     }
 

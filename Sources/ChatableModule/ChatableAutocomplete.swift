@@ -13,6 +13,7 @@ public enum ChatableAutocompleteTrigger: Equatable, Sendable {
 }
 
 public enum ChatableSlashAction: Equatable, Sendable {
+    case goal
     case newConversation
     case compact
     case plan
@@ -30,14 +31,72 @@ public struct ChatableSlashCommand: Equatable, Sendable {
     public let action: ChatableSlashAction
 }
 
+public struct ChatableProjectMention: Equatable, Sendable {
+    public let targetID: UUID
+    public let name: String
+    public let label: String
+    public let directory: String
+    public let connectionID: UUID?
+    public let connectionName: String?
+
+    public init(
+        targetID: UUID = UUID(),
+        name: String,
+        label: String? = nil,
+        directory: String,
+        connectionID: UUID? = nil,
+        connectionName: String? = nil
+    ) {
+        self.targetID = targetID
+        self.name = name
+        if let label, !label.isEmpty {
+            self.label = label
+        } else if let connectionName, !connectionName.isEmpty {
+            self.label = "\(connectionName):\(name)"
+        } else {
+            self.label = name
+        }
+        self.directory = directory
+        self.connectionID = connectionID
+        self.connectionName = connectionName
+    }
+
+    public init(target: CTOScopeTarget) {
+        self.targetID = target.id
+        self.name = target.nameWithoutMachine
+        self.label = target.label
+        self.directory = target.directory
+        self.connectionID = target.connectionID
+        self.connectionName = target.connectionName
+    }
+
+    public var isRemote: Bool { connectionID != nil }
+
+    public var machineLabel: String? {
+        guard isRemote else { return nil }
+        let trimmed = connectionName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "Distant" : trimmed
+    }
+
+    public var mentionToken: String {
+        if name.contains(where: { $0.isWhitespace }) {
+            return "@\"\(name)\""
+        }
+        return "@\(name)"
+    }
+}
+
 public enum ChatableAutocompleteItem: Equatable, Sendable {
     case file(relativePath: String)
+    case project(ChatableProjectMention)
     case slash(ChatableSlashCommand)
 
     public var title: String {
         switch self {
         case .file(let path):
             return URL(fileURLWithPath: path).lastPathComponent
+        case .project(let project):
+            return project.name
         case .slash(let cmd):
             return cmd.command
         }
@@ -48,6 +107,8 @@ public enum ChatableAutocompleteItem: Equatable, Sendable {
         case .file(let path):
             let dir = (path as NSString).deletingLastPathComponent
             return dir.isEmpty ? nil : dir
+        case .project(let project):
+            return project.machineLabel
         case .slash(let cmd):
             return cmd.subtitle
         }
@@ -72,7 +133,7 @@ public enum ChatableAutocompleteParser {
             }
         }
 
-        // 2. `@` file mention immediately before caret (preceded by start-of-string or whitespace)
+        // 2. `@` mention immediately before caret (preceded by start-of-string, whitespace, or punctuation)
         var scan = safeCaret
         while scan > 0 {
             let ch = ns.character(at: scan - 1)
@@ -87,7 +148,11 @@ public enum ChatableAutocompleteParser {
                     boundaryOK = true
                 } else {
                     let prev = ns.character(at: atPos - 1)
-                    boundaryOK = (prev == 32 || prev == 9 || prev == 10 || prev == 13 || prev == 40 || prev == 91)
+                    if let scalar = UnicodeScalar(prev) {
+                        boundaryOK = isValidMentionBoundary(scalar)
+                    } else {
+                        boundaryOK = false
+                    }
                 }
                 if boundaryOK {
                     let query = ns.substring(with: NSRange(location: atPos + 1, length: safeCaret - (atPos + 1)))
@@ -98,6 +163,16 @@ public enum ChatableAutocompleteParser {
             scan -= 1
         }
         return nil
+    }
+
+    private static func isValidMentionBoundary(_ scalar: UnicodeScalar) -> Bool {
+        if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            return true
+        }
+        if scalar == "_" || scalar == "@" {
+            return false
+        }
+        return CharacterSet.punctuationCharacters.contains(scalar)
     }
 
     /// Formats a file path as an `@mention` relative to `baseDirectory` when inside it.
@@ -128,6 +203,13 @@ public enum ChatableAutocompleteParser {
 // MARK: - Slash Command & Local Skills Catalog
 
 public enum ChatableSlashCatalog {
+    public static let goalCommand = ChatableSlashCommand(
+        command: "/goal",
+        subtitle: "Poursuivre jusqu’à validation complète des critères",
+        symbol: "target",
+        action: .goal
+    )
+
     public static let builtInCommands: [ChatableSlashCommand] = [
         ChatableSlashCommand(command: "/compact", subtitle: "Résumer et compacter le contexte", symbol: "arrow.down.right.and.arrow.up.left", action: .compact),
         ChatableSlashCommand(command: "/plan", subtitle: "Demander un plan avant d’implémenter", symbol: "list.bullet.clipboard", action: .plan),
@@ -139,8 +221,15 @@ public enum ChatableSlashCatalog {
         ChatableSlashCommand(command: "/terminal", subtitle: "Reprendre dans un terminal", symbol: "terminal", action: .openTerminal),
     ]
 
-    public static func discoverAll(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [ChatableSlashCommand] {
-        var result = builtInCommands
+    public static func builtInCommands(for mode: ChatableMode) -> [ChatableSlashCommand] {
+        mode == .cto ? [goalCommand] + builtInCommands : builtInCommands
+    }
+
+    public static func discoverAll(
+        mode: ChatableMode = .direct,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [ChatableSlashCommand] {
+        var result = builtInCommands(for: mode)
         var seen = Set(result.map { $0.command.lowercased() })
 
         let skillRoots: [URL] = [
@@ -366,10 +455,82 @@ public enum ChatableFileIndex {
     }
 }
 
+// MARK: - CTO Project Mention Catalog
+
+public enum ChatableProjectMentionCatalog {
+    public static func projects(
+        targets: [CTOScopeTarget],
+        discoveredProjects: [CTOProjectEntry] = [],
+        projectsOnly: Bool = true
+    ) -> [ChatableProjectMention] {
+        var result: [ChatableProjectMention] = targets.map(ChatableProjectMention.init(target:))
+        if !projectsOnly {
+            for project in discoveredProjects {
+                let alreadyPresent = result.contains {
+                    !$0.isRemote && ($0.directory == project.relativePath || $0.name.caseInsensitiveCompare(project.name) == .orderedSame)
+                }
+                if !alreadyPresent {
+                    result.append(ChatableProjectMention(
+                        name: project.name,
+                        label: project.name,
+                        directory: project.relativePath
+                    ))
+                }
+            }
+        }
+        return result
+    }
+
+    public static func filter(
+        _ projects: [ChatableProjectMention],
+        query raw: String,
+        limit: Int = 10
+    ) -> [ChatableProjectMention] {
+        let q = normalize(raw)
+        guard !q.isEmpty else { return Array(projects.prefix(limit)) }
+
+        let scored: [(project: ChatableProjectMention, rank: Int, index: Int)] = projects.enumerated().compactMap { index, project in
+            let name = normalize(project.name)
+            let label = normalize(project.label)
+            let machine = normalize(project.machineLabel ?? "")
+            let directory = normalize(project.directory)
+
+            if name == q { return (project, 0, index) }
+            if name.hasPrefix(q) { return (project, 1, index) }
+            if name.contains(q) { return (project, 2, index) }
+            if label.hasPrefix(q) || (!machine.isEmpty && machine.hasPrefix(q)) { return (project, 3, index) }
+            if label.contains(q) || (!machine.isEmpty && machine.contains(q)) || directory.contains(q) {
+                return (project, 4, index)
+            }
+            return nil
+        }
+
+        return scored
+            .sorted { a, b in
+                if a.rank != b.rank { return a.rank < b.rank }
+                if a.project.name.count != b.project.name.count {
+                    return a.project.name.count < b.project.name.count
+                }
+                let cmp = a.project.name.localizedCaseInsensitiveCompare(b.project.name)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return a.index < b.index
+            }
+            .prefix(limit)
+            .map(\.project)
+    }
+
+    private static func normalize(_ value: String) -> String {
+        value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    }
+}
+
 // MARK: - Floating Autocomplete Popup View
 
 public final class ChatableInlineMenuView: NSView {
     public var onSelect: ((ChatableAutocompleteItem) -> Void)?
+    public var machineColorProvider: ((UUID?, String?) -> NSColor)?
 
     public private(set) var items: [ChatableAutocompleteItem] = []
     public private(set) var highlightedIndex: Int = 0
@@ -380,15 +541,14 @@ public final class ChatableInlineMenuView: NSView {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
         layer?.borderWidth = 1
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
         shadow = {
             let s = NSShadow()
             s.shadowBlurRadius = 14
             s.shadowOffset = NSSize(width: 0, height: -4)
-            s.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            s.shadowColor = NSColor.black.withAlphaComponent(0.22)
             return s
         }()
 
@@ -409,9 +569,26 @@ public final class ChatableInlineMenuView: NSView {
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
+        refreshAppearance()
     }
 
     public required init?(coder: NSCoder) { nil }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearance()
+    }
+
+    public func refreshAppearance() {
+        WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
+        WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
+        for (idx, row) in rowViews.enumerated() {
+            if case .project(let project) = items[idx] {
+                row.updateMachineAccent(resolvedMachineColor(for: project))
+            }
+            row.refreshAppearance()
+        }
+    }
 
     public var highlightedItem: ChatableAutocompleteItem? {
         guard items.indices.contains(highlightedIndex) else { return nil }
@@ -428,14 +605,27 @@ public final class ChatableInlineMenuView: NSView {
         rowViews.removeAll(keepingCapacity: true)
 
         for (idx, item) in newItems.enumerated() {
-            let icon: NSImage
+            let row: ChatableInlineRowView
             switch item {
             case .file:
-                icon = WorkspaceTheme.symbol("doc.text", size: 11.5, weight: .medium, color: WorkspaceTheme.accent) ?? NSImage()
+                let icon = WorkspaceTheme.symbol("doc.text", size: 11.5, weight: .medium, color: WorkspaceTheme.accent) ?? NSImage()
+                row = ChatableInlineRowView(leading: .icon(icon), title: item.title, subtitle: item.subtitle, machineAccent: nil)
+            case .project(let project):
+                let accent = resolvedMachineColor(for: project)
+                row = ChatableInlineRowView(
+                    leading: .machineDot(accent),
+                    title: project.name,
+                    subtitle: project.machineLabel,
+                    machineAccent: accent
+                )
+                row.setAccessibilityIdentifier("chatable.inlineMenu.project.\(project.name)")
+                if let machine = project.machineLabel {
+                    row.setAccessibilityLabel("\(project.name), \(machine)")
+                }
             case .slash(let cmd):
-                icon = WorkspaceTheme.symbol(cmd.symbol, size: 11.5, weight: .medium, color: WorkspaceTheme.accent) ?? NSImage()
+                let icon = WorkspaceTheme.symbol(cmd.symbol, size: 11.5, weight: .medium, color: WorkspaceTheme.accent) ?? NSImage()
+                row = ChatableInlineRowView(leading: .icon(icon), title: item.title, subtitle: item.subtitle, machineAccent: nil)
             }
-            let row = ChatableInlineRowView(icon: icon, title: item.title, subtitle: item.subtitle)
             row.isHighlightedRow = (idx == 0)
             row.onHover = { [weak self] in self?.setHighlightedIndex(idx) }
             row.onClick = { [weak self] in self?.onSelect?(item) }
@@ -465,17 +655,35 @@ public final class ChatableInlineMenuView: NSView {
             row.isHighlightedRow = (idx == index)
         }
     }
+
+    private func resolvedMachineColor(for project: ChatableProjectMention) -> NSColor {
+        machineColorProvider?(project.connectionID, project.connectionName)
+            ?? WorkspaceMachineAccent.color(
+                forConnectionID: project.connectionID,
+                name: project.connectionName,
+                in: []
+            )
+    }
 }
 
 private final class ChatableInlineRowView: NSView {
+    enum Leading {
+        case icon(NSImage)
+        case machineDot(NSColor)
+    }
+
     var onHover: (() -> Void)?
     var onClick: (() -> Void)?
     var isHighlightedRow = false { didSet { needsDisplay = true } }
     private var tracking: NSTrackingArea?
+    private var machineAccent: NSColor?
+    private var dotView: NSView?
+    private var subtitleLabel: NSTextField?
 
     override var acceptsFirstResponder: Bool { false }
 
-    init(icon: NSImage, title: String, subtitle: String?) {
+    init(leading: Leading, title: String, subtitle: String?, machineAccent: NSColor?) {
+        self.machineAccent = machineAccent
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityRole(.menuItem)
@@ -487,12 +695,35 @@ private final class ChatableInlineRowView: NSView {
         row.spacing = 8
         row.translatesAutoresizingMaskIntoConstraints = false
 
-        let iconView = NSImageView(image: icon)
-        iconView.setContentHuggingPriority(.required, for: .horizontal)
-        row.addArrangedSubview(iconView)
+        switch leading {
+        case .icon(let icon):
+            let iconView = NSImageView(image: icon)
+            iconView.setContentHuggingPriority(.required, for: .horizontal)
+            row.addArrangedSubview(iconView)
+        case .machineDot(let color):
+            let dotContainer = NSView()
+            dotContainer.translatesAutoresizingMaskIntoConstraints = false
+            dotContainer.setContentHuggingPriority(.required, for: .horizontal)
+            let dot = NSView()
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            dot.wantsLayer = true
+            dot.layer?.cornerRadius = 3.5
+            WorkspaceTheme.fill(dot, color: color)
+            dotContainer.addSubview(dot)
+            NSLayoutConstraint.activate([
+                dotContainer.widthAnchor.constraint(equalToConstant: 12),
+                dotContainer.heightAnchor.constraint(equalToConstant: 12),
+                dot.widthAnchor.constraint(equalToConstant: 7),
+                dot.heightAnchor.constraint(equalToConstant: 7),
+                dot.centerXAnchor.constraint(equalTo: dotContainer.centerXAnchor),
+                dot.centerYAnchor.constraint(equalTo: dotContainer.centerYAnchor),
+            ])
+            dotView = dot
+            row.addArrangedSubview(dotContainer)
+        }
 
         let titleLabel = WorkspaceTheme.label(title, size: 12.5, color: WorkspaceTheme.text, weight: .medium)
-        titleLabel.lineBreakMode = .byTruncatingMiddle
+        titleLabel.lineBreakMode = machineAccent != nil ? .byTruncatingTail : .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         row.addArrangedSubview(titleLabel)
 
@@ -501,9 +732,14 @@ private final class ChatableInlineRowView: NSView {
         row.addArrangedSubview(spacer)
 
         if let subtitle, !subtitle.isEmpty {
-            let subLabel = WorkspaceTheme.label(subtitle, size: 11, color: WorkspaceTheme.muted, weight: .regular)
+            let subColor = machineAccent.map {
+                WorkspaceMachineAccent.tintedBorder(accent: $0, nightAlpha: 0.88, dayAlpha: 0.85)
+            } ?? WorkspaceTheme.muted
+            let subWeight: NSFont.Weight = machineAccent != nil ? .medium : .regular
+            let subLabel = WorkspaceTheme.label(subtitle, size: 11, color: subColor, weight: subWeight)
             subLabel.lineBreakMode = .byTruncatingMiddle
             subLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            subtitleLabel = subLabel
             row.addArrangedSubview(subLabel)
         }
 
@@ -517,6 +753,25 @@ private final class ChatableInlineRowView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func updateMachineAccent(_ color: NSColor) {
+        machineAccent = color
+        if let dotView {
+            WorkspaceTheme.fill(dotView, color: color)
+        }
+        if let subtitleLabel {
+            subtitleLabel.textColor = WorkspaceMachineAccent.tintedBorder(accent: color, nightAlpha: 0.88, dayAlpha: 0.85)
+        }
+        needsDisplay = true
+    }
+
+    func refreshAppearance() {
+        if let machineAccent {
+            updateMachineAccent(machineAccent)
+        } else {
+            needsDisplay = true
+        }
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -535,8 +790,26 @@ private final class ChatableInlineRowView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard isHighlightedRow else { return }
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
-        WorkspaceTheme.selected.setFill()
-        path.fill()
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+        if let machineAccent {
+            WorkspaceMachineAccent.tintedSurface(
+                base: WorkspaceTheme.selected,
+                accent: machineAccent,
+                nightFraction: 0.16,
+                dayFraction: 0.12
+            ).setFill()
+            path.fill()
+            WorkspaceMachineAccent.tintedBorder(
+                accent: machineAccent,
+                nightAlpha: 0.34,
+                dayAlpha: 0.28
+            ).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        } else {
+            WorkspaceTheme.selected.setFill()
+            path.fill()
+        }
     }
 }

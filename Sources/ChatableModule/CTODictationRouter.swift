@@ -21,8 +21,10 @@ final class CTODictationRouter: @unchecked Sendable {
     enum Event: Equatable {
         /// This tab's overlay is the one to show, or no longer is.
         case stage(Bool)
-        /// The voice settings were changed from another tab.
+        /// The voice settings were changed from another tab or from macOS Settings.
         case preferences(CTOVoicePreferences)
+        /// Temporarily suspends or resumes voice hotkeys across all active tabs while recording a shortcut.
+        case hotkeysSuspended(Bool)
     }
 
     private struct Member {
@@ -64,6 +66,14 @@ final class CTODictationRouter: @unchecked Sendable {
 
     func sharePreferences(_ preferences: CTOVoicePreferences, from id: UUID) {
         for (other, member) in members where other != id { member.onEvent(.preferences(preferences)) }
+    }
+
+    func broadcastPreferences(_ preferences: CTOVoicePreferences) {
+        for member in members.values { member.onEvent(.preferences(preferences)) }
+    }
+
+    func setHotkeysSuspended(_ suspended: Bool) {
+        for member in members.values { member.onEvent(.hotkeysSuspended(suspended)) }
     }
 
     // MARK: Recipient

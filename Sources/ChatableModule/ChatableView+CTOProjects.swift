@@ -9,6 +9,14 @@ extension ChatableView {
         state.ctoProjectsOnly ? (state.ctoTargets ?? []).localDirectories : []
     }
 
+    var ctoAutocompleteProjects: [ChatableProjectMention] {
+        ChatableProjectMentionCatalog.projects(
+            targets: state.ctoTargets ?? [],
+            discoveredProjects: ctoProjects,
+            projectsOnly: state.ctoProjectsOnly
+        )
+    }
+
     var ctoProjectsTitle: String {
         let targets = state.ctoTargets ?? []
         switch targets.count {

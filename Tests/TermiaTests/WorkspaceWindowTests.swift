@@ -227,12 +227,12 @@ final class WorkspaceWindowTests: XCTestCase {
         // 1. Settings (all panes at 1040 and 640)
         resetWidth(1040)
         workspace.showSettings()
-        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .connections, .agents] {
+        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .notifications, .connections, .agents] {
             workspace.detail.settingsPanel.select(pane)
             assertWindowBounded("Settings \(pane) @1040", expectedWidth: 1040)
         }
         resetWidth(640)
-        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .connections, .agents] {
+        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .notifications, .connections, .agents] {
             workspace.detail.settingsPanel.select(pane)
             assertWindowBounded("Settings \(pane) @640", expectedWidth: 640)
         }
@@ -473,5 +473,18 @@ final class WorkspaceWindowTests: XCTestCase {
         rail.view.frame = NSRect(x: 0, y: 0, width: WorkspaceRail.width, height: 340)
         rail.view.layoutSubtreeIfNeeded()
         XCTAssertFalse(rail.view.hasAmbiguousLayout)
+    }
+
+    func testRailPlacesCTOButtonAboveLocalMachineButton() {
+        _ = NSApplication.shared
+        let rail = WorkspaceRail()
+        rail.view.frame = NSRect(x: 0, y: 0, width: WorkspaceRail.width, height: 640)
+        rail.view.layoutSubtreeIfNeeded()
+
+        let ctoRect = rail.ctoButton.convert(rail.ctoButton.bounds, to: rail.view)
+        let localRect = rail.projectsButton.convert(rail.projectsButton.bounds, to: rail.view)
+        // NSView default coordinates have origin at bottom-left, so higher minY means visually above.
+        XCTAssertGreaterThan(ctoRect.minY, localRect.maxY, "CTO button should appear above the local machine button")
+        XCTAssertEqual(ctoRect.midX, localRect.midX, accuracy: 0.5, "CTO and local machine buttons should be horizontally aligned")
     }
 }

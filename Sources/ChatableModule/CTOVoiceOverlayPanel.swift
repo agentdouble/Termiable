@@ -35,6 +35,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     let icon = CTOVoicePhaseIconView(
         frame: NSRect(x: 0, y: 0, width: CTOVoiceOverlayLayout.iconSize, height: CTOVoiceOverlayLayout.iconSize)
     )
+    let goalBadge = CTOVoiceGoalBadgeView(frame: .zero)
     let textArea = CTOVoiceOverlayTextArea(frame: .zero)
     private let backdrop = CTOVoiceOverlayBackdrop(frame: .zero)
     private let countdownLine = NSView()
@@ -49,6 +50,8 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private(set) var content: CTOVoiceOverlayContent = .none
     private var layout = CTOVoiceOverlayLayout()
     private var phase: CTOVoicePhase = .off
+    public private(set) var dictationIntent: CTOVoiceDictationIntent = .standard
+    private var pendingDraftIntent: CTOVoiceDictationIntent = .standard
     private var transcript = ""
     private var response = ""
     private var isHovered = false
@@ -131,6 +134,16 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         relayout()
     }
 
+    public func updateDictationIntent(_ intent: CTOVoiceDictationIntent) {
+        guard dictationIntent != intent else { return }
+        dictationIntent = intent
+        relayout()
+    }
+
+    public var showsGoalBadge: Bool {
+        !goalBadge.isHidden
+    }
+
     public func updateLevel(_ level: Float) { icon.updateLevel(level) }
 
     public func updateSpeechLevel(_ level: Float) { icon.updateSpeechLevel(level) }
@@ -143,10 +156,17 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         relayout()
     }
 
-    public func presentEditableDraft(_ text: String, mode: CTOVoiceReviewMode, graceDuration: TimeInterval = 2.5) {
+    public func presentEditableDraft(
+        _ text: String,
+        mode: CTOVoiceReviewMode,
+        graceDuration: TimeInterval = 2.5,
+        intent: CTOVoiceDictationIntent = .standard
+    ) {
         cancelGraceTimer()
         // Two sentences dictated in a row before any review: keep both.
+        let keepGoal = hasPendingDraft && mode == .manual && pendingDraftIntent == .goal
         let text = hasPendingDraft && mode == .manual ? "\(textArea.text) \(text)" : text
+        pendingDraftIntent = keepGoal ? .goal : intent
         hasPendingDraft = true
         isUserEditingDraft = false
         onDraftEditingChanged?(false)
@@ -180,6 +200,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     public func confirmCurrentDraft() {
         guard hasPendingDraft else { return }
         let finalText = textArea.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let intent = pendingDraftIntent
         cancelGraceTimer()
         clearPendingDraftState()
         panel.resignKey()
@@ -187,7 +208,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
             onCancelDraft?()
             return
         }
-        onSendDraft?(finalText)
+        onSendDraft?(CTOVoiceEngine.formattedUtterance(finalText, intent: intent))
     }
 
     public func cancelCurrentDraft() {
@@ -200,6 +221,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
 
     public func refreshThemeColors() {
         backdrop.refreshTransparency()
+        goalBadge.refreshAppearance()
         WorkspaceTheme.fill(countdownLine, color: WorkspaceTheme.accent)
     }
 
@@ -252,6 +274,10 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         ))
         backdrop.addSubview(icon)
 
+        goalBadge.isHidden = true
+        goalBadge.setAccessibilityIdentifier("chatable.voice.overlay.goalBadge")
+        backdrop.addSubview(goalBadge)
+
         textArea.textView.delegate = self
         textArea.textView.setAccessibilityLabel("Transcription vocale")
         textArea.textView.onClickToEdit = { [weak self] in self?.beginKeyboardEdit() }
@@ -300,14 +326,37 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         textArea.isHidden = content == .none
 
         adoptDraggedPosition()
+        let showGoalBadge: Bool
+        if hasPendingDraft {
+            showGoalBadge = pendingDraftIntent == .goal
+        } else {
+            switch phase {
+            case .userSpeaking, .dictationLocked, .transcribing:
+                showGoalBadge = dictationIntent == .goal
+            default:
+                showGoalBadge = false
+            }
+        }
+        goalBadge.isHidden = !showGoalBadge
+        let badgeSize = showGoalBadge ? goalBadge.fittingSize : .zero
+        layout.badgeWidth = showGoalBadge ? ceil(badgeSize.width) : 0
         layout.textHeight = content == .none ? 0 : CTOVoiceOverlayLayout.visibleTextHeight(
             fullHeight: textArea.fullTextHeight, maximumLines: content.maximumLines
         )
         layout.controlsWidth = placeControls(startingAt: layout.baseWidth)
         applyFrame()
 
+        if showGoalBadge {
+            let rowHeight = CTOVoiceOverlayLayout().size.height
+            goalBadge.frame = NSRect(
+                x: layout.badgeX,
+                y: (rowHeight - badgeSize.height) / 2,
+                width: badgeSize.width,
+                height: badgeSize.height
+            )
+        }
         textArea.frame = NSRect(
-            x: CTOVoiceOverlayLayout.textX, y: CTOVoiceOverlayLayout.padding,
+            x: layout.textOriginX, y: CTOVoiceOverlayLayout.padding,
             width: CTOVoiceOverlayLayout.textWidth, height: layout.textHeight
         )
         if followsEnd { textArea.scrollToEnd() }
@@ -413,7 +462,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         let fraction = max(0, min(1, deadline.timeIntervalSinceNow / graceTotalDuration))
         countdownLine.isHidden = false
         countdownLine.frame = NSRect(
-            x: CTOVoiceOverlayLayout.textX, y: layout.size.height - 5,
+            x: layout.textOriginX, y: layout.size.height - 5,
             width: CTOVoiceOverlayLayout.textWidth * CGFloat(fraction), height: 2
         )
     }
@@ -426,6 +475,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
 
     private func clearPendingDraftState() {
         hasPendingDraft = false
+        pendingDraftIntent = .standard
         isUserEditingDraft = false
         transcript = ""
         onDraftEditingChanged?(false)

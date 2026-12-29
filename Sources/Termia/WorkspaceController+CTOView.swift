@@ -175,6 +175,19 @@ extension WorkspaceController {
             guard let self, !isShuttingDown else { return }
             refreshSidebarAgents()
         }
+        view.onCTOAssistantMessageFinished = { [weak self, weak view] messageID, text in
+            guard let self, !isShuttingDown else { return }
+            ctoNotifications.notifyCTOMessage(
+                tabID: id,
+                tabTitle: view?.state.tabTitle ?? "CTO",
+                messageID: messageID,
+                markdownText: text
+            )
+        }
+        view.onCTOWorkerFinished = { [weak self] worker in
+            guard let self, !isShuttingDown else { return }
+            ctoNotifications.notifyWorkerFinished(tabID: id, worker: worker)
+        }
         view.onOpenInTerminal = { [weak self] state in
             guard let self, let run = openSessionForCTO(directory: nil, connectionID: nil) else { return }
             openTerminalFromChatable(state, in: run)
@@ -198,6 +211,27 @@ extension WorkspaceController {
             saveCTOState(transcript: view.transcript)
         }
         return view
+    }
+
+    /// Activates Termiable and navigates to the CTO tab (and optional worker card) from a macOS notification click.
+    func handleCTONotificationClick(tabID: UUID, workerID: UUID?) {
+        guard !isShuttingDown else { return }
+        if #available(macOS 14, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if let window = view.window {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            window.makeKeyAndOrderFront(nil)
+        }
+        if let workerID {
+            openCTOWorker(tabID: tabID, workerID: workerID)
+        } else if !selectChatableTab(tabID) {
+            openCTO()
+        }
     }
 
     /// Opens the CTO tab owning `workerID` and reveals/inspects that worker's card.

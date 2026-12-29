@@ -31,6 +31,12 @@ private final class StubRemoteCTOClient: ChatableAgentRunning, @unchecked Sendab
         return entries.count
     }
 
+    func request(at index: Int) -> ChatableTurnRequest? {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.indices.contains(index) ? entries[index].request : nil
+    }
+
     func runTurn(
         _ request: ChatableTurnRequest,
         onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
@@ -156,5 +162,93 @@ final class CTORemoteControlTests: XCTestCase {
         ])
         XCTAssertEqual(toggledOff["enabled"] as? Bool, false)
         XCTAssertEqual(toggledOff["enabled_projects_count"] as? Int, 0)
+    }
+    @MainActor private func withCTO(
+        _ body: (WorkspaceController, ChatableView, StubRemoteCTOClient, URL) async throws -> Void
+    ) async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cto-remote-images-\(UUID().uuidString)", isDirectory: true)
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "Termiable.CTORemoteControlTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        try store.save(WorkspaceDocument())
+        let controller = WorkspaceController(settings: TermiaSettings(defaults: defaults), store: store)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+        let ctoView = controller.ctoChatView()
+        let stub = StubRemoteCTOClient()
+        ctoView.agentClient = stub
+        try await body(controller, ctoView, stub, root)
+    }
+
+    private func writeImage(_ url: URL) throws {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+    }
+
+    @MainActor func testRemoteImagesAreCopiedAndReachTheAgent() async throws {
+        try await withCTO { controller, ctoView, stub, root in
+            let source = root.appendingPathComponent("photo.png")
+            try writeImage(source)
+
+            // An image waiting in the Mac composer belongs to the user in front of the Mac.
+            XCTAssertTrue(ctoView.attachImage(from: source))
+            _ = try await controller.performControl("mimpli_cto_send", arguments: [
+                "prompt": "", "image_paths": [source.path],
+            ])
+            try FileManager.default.removeItem(at: source)
+
+            XCTAssertEqual(ctoView.pendingAttachments.count, 1)
+            let sentPaths = try XCTUnwrap(stub.request(at: 0)).imagePaths
+            XCTAssertEqual(sentPaths.count, 1)
+            XCTAssertNotEqual(sentPaths, ctoView.pendingAttachments.map(\.localPath))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: sentPaths[0]))
+
+            let state = try await controller.performControl("mimpli_cto_state", arguments: [:])
+            XCTAssertEqual(state["accepts_images"] as? Bool, true)
+            let messages = try XCTUnwrap(state["messages"] as? [[String: Any]])
+            let attachments = try XCTUnwrap(messages.first?["attachments"] as? [[String: String]])
+            XCTAssertEqual(attachments.map { $0["path"] }, sentPaths)
+            XCTAssertEqual(attachments.first?["filename"], "photo.png")
+            XCTAssertNil(messages.last?["attachments"])
+
+            // While CTO runs, an image without text stays recognizable in the queue.
+            let second = root.appendingPathComponent("suite.png")
+            try writeImage(second)
+            _ = try await controller.performControl("mimpli_cto_send", arguments: [
+                "prompt": "", "image_paths": [second.path],
+            ])
+            let queued = try await controller.performControl("mimpli_cto_state", arguments: [:])
+            XCTAssertEqual(queued["queued_prompts"] as? [String], ["suite.png"])
+        }
+    }
+
+    @MainActor func testInvalidRemoteImagesAreRefusedWithoutSending() async throws {
+        try await withCTO { controller, _, stub, root in
+            let valid = root.appendingPathComponent("ok.png")
+            try writeImage(valid)
+            let fake = root.appendingPathComponent("fake.png")
+            try Data("texte".utf8).write(to: fake)
+            let text = root.appendingPathComponent("notes.txt")
+            try Data("texte".utf8).write(to: text)
+            for paths in [
+                [], [fake.path], [text.path], ["relative.png"], [valid.path, root.appendingPathComponent("absent.png").path],
+                Array(repeating: valid.path, count: CTORemoteImages.maximumCount + 1),
+            ] {
+                do {
+                    _ = try await controller.performControl("mimpli_cto_send", arguments: ["prompt": "", "image_paths": paths])
+                    XCTFail("Accepté : \(paths)")
+                } catch {}
+            }
+            XCTAssertEqual(stub.count, 0)
+        }
     }
 }
