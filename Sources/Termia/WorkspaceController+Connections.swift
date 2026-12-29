@@ -141,6 +141,10 @@ extension WorkspaceController {
             remoteFolderPicker?.cancel()
             remoteFolderPicker = nil
         }
+        if quickNewProjectSheet?.selectedConnection?.id == id {
+            quickNewProjectSheet?.dismiss()
+            quickNewProjectSheet = nil
+        }
 
         let removedSessionIDs = Set(removedSessions.map(\.id))
         let previousSelection = sidebar.selection as AnyObject?

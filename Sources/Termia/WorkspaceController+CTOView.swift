@@ -11,6 +11,7 @@ extension WorkspaceController {
             self?.settings.ctoCollapsedMachineKeys = keys
         }
         panel.onToggle = { [weak self] target in self?.toggleCTOFolder(target) }
+        panel.onCreateBlankProject = { [weak self] connectionID in self?.presentQuickNewProjectForCTO(on: connectionID) }
         panel.onAddFolder = { [weak self] connectionID in self?.browseForCTOFolder(on: connectionID) }
         panel.onForget = { [weak self] target in self?.forgetCTOFolder(target) }
         panel.onArchiveProject = { [weak self] id in
@@ -394,6 +395,11 @@ extension WorkspaceController {
         detail.cto.sidebar.expandMachine(connection?.id)
         guard document.cto?.isEnabled(target) == false else { return }
         toggleCTOFolder(target)
+    }
+
+    func presentQuickNewProjectForCTO(on connectionID: UUID?) {
+        let connection = document.connection(withID: connectionID)
+        presentQuickNewProjectSheet(in: nil, on: connection, enableInCTO: true)
     }
 
     private func browseForCTOFolder(on connectionID: UUID?) {

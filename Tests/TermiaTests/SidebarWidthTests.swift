@@ -123,6 +123,7 @@ final class SidebarWidthTests: XCTestCase {
             ("projets archivés", { workspace.showTab(.archivedProjects) }),
             ("retour", { workspace.leaveTab() }),
             ("nouveau projet", { workspace.sidebar.onAddProject?(nil, nil) }),
+            ("fermer nouveau projet", { workspace.quickNewProjectSheet?.dismiss() }),
             ("machine distante", { workspace.selectMachine(workspace.document.connections[0].id) }),
             ("ce Mac", { workspace.selectMachine(nil) }),
         ]

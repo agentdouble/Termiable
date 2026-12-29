@@ -17,6 +17,8 @@ final class CTOSidebarView: NSView {
 
     var onToggle: ((CTOScopeTarget) -> Void)?
     /// `nil` stands for this Mac.
+    var onCreateBlankProject: ((UUID?) -> Void)?
+    /// `nil` stands for this Mac.
     var onAddFolder: ((UUID?) -> Void)?
     var onForget: ((CTOScopeTarget) -> Void)?
     var onArchiveProject: ((UUID) -> Void)?
@@ -208,9 +210,9 @@ final class CTOSidebarView: NSView {
             var add: WorkspaceButton?
             if section.isAvailable {
                 let button = WorkspaceButton(symbol: "plus", help: section.connectionID == nil
-                    ? "Ajouter un dossier de ce Mac" : "Ajouter un dossier de \(section.title)", symbolSize: 11.5)
+                    ? "Créer un projet ou ajouter un dossier sur ce Mac" : "Créer un projet ou ajouter un dossier sur \(section.title)", symbolSize: 11.5)
                 button.target = self
-                button.action = #selector(addFolder(_:))
+                button.action = #selector(openAddMenu(_:))
                 addButtons[section.connectionID] = button
                 add = button
             }
@@ -309,10 +311,31 @@ final class CTOSidebarView: NSView {
         return header
     }
 
+    func addMenu(for connectionID: UUID?) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.appearance = NSApp.effectiveAppearance
+        let create = menu.addItem(withTitle: "Nouveau projet vierge…", action: #selector(createBlankProjectFromMenu(_:)), keyEquivalent: "")
+        create.target = self
+        create.representedObject = connectionID as AnyObject?
+        let existing = menu.addItem(withTitle: "Ajouter un dossier existant…", action: #selector(addExistingFolderFromMenu(_:)), keyEquivalent: "")
+        existing.target = self
+        existing.representedObject = connectionID as AnyObject?
+        return menu
+    }
+
     @objc private func toggle(_ sender: CTOProjectButton) { onToggle?(sender.scopeTarget) }
-    @objc private func addFolder(_ sender: NSButton) {
+    @objc private func openAddMenu(_ sender: NSButton) {
         guard let entry = addButtons.first(where: { $0.value === sender }) else { return }
-        onAddFolder?(entry.key)
+        let menu = addMenu(for: entry.key)
+        let origin = NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.maxY + 4 : sender.bounds.minY - 4)
+        menu.popUp(positioning: nil, at: origin, in: sender)
+    }
+    @objc private func createBlankProjectFromMenu(_ sender: NSMenuItem) {
+        onCreateBlankProject?(sender.representedObject as? UUID)
+    }
+    @objc private func addExistingFolderFromMenu(_ sender: NSMenuItem) {
+        onAddFolder?(sender.representedObject as? UUID)
     }
     @objc private func openConversation(_ sender: NSButton) {
         guard conversations.indices.contains(sender.tag) else { return }

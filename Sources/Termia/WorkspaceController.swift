@@ -43,6 +43,7 @@ final class WorkspaceController: NSSplitViewController {
     var lastCTOTabID: UUID?
     var composerConnection: SSHConnection?
     var remoteFolderPicker: RemoteFolderPicker?
+    var quickNewProjectSheet: QuickNewProjectSheet?
     var connectionEditor: SSHConnectionEditor?
     var pendingConnectionRemovalObserver: NSObjectProtocol?
     let remoteQueue = DispatchQueue(label: "Mimpli.SSH", qos: .userInitiated)

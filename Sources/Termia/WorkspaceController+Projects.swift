@@ -129,11 +129,15 @@ extension WorkspaceController {
     }
 
     func addProject(in space: WorkspaceSpace? = nil, on connection: SSHConnection? = nil) {
-        guard canSave, view.window?.attachedSheet == nil else { return }
-        leaveTab()
-        composer = .newProject
+        guard canSave, !isShuttingDown, view.window?.attachedSheet == nil else { return }
         let initialConnection = connection ?? document.connection(withID: space?.connectionID)
         composerConnection = space != nil ? document.connection(withID: space?.connectionID) : initialConnection
+        if view.window != nil {
+            presentQuickNewProjectSheet(in: space, on: composerConnection, enableInCTO: false)
+            return
+        }
+        leaveTab()
+        composer = .newProject
         let lockedToSpaceMachine = space != nil
         let initialHeading: String
         if let conn = composerConnection {
@@ -156,7 +160,90 @@ extension WorkspaceController {
                        })
     }
 
+    func presentQuickNewProjectSheet(
+        in space: WorkspaceSpace? = nil,
+        on connection: SSHConnection? = nil,
+        enableInCTO: Bool = false
+    ) {
+        guard canSave, !isShuttingDown, let window = view.window, window.attachedSheet == nil else { return }
+        let resolvedConnection = space != nil ? document.connection(withID: space?.connectionID) : connection
+        let lockedToSpaceMachine = space != nil
+        let sheet = QuickNewProjectSheet(
+            initialParentPath: settings.lastProjectParentDirectory,
+            connections: document.connections,
+            selectedConnection: resolvedConnection,
+            allowsMachineSelection: !lockedToSpaceMachine
+        )
+        quickNewProjectSheet = sheet
+        sheet.onCreate = { [weak self] request in
+            self?.createBlankProject(from: request, in: space, enableInCTO: enableInCTO)
+        }
+        sheet.onClose = { [weak self] in
+            self?.quickNewProjectSheet = nil
+        }
+        sheet.present(on: window)
+    }
+
+    func createBlankProject(
+        from request: QuickNewProjectSheet.Request,
+        in space: WorkspaceSpace?,
+        enableInCTO: Bool
+    ) {
+        guard canSave, !isShuttingDown else { return }
+        if let connection = request.connection {
+            let spaceID = space?.id
+            remoteQueue.async { [weak self] in
+                let result = Result { try RemoteExecution.createFolder(connection, name: request.name) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, canSave, !isShuttingDown, view.window?.attachedSheet == nil,
+                          document.connections.contains(connection) else { return }
+                    let validSpace = spaceID.flatMap { self.document.space(withID: $0) }
+                    do {
+                        try registerProject(
+                            path: result.get(),
+                            in: validSpace,
+                            connection: connection,
+                            enableInCTO: enableInCTO
+                        )
+                    } catch {
+                        showError("Le projet n’a pas pu être créé", error)
+                    }
+                }
+            }
+            return
+        }
+        do {
+            try createBlankLocalProject(
+                named: request.name,
+                under: request.localParentPath,
+                in: space,
+                enableInCTO: enableInCTO
+            )
+        } catch {
+            showError("Le projet n’a pas pu être créé", error)
+        }
+    }
+
+    @discardableResult
+    func createBlankLocalProject(
+        named name: String,
+        under parentPath: String,
+        in space: WorkspaceSpace? = nil,
+        enableInCTO: Bool = false
+    ) throws -> WorkspaceProject {
+        let folder = try ProjectDirectories.create(named: name, under: parentPath)
+        do {
+            let project = try registerProject(folder, in: space, enableInCTO: enableInCTO)
+            settings.lastProjectParentDirectory = QuickNewProjectValidator.abbreviateLocalParent(parentPath)
+            return project
+        } catch {
+            _ = rmdir(folder.path)
+            throw error
+        }
+    }
+
     func createProject(named name: String, in space: WorkspaceSpace?) {
+        quickNewProjectSheet?.dismiss()
         if let connection = composerConnection {
             let spaceID = space?.id
             remoteQueue.async { [weak self] in
@@ -350,13 +437,13 @@ extension WorkspaceController {
 
     @discardableResult
     func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
-                         moveExisting: Bool = true) throws -> WorkspaceProject {
-        try registerProject(path: url.path, in: space, connection: connection, moveExisting: moveExisting)
+                         moveExisting: Bool = true, enableInCTO: Bool = false) throws -> WorkspaceProject {
+        try registerProject(path: url.path, in: space, connection: connection, moveExisting: moveExisting, enableInCTO: enableInCTO)
     }
 
     @discardableResult
     func registerProject(path rawPath: String, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
-                         moveExisting: Bool = true) throws -> WorkspaceProject {
+                         moveExisting: Bool = true, enableInCTO: Bool = false) throws -> WorkspaceProject {
         guard !archiveIsMoving(rawPath, connectionID: connection?.id) else {
             throw RemoteFailure("Attendez la fin de l’archivage de ce worktree.")
         }
@@ -381,6 +468,13 @@ extension WorkspaceController {
             updated.projects.append(project)
             try store.save(updated)
             document = updated
+        }
+        if enableInCTO {
+            addCTOFolder(at: project.path, on: connection)
+            updateSidebar(selecting: sidebar.selection as AnyObject?)
+            refreshCTOSidebar()
+            if connection != nil { refreshRemoteSessions(project) }
+            return project
         }
         leaveTab(restoreSelection: false)
         composer = nil
@@ -544,6 +638,7 @@ extension WorkspaceController {
     }
 
     func cancelComposer() {
+        quickNewProjectSheet?.dismiss()
         composer = nil
         render(focus: true)
     }

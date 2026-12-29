@@ -55,6 +55,7 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
     private var shortcuts: [String: Shortcut]
     private static let shortcutKey = "keyboardShortcuts"
     private static let rootKey = "projectsRoot"
+    private static let lastProjectParentKey = "lastProjectParentDirectory"
     private static let terminalStyleKey = "terminalStyle"
     private static let interfaceAppearanceKey = "interfaceAppearance"
     private static let browserKey = "agentBrowserEnabled"
@@ -196,6 +197,11 @@ final class TermiaSettings: AgentBrowserSettingsControlling, TerminalStyleSettin
     }
 
     var projectsRoot: String { defaults.string(forKey: Self.rootKey) ?? Self.defaultRoot }
+
+    var lastProjectParentDirectory: String {
+        get { defaults.string(forKey: Self.lastProjectParentKey) ?? projectsRoot }
+        set { defaults.set(newValue, forKey: Self.lastProjectParentKey) }
+    }
 
     func setProjectsRoot(_ path: String) throws {
         let url = try ProjectDirectories.root(path)

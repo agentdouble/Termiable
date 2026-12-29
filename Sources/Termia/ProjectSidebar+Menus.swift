@@ -86,7 +86,7 @@ extension ProjectSidebar {
 
     @discardableResult
     private func addNewProjectItem(to menu: NSMenu, in container: AnyObject?) -> NSMenuItem {
-        add("Nouveau projet…", #selector(createProject(_:)), to: menu, for: container)
+        add("Nouveau projet vierge…", #selector(createProject(_:)), to: menu, for: container)
     }
 
     private func addExistingFolderItem(to menu: NSMenu, in container: AnyObject?) {
