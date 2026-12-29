@@ -31,8 +31,65 @@ public enum KanbanMarkdownRenderer {
         }
     }
 
-    public static func render(_ raw: String, style: Style = Style()) -> NSAttributedString {
+    private static let internalGoalCommentRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"<!--\s*GOAL_(?:COMPLETE|CANCELLED)\b[\s\S]*?-->"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Removes internal Goal control HTML comments (such as `<!-- GOAL_COMPLETE -->` and `<!-- GOAL_CANCELLED -->`)
+    /// outside fenced code blocks so they are never displayed to the user.
+    public static func strippingInternalGoalComments(from raw: String) -> String {
+        guard raw.contains("<!--") else { return raw }
         let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        var segments: [(isCode: Bool, text: String)] = []
+        var buffer: [String] = []
+        var activeFence: String? = nil
+
+        func flush(isCode: Bool) {
+            guard !buffer.isEmpty else { return }
+            segments.append((isCode: isCode, text: buffer.joined(separator: "\n")))
+            buffer.removeAll(keepingCapacity: true)
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let fence = activeFence {
+                buffer.append(line)
+                if isClosingFence(trimmed, matching: fence) {
+                    flush(isCode: true)
+                    activeFence = nil
+                }
+            } else if let fence = fenceDelimiter(for: trimmed) {
+                flush(isCode: false)
+                activeFence = fence
+                buffer.append(line)
+            } else {
+                buffer.append(line)
+            }
+        }
+        flush(isCode: activeFence != nil)
+
+        guard let regex = internalGoalCommentRegex else { return normalized }
+        let cleanedSegments = segments.map { segment -> String in
+            guard !segment.isCode, segment.text.contains("<!--") else { return segment.text }
+            let range = NSRange(location: 0, length: (segment.text as NSString).length)
+            let stripped = regex.stringByReplacingMatches(in: segment.text, options: [], range: range, withTemplate: "")
+            let cleanedLines = stripped
+                .components(separatedBy: "\n")
+                .map { $0.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression) }
+            let rejoined = cleanedLines.joined(separator: "\n")
+            return rejoined.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        }
+        return cleanedSegments.joined(separator: "\n")
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func render(_ raw: String, style: Style = Style()) -> NSAttributedString {
+        let normalized = strippingInternalGoalComments(from: raw)
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1430,6 +1430,8 @@ public enum CTOSpeechTextCleaner {
         var text = markdown
         // 1. Strip fenced code blocks (including ```cto-action```)
         text = replacingRegex(text, pattern: #"```[\s\S]*?```"#, with: " ")
+        // 1b. Strip HTML comments (including internal markers like <!-- GOAL_COMPLETE --> / <!-- GOAL_CANCELLED -->)
+        text = replacingRegex(text, pattern: #"<!--[\s\S]*?-->"#, with: " ")
         // 2. Replace Markdown links [label](url) with just label
         text = replacingRegex(text, pattern: #"\[([^\]]+)\]\([^\)]+\)"#, with: "$1")
         // 3. Remove bare URLs

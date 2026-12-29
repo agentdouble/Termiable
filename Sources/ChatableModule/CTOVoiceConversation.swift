@@ -18,6 +18,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     public var onDraftReadyForReview: ((String, CTOVoiceReviewMode) -> Void)?
     /// Intent-aware review callback used by CTO views to display a Goal badge while editing the draft.
     public var onIntentDraftReadyForReview: ((String, CTOVoiceReviewMode, CTOVoiceDictationIntent) -> Void)?
+    /// Fired when the user explicitly cancels an active recording, in-flight transcription, or pending draft (e.g. via Escape).
+    public var onDictationCancelled: (() -> Void)?
     /// Project names, worker names and SSH machines, to recognize them inside French sentences.
     public var dynamicVocabularyTerms: [String] = []
 
@@ -156,6 +158,8 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     var transcriptionForTesting: ((@escaping (String) -> Void) -> Void)?
     /// Changes when the voice mode stops, so results that arrive later are ignored.
     private var session = 0
+    /// Incremented whenever the user cancels an active dictation/transcription so late STT callbacks are dropped.
+    private var dictationGeneration = 0
     private var localKeyMonitor: Any?
     private var globalKeyMonitor: Any?
 
@@ -552,7 +556,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
 
     private func refreshKeyMonitors() {
         removeKeyMonitors()
-        guard phase.isActive, preferences.triggerMode == .pushToTalk || preferences.goalPushToTalkKey != nil else { return }
+        guard phase.isActive else { return }
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp]
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             self?.handlePushToTalkKeyEvent(event) == true ? nil : event
@@ -579,14 +583,47 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         }
     }
 
+    /// Whether a recording, release tail, transcription, or unconfirmed draft can currently be cancelled.
+    public var hasCancellableDictation: Bool {
+        gesture.isRecording
+            || lock.withLock { recording != nil }
+            || transcriptionsInProgress > 0
+            || hasDraftInReview
+    }
+
+    /// Immediately cancels any ongoing dictation (hold, locked, release tail, transcription, or pending draft).
+    /// Returns `true` if something was active and cancelled.
+    @discardableResult
+    public func cancelActiveDictation() -> Bool {
+        guard hasCancellableDictation else { return false }
+        dictationGeneration += 1
+        gesture.reset()
+        activeGestureIntent = nil
+        pendingGestureIntent = .standard
+        discardRecording()
+        transcriptionsInProgress = 0
+        goalTranscriptionsInProgress = 0
+        activeDictationIntent = .standard
+        onLiveTranscriptChanged?("")
+        onDictationCancelled?()
+        refreshIdlePhase()
+        return true
+    }
+
     /// Returns whether the event belongs to the voice mode and must not reach the focused view.
     @discardableResult
     func handlePushToTalkKeyEvent(_ event: NSEvent) -> Bool {
-        let standardBinding: CTOVoiceKeyBinding? = preferences.triggerMode == .pushToTalk ? preferences.pushToTalkKey : nil
-        let goalBinding = preferences.goalPushToTalkKey
-        guard phase.isActive, standardBinding != nil || goalBinding != nil, !isSuspendingHotkeys else { return false }
+        guard phase.isActive, !isSuspendingHotkeys else { return false }
         // The user is correcting a draft, maybe the one of another tab: keys are for typing.
         if NSApp.keyWindow is CTOVoiceFloatingPanel, !gesture.isRecording { return false }
+
+        if event.type == .keyDown, event.keyCode == 53 {
+            return cancelActiveDictation()
+        }
+
+        let standardBinding: CTOVoiceKeyBinding? = preferences.triggerMode == .pushToTalk ? preferences.pushToTalkKey : nil
+        let goalBinding = preferences.goalPushToTalkKey
+        guard standardBinding != nil || goalBinding != nil else { return false }
 
         switch event.type {
         case .flagsChanged:
@@ -620,11 +657,6 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             return false // never swallow modifiers
 
         case .keyDown:
-            if event.keyCode == 53, gesture.isHolding {
-                perform(gesture.interruptPress())
-                if !gesture.isRecording { activeGestureIntent = nil }
-                return true
-            }
             // Check explicit key-combination bindings before interrupting a modifier-only hold
             // so e.g. `⌥ G` (Goal) cleanly takes over if `Option droite` (standard) started first.
             if let goalBinding,
@@ -721,10 +753,11 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             + Double(utterance.samples.count / Self.sampleRate) / 5
         refreshIdlePhase()
         let current = session
+        let generation = dictationGeneration
         let intent = utterance.intent
         transcribe(utterance) { [weak self] text in
-            guard let self, self.session == current else { return }
-            self.transcriptionsInProgress -= 1
+            guard let self, self.session == current, self.dictationGeneration == generation else { return }
+            self.transcriptionsInProgress = max(0, self.transcriptionsInProgress - 1)
             if intent == .goal {
                 self.goalTranscriptionsInProgress = max(0, self.goalTranscriptionsInProgress - 1)
             }

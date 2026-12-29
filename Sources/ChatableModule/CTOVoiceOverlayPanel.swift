@@ -38,14 +38,15 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     let goalBadge = CTOVoiceGoalBadgeView(frame: .zero)
     let textArea = CTOVoiceOverlayTextArea(frame: .zero)
     private let backdrop = CTOVoiceOverlayBackdrop(frame: .zero)
+    private let countdownTrack = NSView()
     private let countdownLine = NSView()
 
     private let workersLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", symbolSize: 11)
     private let openCTOButton = WorkspaceButton(symbol: "arrow.up.forward.square", help: "Ouvrir l’onglet CTO", symbolSize: 11)
     private let hideButton = WorkspaceButton(symbol: "xmark", help: "Masquer l’overlay flottant", symbolSize: 10)
-    private let cancelDraftButton = WorkspaceButton(symbol: "xmark", help: "Annuler (Échap)", symbolSize: 10)
-    private let sendDraftButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", emphasized: true, symbolSize: 11)
+    let cancelDraftButton = WorkspaceButton(symbol: "xmark", help: "Annuler (Échap)", title: "Annuler", symbolSize: 9.5)
+    let sendDraftButton = WorkspaceButton(symbol: "arrow.up", help: "Envoyer (↩)", emphasized: true, symbolSize: 11)
 
     private(set) var content: CTOVoiceOverlayContent = .none
     private var layout = CTOVoiceOverlayLayout()
@@ -61,13 +62,15 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private var isApplyingFrame = false
     private var moveObserver: NSObjectProtocol?
 
+    public static let defaultGraceDuration: TimeInterval = 1.2
+
     private var graceTimer: Timer?
     private var graceDeadline: Date? {
         didSet {
             if (oldValue == nil) != (graceDeadline == nil) { onCountdownChanged?(graceDeadline != nil) }
         }
     }
-    private var graceTotalDuration: TimeInterval = 2.5
+    private var graceTotalDuration: TimeInterval = defaultGraceDuration
 
     private static let anchorDefaultsKey = "termia.cto.voice.overlayAnchor"
     /// Bottom-left corner of the former 520 pt wide overlay.
@@ -159,7 +162,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     public func presentEditableDraft(
         _ text: String,
         mode: CTOVoiceReviewMode,
-        graceDuration: TimeInterval = 2.5,
+        graceDuration: TimeInterval = CTOVoiceOverlayController.defaultGraceDuration,
         intent: CTOVoiceDictationIntent = .standard
     ) {
         cancelGraceTimer()
@@ -174,7 +177,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         textArea.text = text
 
         if mode == .autoGrace {
-            graceTotalDuration = max(0.8, graceDuration)
+            graceTotalDuration = max(0.15, graceDuration)
             graceDeadline = Date().addingTimeInterval(graceTotalDuration)
             graceTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 self?.tickGraceCountdown()
@@ -188,7 +191,8 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     }
 
     public func updateAssistantResponse(_ text: String, isStreaming: Bool) {
-        response = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        response = KanbanMarkdownRenderer.strippingInternalGoalComments(from: text)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         relayout()
     }
 
@@ -222,6 +226,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     public func refreshThemeColors() {
         backdrop.refreshTransparency()
         goalBadge.refreshAppearance()
+        WorkspaceTheme.fill(countdownTrack, color: WorkspaceTheme.accent.withAlphaComponent(0.18))
         WorkspaceTheme.fill(countdownLine, color: WorkspaceTheme.accent)
     }
 
@@ -283,10 +288,19 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         textArea.textView.onClickToEdit = { [weak self] in self?.beginKeyboardEdit() }
         backdrop.addSubview(textArea)
 
+        countdownTrack.wantsLayer = true
+        countdownTrack.layer?.cornerRadius = 1
+        countdownTrack.isHidden = true
+        backdrop.addSubview(countdownTrack)
+
         countdownLine.wantsLayer = true
         countdownLine.layer?.cornerRadius = 1
         countdownLine.isHidden = true
         backdrop.addSubview(countdownLine)
+
+        cancelDraftButton.font = WorkspaceTheme.ui(11, weight: .medium)
+        cancelDraftButton.setAccessibilityIdentifier("chatable.voice.overlay.cancelDraft")
+        sendDraftButton.setAccessibilityIdentifier("chatable.voice.overlay.sendDraft")
 
         let actions: [(WorkspaceButton, Selector)] = [
             (interruptButton, #selector(interruptTapped)), (openCTOButton, #selector(openCTOTapped)),
@@ -381,9 +395,16 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         let rowHeight = CTOVoiceOverlayLayout().size.height
         var x = start
         for view in shown {
-            let size = view === workersLabel ? view.fittingSize : NSSize(width: 24, height: 22)
+            let size: NSSize
+            if view === workersLabel {
+                size = view.fittingSize
+            } else if view === cancelDraftButton {
+                size = NSSize(width: ceil(cancelDraftButton.intrinsicContentSize.width) + 2, height: 22)
+            } else {
+                size = NSSize(width: 24, height: 22)
+            }
             view.frame = NSRect(x: x, y: (rowHeight - size.height) / 2, width: size.width, height: size.height)
-            x += size.width + 2
+            x += size.width + 4
         }
         return x - start + 4
     }
@@ -456,13 +477,20 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     /// Thin line under the text, shrinking until the draft is sent.
     private func updateCountdown() {
         guard hasPendingDraft, let deadline = graceDeadline else {
+            countdownTrack.isHidden = true
             countdownLine.isHidden = true
             return
         }
         let fraction = max(0, min(1, deadline.timeIntervalSinceNow / graceTotalDuration))
+        let y = layout.size.height - 4
+        countdownTrack.isHidden = false
+        countdownTrack.frame = NSRect(
+            x: layout.textOriginX, y: y,
+            width: CTOVoiceOverlayLayout.textWidth, height: 2
+        )
         countdownLine.isHidden = false
         countdownLine.frame = NSRect(
-            x: layout.textOriginX, y: layout.size.height - 5,
+            x: layout.textOriginX, y: y,
             width: CTOVoiceOverlayLayout.textWidth * CGFloat(fraction), height: 2
         )
     }
