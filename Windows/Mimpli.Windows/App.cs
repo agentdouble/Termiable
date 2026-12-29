@@ -15,6 +15,9 @@ internal static class App
         if (arguments.Length >= 1 && arguments[0] == "--verify-terminal-render")
             return Terminal.TerminalSelfTest.Run();
 
+        if (arguments.Length >= 1 && arguments[0] == "--verify-cto-conversation")
+            return Cto.CtoSelfTest.Run();
+
         if (arguments.Length >= 2 && arguments[0] == "--capture-preview")
             return WindowPreviews.Capture(arguments[1]);
 

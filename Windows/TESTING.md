@@ -54,6 +54,10 @@ Avec un microphone : cliquer sur le microphone du CTO ou `Ctrl+Maj+M`, parler, v
 
 `scripts\install-windows.ps1` installe le build pour l’utilisateur courant dans `%LOCALAPPDATA%\Programs\Termiable`, met à jour les raccourcis et prépare la carte graphique. Il demande à Termiable de se fermer sans jamais l’arrêter de force, et garde la version remplacée dans `Termiable.previous`.
 
+## Conversation avec CTO
+
+`Mimpli.exe --verify-cto-conversation` ouvre la vraie fenêtre sur un profil jetable et parle au CTO par son compositeur : message tapé, texte dicté, puis arrêt suivi d’un nouvel envoi. Un faux agent répond, sans réseau ni compte. `build-windows.ps1 -Smoke` lance cette vérification, qui fonctionne aussi par SSH.
+
 ## Couverture de la suite automatique (`Mimpli.Smoke`)
 
 Le parcours `-DesktopSmoke` démarre une instance isolée (`--data`) et valide de bout en bout :

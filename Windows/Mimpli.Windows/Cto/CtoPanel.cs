@@ -297,6 +297,8 @@ internal sealed partial class CtoPanel : IDisposable
     {
         if (message.Role == ChatableMessageRole.User)
             return UserBubble(message.Text);
+        if (message == streamingMessage)
+            return LiveAnswer(message);
 
         var container = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
         container.Children.Add(new MarkdownView(message.Text, openLink));
@@ -307,6 +309,23 @@ internal sealed partial class CtoPanel : IDisposable
             error.TextWrapping = TextWrapping.Wrap;
             container.Children.Add(error);
         }
+        return container;
+    }
+
+    /// <summary>An answer still being written, with what the agent is doing under it.</summary>
+    private StackPanel LiveAnswer(ChatableMessage message)
+    {
+        var container = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
+        streamingMarkdownView = new MarkdownView(message.Text, openLink);
+        container.Children.Add(streamingMarkdownView);
+        var activityRow = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var spinner = Ui.SignView(ActivitySign.Working, 14);
+        spinner.Margin = new Thickness(0, 0, 8, 0);
+        activityRow.Children.Add(spinner);
+        streamingActivityText = Ui.Label("Réflexion…", size: 12.5, muted: true);
+        streamingActivityText.TextTrimming = TextTrimming.CharacterEllipsis;
+        activityRow.Children.Add(streamingActivityText);
+        container.Children.Add(activityRow);
         return container;
     }
 
@@ -371,21 +390,6 @@ internal sealed partial class CtoPanel : IDisposable
         chatableStore.SaveTranscript(cto.TabId, transcript);
 
         RenderTranscript();
-
-        // The last answer is still being written: show it live, with what the agent is doing under it.
-        var liveHost = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
-        streamingMarkdownView = new MarkdownView(null, openLink);
-        liveHost.Children.Add(streamingMarkdownView);
-        var activityRow = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
-        var spinner = Ui.SignView(ActivitySign.Working, 14);
-        spinner.Margin = new Thickness(0, 0, 8, 0);
-        activityRow.Children.Add(spinner);
-        streamingActivityText = Ui.Label("Réflexion…", size: 12.5, muted: true);
-        streamingActivityText.TextTrimming = TextTrimming.CharacterEllipsis;
-        activityRow.Children.Add(streamingActivityText);
-        liveHost.Children.Add(activityRow);
-        if (transcriptStack.Children.Count > 0)
-            transcriptStack.Children[^1] = liveHost;
 
         ShowTurnRunning(true);
 
@@ -462,12 +466,16 @@ internal sealed partial class CtoPanel : IDisposable
                 _ = owner.Dispatcher.InvokeAsync(() =>
                 {
                     if (disposed) return;
-                    streamThrottle.Stop();
-                    activeTurn = null;
-                    streamingMessage = null;
-                    streamingMarkdownView = null;
-                    streamingActivityText = null;
-                    ShowTurnRunning(false);
+                    // A stopped turn may end after the next one started: leave that one alone.
+                    if (streamingMessage == assistantMsg)
+                    {
+                        streamThrottle.Stop();
+                        activeTurn = null;
+                        streamingMessage = null;
+                        streamingMarkdownView = null;
+                        streamingActivityText = null;
+                        ShowTurnRunning(false);
+                    }
 
                     switch (outcome)
                     {

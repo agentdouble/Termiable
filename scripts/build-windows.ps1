@@ -155,12 +155,14 @@ try {
         & (Join-Path $smokeOutput 'Mimpli.Smoke.exe') @testArguments
         if ($LASTEXITCODE -ne 0) { throw 'Termiable Windows smoke suite failed.' }
 
-        $verifyLog = Join-Path $smokeOutput 'verify-terminal-render.log'
-        $verifyErr = Join-Path $smokeOutput 'verify-terminal-render.err'
-        $verifyProc = Start-Process -FilePath $app -ArgumentList '--verify-terminal-render' -Wait -PassThru -RedirectStandardOutput $verifyLog -RedirectStandardError $verifyErr
-        if (Test-Path -LiteralPath $verifyLog) { Get-Content -LiteralPath $verifyLog | Write-Host }
-        if (Test-Path -LiteralPath $verifyErr) { Get-Content -LiteralPath $verifyErr | Write-Host }
-        if ($verifyProc.ExitCode -ne 0) { throw "Termiable Windows terminal render self-test failed with exit code $($verifyProc.ExitCode)." }
+        foreach ($verification in 'verify-terminal-render', 'verify-cto-conversation') {
+            $verifyLog = Join-Path $smokeOutput "$verification.log"
+            $verifyErr = Join-Path $smokeOutput "$verification.err"
+            $verifyProc = Start-Process -FilePath $app -ArgumentList "--$verification" -Wait -PassThru -RedirectStandardOutput $verifyLog -RedirectStandardError $verifyErr
+            if (Test-Path -LiteralPath $verifyLog) { Get-Content -LiteralPath $verifyLog -Encoding UTF8 | Write-Host }
+            if (Test-Path -LiteralPath $verifyErr) { Get-Content -LiteralPath $verifyErr -Encoding UTF8 | Write-Host }
+            if ($verifyProc.ExitCode -ne 0) { throw "Termiable Windows self-test $verification failed with exit code $($verifyProc.ExitCode)." }
+        }
     }
 
     if ($Run) { Start-Process -FilePath $app }

@@ -95,7 +95,7 @@ internal sealed partial class CtoPanel
             dictationBar.ShowLevel(i % 60 > 44 ? 0.03 : Math.Abs(Math.Sin(i * 0.9) * Math.Sin(i * 0.13)) * 0.9 + 0.08);
     }
 
-    private void InsertDictation(string words)
+    internal void InsertDictation(string words)
     {
         var (text, caret) = VoiceText.Insert(composer.Text, composer.SelectionStart, composer.SelectionLength, words);
         composer.Text = text;
