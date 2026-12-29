@@ -179,6 +179,30 @@ final class CTOProjectMentionAutocompleteTests: XCTestCase {
         XCTAssertEqual(view.inlineMenu.items.map(\.title), ["termia", "brefgo"])
     }
 
+    @MainActor
+    func testRefreshAppearanceAfterDismissDoesNotCrash() {
+        let radis = SSHConnection(name: "radis", host: "radis.local", user: "radis")
+        let targets = [
+            CTOScopeTarget(label: "termia", directory: "/Users/jeremy/Projets/termia"),
+            CTOScopeTarget(label: "radis:formable", directory: "/Users/radis/Projets/formable", connectionID: radis.id, connectionName: radis.name),
+        ]
+        let (view, _) = makeCTOView(targets: targets, connections: [radis])
+
+        view.inputView.string = "@"
+        view.inputView.setSelectedRange(NSRange(location: 1, length: 0))
+        view.refreshAutocomplete()
+        XCTAssertFalse(view.inlineMenu.isHidden)
+        XCTAssertEqual(view.inlineMenu.items.count, 2)
+
+        view.inlineMenu.dismiss()
+        XCTAssertTrue(view.inlineMenu.isHidden)
+        XCTAssertTrue(view.inlineMenu.items.isEmpty)
+
+        // Previously trapped with Index out of range when system appearance or worker machine colors refreshed after dismiss().
+        view.inlineMenu.refreshAppearance()
+        view.refreshWorkerMachineColors()
+    }
+
     /// Generates Day & Night PNG screenshots of the CTO composer with the `@` project mention menu open
     /// when `CTO_SNAPSHOT_DIR` is set.
     @MainActor

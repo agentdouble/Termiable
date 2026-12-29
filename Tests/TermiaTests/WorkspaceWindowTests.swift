@@ -487,4 +487,70 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertGreaterThan(ctoRect.minY, localRect.maxY, "CTO button should appear above the local machine button")
         XCTAssertEqual(ctoRect.midX, localRect.midX, accuracy: 0.5, "CTO and local machine buttons should be horizontally aligned")
     }
+
+    @MainActor
+    func testClosingWindowClosesNormallyAndReopensCleanly() throws {
+        _ = NSApplication.shared
+        let suite = "Termish.WindowCloseTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let controller = WorkspaceWindow(settings: TermiaSettings(defaults: defaults))
+        let window = try XCTUnwrap(controller.window)
+        window.alphaValue = 0
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        controller.showWindow(nil)
+        defer { window.orderOut(nil) }
+
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(window.isReleasedWhenClosed)
+        XCTAssertTrue(controller.windowShouldClose(window))
+
+        window.performClose(nil)
+        XCTAssertFalse(window.isVisible)
+
+        // Dock reopen path calls showWindow(nil) on the retained WorkspaceWindow.
+        controller.showWindow(nil)
+        XCTAssertTrue(window.isVisible)
+    }
+
+    @MainActor
+    func testClosingFullScreenWindowExitsFullScreenBeforeClosing() throws {
+        _ = NSApplication.shared
+        let suite = "Termish.WindowFullScreenCloseTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let controller = WorkspaceWindow(settings: TermiaSettings(defaults: defaults))
+        let window = try XCTUnwrap(controller.window)
+        window.alphaValue = 0
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        controller.showWindow(nil)
+        defer { window.orderOut(nil) }
+
+        var simulatedFullScreen = true
+        var exitFullScreenCalls = 0
+        controller.isWindowFullScreenForTesting = { _ in simulatedFullScreen }
+        controller.exitFullScreenForTesting = { _ in exitFullScreenCalls += 1 }
+
+        // Clicking red close while in fullscreen must exit fullscreen first instead of calling orderOut directly.
+        XCTAssertFalse(controller.windowShouldClose(window))
+        XCTAssertEqual(exitFullScreenCalls, 1)
+        XCTAssertTrue(window.isVisible, "Window must remain visible until fullscreen exit completes to avoid a black space")
+
+        // A second close click while exiting fullscreen must not re-toggle fullscreen.
+        XCTAssertFalse(controller.windowShouldClose(window))
+        XCTAssertEqual(exitFullScreenCalls, 1)
+
+        // Once macOS finishes exiting fullscreen, the window closes cleanly.
+        simulatedFullScreen = false
+        controller.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification, object: window))
+        XCTAssertFalse(window.isVisible)
+
+        // Reopening from the Dock restores the window cleanly.
+        controller.showWindow(nil)
+        XCTAssertTrue(window.isVisible)
+    }
 }

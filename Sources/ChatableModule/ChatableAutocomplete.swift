@@ -582,8 +582,8 @@ public final class ChatableInlineMenuView: NSView {
     public func refreshAppearance() {
         WorkspaceTheme.fill(self, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(self, color: WorkspaceTheme.border)
-        for (idx, row) in rowViews.enumerated() {
-            if case .project(let project) = items[idx] {
+        for (item, row) in zip(items, rowViews) {
+            if case .project(let project) = item {
                 row.updateMachineAccent(resolvedMachineColor(for: project))
             }
             row.refreshAppearance()
@@ -638,6 +638,12 @@ public final class ChatableInlineMenuView: NSView {
 
     public func dismiss() {
         items = []
+        highlightedIndex = 0
+        for view in stack.arrangedSubviews {
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        rowViews.removeAll(keepingCapacity: true)
         isHidden = true
     }
 

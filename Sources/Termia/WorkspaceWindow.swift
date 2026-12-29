@@ -2,6 +2,10 @@ import AppKit
 
 final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     let workspace: WorkspaceController
+    private var pendingCloseAfterFullScreenExit = false
+    /// Test hooks for verifying fullscreen exit behavior without triggering a real Mission Control animation.
+    var isWindowFullScreenForTesting: ((NSWindow) -> Bool)?
+    var exitFullScreenForTesting: ((NSWindow) -> Void)?
 
     init(settings: TermiaSettings) {
         workspace = WorkspaceController(settings: settings)
@@ -24,12 +28,40 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { nil }
 
+    override func showWindow(_ sender: Any?) {
+        pendingCloseAfterFullScreenExit = false
+        super.showWindow(sender)
+    }
+
     func windowDidResignKey(_ notification: Notification) {
         workspace.cancelShortcutRecording()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender.orderOut(nil)
-        return false
+        let isFullScreen = isWindowFullScreenForTesting?(sender) ?? sender.styleMask.contains(.fullScreen)
+        if isFullScreen {
+            if !pendingCloseAfterFullScreenExit {
+                pendingCloseAfterFullScreenExit = true
+                if let exitFullScreenForTesting {
+                    exitFullScreenForTesting(sender)
+                } else {
+                    sender.toggleFullScreen(nil)
+                }
+            }
+            return false
+        }
+        return true
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard pendingCloseAfterFullScreenExit else { return }
+        pendingCloseAfterFullScreenExit = false
+        (notification.object as? NSWindow ?? window)?.close()
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        guard pendingCloseAfterFullScreenExit else { return }
+        pendingCloseAfterFullScreenExit = false
+        window.close()
     }
 }
