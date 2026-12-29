@@ -139,6 +139,8 @@ internal sealed partial class CtoPanel
             queueSave();
         });
         settingsFlyout = Ui.Flyout(settingsPill, settingsView.View, CtoSettingsView.Width);
+        // Under the right end of the pill: to its right, the window stops.
+        settingsFlyout.HorizontalOffset = settingsPill.ActualWidth - CtoSettingsView.Width;
         settingsFlyout.Closed += (_, _) => settingsView = null;
         settingsFlyout.IsOpen = true;
     }
