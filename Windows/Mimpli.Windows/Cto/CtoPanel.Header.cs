@@ -125,7 +125,8 @@ internal sealed partial class CtoPanel
             moreButton,
             briefing,
             new Separator(),
-            Ui.Item("Nouvelle conversation", ResetConversation));
+            Ui.Item("Nouvelle conversation", ResetConversation),
+            HistoryMenu());
     }
 
     private void ShowSettingsFlyout()
@@ -143,7 +144,11 @@ internal sealed partial class CtoPanel
         settingsFlyout.HorizontalOffset = settingsPill.ActualWidth - CtoSettingsView.Width;
         settingsFlyout.Closed += (_, _) => settingsView = null;
         settingsFlyout.IsOpen = true;
+        SettingsOpened++;
     }
+
+    /// <summary>How many times the settings were opened: they close by themselves when the window is not active.</summary>
+    internal int SettingsOpened { get; private set; }
 
     internal FrameworkElement PreviewSettings()
     {

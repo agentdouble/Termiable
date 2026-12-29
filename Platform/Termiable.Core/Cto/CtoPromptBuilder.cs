@@ -120,6 +120,20 @@ public static class CtoPromptBuilder
         L’utilisateur a activé le mode détaillé : aucune limite de longueur n’est imposée. Tu peux développer librement ta réponse, détailler ton raisonnement et apporter toutes les explications utiles.
         """;
 
+    public const string GoalModeDirective = """
+        [Mode Goal actif]
+        L’utilisateur a activé le mode Goal : cette demande exige un pilotage approfondi jusqu’à atteinte complète de tous les critères.
+        1. Critères de validation : définis dès le départ des critères de validation concrets, observables et vérifiables qui intègrent explicitement ceux de l’utilisateur ainsi que les contrôles techniques pertinents (compilation, tests, non-régression, rendu ou comportement réel).
+        2. Délégation approfondie aux workers : lance les workers en mode exigeant en inscrivant explicitement dans leur prompt l’objectif, la liste complète des critères de validation, la boucle de vérification complète (implémentation, tests, vérifications réelles) et les preuves attendues (commandes, sorties, liens et/ou captures).
+        3. Boucle de vérification jusqu’à validation : à chaque retour d’un worker, contrôle rigoureusement chaque critère. Tant qu’un critère reste non atteint, non prouvé ou en échec, reprends le worker existant (`cto_worker_send`) ou lance la correction nécessaire sans conclure prématurément.
+        4. Clôture : ne conclus que lorsque tous les critères sont atteints et prouvés (ou signale clairement un blocage réel impossible à lever sans l’utilisateur).
+        """;
+
+    public const string GoalWorkerCompletionReminder = """
+        [Mode Goal actif]
+        Évalue chaque critère de validation établi pour l’objectif en cours avec des preuves concrètes. Tant qu’un critère n’est pas atteint ou vérifié, reprends le worker (`cto_worker_send`) pour corriger et revérifier avant de conclure.
+        """;
+
     public const string WorkerDisclosureRule =
         "Ne précise pas à l’utilisateur quel agent, quel modèle ni quel niveau d’effort tu as utilisé pour lancer un worker : l’interface l’affiche déjà sur la carte du worker. Ne le mentionne que si l’utilisateur le demande explicitement.";
 
@@ -137,12 +151,13 @@ public static class CtoPromptBuilder
         CtoPeekabooStatus? peekabooStatus,
         CtoWorkerSettings workerSettings,
         ChatableAgentKind orchestrator,
-        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null)
+        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
+        bool goalMode = false)
     {
         var sb = new StringBuilder();
         if (includeFullInstructions)
         {
-            sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator, snapshots));
+            sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator, snapshots, goalMode));
             sb.AppendLine();
             sb.AppendLine("[Message utilisateur]");
             sb.Append(userPrompt);
@@ -151,6 +166,11 @@ public static class CtoPromptBuilder
 
         sb.AppendLine(detailedReplies ? DetailedReplyDirective : ShortReplyDirective);
         sb.AppendLine();
+        if (goalMode)
+        {
+            sb.AppendLine(GoalModeDirective);
+            sb.AppendLine();
+        }
         sb.AppendLine($"[Consigne] {WorkerDisclosureRule}");
         sb.AppendLine(WorkerVerificationProofRule);
 
@@ -191,12 +211,18 @@ public static class CtoPromptBuilder
         CtoPeekabooStatus? peekabooStatus,
         CtoWorkerSettings workerSettings,
         ChatableAgentKind orchestrator,
-        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null)
+        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
+        bool goalMode = false)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Tu es le CTO orchestrateur de Termiable (Windows / WSL / SSH).");
         sb.AppendLine(detailedReplies ? DetailedReplyDirective : ShortReplyDirective);
         sb.AppendLine();
+        if (goalMode)
+        {
+            sb.AppendLine(GoalModeDirective);
+            sb.AppendLine();
+        }
         sb.AppendLine(WorkerDisclosureRule);
         sb.AppendLine(WorkerVerificationProofRule);
         sb.AppendLine();
@@ -230,6 +256,58 @@ public static class CtoPromptBuilder
         }
 
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>Hands the reports of finished workers back to CTO, so that it checks its criteria and goes on.</summary>
+    public static string BuildGoalWorkerReport(
+        IReadOnlyList<CtoWorkerRecord> finished,
+        IReadOnlyList<CtoWorkerRecord> workers,
+        Guid tabId,
+        bool detailedReplies,
+        CtoWorkerSettings workerSettings,
+        ChatableAgentKind orchestrator,
+        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null)
+    {
+        const int reportLimit = 4000;
+        var running = workers.Where(static worker => worker.Status == CtoWorkerStatus.Running).ToArray();
+        var sb = new StringBuilder();
+        sb.AppendLine($"[Événement CTO — Fin d’exécution d’agent(s) (tab_id={tabId:D})]");
+        sb.AppendLine(running.Length == 0
+            ? "Aucun autre agent en cours."
+            : $"{running.Length} autre(s) agent(s) encore en cours : {string.Join(", ", running.Select(static worker => $"{worker.Name} ({worker.Id:D})"))}");
+
+        foreach (var worker in finished)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"### {worker.Name}");
+            sb.AppendLine($"- worker_id: `{worker.Id:D}`");
+            sb.AppendLine($"- dossier: `{worker.EffectiveDirectory}` | statut: `{worker.Status.ToString().ToLowerInvariant()}`");
+            if (!string.IsNullOrWhiteSpace(worker.WorktreeBranch))
+                sb.AppendLine($"- worktree Git: `{worker.WorktreeBranch}`");
+            if (!string.IsNullOrWhiteSpace(worker.LastError))
+                sb.AppendLine($"- erreur: {worker.LastError}");
+            if (worker.TestLinks.Count > 0)
+                sb.AppendLine($"- liens de test : {string.Join(", ", worker.TestLinks.Select(static link => $"[{link.Title}]({link.Target})"))}");
+            if (worker.Screenshots.Count > 0)
+                sb.AppendLine($"- captures : {string.Join(", ", worker.Screenshots.Select(static shot => $"`{shot.Path}`"))}");
+            var report = worker.LastSummary.Trim();
+            sb.AppendLine(report.Length == 0
+                ? "Résultat : (aucune sortie texte)"
+                : $"Résultat :\n{(report.Length > reportLimit ? report[..reportLimit] + "\n… [utilise `cto_worker_read` pour la suite]" : report)}");
+        }
+
+        if (BuildWorkerSettingsDirective(workerSettings, orchestrator, snapshots) is { } directive)
+        {
+            sb.AppendLine();
+            sb.AppendLine(directive);
+        }
+        sb.AppendLine();
+        sb.AppendLine(detailedReplies ? DetailedReplyDirective : ShortReplyDirective);
+        sb.AppendLine();
+        sb.AppendLine(GoalWorkerCompletionReminder);
+        sb.AppendLine();
+        sb.Append("Transmets un compte-rendu à l’utilisateur en relayant les liens cliquables et/ou captures fournis pour tester le résultat. Ne relance un agent que si une étape suivante ou une correction est nécessaire pour finir la demande en cours.");
+        return sb.ToString();
     }
 
     /// <summary>Explains the worker settings to the orchestrator; <c>null</c> when CTO is left free to choose.</summary>

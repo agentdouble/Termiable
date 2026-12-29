@@ -44,7 +44,8 @@ internal static class CtoSelfTest
             store.Save(new WorkspaceState
             {
                 Cto = new CtoState { AgentKind = ChatableAgentKind.Codex, EnabledProjectIds = [project.Id] },
-                Projects = [project],
+                Projects = [project, .. CtoCommandsSelfTest.Projects],
+                Connections = [.. CtoCommandsSelfTest.Connections],
                 Preferences = new Preferences { GlobalDictation = new GlobalDictationPreferences { Shortcut = TestShortcut } }
             });
             var window = new MainWindow(store, StandInVoice.Saying(Spoken), CtoSampleCatalog.Create())
@@ -67,6 +68,7 @@ internal static class CtoSelfTest
                 VerifyDictatedMessage(window, agent);
                 VerifyMessageAfterStop(window, agent);
                 VerifyGlobalDictation(window, store, agent);
+                CtoCommandsSelfTest.Verify(window, store, agent);
                 CtoSettingsSelfTest.Verify(window, store, agent);
             }
             finally
@@ -76,6 +78,7 @@ internal static class CtoSelfTest
                 app.Shutdown();
             }
             Console.WriteLine("CTO conversation (typed, dictated, sent again after a stop, spoken from another application) passed");
+            Console.WriteLine("CTO commands (@project, /new, /clear, /history, /plan, /goal, /model, /effort, /terminal, /help) passed");
             Console.WriteLine("CTO settings (AGY, Claude, Codex and back: lists, default model, effort, saved, launched) passed");
             return 0;
         }
@@ -210,7 +213,7 @@ internal static class CtoSelfTest
     }
 
     /// <summary>What CTO was asked, as saved on disk.</summary>
-    private static string[] Asked(WorkspaceStore store) =>
+    internal static string[] Asked(WorkspaceStore store) =>
         new ChatableStore(store.DirectoryPath).LoadTranscript(store.Load().Cto.TabId).Messages
             .Where(static message => message.Role == ChatableMessageRole.User)
             .Select(static message => message.Text)
@@ -231,10 +234,12 @@ internal static class CtoSelfTest
         Until(() => Find<Button>(window, IsNamed(Send)) is not null, "The composer did not become available again.");
     }
 
-    private static TextBox Composer(MainWindow window) =>
+    internal static bool Shows(MainWindow window, string text) => Find<TextBlock>(window, block => block.Text == text) is not null;
+
+    internal static TextBox Composer(MainWindow window) =>
         Find<TextBox>(window, static box => box.AcceptsReturn) ?? throw new InvalidOperationException("The composer is missing.");
 
-    private static string[] Answers(MainWindow window) =>
+    internal static string[] Answers(MainWindow window) =>
         All<MarkdownView>(window).Select(static view => view.MarkdownText).ToArray();
 
     private static void Click(MainWindow window, string name)
@@ -250,7 +255,7 @@ internal static class CtoSelfTest
     private static T? Find<T>(DependencyObject root, Func<T, bool> matches) where T : UIElement =>
         All<T>(root).FirstOrDefault(matches);
 
-    private static IEnumerable<T> All<T>(DependencyObject root) where T : UIElement
+    internal static IEnumerable<T> All<T>(DependencyObject root) where T : UIElement
     {
         if (root is T { IsVisible: true } match)
             yield return match;
@@ -304,8 +309,10 @@ internal static class CtoSelfTest
             File.WriteAllText(Path.Combine(folder, "codex.cmd"), """
                 @echo off
                 >"%~dp0codex.args" echo(%*
+                if "%~1"=="resume" exit /b
                 set "MINE=%~dp0reply-%RANDOM%%RANDOM%.jsonl"
                 copy /y "%~dp0reply.jsonl" "%MINE%" >nul
+                "%SystemRoot%\System32\findstr.exe" "^" >"%~dp0codex.prompt"
                 "%SystemRoot%\System32\ping.exe" -n 3 127.0.0.1 >nul
                 type "%MINE%"
                 """.ReplaceLineEndings("\r\n") + "\r\n", Encoding.ASCII);
@@ -325,6 +332,19 @@ internal static class CtoSelfTest
                 return text.Contains('\n');
             }, $"{kind} was not started.");
             return text;
+        }
+
+        /// <summary>What <c>codex</c> was last asked, once it holds <paramref name="text"/>.</summary>
+        internal string Prompt(string text)
+        {
+            var prompt = "";
+            Until(() =>
+            {
+                try { prompt = File.ReadAllText(Path.Combine(folder, "codex.prompt")); }
+                catch (IOException) { }
+                return prompt.Contains(text, StringComparison.Ordinal);
+            }, $"codex was not asked « {text} ».");
+            return prompt;
         }
 
         private string ArgumentsOf(ChatableAgentKind kind) => Path.Combine(folder, kind.ToWireName() + ".args");

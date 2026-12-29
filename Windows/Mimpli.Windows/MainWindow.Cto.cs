@@ -87,7 +87,17 @@ internal sealed partial class MainWindow
             machineColor: MachineColor,
             queueSave: QueueSave,
             openLink: OpenCtoProofLink,
-            dictationClient: dictation.NewClient());
+            dictationClient: dictation.NewClient(),
+            resumeInTerminal: ResumeCtoInTerminal);
+    }
+
+    private void ResumeCtoInTerminal(ChatableAgentKind agent, string conversationId, ExecutionLocation location)
+    {
+        SwitchView(WorkspaceViewKind.Projects);
+        var session = AddSession(location, requestedName: "CTO");
+        var pane = Pane(session, session.ActiveTab, session.ActiveTab.ActivePane);
+        _ = SendCommandWhenRunningAsync(
+            pane, ChatableAgentClient.BuildResumeTerminalCommand(agent.ToWireName(), conversationId, location));
     }
 
     private CtoSidebarPanel EnsureCtoSidebarPanel()

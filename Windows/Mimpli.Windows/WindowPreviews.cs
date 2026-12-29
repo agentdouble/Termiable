@@ -97,6 +97,12 @@ internal static class WindowPreviews
                     window.PreviewCtoConversation(SampleConversation());
                     Save("cto-conversation");
 
+                    window.PreviewCtoComposer("Vérifie les tests sur @");
+                    Save("cto-projects");
+                    window.PreviewCtoComposer("/");
+                    Save("cto-commands");
+                    window.PreviewCtoComposer("");
+
                     window.PreviewDictation(DictationPhase.Recording);
                     Save("cto-dictation");
                     window.PreviewDictation(DictationPhase.Transcribing);
@@ -296,7 +302,7 @@ internal static class WindowPreviews
                 ```
                 """
         },
-        new() { Text = "Tu peux redémarrer le service." },
+        new() { Text = "/goal Redémarre le service et vérifie qu’il répond." },
         new()
         {
             Role = ChatableMessageRole.Assistant,

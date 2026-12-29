@@ -53,6 +53,15 @@ internal sealed partial class MainWindow
 
     internal FrameworkElement PreviewCtoSettings() => EnsureCtoPanel().PreviewSettings();
 
+    internal int PreviewCtoSettingsOpened => EnsureCtoPanel().SettingsOpened;
+
+    internal IReadOnlyList<System.Windows.Controls.MenuItem> PreviewCtoHistory() => EnsureCtoPanel().HistoryItems();
+
+    internal void PreviewCtoProject(ProjectState project, bool enabled) =>
+        EnsureCtoScope().SetEnabled(state.Projects.Single(candidate => candidate.Id == project.Id), enabled);
+
+    internal void PreviewCtoComposer(string text) => EnsureCtoPanel().PreviewComposer(text);
+
     /// <summary>What CTO does when it asks for a worker without choosing its agent.</summary>
     internal Task<CtoWorkerRecord> PreviewSpawnWorker(string prompt) =>
         EnsureCtoWorkerManager().SpawnWorkerAsync(new CtoWorkerSpawnOptions(prompt));
