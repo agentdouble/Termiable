@@ -13,12 +13,29 @@ extension WorkspaceController {
         if tool == "mimpli_cto_state" {
             return try controlCTOState(args: args)
         }
-        if tool == "mimpli_cto_send" || tool == "mimpli_cto_stop" || tool == "mimpli_cto_project_toggle" {
+        if tool == "mimpli_cto_project_list" {
+            return try controlCTOProjectList(args: args)
+        }
+        if tool == "mimpli_cto_project_search" {
+            return try await controlCTOProjectSearch(args: args)
+        }
+        if tool == "mimpli_cto_send" || tool == "mimpli_cto_stop"
+            || tool == "mimpli_cto_project_toggle" || tool == "mimpli_cto_project_set_enabled" {
             guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
             switch tool {
             case "mimpli_cto_send": return try controlCTOSend(args: args)
             case "mimpli_cto_stop": return try controlCTOStop(args: args)
             default: return try controlCTOProjectToggle(args: args)
+            }
+        }
+        if tool == "mimpli_cto_project_create" || tool == "mimpli_cto_project_add"
+            || tool == "mimpli_cto_project_archive" || tool == "mimpli_cto_project_remove" {
+            try controlCheckWritable()
+            switch tool {
+            case "mimpli_cto_project_create": return try await controlCTOProjectCreate(args: args)
+            case "mimpli_cto_project_add": return try await controlCTOProjectAdd(args: args)
+            case "mimpli_cto_project_archive": return try controlCTOProjectArchive(args: args)
+            default: return try await controlCTOProjectRemove(args: args)
             }
         }
         if tool == "mimpli_cto_worker_list" || tool == "mimpli_cto_worker_read"

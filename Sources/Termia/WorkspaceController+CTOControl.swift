@@ -5,7 +5,7 @@ import MimpliControlCore
 import SpacesModule
 
 extension WorkspaceController {
-    private func resolveRemoteCTOTab(args: [String: Any]) throws -> (UUID, ChatableView) {
+    func resolveRemoteCTOTab(args: [String: Any]) throws -> (UUID, ChatableView) {
         if let tabID = controlID(args, "tab_id") {
             let chatView: ChatableView
             if let existing = chatableViews[tabID] {
@@ -160,11 +160,36 @@ extension WorkspaceController {
         guard canSave else {
             throw ControlFailure("This workspace is read-only.")
         }
+        let (tabID, _) = try resolveRemoteCTOTab(args: args)
         _ = ctoChatView()
         let desiredEnabled = args["enabled"] as? Bool
         let targetID = controlID(args, "target_id")
         let requestedPath = (args["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let requestedConnectionID = controlID(args, "connection_id")
+
+        if let targetID,
+           let archivedProject = document.projects.first(where: { $0.id == targetID && $0.archivedAt != nil }) {
+            if desiredEnabled == false {
+                let sections = ctoProjectSectionsPayload()
+                let enabledCount = ctoEnabledProjectsCount(in: sections)
+                let machine = document.connection(withID: archivedProject.connectionID)?.name ?? MachinePresentation.localName
+                return [
+                    "tab_id": tabID.uuidString,
+                    "target_id": archivedProject.id.uuidString,
+                    "name": archivedProject.name,
+                    "label": document.ctoTarget(for: archivedProject).label,
+                    "path": archivedProject.path,
+                    "machine": machine,
+                    "connection_id": archivedProject.connectionID?.uuidString as Any? ?? NSNull(),
+                    "is_local": archivedProject.connectionID == nil,
+                    "enabled": false,
+                    "archived": true,
+                    "enabled_projects_count": enabledCount,
+                    "project_sections": sections,
+                ]
+            }
+            throw ControlFailure("Le projet « \(archivedProject.name) » est archivé. Restaure-le d’abord avec cto_project_archive (archived: false).")
+        }
 
         let allRows = document.ctoSections.flatMap(\.rows)
         let resolvedTarget: CTOScopeTarget?
@@ -194,27 +219,42 @@ extension WorkspaceController {
 
         let currentlyEnabled = document.cto?.isEnabled(target) == true
         let nextEnabled = desiredEnabled ?? !currentlyEnabled
+        if nextEnabled {
+            detail.cto.sidebar.expandMachine(target.connectionID)
+        }
         if nextEnabled != currentlyEnabled {
             toggleCTOFolder(target)
         }
 
         let sections = ctoProjectSectionsPayload()
-        let enabledCount = sections.reduce(0) { sum, section in
-            let rows = (section["rows"] as? [[String: Any]]) ?? []
-            return sum + rows.filter { ($0["enabled"] as? Bool) == true }.count
-        }
+        let enabledCount = ctoEnabledProjectsCount(in: sections)
+        let machine = target.connectionName ?? MachinePresentation.localName
 
         return [
+            "tab_id": tabID.uuidString,
             "target_id": target.id.uuidString,
+            "name": target.nameWithoutMachine,
             "label": target.label,
             "path": target.directory,
+            "machine": machine,
+            "connection_id": target.connectionID?.uuidString as Any? ?? NSNull(),
+            "is_local": target.connectionID == nil,
             "enabled": document.cto?.isEnabled(target) == true,
+            "archived": false,
             "enabled_projects_count": enabledCount,
             "project_sections": sections,
         ]
     }
 
-    private func ctoProjectSectionsPayload() -> [[String: Any]] {
+    func ctoEnabledProjectsCount(in sections: [[String: Any]]? = nil) -> Int {
+        let source = sections ?? ctoProjectSectionsPayload()
+        return source.reduce(0) { sum, section in
+            let rows = (section["rows"] as? [[String: Any]]) ?? []
+            return sum + rows.filter { ($0["enabled"] as? Bool) == true }.count
+        }
+    }
+
+    func ctoProjectSectionsPayload() -> [[String: Any]] {
         document.ctoSections.map { section in
             [
                 "connection_id": section.connectionID?.uuidString as Any? ?? NSNull(),

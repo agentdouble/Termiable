@@ -86,7 +86,7 @@ enum CTOProjectScope {
         guard !targets.isEmpty else {
             return """
             [Projets activés]
-            Aucun projet n’est activé. Tu peux discuter, mais tu n’as accès à aucun dossier et tu ne peux lancer aucun agent. Si la demande porte sur un projet, dis simplement à l’utilisateur de l’activer dans la barre latérale de CTO.
+            Aucun projet n’est activé. Tu peux discuter, mais tu n’as accès à aucun dossier et tu ne peux lancer aucun agent tant qu’aucun projet n’est coché. Si l’utilisateur demande d’activer, ajouter, créer ou rechercher un projet, utilise directement `mimpli call cto_project_*` (`cto_project_list`, `cto_project_search`, `cto_project_set_enabled`, `cto_project_add`, `cto_project_create`).
             """
         }
         return """

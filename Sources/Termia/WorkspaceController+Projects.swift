@@ -437,13 +437,17 @@ extension WorkspaceController {
 
     @discardableResult
     func registerProject(_ url: URL, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
-                         moveExisting: Bool = true, enableInCTO: Bool = false) throws -> WorkspaceProject {
-        try registerProject(path: url.path, in: space, connection: connection, moveExisting: moveExisting, enableInCTO: enableInCTO)
+                         moveExisting: Bool = true, enableInCTO: Bool = false,
+                         keepCurrentTab: Bool = false) throws -> WorkspaceProject {
+        try registerProject(path: url.path, in: space, connection: connection,
+                            moveExisting: moveExisting, enableInCTO: enableInCTO,
+                            keepCurrentTab: keepCurrentTab)
     }
 
     @discardableResult
     func registerProject(path rawPath: String, in space: WorkspaceSpace?, connection: SSHConnection? = nil,
-                         moveExisting: Bool = true, enableInCTO: Bool = false) throws -> WorkspaceProject {
+                         moveExisting: Bool = true, enableInCTO: Bool = false,
+                         keepCurrentTab: Bool = false) throws -> WorkspaceProject {
         guard !archiveIsMoving(rawPath, connectionID: connection?.id) else {
             throw RemoteFailure("Attendez la fin de l’archivage de ce worktree.")
         }
@@ -471,6 +475,12 @@ extension WorkspaceController {
         }
         if enableInCTO {
             addCTOFolder(at: project.path, on: connection)
+            updateSidebar(selecting: sidebar.selection as AnyObject?)
+            refreshCTOSidebar()
+            if connection != nil { refreshRemoteSessions(project) }
+            return project
+        }
+        if keepCurrentTab {
             updateSidebar(selecting: sidebar.selection as AnyObject?)
             refreshCTOSidebar()
             if connection != nil { refreshRemoteSessions(project) }

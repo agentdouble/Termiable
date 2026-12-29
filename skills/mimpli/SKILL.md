@@ -61,6 +61,9 @@ and enforces read-only (`viewOnly`) vs full control (`control`).
 `view` with `view:"cto"` shows the dedicated CTO view. Its conversation belongs to no session:
 `state --full` reports it under `cto` with its `tab_id` and enabled `projects`. It has no folder of its own,
 so pass the `target_id` of an enabled project to `cto_worker_spawn`.
+To manage projects in the CTO sidebar directly, use `cto_project_list`, `cto_project_search`,
+`cto_project_create`, `cto_project_add` (local/SSH `path` or `github` clone), `cto_project_toggle`,
+`cto_project_set_enabled`, `cto_project_archive`, and `cto_project_remove` (never deletes files on disk).
 
 For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send

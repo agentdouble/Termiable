@@ -78,6 +78,16 @@ final class WorkspaceController: NSSplitViewController {
     var ctoPeekabooRunner: @Sendable ([String], CTOScreenAccessMode, String) throws -> CTOPeekabooExecution = { args, mode, directory in
         try CTOPeekabooBridge.run(args: args, mode: mode, workingDirectory: directory)
     }
+    /// Test hooks for `mimpli_cto_project_*` search, GitHub clone, and remote SSH folder helpers.
+    var ctoProjectSearchRootsProvider: (() -> [String])?
+    var ctoGitHubSearchRunner: (@Sendable (_ query: String, _ limit: Int) throws -> [CTOGitHubRepoCandidate])?
+    var ctoGitHubCloneRunner: (@Sendable (_ spec: CTOGitHubRepoSpec, _ destination: URL) throws -> Void)?
+    var ctoRemoteFolderResolver: @Sendable (_ connection: SSHConnection, _ path: String) throws -> String = { connection, path in
+        try RemoteExecution.folders(connection, at: path).path
+    }
+    var ctoRemoteFolderCreator: @Sendable (_ connection: SSHConnection, _ name: String) throws -> String = { connection, name in
+        try RemoteExecution.createFolder(connection, name: name)
+    }
 
     init(
         settings: TermiaSettings,

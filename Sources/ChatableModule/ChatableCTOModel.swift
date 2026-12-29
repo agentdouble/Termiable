@@ -1148,6 +1148,25 @@ public enum CTOPromptBuilder {
               `mimpli call cto_worker_stop '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>"}'`
 
             IMPORTANT : `cto_worker_spawn` et `cto_worker_send` lancent les agents en arrière-plan (en local comme en SSH macOS/Linux/Windows) et reviennent tout de suite. N’attends pas dans une boucle `sleep` et ne lance jamais de tâche longue en arrière-plan via ton propre outil shell/`ssh` (cela bloque la fin de ton tour) : délègue toujours via `cto_worker_spawn`, puis informe l’utilisateur. Termiable te réveillera automatiquement avec le résultat dès qu’un agent termine.
+
+            Gestion autonome des projets de la barre latérale CTO (`mimpli call cto_project_*`) :
+            Quand l’utilisateur te demande de lister, chercher, créer, ajouter, cloner, cocher, décocher, archiver, restaurer ou retirer un projet, exécute directement ces commandes sans demander de confirmation inutile (demande une clarification uniquement en cas d’ambiguïté réelle entre plusieurs projets ; `cto_project_remove` retire uniquement l’entrée de Termiable et ne supprime jamais les fichiers sur le disque) :
+            - Lister tous les projets connus (actifs cochés/décochés, archivés, locaux et SSH) :
+              `mimpli call cto_project_list '{"tab_id":"\(tabID.uuidString)"}'`
+            - Rechercher des dossiers locaux existants et/ou des dépôts GitHub (`source` : `"local"|"github"|"all"`) :
+              `mimpli call cto_project_search '{"tab_id":"\(tabID.uuidString)","query":"mon-projet","source":"all"}'`
+            - Créer un nouveau projet vierge (`parent_path` optionnel, défaut dossier projets ; `enabled` défaut `true`) :
+              `mimpli call cto_project_create '{"tab_id":"\(tabID.uuidString)","name":"mon-projet","enabled":true}'`
+            - Ajouter un dossier local/SSH existant ou cloner un dépôt GitHub (`parent_path` optionnel ; `enabled` défaut `true`) :
+              `mimpli call cto_project_add '{"tab_id":"\(tabID.uuidString)","path":"~/Projects/mon-projet","enabled":true}'`
+              `mimpli call cto_project_add '{"tab_id":"\(tabID.uuidString)","github":"owner/repo","enabled":true}'`
+            - Cocher ou décocher un projet dans la barre latérale CTO (`cto_project_set_enabled` ou `cto_project_toggle`) :
+              `mimpli call cto_project_set_enabled '{"tab_id":"\(tabID.uuidString)","target_id":"<UUID>","enabled":true}'`
+              `mimpli call cto_project_toggle '{"tab_id":"\(tabID.uuidString)","target_id":"<UUID>","enabled":false}'`
+            - Archiver ou restaurer un projet (l’archivage le décoche automatiquement du CTO) :
+              `mimpli call cto_project_archive '{"tab_id":"\(tabID.uuidString)","target_id":"<UUID>","archived":true}'`
+            - Retirer un projet de la liste Termiable (sans jamais supprimer les fichiers sur le disque) :
+              `mimpli call cto_project_remove '{"tab_id":"\(tabID.uuidString)","target_id":"<UUID>"}'`
             """
         }
 

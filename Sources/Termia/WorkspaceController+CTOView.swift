@@ -378,7 +378,7 @@ extension WorkspaceController {
         toggleCTOTarget(target, in: .init(record: nil, tab: cto.conversation))
     }
 
-    private func forgetCTOFolder(_ target: CTOScopeTarget) {
+    func forgetCTOFolder(_ target: CTOScopeTarget) {
         guard canSave, let cto = document.cto else { return }
         if cto.isEnabled(target) { toggleCTOFolder(target) }
         document.cto?.forgetFolder(target)
