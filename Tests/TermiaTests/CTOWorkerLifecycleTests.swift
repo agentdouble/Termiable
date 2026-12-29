@@ -488,6 +488,159 @@ final class CTOWorkerLifecycleTests: XCTestCase {
         XCTAssertNil(direct.settingsPill.superview)
     }
 
+    // MARK: Elapsed duration & live timer
+
+    func testElapsedDurationFormattingCoversSecondsMinutesAndHours() {
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(-10), "0s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(.nan), "0s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(0), "0s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(0.9), "0s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(12), "12s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(42), "42s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(59.8), "59s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(60), "1m 00s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(65), "1m 05s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(225), "3m 45s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(750), "12m 30s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(3599), "59m 59s")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(3600), "1h 00m")
+        XCTAssertEqual(CTOWorkerRecord.formatElapsedDuration(3840), "1h 04m")
+    }
+
+    func testElapsedDurationUsesActiveTurnForResumedWorkerAndFreezesWhenFinished() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let firstTurn = CTOWorkerTurn(
+            prompt: "Premier tour",
+            startedAt: base,
+            finishedAt: base.addingTimeInterval(600)
+        )
+        let activeTurn = CTOWorkerTurn(
+            prompt: "Deuxième tour",
+            startedAt: base.addingTimeInterval(700),
+            finishedAt: nil
+        )
+        var resumed = CTOWorkerRecord(
+            name: "Repris",
+            agent: .claude,
+            relativePath: "app",
+            directory: "/tmp/app",
+            conversationID: "c-1",
+            status: .running,
+            turns: [firstTurn, activeTurn],
+            createdAt: base,
+            updatedAt: base.addingTimeInterval(700)
+        )
+        XCTAssertEqual(resumed.turns.count, 2)
+        // 42 seconds into the second turn (742s since worker creation, but only 42s for the active turn).
+        XCTAssertEqual(resumed.elapsedDisplay(at: base.addingTimeInterval(742)), "42s")
+        XCTAssertEqual(resumed.elapsedDisplay(at: base.addingTimeInterval(925)), "3m 45s")
+
+        // Once the turn ends with an error, the elapsed duration stays frozen even as `now` advances.
+        resumed.status = .error
+        resumed.turns[1].finishedAt = base.addingTimeInterval(835) // 135s = 2m 15s
+        resumed.updatedAt = base.addingTimeInterval(835)
+        XCTAssertEqual(resumed.elapsedDisplay(at: base.addingTimeInterval(835)), "2m 15s")
+        XCTAssertEqual(resumed.elapsedDisplay(at: base.addingTimeInterval(5000)), "2m 15s")
+    }
+
+    func testActiveWorkersBarTimerLifecycleAndCardRendering() throws {
+        _ = NSApplication.shared
+        let bar = CTOActiveWorkersBar()
+        var currentNow = Date(timeIntervalSince1970: 1_700_000_000)
+        bar.nowProvider = { currentNow }
+
+        XCTAssertFalse(bar.isElapsedTimerRunning, "Idle bar must not run a timer")
+
+        let runningStart = currentNow.addingTimeInterval(-65)
+        var runningWorker = CTOWorkerRecord(
+            name: "Refonte en-tête très longue pour vérifier la troncature",
+            agent: .claude,
+            usedModel: "claude-opus-5-6",
+            usedEffort: "high",
+            relativePath: "app",
+            directory: "/tmp/app",
+            status: .running,
+            liveActivity: "Modification de CTOActiveWorkersBar.swift",
+            turns: [CTOWorkerTurn(prompt: "Go", startedAt: runningStart)],
+            createdAt: runningStart,
+            updatedAt: runningStart
+        )
+        let failedStart = currentNow.addingTimeInterval(-500)
+        let failedEnd = failedStart.addingTimeInterval(135) // 2m 15s
+        let failedWorker = CTOWorkerRecord(
+            name: "Migration",
+            agent: .codex,
+            usedModel: "gpt-6.2-sol",
+            relativePath: "app",
+            directory: "/tmp/app",
+            status: .error,
+            lastError: "Quota atteint",
+            turns: [CTOWorkerTurn(prompt: "Migrate", startedAt: failedStart, finishedAt: failedEnd)],
+            createdAt: failedStart,
+            updatedAt: failedEnd
+        )
+
+        // Only a failed (non-running) worker: bar is visible, timer stays off.
+        bar.update(workers: [failedWorker])
+        XCTAssertFalse(bar.isHidden)
+        XCTAssertFalse(bar.isElapsedTimerRunning, "No running worker -> timer must stay off")
+        XCTAssertEqual(bar.cards.count, 1)
+        XCTAssertEqual(bar.cards[0].elapsedLabel.stringValue, "2m 15s")
+
+        // Add a running worker: shared timer starts.
+        bar.update(workers: [runningWorker, failedWorker])
+        XCTAssertTrue(bar.isElapsedTimerRunning, "At least one running worker -> timer must be active")
+        XCTAssertEqual(bar.cards.count, 2)
+        let runningCard = bar.cards[0]
+        let failedCard = bar.cards[1]
+        XCTAssertEqual(runningCard.elapsedLabel.stringValue, "1m 05s")
+        XCTAssertEqual(failedCard.elapsedLabel.stringValue, "2m 15s")
+        XCTAssertEqual(
+            runningCard.elapsedLabel.font,
+            NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        )
+
+        // Advance time and refresh: running card updates, failed card stays frozen.
+        currentNow = currentNow.addingTimeInterval(1)
+        bar.refreshElapsedDurations()
+        XCTAssertEqual(runningCard.elapsedLabel.stringValue, "1m 06s")
+        XCTAssertEqual(failedCard.elapsedLabel.stringValue, "2m 15s")
+
+        // Verify card layout fits within fixed 256x58 bounds without overlapping buttons.
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 80),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = bar
+        bar.frame = NSRect(x: 0, y: 0, width: 600, height: 74)
+        bar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(runningCard.frame.size, NSSize(width: 256, height: 58))
+        let elapsedInCard = runningCard.convert(runningCard.elapsedLabel.bounds, from: runningCard.elapsedLabel)
+        let stopInCard = runningCard.convert(runningCard.stopButton.bounds, from: runningCard.stopButton)
+        let closeInFailedCard = failedCard.convert(failedCard.closeButton.bounds, from: failedCard.closeButton)
+        XCTAssertGreaterThan(elapsedInCard.width, 20)
+        XCTAssertLessThanOrEqual(elapsedInCard.maxX, stopInCard.minX + 0.5)
+        XCTAssertEqual(stopInCard.maxX, runningCard.bounds.maxX - 7, accuracy: 1.5)
+        XCTAssertEqual(closeInFailedCard.maxX, failedCard.bounds.maxX - 7, accuracy: 1.5)
+        window.contentView = nil
+
+        // Stop the running worker: timer automatically stops.
+        runningWorker.status = .cancelled
+        runningWorker.turns[0].finishedAt = currentNow
+        runningWorker.updatedAt = currentNow
+        bar.update(workers: [runningWorker, failedWorker])
+        XCTAssertFalse(bar.isElapsedTimerRunning, "Zero running workers -> timer must stop automatically")
+        XCTAssertEqual(bar.cards[0].elapsedLabel.stringValue, "1m 06s")
+
+        // Close all workers: bar hides and timer remains off.
+        bar.update(workers: [])
+        XCTAssertTrue(bar.isHidden)
+        XCTAssertFalse(bar.isElapsedTimerRunning)
+    }
+
     /// Writes PNGs in both appearances when `CTO_SNAPSHOT_DIR` is set, for a visual check without launching the app.
     func testRenderSnapshots() throws {
         guard let directory = ProcessInfo.processInfo.environment["CTO_SNAPSHOT_DIR"] else { throw XCTSkip("CTO_SNAPSHOT_DIR absent.") }
@@ -627,17 +780,29 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             let agentiaConn = SSHConnection(name: "agentia", host: "agentia.invalid")
             let windowsConn = SSHConnection(name: "windows", host: "windows.invalid")
             let snapshotConnections = [agentiaConn, windowsConn]
+            let snapNow = Date()
             var localRunning = ran(record("Refonte cartes", .running), .claude, "claude-opus-5-6", "high")
             localRunning.liveActivity = "Mise en couleur par machine"
+            localRunning.turns = [CTOWorkerTurn(prompt: "Refonte", startedAt: snapNow.addingTimeInterval(-42))]
             var agentiaRunning = ran(record("Sync backend", .running), .codex, "gpt-6.2-sol", "medium")
             agentiaRunning.connectionID = agentiaConn.id
             agentiaRunning.connectionName = agentiaConn.name
             agentiaRunning.liveActivity = "Déploiement service API"
+            agentiaRunning.turns = [CTOWorkerTurn(prompt: "Sync", startedAt: snapNow.addingTimeInterval(-225))]
             var windowsRunning = ran(record("Build natif", .running), .agy, "gemini-4-neon-medium", nil)
             windowsRunning.connectionID = windowsConn.id
             windowsRunning.connectionName = windowsConn.name
             windowsRunning.liveActivity = "Tests PowerShell SSH"
-            let multiWorkers = [localRunning, agentiaRunning, windowsRunning]
+            windowsRunning.turns = [CTOWorkerTurn(prompt: "Build", startedAt: snapNow.addingTimeInterval(-3840))]
+            var pausedWorker = ran(record("Migration SQL", .error), .claude, "claude-sonnet-5-6", "medium")
+            pausedWorker.lastError = "Timeout réseau"
+            pausedWorker.turns = [CTOWorkerTurn(
+                prompt: "Migration",
+                startedAt: snapNow.addingTimeInterval(-600),
+                finishedAt: snapNow.addingTimeInterval(-465)
+            )]
+            pausedWorker.updatedAt = snapNow.addingTimeInterval(-465)
+            let multiWorkers = [localRunning, agentiaRunning, windowsRunning, pausedWorker]
 
             let multiRoot = try makeRoot()
             let multiStore = ChatableTranscriptStore(url: multiRoot.appendingPathComponent("multi.json"))
@@ -645,7 +810,7 @@ final class CTOWorkerLifecycleTests: XCTestCase {
             multiDoc.ctoWorkers = multiWorkers
             multiDoc.messages = [
                 ChatableMessage(role: .user, text: "Lance les trois workers sur Ce Mac, agentia et windows."),
-            ] + multiWorkers.map {
+            ] + multiWorkers.prefix(3).map {
                 ChatableMessage(role: .workerCard, agent: $0.agent, text: $0.name, workerID: $0.id)
             }
             try multiStore.save(multiDoc)
@@ -656,7 +821,9 @@ final class CTOWorkerLifecycleTests: XCTestCase {
                 agentClient: StubAgentClient()
             )
             multiView.availableConnectionsProvider = { snapshotConnections }
-            try write(multiView, "machines-cto", size: NSSize(width: 920, height: 520))
+            // Keep running workers active in the bar snapshot (local running workers are normally marked interrupted on disk load).
+            multiView.activeWorkersBar.update(workers: multiWorkers)
+            try write(multiView, "machines-cto", size: NSSize(width: 1080, height: 520))
 
             let agentsPanel = SidebarAgentsPanel(frame: NSRect(x: 0, y: 0, width: 240, height: 150))
             WorkspaceTheme.fill(agentsPanel, color: WorkspaceTheme.sidebar)

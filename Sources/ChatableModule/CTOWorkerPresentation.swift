@@ -55,6 +55,41 @@ extension CTOWorkerRecord {
         [agent.title, modelDisplay, connectionName?.nilIfBlank, relativePath, worktreeBranch,
          usage?.compactDisplay(agent: agent, modelHint: usedModel ?? model)].compactMap { $0 }
     }
+
+    /// Start date of the active (or latest) turn, falling back to worker creation time.
+    var activeTurnStartedAt: Date {
+        turns.last?.startedAt ?? createdAt
+    }
+
+    /// Elapsed duration of the active turn: live while running, frozen once finished.
+    func elapsedDuration(at now: Date = Date()) -> TimeInterval {
+        let start = activeTurnStartedAt
+        let end: Date = status == .running
+            ? now
+            : (turns.last?.finishedAt ?? closedAt ?? updatedAt)
+        return max(0, end.timeIntervalSince(start))
+    }
+
+    /// Compact, human-readable elapsed duration (`0s`, `42s`, `3m 45s`, `1h 04m`).
+    func elapsedDisplay(at now: Date = Date()) -> String {
+        Self.formatElapsedDuration(elapsedDuration(at: now))
+    }
+
+    static func formatElapsedDuration(_ interval: TimeInterval) -> String {
+        guard interval.isFinite, interval > 0 else { return "0s" }
+        let totalSeconds = Int(interval)
+        if totalSeconds < 60 {
+            return "\(totalSeconds)s"
+        }
+        if totalSeconds < 3600 {
+            let minutes = totalSeconds / 60
+            let seconds = totalSeconds % 60
+            return String(format: "%dm %02ds", minutes, seconds)
+        }
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        return String(format: "%dh %02dm", hours, minutes)
+    }
 }
 
 extension String {

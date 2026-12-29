@@ -11,6 +11,9 @@ final class CTOActiveWorkersBar: NSView {
     var machineColor: ((CTOWorkerRecord) -> NSColor)?
 
     private(set) var cards: [CTOActiveWorkerCard] = []
+    var nowProvider: () -> Date = Date.init
+    var isElapsedTimerRunning: Bool { elapsedTimer != nil }
+    nonisolated(unsafe) private var elapsedTimer: Timer?
     private let scrollView = NSScrollView()
     private let row = NSStackView()
     private let divider = NSView()
@@ -60,29 +63,74 @@ final class CTOActiveWorkersBar: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    deinit {
+        elapsedTimer?.invalidate()
+    }
+
     /// Cards are kept across updates: several arrive per second, and one must not swallow a click or a hover.
     func update(workers: [CTOWorkerRecord]) {
         let open = workers.open
+        let now = nowProvider()
         isHidden = open.isEmpty
         if cards.map(\.worker.id) == open.map(\.id) {
-            zip(cards, open).forEach { $0.update(worker: $1, machineColor: resolveMachineColor(for: $1)) }
+            zip(cards, open).forEach { $0.update(worker: $1, machineColor: resolveMachineColor(for: $1), now: now) }
+            syncElapsedTimer()
             return
         }
         let known = Dictionary(uniqueKeysWithValues: cards.map { ($0.worker.id, $0) })
         cards.forEach { $0.removeFromSuperview() }
         cards = open.map { worker in
             let color = resolveMachineColor(for: worker)
-            let card = known[worker.id] ?? makeCard(worker, machineColor: color)
-            card.update(worker: worker, machineColor: color)
+            let card = known[worker.id] ?? makeCard(worker, machineColor: color, now: now)
+            card.update(worker: worker, machineColor: color, now: now)
             row.addArrangedSubview(card)
             return card
         }
+        syncElapsedTimer()
     }
 
     func refreshMachineColors() {
+        let now = nowProvider()
         for card in cards {
-            card.update(worker: card.worker, machineColor: resolveMachineColor(for: card.worker))
+            card.update(worker: card.worker, machineColor: resolveMachineColor(for: card.worker), now: now)
         }
+    }
+
+    func refreshElapsedDurations(now: Date? = nil) {
+        let timestamp = now ?? nowProvider()
+        for card in cards where card.worker.status == .running {
+            card.refreshElapsed(now: timestamp)
+        }
+    }
+
+    private func syncElapsedTimer() {
+        let hasRunning = cards.contains { $0.worker.status == .running }
+        if hasRunning {
+            guard elapsedTimer == nil else { return }
+            let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleElapsedTick()
+                }
+            }
+            timer.tolerance = 0.2
+            RunLoop.main.add(timer, forMode: .common)
+            elapsedTimer = timer
+        } else {
+            stopElapsedTimer()
+        }
+    }
+
+    private func stopElapsedTimer() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+    }
+
+    private func handleElapsedTick() {
+        guard cards.contains(where: { $0.worker.status == .running }) else {
+            stopElapsedTimer()
+            return
+        }
+        refreshElapsedDurations()
     }
 
     private func resolveMachineColor(for worker: CTOWorkerRecord) -> NSColor {
@@ -93,9 +141,9 @@ final class CTOActiveWorkersBar: NSView {
         )
     }
 
-    private func makeCard(_ worker: CTOWorkerRecord, machineColor: NSColor) -> CTOActiveWorkerCard {
+    private func makeCard(_ worker: CTOWorkerRecord, machineColor: NSColor, now: Date) -> CTOActiveWorkerCard {
         let id = worker.id
-        let card = CTOActiveWorkerCard(worker: worker, machineColor: machineColor)
+        let card = CTOActiveWorkerCard(worker: worker, machineColor: machineColor, now: now)
         card.onPress = { [weak self, weak card] in
             if let card { self?.onSelect?(card.worker, card) }
         }
@@ -119,12 +167,14 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
     private let machineAccentBar = NSView()
     private let signView = ActivitySignView()
     private let nameLabel = WorkspaceTheme.label("", size: 12, weight: .semibold)
+    let elapsedLabel = WorkspaceTheme.label("", size: 10.5, color: WorkspaceTheme.muted)
     let modelLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let detailLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
 
     init(
         worker: CTOWorkerRecord,
-        machineColor: NSColor? = nil
+        machineColor: NSColor? = nil,
+        now: Date = Date()
     ) {
         self.worker = worker
         self.machineAccentColor = machineColor ?? WorkspaceMachineAccent.color(
@@ -146,19 +196,43 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         }
+        elapsedLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        elapsedLabel.alignment = .right
+        elapsedLabel.lineBreakMode = .byClipping
+        elapsedLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        elapsedLabel.setContentHuggingPriority(.required, for: .horizontal)
+        elapsedLabel.setAccessibilityIdentifier("chatable.cto.activeWorker.elapsed")
+
         for (button, action) in [(stopButton, #selector(stopTapped)), (relaunchButton, #selector(relaunchTapped)), (closeButton, #selector(closeTapped))] {
             button.target = self
             button.action = action
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
-        let text = NSStackView(views: [nameLabel, modelLabel, detailLabel])
+        signView.setContentHuggingPriority(.required, for: .horizontal)
+        signView.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let headerRow = NSStackView(views: [nameLabel, elapsedLabel])
+        headerRow.orientation = .horizontal
+        headerRow.distribution = .fill
+        headerRow.alignment = .firstBaseline
+        headerRow.spacing = 6
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let text = NSStackView(views: [headerRow, modelLabel, detailLabel])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 1
-        let row = NSStackView(views: [signView, text, NSView(), stopButton, relaunchButton, closeButton])
+        text.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let row = NSStackView(views: [signView, text, stopButton, relaunchButton, closeButton])
         row.orientation = .horizontal
+        row.distribution = .fill
         row.alignment = .centerY
         row.spacing = 2
         row.setCustomSpacing(9, after: signView)
+        row.setCustomSpacing(4, after: text)
         row.detachesHiddenViews = true
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -174,19 +248,24 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             text.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            headerRow.widthAnchor.constraint(equalTo: text.widthAnchor),
         ])
-        update(worker: worker, machineColor: self.machineAccentColor)
+        update(worker: worker, machineColor: self.machineAccentColor, now: now)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func update(worker: CTOWorkerRecord, machineColor: NSColor? = nil) {
+    func update(worker: CTOWorkerRecord, machineColor: NSColor? = nil, now: Date = Date()) {
         self.worker = worker
         if let machineColor {
             self.machineAccentColor = machineColor
         }
         signView.sign = worker.sign
         nameLabel.stringValue = worker.name
+        let elapsedText = worker.elapsedDisplay(at: now)
+        if elapsedLabel.stringValue != elapsedText {
+            elapsedLabel.stringValue = elapsedText
+        }
         modelLabel.stringValue = worker.modelDisplay
         detailLabel.stringValue = worker.headline
         detailLabel.textColor = worker.status == .error ? WorkspaceTheme.attention : WorkspaceTheme.muted
@@ -196,9 +275,16 @@ final class CTOActiveWorkerCard: CTOWorkerSurface {
         closeButton.isHidden = running
         toolTip = ([worker.name, worker.metaParts.joined(separator: " · ")] + [worker.lastError].compactMap { running ? nil : $0 })
             .joined(separator: "\n")
-        setAccessibilityLabel("\(worker.name), \(worker.statusTitle), \(worker.modelDisplay)")
+        setAccessibilityLabel("\(worker.name), \(worker.statusTitle), \(worker.modelDisplay), \(elapsedText)")
         setAccessibilityChildren([running ? [stopButton] : [relaunchButton, closeButton]].flatMap { $0 })
         hoverChanged()
+    }
+
+    func refreshElapsed(now: Date = Date()) {
+        let elapsedText = worker.elapsedDisplay(at: now)
+        if elapsedLabel.stringValue != elapsedText {
+            elapsedLabel.stringValue = elapsedText
+        }
     }
 
     override func hoverChanged() {
