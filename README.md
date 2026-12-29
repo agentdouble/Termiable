@@ -504,3 +504,7 @@ Le navigateur embarqué propose un panneau natif via son bouton de clé. Le coff
 et ses autorisations restent dans le compagnon indépendant Password for Agents.
 Voir [le connecteur natif](docs/PasswordForAgents.md) pour l’appairage, le contrat
 versionné et les tests. Aucun dépôt ni code du coffre n’est requis pour compiler Mimpli.
+
+## Licence
+
+© 2026 Projeable — Tous droits réservés. Voir [LICENSE](LICENSE).
