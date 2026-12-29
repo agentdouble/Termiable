@@ -474,4 +474,17 @@ final class WorkspaceWindowTests: XCTestCase {
         rail.view.layoutSubtreeIfNeeded()
         XCTAssertFalse(rail.view.hasAmbiguousLayout)
     }
+
+    func testRailPlacesCTOButtonAboveLocalMachineButton() {
+        _ = NSApplication.shared
+        let rail = WorkspaceRail()
+        rail.view.frame = NSRect(x: 0, y: 0, width: WorkspaceRail.width, height: 640)
+        rail.view.layoutSubtreeIfNeeded()
+
+        let ctoRect = rail.ctoButton.convert(rail.ctoButton.bounds, to: rail.view)
+        let localRect = rail.projectsButton.convert(rail.projectsButton.bounds, to: rail.view)
+        // NSView default coordinates have origin at bottom-left, so higher minY means visually above.
+        XCTAssertGreaterThan(ctoRect.minY, localRect.maxY, "CTO button should appear above the local machine button")
+        XCTAssertEqual(ctoRect.midX, localRect.midX, accuracy: 0.5, "CTO and local machine buttons should be horizontally aligned")
+    }
 }
