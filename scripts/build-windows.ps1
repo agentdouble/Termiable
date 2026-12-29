@@ -93,6 +93,10 @@ try {
     & dotnet publish Windows/Mimpli.Control/Mimpli.Control.csproj -c Release -r $runtime --self-contained $selfContainedArg -o $output "-p:MimpliChannel=$Channel" "-p:MimpliRevision=$revision"
     if ($LASTEXITCODE -ne 0) { throw 'Termiable control CLI build failed.' }
 
+    # Before the desktop application, whose WPF assemblies must win over the plain runtime's.
+    & dotnet publish Windows/Mimpli.Voice/Mimpli.Voice.csproj -c Release -r $runtime --self-contained $selfContainedArg -o $output "-p:MimpliChannel=$Channel" "-p:MimpliRevision=$revision"
+    if ($LASTEXITCODE -ne 0) { throw 'Termiable dictation engine build failed.' }
+
     & dotnet publish Windows/Mimpli.Windows/Mimpli.Windows.csproj -c Release -r $runtime --self-contained $selfContainedArg -o $output "-p:MimpliChannel=$Channel" "-p:MimpliRevision=$revision"
     if ($LASTEXITCODE -ne 0) { throw 'Termiable Windows desktop build failed.' }
 
@@ -107,7 +111,8 @@ try {
         }
     }
     foreach ($entry in $runtimeDirs | Select-Object -Unique) {
-        Get-ChildItem -LiteralPath $entry -File -Include 'swift*.dll','Foundation*.dll','icu*.dll' -ErrorAction SilentlyContinue | ForEach-Object {
+        # -Include only filters a path that ends with a wildcard.
+        Get-ChildItem -Path (Join-Path $entry '*') -File -Include 'swift*.dll','Foundation*.dll','icu*.dll' -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination $output -Force
         }
         foreach ($name in @('BlocksRuntime.dll', 'dispatch.dll', '_InternalSwiftStaticMirror.dll')) {
@@ -118,15 +123,22 @@ try {
         }
     }
 
-    if ($SelfContained) {
-        $sys32 = [Environment]::SystemDirectory
-        foreach ($vcDll in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll')) {
-            $src = Join-Path $sys32 $vcDll
-            if (Test-Path -LiteralPath $src) {
-                Copy-Item -LiteralPath $src -Destination $output -Force
-            }
+    # The terminal and dictation engines need them, and a new Windows does not have them all.
+    $sys32 = [Environment]::SystemDirectory
+    foreach ($vcDll in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll', 'vcomp140.dll')) {
+        $src = Join-Path $sys32 $vcDll
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination $output -Force
         }
     }
+
+    # The dictation models stay out of Git. They are downloaded once, checked, then shipped with every build.
+    $modelCache = Join-Path $root '.build/voice-models'
+    & (Join-Path $output 'Mimpli.Voice.exe') fetch $modelCache
+    if ($LASTEXITCODE -ne 0) { throw 'Dictation model download failed.' }
+    $models = Join-Path $output 'models'
+    New-Item -ItemType Directory -Path $models -Force | Out-Null
+    Copy-Item -Path (Join-Path $modelCache '*.bin') -Destination $models -Force
 
     $app = Join-Path $output 'Mimpli.exe'
     if ($Smoke -or $DesktopSmoke) {
@@ -134,7 +146,7 @@ try {
         & dotnet publish Windows/Mimpli.Smoke/Mimpli.Smoke.csproj -c Release -r $runtime --self-contained false -o $smokeOutput "-p:MimpliChannel=$Channel"
         if ($LASTEXITCODE -ne 0) { throw 'Termiable Windows smoke suite build failed.' }
 
-        Get-ChildItem -LiteralPath $output -File -Include 'MimpliTerminalNative.dll','swift*.dll','Foundation*.dll','icu*.dll','BlocksRuntime.dll','dispatch.dll','_InternalSwiftStaticMirror.dll' |
+        Get-ChildItem -Path (Join-Path $output '*') -File -Include 'MimpliTerminalNative.dll','swift*.dll','Foundation*.dll','icu*.dll','BlocksRuntime.dll','dispatch.dll','_InternalSwiftStaticMirror.dll' |
             Copy-Item -Destination $smokeOutput -Force
 
         $testArguments = @()

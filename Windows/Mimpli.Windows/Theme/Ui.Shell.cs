@@ -213,8 +213,8 @@ internal static partial class Ui
         return (sendButton, stopButton);
     }
 
-    /// <summary>Lays out a composer: leading action, field with its placeholder, send or stop.</summary>
-    internal static Grid ComposerRow(FrameworkElement? leading, TextBox field, TextBlock hint, Button send, Button stop)
+    /// <summary>Lays out a composer: leading action, field with its placeholder, microphone, send or stop.</summary>
+    internal static Grid ComposerRow(FrameworkElement? leading, TextBox field, TextBlock hint, Button send, Button stop, Button? microphone = null)
     {
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -230,11 +230,19 @@ internal static partial class Ui
         Grid.SetColumn(hint, 1);
         row.Children.Add(field);
         row.Children.Add(hint);
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (microphone is not null)
+        {
+            microphone.VerticalAlignment = VerticalAlignment.Bottom;
+            microphone.Margin = new Thickness(4, 0, 0, 7);
+            Grid.SetColumn(microphone, 2);
+            row.Children.Add(microphone);
+        }
         foreach (var button in new[] { send, stop })
         {
             button.VerticalAlignment = VerticalAlignment.Bottom;
             button.Margin = new Thickness(4, 0, 8, 7);
-            Grid.SetColumn(button, 2);
+            Grid.SetColumn(button, 3);
             row.Children.Add(button);
         }
         return row;

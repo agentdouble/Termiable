@@ -105,6 +105,8 @@ internal sealed partial class CtoPanel : IDisposable
         composerHint = Ui.Placeholder(composer, "");
         (sendButton, stopButton) = Ui.ComposerButtons(composer, SubmitFromComposer, CancelTurn);
 
+        (dictation, dictationBar, microphoneButton) = BuildDictation();
+
         BuildLayout();
         RefreshHeaderControls();
         RenderWorkers();
@@ -191,9 +193,10 @@ internal sealed partial class CtoPanel : IDisposable
                 SubmitFromComposer();
             }
         };
-        var frame = Ui.ComposerFrame(Ui.ComposerRow(leading: null, composer, composerHint, sendButton, stopButton));
-        frame.Margin = new Thickness(24, 6, 24, 16);
-        Place(frame, 3);
+        var foot = new StackPanel { Margin = new Thickness(24, 6, 24, 16) };
+        foot.Children.Add(dictationNote);
+        foot.Children.Add(Ui.ComposerFrame(BuildComposerContent()));
+        Place(foot, 3);
     }
 
     private void ResetConversation()
@@ -546,5 +549,7 @@ internal sealed partial class CtoPanel : IDisposable
         disposed = true;
         streamThrottle.Stop();
         activeTurn?.Cancel();
+        dictationNoteTimer.Stop();
+        dictation.Dispose();
     }
 }

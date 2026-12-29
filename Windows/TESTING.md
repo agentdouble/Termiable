@@ -31,7 +31,28 @@ $app = 'dist\windows\win-x64\Mimpli.exe'
 Start-Process $app -ArgumentList '--capture-preview', "$env:TEMP\termiable-captures" -Wait
 ```
 
-Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
+Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, la dictée (enregistrement, transcription, microphone absent) et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
+
+## Dictée vocale
+
+`Mimpli.Voice.exe` possède le microphone et le modèle ; l’application le pilote par ses flux standard. `build-windows.ps1` télécharge les modèles une fois dans `.build/voice-models`, vérifie leur empreinte et les copie dans `models/`. Si ce dossier manque, la première dictée les télécharge dans `%LOCALAPPDATA%\Termiable\models`. Ne jamais les commiter.
+
+```powershell
+$voice = 'dist\windows\win-x64\Mimpli.Voice.exe'
+# Texte d’un enregistrement WAV 16 kHz mono, sur la carte graphique puis sur le processeur.
+& $voice transcribe phrase.wav
+& $voice transcribe phrase.wav --cpu
+# Un enregistrement de silence doit donner un texte vide.
+& $voice transcribe silence.wav
+```
+
+Sans microphone, `Mimpli.Voice.exe serve --loopback` enregistre ce que jouent les haut-parleurs avec le même code de capture. Le lancer dans la session du bureau (une session SSH n’a pas de périphérique audio), écrire `{"op":"start"}`, jouer un fichier, puis écrire `{"op":"stop"}`.
+
+Avec un microphone : cliquer sur le microphone du CTO ou `Ctrl+Maj+M`, parler, valider avec `Entrée` ; le texte s’insère sans être envoyé. Vérifier aussi `Échap`, le changement de page pendant l’enregistrement, le débranchement et l’accès refusé dans les paramètres de confidentialité.
+
+## Installation
+
+`scripts\install-windows.ps1` installe le build pour l’utilisateur courant dans `%LOCALAPPDATA%\Programs\Termiable`, met à jour les raccourcis et prépare la carte graphique. Il demande à Termiable de se fermer sans jamais l’arrêter de force, et garde la version remplacée dans `Termiable.previous`.
 
 ## Couverture de la suite automatique (`Mimpli.Smoke`)
 

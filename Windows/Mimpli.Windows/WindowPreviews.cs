@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Mimpli.Windows.Terminal;
+using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Termiable.Core.Execution;
@@ -91,6 +92,14 @@ internal static class WindowPreviews
 
                     window.PreviewCtoConversation(SampleConversation());
                     Save("cto-conversation");
+
+                    window.PreviewDictation(DictationPhase.Recording);
+                    Save("cto-dictation");
+                    window.PreviewDictation(DictationPhase.Transcribing);
+                    Save("cto-transcription");
+                    window.PreviewDictation(DictationPhase.Idle, "Aucun microphone n’est branché.");
+                    Save("cto-no-microphone");
+                    window.PreviewDictation(DictationPhase.Idle);
 
                     window.SwitchView(WorkspaceViewKind.Settings);
                     Save("settings");

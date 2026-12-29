@@ -850,6 +850,7 @@ internal sealed partial class MainWindow
         new("Close pane", Key.K, ModifierKeys.Control | ModifierKeys.Shift),
         new("Close tab", Key.W, ModifierKeys.Control),
         new("Sidebar", Key.B, ModifierKeys.Control | ModifierKeys.Shift),
+        new("Dictation", Key.M, ModifierKeys.Control | ModifierKeys.Shift),
         .. Enumerable.Range(0, 9).Select(static index => new Shortcut("Agent " + (index + 1), Key.D1 + index, ModifierKeys.Control))
     ];
 
@@ -865,6 +866,7 @@ internal sealed partial class MainWindow
         "Close pane" => "Fermer le panneau",
         "Close tab" => "Fermer l’onglet",
         "Sidebar" => "Barre latérale",
+        "Dictation" => "Dicter à CTO",
         _ => name
     };
 

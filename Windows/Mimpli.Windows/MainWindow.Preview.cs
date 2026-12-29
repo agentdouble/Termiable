@@ -1,3 +1,4 @@
+using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Termiable.Core.Identity;
@@ -40,6 +41,9 @@ internal sealed partial class MainWindow
         ctoPanel = null;
         SwitchView(WorkspaceViewKind.Cto);
     }
+
+    internal void PreviewDictation(DictationPhase phase, string note = "") =>
+        EnsureCtoPanel().PreviewDictation(phase, note);
 
     /// <summary>Loading a profile cancels its running workers: put one back at work for the picture.</summary>
     internal void PreviewRunningWorker(string name, string activity)

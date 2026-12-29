@@ -29,6 +29,7 @@ internal static class Icons
     internal const string Globe = "M 12,3 A 9,9 0 1 1 11.99,3 M 3,12 H 21 M 12,3 C 15.5,6 15.5,18 12,21 M 12,3 C 8.5,6 8.5,18 12,21";
     internal const string Diff = "M 7,4 V 12 M 3,8 H 11 M 13,17 H 21 M 19.5,3.5 L 4.5,20.5";
     internal const string Attach = "M 20,11.5 L 11.8,19.7 A 5,5 0 0 1 4.7,12.6 L 13,4.3 A 3.4,3.4 0 0 1 17.8,9.1 L 9.7,17.2 A 1.7,1.7 0 0 1 7.3,14.8 L 14.8,7.4";
+    internal const string Microphone = "M 12,3 A 3,3 0 0 1 15,6 V 11.5 A 3,3 0 0 1 9,11.5 V 6 A 3,3 0 0 1 12,3 Z M 5.5,11.5 A 6.5,6.5 0 0 0 18.5,11.5 M 12,18 V 21 M 9,21 H 15";
     internal const string Trash = "M 4,6.5 H 20 M 9,6.5 V 4 H 15 V 6.5 M 6,6.5 L 7,20 H 17 L 18,6.5 M 10,10.5 V 16 M 14,10.5 V 16";
     internal const string Image = "M 4.5,4 H 19.5 A 2,2 0 0 1 21.5,6 V 18 A 2,2 0 0 1 19.5,20 H 4.5 A 2,2 0 0 1 2.5,18 V 6 A 2,2 0 0 1 4.5,4 Z M 8,10.2 A 1.4,1.4 0 1 1 8.01,10.2 M 3,17 L 9,12.5 L 13,15.5 L 16.5,12 L 21,16";
     internal const string Chat = "M 5,4 H 19 A 2.5,2.5 0 0 1 21.5,6.5 V 14.5 A 2.5,2.5 0 0 1 19,17 H 11 L 6.5,20.8 V 17 H 5 A 2.5,2.5 0 0 1 2.5,14.5 V 6.5 A 2.5,2.5 0 0 1 5,4 Z";

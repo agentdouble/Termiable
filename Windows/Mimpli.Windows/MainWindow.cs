@@ -831,6 +831,11 @@ internal sealed partial class MainWindow : Window
             case "Sidebar":
                 ToggleSidebar();
                 break;
+            case "Dictation":
+                if (activeView != WorkspaceViewKind.Cto)
+                    SwitchView(WorkspaceViewKind.Cto);
+                EnsureCtoPanel().ToggleDictation();
+                break;
             default:
                 if (shortcut.Name.StartsWith("Agent ", StringComparison.Ordinal) &&
                     int.TryParse(shortcut.Name.AsSpan(6), out var agentNumber))

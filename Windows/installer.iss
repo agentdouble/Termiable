@@ -42,11 +42,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"; GroupDescription: "Raccourcis :"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\models"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Weights do not compress.
+Source: "{#SourceDir}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion nocompression
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Mimpli.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Artwork\Mimpli.ico"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Mimpli.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Artwork\Mimpli.ico"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\Mimpli.Voice.exe"; Parameters: "warm"; StatusMsg: "Préparation de la dictée…"; Flags: runhidden
 Filename: "{app}\Mimpli.exe"; Description: "Lancer {#AppName}"; Flags: nowait postinstall skipifsilent
