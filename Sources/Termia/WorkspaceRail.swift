@@ -62,6 +62,7 @@ final class WorkspaceRail: NSViewController {
             case .codex: self?.codexUsage.update(state)
             case .claude: self?.claudeUsage.update(state)
             case .agy: self?.agyUsage.update(state)
+            case .opencode, .pi: break
             }
         }
         codexUsage.onRefresh = { [weak self] in self?.usageMonitor.refresh(.codex) }

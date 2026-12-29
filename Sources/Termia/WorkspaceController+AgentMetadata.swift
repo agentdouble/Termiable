@@ -42,6 +42,7 @@ extension WorkspaceController {
             case .codex: confirmed = currentAgent == .codex && pane.codexThreadID != nil
             case .claude: confirmed = currentAgent == .claude && pane.claudeSessionID != nil
             case .agy: confirmed = currentAgent == .agy && pane.agyConversationID != nil
+            case .opencode, .pi: confirmed = currentAgent == pending.agent
             }
             let leftAgent = (previousAgent == pending.agent && currentAgent != pending.agent)
                 || (currentAgent != nil && currentAgent != pending.agent)
@@ -101,7 +102,7 @@ extension WorkspaceController {
                 pane.agyTitleIsFinal = false
                 return true
             }
-        case nil:
+        case .opencode, .pi, nil:
             break
         }
         return false
@@ -119,6 +120,7 @@ extension WorkspaceController {
         case .codex: needsProbe = pane.codexThreadID == nil && pane.codexThreadPrefix == nil
         case .claude: needsProbe = pane.claudeSessionID == nil
         case .agy: needsProbe = pane.agyConversationID == nil || !pane.agyTitleIsFinal
+        case .opencode, .pi: needsProbe = false
         }
         guard needsProbe else {
             pane.cancelIdentityProbe()

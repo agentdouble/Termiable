@@ -3,11 +3,11 @@ set -eu
 
 if [[ "${1-}" == "-h" || "${1-}" == "--help" ]]; then
     cat <<'EOF'
-Usage: cta [--split] [agy|claude|codex] [prompt...]
+Usage: cta [--split] [agy|claude|codex|opencode|pi] [prompt...]
 
 Open a Chatable agent chat tab in Termiable for the current directory.
-  --split, -s    Split the Chatable tab beside the current terminal
-  agy|claude|codex  Select the initial agent (default: AGY)
+  --split, -s                        Split the Chatable tab beside the current terminal
+  agy|claude|codex|opencode|pi       Select the initial agent (default: AGY)
 EOF
     exit 0
 fi
@@ -28,7 +28,7 @@ while (( $# > 0 )); do
             shift
             break
             ;;
-        agy|claude|codex)
+        agy|claude|codex|opencode|pi)
             if [[ -z "$agent" ]]; then
                 agent="$1"
                 shift

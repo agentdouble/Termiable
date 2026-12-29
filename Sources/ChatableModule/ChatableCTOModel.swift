@@ -1129,7 +1129,7 @@ public enum CTOPromptBuilder {
               ```cto-action
               {"action":"stop","worker_id":"<UUID>"}
               ```
-            Agents possibles : `agy`, `claude`, `codex`. `isolated: true` crée un worktree Git isolé (utile si plusieurs agents travaillent en parallèle sur le même dépôt Git).
+            Agents possibles : `agy`, `claude`, `codex`, `opencode`, `pi`. `isolated: true` crée un worktree Git isolé (utile si plusieurs agents travaillent en parallèle sur le même dépôt Git).
             Termiable exécute tes blocs dès la fin de ta réponse et te réveillera automatiquement dès que chaque agent aura terminé.
             """
         } else {
@@ -1137,7 +1137,7 @@ public enum CTOPromptBuilder {
             Tu disposes de la commande locale `mimpli` (déjà configurée dans ton environnement) pour piloter tes agents headless dans Termiable (tab_id exact : `\(tabID.uuidString)`) :
             - Lancer un agent headless (non bloquant, retourne immédiatement le `worker_id`) :
               `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche",\(spawnFolder),\(agentExample)"prompt":"Instructions complètes..."}'`
-              Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle)\(targetOption)
+              Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"|"opencode"|"pi"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle)\(targetOption)
             - Reprendre un agent existant, même clôturé, pour un changement ou une suite (réutilise sa conversation exacte) :
               `mimpli call cto_worker_send '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>","prompt":"Ajustement demandé..."}'`
             - Lister tes agents (`lifecycle` : `active` en cours, `attention` en erreur ou arrêté, `closed` clôturé) :

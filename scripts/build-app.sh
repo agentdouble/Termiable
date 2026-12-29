@@ -92,15 +92,15 @@ ditto skills "$resources/Skills"
 mkdir -p "$resources/RemoteSession/bin" "$resources/RemoteSession/zsh" "$resources/RemoteSession/rpc"
 install -m 755 scripts/remote-session/session.sh scripts/remote-session/shell.sh scripts/remote-session/agent.py scripts/remote-session/bashrc scripts/remote-session/shrc "$resources/RemoteSession/"
 install -m 644 scripts/remote-session/rpc/*.py "$resources/RemoteSession/rpc/"
-install -m 755 scripts/remote-session/bin/codex scripts/remote-session/bin/claude scripts/remote-session/bin/agy scripts/remote-session/bin/cta scripts/remote-session/bin/cto "$resources/RemoteSession/bin/"
+install -m 755 scripts/remote-session/bin/codex scripts/remote-session/bin/claude scripts/remote-session/bin/agy scripts/remote-session/bin/opencode scripts/remote-session/bin/pi scripts/remote-session/bin/cta scripts/remote-session/bin/cto "$resources/RemoteSession/bin/"
 install -m 644 scripts/remote-session/zsh/.zshenv scripts/remote-session/zsh/.zprofile scripts/remote-session/zsh/.zshrc scripts/remote-session/zsh/.zlogin "$resources/RemoteSession/zsh/"
 ditto scripts/claude-code "$resources/RemoteSession/ClaudeCode"
 ditto scripts/shell-integration "$resources/ShellIntegration"
 mkdir -p "$resources/AgentIcons"
-install -m 644 scripts/assets/agents/codex.pdf scripts/assets/agents/claude.pdf scripts/assets/agents/agy.pdf "$resources/AgentIcons/"
+install -m 644 scripts/assets/agents/codex.pdf scripts/assets/agents/claude.pdf scripts/assets/agents/agy.pdf scripts/assets/agents/opencode.pdf scripts/assets/agents/pi.pdf "$resources/AgentIcons/"
 install -m 644 scripts/assets/agents/LICENSE.lobe-icons "$resources/AgentIcons/"
 # Previous explicit launcher names remain aliases for existing workflows.
-for provider in codex claude agy pi; do
+for provider in codex claude agy opencode pi; do
     for alias in "$provider" "termia-$provider" "termish-$provider"; do
         ln -s "mimpli-$provider" "$resources/AgentCommands/$alias"
     done

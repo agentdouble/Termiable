@@ -22,7 +22,7 @@ public struct RemoteFolder: Decodable, Equatable {
 
 /// Blocking operations run on a worker queue; the interactive terminal uses its own PTY.
 public enum RemoteExecution {
-    public static let pathSetup = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
+    public static let pathSetup = "export PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; "
     /// Polyglot shell command that exits 0 on sh/bash/zsh, cmd.exe, and PowerShell,
     /// expanding `%OS%` or `$env:OS` to `Windows_NT` only on Windows shells.
     public static let platformDetectionCommand = "echo %OS% $env:OS"
@@ -550,7 +550,7 @@ public enum RemoteSessionResources {
                      "zsh/.zshenv", "zsh/.zprofile", "zsh/.zshrc", "zsh/.zlogin"] {
             files[name] = try Data(contentsOf: directory.appendingPathComponent(name)).base64EncodedString()
         }
-        for agent in ["codex", "claude", "agy"] {
+        for agent in ["codex", "claude", "agy", "opencode", "pi"] {
             let wrapper = try Data(contentsOf: directory.appendingPathComponent("bin/\(agent)")).base64EncodedString()
             for name in [agent, "mimpli-\(agent)", "termish-\(agent)"] {
                 files["bin/\(name)"] = wrapper

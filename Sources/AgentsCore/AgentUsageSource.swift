@@ -46,6 +46,8 @@ public enum AgentUsageSource {
         case .agy:
             guard let executable = UsageCommand.executable(named: "agy") else { throw AgentUsageError.notInstalled(.agy) }
             return try loadAgy(executable)
+        case .opencode, .pi:
+            throw AgentUsageError.unavailable
         }
     }
 

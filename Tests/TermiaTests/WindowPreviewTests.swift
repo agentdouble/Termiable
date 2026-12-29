@@ -72,6 +72,7 @@ final class WindowPreviewTests: XCTestCase {
             case .codex: used = 11
             case .claude: used = 38
             case .agy: used = 44
+            case .opencode, .pi: used = 0
             }
             button.update(AgentUsageState(snapshot: AgentUsageSnapshot(windows: [
                 AgentUsageWindow(title: "7 jours", usedPercent: used,

@@ -108,7 +108,14 @@ public enum UsageCommand {
                            home: URL = FileManager.default.homeDirectoryForCurrentUser,
                            bundledCommands: URL? = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands")) -> URL? {
         let paths = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
-            + [home.appendingPathComponent(".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+            + [
+                home.appendingPathComponent(".local/bin").path,
+                home.appendingPathComponent(".opencode/bin").path,
+                home.appendingPathComponent(".bun/bin").path,
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/usr/bin",
+            ]
         let wrapper = bundledCommands?.resolvingSymlinksInPath().standardizedFileURL.path
         return paths.lazy.map { URL(fileURLWithPath: $0).appendingPathComponent(name) }.first { candidate in
             // Finder supplies a minimal PATH. Mimpli prepends its interactive

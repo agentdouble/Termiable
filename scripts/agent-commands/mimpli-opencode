@@ -1,0 +1,20 @@
+#!/bin/zsh -f
+
+wrapper_directory=${0:A:h}
+real_opencode=
+for candidate in "${(@f)$(whence -pa opencode)}"; do
+    if [[ "${candidate:A:h}" != "$wrapper_directory" ]]; then real_opencode=$candidate; break; fi
+done
+if [[ -z "$real_opencode" ]]; then
+    print -u2 'OpenCode is not on PATH.'
+    exit 127
+fi
+
+if [[ ( "$TERM_PROGRAM" != Mimpli && "$TERM_PROGRAM" != Termiable && "$TERM_PROGRAM" != Termish && "$TERM_PROGRAM" != Termia ) || ! -t 0 || ! -t 1 ]]; then
+    exec "$real_opencode" "$@"
+fi
+
+"$real_opencode" "$@"
+result=$?
+printf '\033]7501;state=clear:app=opencode\007'
+exit "$result"

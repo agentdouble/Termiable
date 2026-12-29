@@ -3,11 +3,11 @@ set -eu
 
 if [ "${1-}" = "-h" ] || [ "${1-}" = "--help" ]; then
     cat <<'EOF'
-Usage: cta [--split] [agy|claude|codex] [prompt...]
+Usage: cta [--split] [agy|claude|codex|opencode|pi] [prompt...]
 
 Open a Chatable agent chat tab in Termiable for the current remote directory.
-  --split, -s       Split the Chatable tab beside the current terminal
-  agy|claude|codex  Select the initial agent (default: AGY)
+  --split, -s                        Split the Chatable tab beside the current terminal
+  agy|claude|codex|opencode|pi       Select the initial agent (default: AGY)
 EOF
     exit 0
 fi
@@ -32,7 +32,7 @@ while args:
     elif token == "--":
         args.pop(0)
         break
-    elif agent is None and token in ("agy", "claude", "codex"):
+    elif agent is None and token in ("agy", "claude", "codex", "opencode", "pi"):
         agent = args.pop(0)
     else:
         break

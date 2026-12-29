@@ -430,6 +430,8 @@ extension WorkspaceController {
                     } else {
                         resumeConversation = saved
                     }
+                case .opencode, .pi:
+                    resumeConversation = saved
                 }
             } else {
                 resumeConversation = nil

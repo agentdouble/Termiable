@@ -183,6 +183,25 @@ public enum WindowsRemoteAgentSupport {
             foreach ($img in $images) { $cliArgs.Add('-i'); $cliArgs.Add($img) }
             $cliArgs.Add('-')
             $useStdin = $true
+        } elseif ($agent -eq 'opencode') {
+            $cliArgs.Add('run'); $cliArgs.Add('--format'); $cliArgs.Add('json'); $cliArgs.Add('--auto')
+            if ($cid) { $cliArgs.Add('--session'); $cliArgs.Add($cid) }
+            if ($model) {
+                $modelSpec = if ($effort -and -not $model.Contains('#')) { $model + '#' + $effort } else { $model }
+                $cliArgs.Add('--model'); $cliArgs.Add($modelSpec)
+            }
+            foreach ($img in $images) { $cliArgs.Add('--file'); $cliArgs.Add($img) }
+            $cliArgs.Add('--'); $cliArgs.Add($prompt)
+            $useStdin = $false
+        } elseif ($agent -eq 'pi') {
+            $cliArgs.Add('--mode'); $cliArgs.Add('json'); $cliArgs.Add('-p')
+            if ($cid) { $cliArgs.Add('--session'); $cliArgs.Add($cid) }
+            if ($model) { $cliArgs.Add('--model'); $cliArgs.Add($model) }
+            if ($effort) { $cliArgs.Add('--thinking'); $cliArgs.Add($effort) }
+            $cliArgs.Add('--')
+            foreach ($img in $images) { $cliArgs.Add('@' + $img) }
+            $cliArgs.Add($prompt)
+            $useStdin = $false
         } else {
             Write-Done 2 $false
             exit 2
@@ -754,6 +773,33 @@ public enum WindowsRemoteAgentSupport {
                             }
                         })
                     }
+                } catch {}
+            }
+        } elseif ($agent -eq 'opencode') {
+            foreach ($rel in @('.config\\opencode\\opencode.jsonc', '.config\\opencode\\opencode.json')) {
+                $path = Join-Path $HOME $rel
+                if (Test-Path -LiteralPath $path -PathType Leaf) {
+                    try { $out['opencode_config'] = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) } catch {}
+                    break
+                }
+            }
+            $exe = Resolve-TermiaAgent 'opencode'
+            if ($exe) {
+                try {
+                    $rawModels = (& $exe models 2>$null | Out-String)
+                    if ($LASTEXITCODE -eq 0 -and $rawModels) { $out['models_raw'] = $rawModels }
+                } catch {}
+            }
+        } elseif ($agent -eq 'pi') {
+            $path = Join-Path $HOME '.pi\\agent\\settings.json'
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                try { $out['pi_settings'] = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) } catch {}
+            }
+            $exe = Resolve-TermiaAgent 'pi'
+            if ($exe) {
+                try {
+                    $rawModels = (& $exe --list-models --offline 2>$null | Out-String)
+                    if ($LASTEXITCODE -eq 0 -and $rawModels) { $out['models_raw'] = $rawModels }
                 } catch {}
             }
         }

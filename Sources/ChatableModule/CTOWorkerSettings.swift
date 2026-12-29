@@ -157,6 +157,12 @@ public struct CTOWorkerProfile: Equatable, Sendable {
                 .init(complexity: .standard, agent: agent, model: "gpt-6.2-sol", effort: "medium"),
                 .init(complexity: .complex, agent: agent, model: "gpt-6.3-astra", effort: "high"),
             ]
+        case .opencode, .pi:
+            return [
+                .init(complexity: .simple, agent: agent, model: nil, effort: "low"),
+                .init(complexity: .standard, agent: agent, model: nil, effort: "medium"),
+                .init(complexity: .complex, agent: agent, model: nil, effort: "high"),
+            ]
         }
     }
 
@@ -201,7 +207,7 @@ extension ChatableAgentConfigSnapshot {
 
 extension CTOWorkerSettings {
     /// Same agents and order as the orchestrator's selector.
-    public static let selectableAgents: [SessionAgent] = [.agy, .claude, .codex]
+    public static let selectableAgents: [SessionAgent] = [.agy, .claude, .codex, .opencode, .pi]
 
     typealias Snapshots = [SessionAgent: ChatableAgentConfigSnapshot]
 

@@ -11,11 +11,24 @@ struct CTOWorkerModelName: Equatable {
         // `[1m]` and the release date say nothing about which model it is.
         var id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"\[[^\]]*\]$|-20\d{6}$"#, with: "", options: .regularExpression)
-        let implied = ChatableAgentConfigResolver.inferredEffort(fromAgyModelLabel: id)
-        effort = agent == .agy ? implied : nil
-        if let effort {
-            id = id.replacingOccurrences(of: "\\s*\\(\(effort)\\)|-\(effort)$", with: "", options: [.regularExpression, .caseInsensitive])
+        var parsedEffort: String?
+        if agent == .opencode, let hash = id.firstIndex(of: "#") {
+            let variant = String(id[id.index(after: hash)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            id = String(id[..<hash]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !variant.isEmpty { parsedEffort = variant }
         }
+        if (agent == .opencode || agent == .pi), let slash = id.firstIndex(of: "/") {
+            let afterSlash = String(id[id.index(after: slash)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !afterSlash.isEmpty { id = afterSlash }
+        }
+        let implied = ChatableAgentConfigResolver.inferredEffort(fromAgyModelLabel: id)
+        if agent == .agy {
+            parsedEffort = implied
+            if let implied {
+                id = id.replacingOccurrences(of: "\\s*\\(\(implied)\\)|-\(implied)$", with: "", options: [.regularExpression, .caseInsensitive])
+            }
+        }
+        effort = parsedEffort
         // Already a display name.
         guard !id.contains(" ") else { name = id; return }
 

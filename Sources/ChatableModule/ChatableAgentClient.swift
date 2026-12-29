@@ -812,6 +812,8 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
         let requiredPaths = [
             home.appendingPathComponent(".local/bin").path,
+            home.appendingPathComponent(".opencode/bin").path,
+            home.appendingPathComponent(".bun/bin").path,
             "/opt/homebrew/bin",
             "/usr/local/bin",
             "/usr/bin",
@@ -833,7 +835,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         guard !valid.isEmpty else { return prompt }
         let base = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectivePrompt = base.isEmpty ? "Analyse l’image jointe." : base
-        if agent == .codex {
+        if agent == .codex || agent == .opencode || agent == .pi {
             return effectivePrompt
         }
         let list = valid.map { "- \($0)" }.joined(separator: "\n")
@@ -895,6 +897,33 @@ public final class ChatableCLIClient: ChatableAgentRunning {
             }
             args.append("-")
             return (args, finalPrompt)
+
+        case .opencode:
+            var args = ["run", "--format", "json", "--auto"]
+            if let validCID { args += ["--session", validCID] }
+            if let validModel {
+                let modelSpec = (validEffort != nil && !validModel.contains("#"))
+                    ? "\(validModel)#\(validEffort!)"
+                    : validModel
+                args += ["--model", modelSpec]
+            }
+            for image in validImages {
+                args += ["--file", image]
+            }
+            args += ["--", finalPrompt]
+            return (args, nil)
+
+        case .pi:
+            var args = ["--mode", "json", "-p"]
+            if let validCID { args += ["--session", validCID] }
+            if let validModel { args += ["--model", validModel] }
+            if let validEffort { args += ["--thinking", validEffort] }
+            args.append("--")
+            for image in validImages {
+                args.append("@\(image)")
+            }
+            args.append(finalPrompt)
+            return (args, nil)
         }
     }
 
@@ -1036,6 +1065,30 @@ public final class ChatableCLIClient: ChatableAgentRunning {
                 argv += ["-i", img]
             argv.append("-")
             use_stdin = True
+        elif agent == "opencode":
+            argv = [exe, "run", "--format", "json", "--auto"]
+            if cid:
+                argv += ["--session", cid]
+            if model:
+                model_spec = f"{model}#{effort}" if (effort and "#" not in model) else model
+                argv += ["--model", model_spec]
+            for img in images:
+                argv += ["--file", img]
+            argv += ["--", prompt]
+            use_stdin = False
+        elif agent == "pi":
+            argv = [exe, "--mode", "json", "-p"]
+            if cid:
+                argv += ["--session", cid]
+            if model:
+                argv += ["--model", model]
+            if effort:
+                argv += ["--thinking", effort]
+            argv.append("--")
+            for img in images:
+                argv.append("@" + img)
+            argv.append(prompt)
+            use_stdin = False
         else:
             raise SystemExit(2)
 
@@ -1797,6 +1850,7 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
     private var capturedUsage: ChatableUsageSummary?
     private var capturedPrompts: [ChatableQuestionPrompt] = []
     private var claudeStreamedAnyDelta = false
+    private var piStreamedAnyDelta = false
     private var sawToolSinceLastText = false
     private var lastLoggedActivity: String?
     private var reportedModel: String?
@@ -2016,6 +2070,87 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
                         finalResultError = msg
                     }
                 }
+
+            case .opencode:
+                let events = OpenCodeStreamEvent.parseAll(line: lineData)
+                for parsed in events {
+                    switch parsed {
+                    case .session(let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                    case .model(let model):
+                        recordModelLocked(model, out: &out)
+                    case .text(let text, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        appendStreamedDeltaLocked(text, out: &out)
+                    case .toolActivity(let label, let log, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        if label != nil, !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                        out.append(.activity(label))
+                        recordActivityLogLocked(log, out: &out)
+                    case .toolOutput(let output, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                        out.append(.liveOutput(output))
+                    case .questionPrompts(let prompts, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        capturedPrompts = prompts
+                        out.append(.questionPrompts(prompts))
+                    case .stepFinish(let sid, let reason, let usage):
+                        updateConversationIDLocked(sid, out: &out)
+                        recordUsageLocked(usage, out: &out)
+                        if reason?.lowercased() == "stop" {
+                            finalResultSuccess = true
+                        }
+                    case .error(let msg, let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                        finalResultSuccess = false
+                        finalResultError = msg
+                    }
+                }
+
+            case .pi:
+                let events = PiStreamEvent.parseAll(line: lineData)
+                for parsed in events {
+                    switch parsed {
+                    case .session(let sid):
+                        updateConversationIDLocked(sid, out: &out)
+                    case .model(let model):
+                        recordModelLocked(model, out: &out)
+                    case .textDelta(let delta):
+                        piStreamedAnyDelta = true
+                        appendStreamedDeltaLocked(delta, out: &out)
+                    case .toolActivity(let label, let log):
+                        if label != nil, !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                        out.append(.activity(label))
+                        recordActivityLogLocked(log, out: &out)
+                    case .toolOutput(let output):
+                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                        out.append(.liveOutput(output))
+                    case .questionPrompts(let prompts):
+                        capturedPrompts = prompts
+                        out.append(.questionPrompts(prompts))
+                    case .assistantText(let text, let usage):
+                        recordUsageLocked(usage, out: &out)
+                        if !piStreamedAnyDelta && !text.isEmpty {
+                            if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
+                                accumulatedText.append("\n\n")
+                                out.append(.textDelta("\n\n"))
+                            }
+                            sawToolSinceLastText = false
+                            accumulatedText.append(text)
+                            out.append(.textDelta(text))
+                        }
+                    case .usage(let usage):
+                        recordUsageLocked(usage, out: &out)
+                    case .completed:
+                        if finalResultSuccess == nil {
+                            finalResultSuccess = true
+                        }
+                    case .error(let msg):
+                        finalResultSuccess = false
+                        finalResultError = msg
+                    }
+                }
             }
             return out
         }
@@ -2048,11 +2183,12 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
             if let errorMessage = finalResultError, !errorMessage.isEmpty {
                 return .failure(errorMessage)
             }
-            if !stderrText.isEmpty {
-                if agent == .agy && AgentUsageSnapshot.isAgySignInMessage(stderrText) {
+            let cleanedStderr = ChatableANSI.strippingEscapeCodes(from: stderrText).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanedStderr.isEmpty {
+                if agent == .agy && AgentUsageSnapshot.isAgySignInMessage(cleanedStderr) {
                     return .failure("Session `agy` non connectée. Authentifie-toi dans un terminal avec `agy`.")
                 }
-                return .failure(stderrText)
+                return .failure(cleanedStderr)
             }
             return .failure("`\(agent.rawValue)` s’est terminé avec le code \(exitCode).")
         }

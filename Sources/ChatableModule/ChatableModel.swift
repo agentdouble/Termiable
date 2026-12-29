@@ -251,6 +251,8 @@ public struct ChatableUsageSummary: Codable, Equatable, Sendable {
         case .agy: return 1_000_000
         case .claude: return 200_000
         case .codex: return 200_000
+        case .opencode: return 200_000
+        case .pi: return 200_000
         }
     }
 

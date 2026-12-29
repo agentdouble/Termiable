@@ -25,6 +25,14 @@ public enum AgentCommands {
             let executable = command ?? bundledExecutable(["mimpli-agy", "termia-agy"]) ?? "agy"
             resumeCommand = [executable, "--resume", identifier]
             clearApps = ["antigravity"]
+        case .opencode:
+            let executable = command ?? bundledExecutable(["mimpli-opencode", "termia-opencode"]) ?? "opencode"
+            resumeCommand = [executable, "--session", identifier]
+            clearApps = ["opencode"]
+        case .pi:
+            let executable = command ?? bundledExecutable(["mimpli-pi", "termia-pi"]) ?? "pi"
+            resumeCommand = [executable, "--session", identifier]
+            clearApps = ["pi"]
         }
         // Start after the user's interactive startup files. Clear status and leave a normal login shell on exit.
         let clearLines = clearApps.map { "printf '\\033]7501;state=clear:app=\($0)\\007'" }.joined(separator: "\n")
@@ -64,7 +72,7 @@ public enum AgentCommands {
     public static func configureShellPath() {
         guard let commands = Bundle.main.resourceURL?.appendingPathComponent("AgentCommands"),
               !commands.path.contains(":"),
-              ["mimpli-claude", "mimpli-codex", "mimpli-agy", "mimpli-pi"].contains(where: {
+              ["mimpli-claude", "mimpli-codex", "mimpli-agy", "mimpli-opencode", "mimpli-pi"].contains(where: {
                   FileManager.default.isExecutableFile(atPath: commands.appendingPathComponent($0).path)
               }) else { return }
 

@@ -3,13 +3,13 @@ set -eu
 
 if [[ "${1-}" == "-h" || "${1-}" == "--help" ]]; then
     cat <<'EOF'
-Usage: cto [--split] [agy|claude|codex] [prompt...]
+Usage: cto [--split] [agy|claude|codex|opencode|pi] [prompt...]
 
 Open a CTO orchestrator chat tab in Termiable scoped to the current directory
 and its subprojects. CTO delegates work to resumable headless worker agents
 and reports results back automatically when they finish.
-  --split, -s       Split the CTO tab beside the current terminal
-  agy|claude|codex  Select the orchestrator agent (default: AGY)
+  --split, -s                        Split the CTO tab beside the current terminal
+  agy|claude|codex|opencode|pi       Select the orchestrator agent (default: AGY)
 EOF
     exit 0
 fi
@@ -30,7 +30,7 @@ while (( $# > 0 )); do
             shift
             break
             ;;
-        agy|claude|codex)
+        agy|claude|codex|opencode|pi)
             if [[ -z "$agent" ]]; then
                 agent="$1"
                 shift

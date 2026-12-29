@@ -54,6 +54,8 @@ public enum ChatableAgentConfigResolver {
         case .agy: return ["none", "low", "medium", "high", "xhigh", "max"]
         case .claude: return ["low", "medium", "high", "xhigh", "max"]
         case .codex: return ["minimal", "low", "medium", "high", "xhigh"]
+        case .opencode: return ["low", "medium", "high", "xhigh", "max"]
+        case .pi: return ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
         }
     }
 
@@ -118,6 +120,51 @@ public enum ChatableAgentConfigResolver {
                 availableEfforts: defaultEfforts(for: .codex),
                 hasModelCatalog: !catalog.isEmpty
             )
+
+        case .opencode:
+            let configData = readFirstExisting(in: home, paths: [
+                ".config/opencode/opencode.jsonc",
+                ".config/opencode/opencode.json",
+            ])
+            let parsed = parseOpenCodeConfig(configData)
+            let cliModels = includeCLIDiscovery ? fetchLocalOpenCodeModels() : []
+            let hasCatalog = !cliModels.isEmpty
+            var models = hasCatalog ? cliModels : parsed.models
+            if !hasCatalog, let current = parsed.model,
+               !models.contains(where: { $0.id.caseInsensitiveCompare(current) == .orderedSame }) {
+                models.insert(ChatableModelOption(id: current, label: current), at: 0)
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .opencode,
+                configuredModel: parsed.model,
+                configuredEffort: parsed.effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .opencode),
+                hasModelCatalog: hasCatalog
+            )
+
+        case .pi:
+            let settingsData = try? Data(contentsOf: home.appendingPathComponent(".pi/agent/settings.json"))
+            let parsed = parsePiSettings(settingsData)
+            let cliModels = includeCLIDiscovery ? fetchLocalPiModels() : []
+            let hasCatalog = !cliModels.isEmpty
+            var models = cliModels
+            if !hasCatalog {
+                let customData = try? Data(contentsOf: home.appendingPathComponent(".pi/agent/models.json"))
+                models = parsePiModelsConfig(customData)
+                if let current = parsed.model,
+                   !models.contains(where: { $0.id.caseInsensitiveCompare(current) == .orderedSame }) {
+                    models.insert(ChatableModelOption(id: current, label: current), at: 0)
+                }
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .pi,
+                configuredModel: parsed.model,
+                configuredEffort: parsed.effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .pi),
+                hasModelCatalog: hasCatalog
+            )
         }
     }
 
@@ -167,6 +214,38 @@ public enum ChatableAgentConfigResolver {
                 out["codex_models"] = [{k: m.get(k) for k in ("slug", "display_name", "visibility", "supported_reasoning_levels")} for m in cache["models"]]
             except Exception:
                 pass
+        elif agent == "opencode":
+            for rel in ("~/.config/opencode/opencode.jsonc", "~/.config/opencode/opencode.json"):
+                path = os.path.expanduser(rel)
+                if os.path.isfile(path):
+                    try:
+                        out["opencode_config"] = open(path, "r", encoding="utf-8").read()
+                    except Exception:
+                        pass
+                    break
+            exe = shutil.which("opencode")
+            if exe:
+                try:
+                    proc = subprocess.run([exe, "models"], capture_output=True, text=True, timeout=8)
+                    if proc.returncode == 0:
+                        out["models_raw"] = proc.stdout
+                except Exception:
+                    pass
+        elif agent == "pi":
+            path = os.path.expanduser("~/.pi/agent/settings.json")
+            if os.path.isfile(path):
+                try:
+                    out["pi_settings"] = open(path, "r", encoding="utf-8").read()
+                except Exception:
+                    pass
+            exe = shutil.which("pi")
+            if exe:
+                try:
+                    proc = subprocess.run([exe, "--list-models", "--offline"], capture_output=True, text=True, timeout=8)
+                    if proc.returncode == 0:
+                        out["models_raw"] = proc.stdout
+                except Exception:
+                    pass
         print(json.dumps(out))
         """
         let raw: Data?
@@ -259,6 +338,44 @@ public enum ChatableAgentConfigResolver {
                 availableModels: models,
                 availableEfforts: defaultEfforts(for: .codex),
                 hasModelCatalog: !catalog.isEmpty
+            )
+
+        case .opencode:
+            let configText = dict["opencode_config"] as? String
+            let parsed = parseOpenCodeConfig(configText.map { Data($0.utf8) })
+            let cliModels = parseOpenCodeModelsOutput((dict["models_raw"] as? String) ?? "")
+            let hasCatalog = !cliModels.isEmpty
+            var models = hasCatalog ? cliModels : parsed.models
+            if !hasCatalog, let current = parsed.model,
+               !models.contains(where: { $0.id.caseInsensitiveCompare(current) == .orderedSame }) {
+                models.insert(ChatableModelOption(id: current, label: current), at: 0)
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .opencode,
+                configuredModel: parsed.model,
+                configuredEffort: parsed.effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .opencode),
+                hasModelCatalog: hasCatalog
+            )
+
+        case .pi:
+            let settingsText = dict["pi_settings"] as? String
+            let parsed = parsePiSettings(settingsText.map { Data($0.utf8) })
+            let cliModels = parsePiModelsOutput((dict["models_raw"] as? String) ?? "")
+            let hasCatalog = !cliModels.isEmpty
+            var models = cliModels
+            if !hasCatalog, let current = parsed.model,
+               !models.contains(where: { $0.id.caseInsensitiveCompare(current) == .orderedSame }) {
+                models.insert(ChatableModelOption(id: current, label: current), at: 0)
+            }
+            return ChatableAgentConfigSnapshot(
+                agent: .pi,
+                configuredModel: parsed.model,
+                configuredEffort: parsed.effort,
+                availableModels: models,
+                availableEfforts: defaultEfforts(for: .pi),
+                hasModelCatalog: hasCatalog
             )
         }
     }
@@ -363,6 +480,189 @@ public enum ChatableAgentConfigResolver {
         }
     }
 
+    public static func stripJSONCComments(_ text: String) -> String {
+        var out = ""
+        out.reserveCapacity(text.count)
+        let chars = Array(text)
+        var i = 0
+        var inString = false
+        var escaped = false
+        while i < chars.count {
+            let c = chars[i]
+            if inString {
+                out.append(c)
+                if escaped {
+                    escaped = false
+                } else if c == "\\" {
+                    escaped = true
+                } else if c == "\"" {
+                    inString = false
+                }
+                i += 1
+                continue
+            }
+            if c == "\"" {
+                inString = true
+                out.append(c)
+                i += 1
+                continue
+            }
+            if c == "/", i + 1 < chars.count {
+                let next = chars[i + 1]
+                if next == "/" {
+                    i += 2
+                    while i < chars.count && chars[i] != "\n" { i += 1 }
+                    continue
+                }
+                if next == "*" {
+                    i += 2
+                    while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { i += 1 }
+                    i = min(chars.count, i + 2)
+                    continue
+                }
+            }
+            out.append(c)
+            i += 1
+        }
+        // Remove trailing commas before } or ] (common in JSONC).
+        return out.replacingOccurrences(of: #",\s*([}\]])"#, with: "$1", options: .regularExpression)
+    }
+
+    public static func parseOpenCodeConfig(_ data: Data?) -> (model: String?, effort: String?, models: [ChatableModelOption]) {
+        guard let data, let raw = String(data: data, encoding: .utf8) else { return (nil, nil, []) }
+        let sanitized = Data(stripJSONCComments(raw).utf8)
+        guard let json = try? JSONSerialization.jsonObject(with: sanitized) as? [String: Any] else {
+            return (nil, nil, [])
+        }
+        var model = cleaned(json["model"] as? String)
+        var effort = cleaned(json["variant"] as? String)
+        if let rawModel = model, let hash = rawModel.firstIndex(of: "#") {
+            let base = cleaned(String(rawModel[..<hash]))
+            let variant = cleaned(String(rawModel[rawModel.index(after: hash)...]))
+            model = base
+            if effort == nil { effort = variant }
+        }
+        var models: [ChatableModelOption] = []
+        var seen = Set<String>()
+        for key in ["providers", "provider"] {
+            guard let providers = json[key] as? [String: Any] else { continue }
+            for providerID in providers.keys.sorted() {
+                guard let provider = providers[providerID] as? [String: Any],
+                      let providerModels = provider["models"] as? [String: Any] else { continue }
+                for modelID in providerModels.keys.sorted() {
+                    let fullID = modelID.contains("/") ? modelID : "\(providerID)/\(modelID)"
+                    guard seen.insert(fullID.lowercased()).inserted else { continue }
+                    let label = cleaned((providerModels[modelID] as? [String: Any])?["name"] as? String)
+                    models.append(ChatableModelOption(id: fullID, label: label.map { "\($0) (\(providerID))" } ?? fullID))
+                }
+            }
+        }
+        return (model, effort, models)
+    }
+
+    public static func parseOpenCodeModelsOutput(_ output: String) -> [ChatableModelOption] {
+        var result: [ChatableModelOption] = []
+        var seen = Set<String>()
+        for rawLine in output.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  trimmed.contains("/"),
+                  !trimmed.contains(" "),
+                  !trimmed.hasPrefix("http://"),
+                  !trimmed.hasPrefix("https://"),
+                  seen.insert(trimmed.lowercased()).inserted else {
+                continue
+            }
+            result.append(ChatableModelOption(id: trimmed, label: trimmed))
+        }
+        return result
+    }
+
+    public static func parsePiSettings(_ data: Data?) -> (model: String?, effort: String?) {
+        guard let data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, nil)
+        }
+        let provider = cleaned(json["defaultProvider"] as? String)
+        let rawModel = cleaned(json["defaultModel"] as? String)
+        let model: String?
+        if let rawModel {
+            if let provider, !rawModel.contains("/") {
+                model = "\(provider)/\(rawModel)"
+            } else {
+                model = rawModel
+            }
+        } else {
+            model = nil
+        }
+        let effort = cleaned(json["defaultThinkingLevel"] as? String)
+        return (model, effort)
+    }
+
+    public static func parsePiModelsConfig(_ data: Data?) -> [ChatableModelOption] {
+        guard let data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let providers = json["providers"] as? [String: Any] else {
+            return []
+        }
+        var result: [ChatableModelOption] = []
+        var seen = Set<String>()
+        for providerID in providers.keys.sorted() {
+            guard let provider = providers[providerID] as? [String: Any],
+                  let models = provider["models"] as? [[String: Any]] else { continue }
+            for entry in models {
+                guard let modelID = cleaned(entry["id"] as? String) else { continue }
+                let fullID = modelID.contains("/") ? modelID : "\(providerID)/\(modelID)"
+                guard seen.insert(fullID.lowercased()).inserted else { continue }
+                let reasoning = entry["reasoning"] as? Bool
+                let efforts: [String]? = (reasoning == false) ? [] : nil
+                result.append(ChatableModelOption(id: fullID, label: fullID, efforts: efforts))
+            }
+        }
+        return result
+    }
+
+    /// Parses the tabular output of `pi --list-models` (`provider model context max-out thinking images`).
+    public static func parsePiModelsOutput(_ output: String) -> [ChatableModelOption] {
+        var result: [ChatableModelOption] = []
+        var seen = Set<String>()
+        for rawLine in output.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let cols = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard cols.count >= 2 else { continue }
+            if cols[0].caseInsensitiveCompare("provider") == .orderedSame
+                && cols[1].caseInsensitiveCompare("model") == .orderedSame {
+                continue
+            }
+            if cols[0].caseInsensitiveCompare("no") == .orderedSame
+                || cols[0].caseInsensitiveCompare("warning:") == .orderedSame
+                || cols[0].hasPrefix("/")
+                || cols[0].hasPrefix("-") {
+                continue
+            }
+            let provider = cols[0]
+            let model = cols[1]
+            guard !provider.isEmpty, !model.isEmpty else { continue }
+            let fullID = model.contains("/") ? model : "\(provider)/\(model)"
+            guard seen.insert(fullID.lowercased()).inserted else { continue }
+            let thinkingToken = cols.count >= 5 ? cols[4].lowercased() : nil
+            let efforts: [String]? = (thinkingToken == "no") ? [] : nil
+            result.append(ChatableModelOption(id: fullID, label: fullID, efforts: efforts))
+        }
+        return result
+    }
+
+    private static func readFirstExisting(in home: URL, paths: [String]) -> Data? {
+        for rel in paths {
+            let url = home.appendingPathComponent(rel)
+            if let data = try? Data(contentsOf: url), !data.isEmpty {
+                return data
+            }
+        }
+        return nil
+    }
+
     /// The configured model stands in for an unknown list; a known one decides alone what can be chosen.
     private static func codexModels(configured: String?, cache: [ChatableModelOption]) -> [ChatableModelOption] {
         guard cache.isEmpty, let configured else { return cache }
@@ -381,6 +681,34 @@ public enum ChatableAgentConfigResolver {
             return []
         }
         return parseAgyModelsOutput(String(decoding: result.stdout, as: UTF8.self))
+    }
+
+    private static func fetchLocalOpenCodeModels() -> [ChatableModelOption] {
+        guard let exe = UsageCommand.executable(named: "opencode") else { return [] }
+        let env = ChatableCLIClient.enrichedEnvironment(from: ProcessInfo.processInfo.environment)
+        guard let result = try? SubprocessRunner.run(
+            executableURL: exe,
+            arguments: ["models"],
+            environment: env,
+            timeout: 8
+        ), result.terminationStatus == 0 else {
+            return []
+        }
+        return parseOpenCodeModelsOutput(String(decoding: result.stdout, as: UTF8.self))
+    }
+
+    private static func fetchLocalPiModels() -> [ChatableModelOption] {
+        guard let exe = UsageCommand.executable(named: "pi") else { return [] }
+        let env = ChatableCLIClient.enrichedEnvironment(from: ProcessInfo.processInfo.environment)
+        guard let result = try? SubprocessRunner.run(
+            executableURL: exe,
+            arguments: ["--list-models", "--offline"],
+            environment: env,
+            timeout: 8
+        ), result.terminationStatus == 0 else {
+            return []
+        }
+        return parsePiModelsOutput(String(decoding: result.stdout, as: UTF8.self))
     }
 
     private static func cleaned(_ value: String?) -> String? {

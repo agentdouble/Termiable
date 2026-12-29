@@ -1,8 +1,7 @@
 # Agent marks
 
-Codex, Claude, and Antigravity (AGY) marks identify detected terminal agents
-and usage gauges. The marks belong to OpenAI, Anthropic, and Google
-respectively.
+Codex, Claude, Antigravity (AGY), OpenCode, and Pi marks identify detected
+terminal agents, Chatable selectors, and usage gauges.
 
 SVG sources: [Lobe Icons](https://github.com/lobehub/lobe-icons),
 [MIT license](https://github.com/lobehub/lobe-icons/blob/master/LICENSE):
@@ -11,10 +10,14 @@ SVG sources: [Lobe Icons](https://github.com/lobehub/lobe-icons),
 - [Claude](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/claude-color.svg)
 - [Antigravity](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/antigravity.svg)
 
-The PDFs preserve the 24 × 24 vector geometry. Codex and AGY are monochrome
-templates rendered in the system label color; Claude keeps its source color.
-Only the PDFs and their license are copied into the app. No network request or
-SVG renderer is used at runtime.
+OpenCode (`opencode.svg` / `opencode.pdf`) and Pi (`pi.svg` / `pi.pdf`) use
+clean 24 × 24 monochrome geometric vector templates tinted in the system label
+color.
+
+The PDFs preserve the 24 × 24 vector geometry. Codex, AGY, OpenCode, and Pi are
+monochrome templates rendered in the system label color; Claude keeps its source
+color. Only the PDFs and their license are copied into the app. No network
+request or SVG renderer is used at runtime.
 
 To regenerate after installing `svglib` in a temporary Python environment:
 

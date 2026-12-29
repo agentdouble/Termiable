@@ -7,7 +7,11 @@ import RemoteSSH
 enum ChatableAgentAvailability {
     /// Sign-in state as each CLI reports it, without starting a sign-in.
     private static let statusCommands: [SessionAgent: [String]] = [
-        .claude: ["auth", "status"], .codex: ["login", "status"], .agy: ["models"],
+        .claude: ["auth", "status"],
+        .codex: ["login", "status"],
+        .agy: ["models"],
+        .opencode: ["models"],
+        .pi: ["--list-models", "--offline"],
     ]
 
     static func unavailableAgents(connection: SSHConnection?) -> Set<SessionAgent> {
@@ -74,6 +78,11 @@ enum ChatableAgentAvailability {
             return output.localizedCaseInsensitiveContains("not logged in")
         case .agy:
             return status != 0 && output.range(of: "log ?in|sign ?in|logged out|unauthenticated", options: [.regularExpression, .caseInsensitive]) != nil
+        case .opencode:
+            return status != 0 && output.range(of: "log ?in|sign ?in|logged out|unauthenticated|no providers", options: [.regularExpression, .caseInsensitive]) != nil
+        case .pi:
+            return output.localizedCaseInsensitiveContains("no models available")
+                || (status != 0 && output.range(of: "log ?in|sign ?in|no models|unauthenticated|api key", options: [.regularExpression, .caseInsensitive]) != nil)
         }
     }
 }

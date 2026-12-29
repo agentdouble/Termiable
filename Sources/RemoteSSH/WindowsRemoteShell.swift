@@ -27,7 +27,7 @@ public enum WindowsRemoteShell {
     }
     """
 
-    /// Shared PowerShell helper resolving a CLI agent executable (`claude`, `agy`, `codex`)
+    /// Shared PowerShell helper resolving a CLI agent executable (`claude`, `agy`, `codex`, `opencode`, `pi`)
     /// preferring native `.exe` over `.cmd`/`.bat` and `.ps1` wrappers.
     public static let resolveAgentHelper = """
     function Resolve-TermiaAgent([string]$agentName) {
@@ -210,6 +210,8 @@ public enum WindowsRemoteShell {
         function global:claude { Invoke-TermiaInteractiveAgent 'claude' 'claude' $args }
         function global:codex { Invoke-TermiaInteractiveAgent 'codex' 'codex' $args }
         function global:agy { Invoke-TermiaInteractiveAgent 'agy' 'antigravity' $args }
+        function global:opencode { Invoke-TermiaInteractiveAgent 'opencode' 'opencode' $args }
+        function global:pi { Invoke-TermiaInteractiveAgent 'pi' 'pi' $args }
         $target = Resolve-TermiaPath (\(dirExpr))
         if (Test-Path -LiteralPath $target -PathType Container) {
             try { Set-Location -LiteralPath $target -ErrorAction Stop } catch {}

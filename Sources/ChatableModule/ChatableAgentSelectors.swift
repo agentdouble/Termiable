@@ -95,6 +95,7 @@ enum ChatableAgentSelectors {
     static func displayEffort(_ raw: String) -> String {
         switch raw.lowercased() {
         case "none": return "Aucun"
+        case "off": return "Désactivé"
         case "minimal": return "Minimal"
         case "low": return "Low"
         case "medium": return "Medium"
@@ -108,11 +109,10 @@ enum ChatableAgentSelectors {
     }
 
     static func icon(for agent: SessionAgent) -> NSImage? {
-        guard let url = Bundle.main.url(forResource: agent.rawValue, withExtension: "pdf", subdirectory: "AgentIcons"),
-              let image = NSImage(contentsOf: url) else { return nil }
+        guard let image = SessionAgentIcons.image(for: agent) else { return nil }
         let sized = image.copy() as? NSImage ?? image
         sized.size = NSSize(width: 13, height: 13)
-        sized.isTemplate = (agent == .codex || agent == .agy)
+        sized.isTemplate = SessionAgentIcons.isTemplate(agent)
         return sized
     }
 

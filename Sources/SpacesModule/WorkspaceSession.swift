@@ -216,6 +216,10 @@ public final class WorkspaceSession {
                     let live = inspectForeground ? AgyProcessIdentity.conversation(in: pane.terminal.foregroundFilePaths) : nil
                     let fallback = pane.resumeConversation?.agent == .agy ? pane.resumeConversation?.id : nil
                     conversation = (live ?? pane.agyConversationID ?? fallback).map { SavedAgentConversation(agent: .agy, id: $0) }
+                case .opencode:
+                    conversation = pane.resumeConversation?.agent == .opencode ? pane.resumeConversation : nil
+                case .pi:
+                    conversation = pane.resumeConversation?.agent == .pi ? pane.resumeConversation : nil
                 case nil:
                     if let pending = pane.resumeConversation {
                         if pane.hasLaunched && pane.terminal.isRunning && pane.terminal.isForegroundShell {

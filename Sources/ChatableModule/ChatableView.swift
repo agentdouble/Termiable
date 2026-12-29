@@ -424,11 +424,12 @@ public final class ChatableView: NSView {
             return
         }
         // Populate immediately from local config files (no subprocess wait) when local, then enrich asynchronously.
-        if connection == nil, !(reloading && agent == .agy && configSnapshots[agent] != nil) {
+        let needsCLIDiscovery = agent == .agy || agent == .opencode || agent == .pi
+        if connection == nil, !(reloading && needsCLIDiscovery && configSnapshots[agent] != nil) {
             let quick = ChatableAgentConfigResolver.loadLocal(for: agent, includeCLIDiscovery: false)
             configSnapshots[agent] = quick
             syncModelAndEffortSelectors()
-            guard agent == .agy, !loadingConfigAgents.contains(agent) else { return }
+            guard needsCLIDiscovery, !loadingConfigAgents.contains(agent) else { return }
         } else {
             syncModelAndEffortSelectors()
             guard !loadingConfigAgents.contains(agent) else { return }
@@ -1330,7 +1331,7 @@ public final class ChatableView: NSView {
             emptyAgentChips.addArrangedSubview(briefing)
             return
         }
-        for agent in [SessionAgent.agy, .claude, .codex] {
+        for agent in CTOWorkerSettings.selectableAgents {
             let button = WorkspaceButton(
                 agent.title,
                 emphasized: agent == state.agent

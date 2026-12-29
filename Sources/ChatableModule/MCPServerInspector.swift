@@ -138,7 +138,7 @@ public struct MCPInspectionSnapshot: Equatable, Sendable {
 /// Read-only inspector that discovers MCP servers configured for AGY, Claude and Codex
 /// without ever reading or exposing environment variables, Authorization headers, API keys or tokens.
 public enum MCPServerInspector {
-    private static let runtimeOrder: [SessionAgent] = [.agy, .claude, .codex]
+    private static let runtimeOrder: [SessionAgent] = [.agy, .claude, .codex, .opencode, .pi]
 
     private static let agyConfigRelativePaths: [String] = [
         ".gemini/antigravity/mcp_config.json",
@@ -153,6 +153,13 @@ public enum MCPServerInspector {
     ]
 
     private static let codexConfigRelativePath = ".codex/config.toml"
+
+    private static let openCodeConfigRelativePaths: [String] = [
+        ".config/opencode/opencode.jsonc",
+        ".config/opencode/opencode.json",
+    ]
+
+    private static let piConfigRelativePath = ".pi/agent/mcp.json"
 
     private static let launcherCommands: Set<String> = [
         "npx", "uvx", "uv", "node", "python", "python3", "bun", "bunx", "deno", "docker", "sh", "bash", "zsh",
@@ -211,6 +218,25 @@ public enum MCPServerInspector {
         if let text = try? String(contentsOf: codexURL, encoding: .utf8), !text.isEmpty {
             let source = displayPath(relative: codexConfigRelativePath)
             entries += parseCodexTOML(text, sourcePath: source, context: context)
+        }
+
+        // OpenCode
+        var seenOpenCode = Set<String>()
+        for relative in openCodeConfigRelativePaths {
+            let url = home.appendingPathComponent(relative)
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
+            let source = displayPath(relative: relative)
+            let parsed = parseOpenCodeMCPConfig(data: data, sourcePath: source, context: context)
+            for item in parsed where seenOpenCode.insert(item.name).inserted {
+                entries.append(item)
+            }
+        }
+
+        // Pi
+        let piURL = home.appendingPathComponent(piConfigRelativePath)
+        if let data = try? Data(contentsOf: piURL), !data.isEmpty {
+            let source = displayPath(relative: piConfigRelativePath)
+            entries += parseJSONMCPConfig(data: data, runtime: .pi, sourcePath: source, context: context)
         }
 
         entries.sort { lhs, rhs in
@@ -276,6 +302,64 @@ public enum MCPServerInspector {
             result.append(MCPServerEntry(
                 name: name,
                 runtime: runtime,
+                scopes: resolvedScopes,
+                transport: transport,
+                targetSummary: target,
+                isEnabled: isEnabled,
+                sourcePath: sourcePath
+            ))
+        }
+        return result
+    }
+
+    public static func parseOpenCodeMCPConfig(
+        data: Data,
+        sourcePath: String,
+        context: MCPInspectionContext
+    ) -> [MCPServerEntry] {
+        guard let raw = String(data: data, encoding: .utf8) else { return [] }
+        let sanitized = Data(ChatableAgentConfigResolver.stripJSONCComments(raw).utf8)
+        guard let root = try? JSONSerialization.jsonObject(with: sanitized) as? [String: Any],
+              let mcp = root["mcp"] as? [String: Any] else {
+            return []
+        }
+        // OpenCode v2 stores servers under `mcp.servers`; v1 stored them directly under `mcp`.
+        let servers = (mcp["servers"] as? [String: Any]) ?? mcp
+        let resolvedScopes = scopes(for: .opencode, context: context)
+        var result: [MCPServerEntry] = []
+
+        for name in servers.keys.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            guard let config = servers[name] as? [String: Any] else { continue }
+            let rawType = (config["type"] as? String)?.lowercased()
+            let rawURL = config["url"] as? String
+            let commandArray = (config["command"] as? [Any])?.compactMap { $0 as? String }
+            let rawCommand = commandArray?.first ?? (config["command"] as? String)
+            let rawArgs: [String]
+            if let commandArray, commandArray.count > 1 {
+                rawArgs = Array(commandArray.dropFirst())
+            } else {
+                rawArgs = (config["args"] as? [Any])?.compactMap { $0 as? String } ?? []
+            }
+
+            let explicitType: String?
+            switch rawType {
+            case "local": explicitType = "stdio"
+            case "remote": explicitType = "http"
+            default: explicitType = rawType
+            }
+            let transport = detectTransport(explicitType: explicitType, url: rawURL, command: rawCommand)
+            let target = summarizeTarget(transport: transport, url: rawURL, command: rawCommand, args: rawArgs)
+
+            var isEnabled = true
+            if let disabled = config["disabled"] as? Bool {
+                isEnabled = !disabled
+            } else if let enabled = config["enabled"] as? Bool {
+                isEnabled = enabled
+            }
+
+            result.append(MCPServerEntry(
+                name: name,
+                runtime: .opencode,
                 scopes: resolvedScopes,
                 transport: transport,
                 targetSummary: target,

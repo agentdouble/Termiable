@@ -308,7 +308,7 @@ final class CTOWorkerSettingsTests: XCTestCase {
         var changes: [CTOWorkerSettings] = []
         controller.onChange = { changes.append($0) }
         _ = controller.view
-        XCTAssertEqual(controller.agentPopup.itemTitles, ["Au choix de CTO", "AGY", "Claude", "Codex"])
+        XCTAssertEqual(controller.agentPopup.itemTitles, ["Au choix de CTO", "AGY", "Claude", "Codex", "OpenCode", "Pi"])
         XCTAssertTrue(controller.modelPopup.isHiddenOrHasHiddenAncestor)
 
         try choose("claude", in: controller.agentPopup)
