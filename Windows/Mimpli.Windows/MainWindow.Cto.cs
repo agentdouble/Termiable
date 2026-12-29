@@ -14,6 +14,7 @@ namespace Mimpli.Windows;
 internal sealed partial class MainWindow
 {
     private CtoWorkerManager? ctoWorkerManager;
+    private readonly CtoAgentCatalog? agentCatalog;
     private CtoPanel? ctoPanel;
     private CtoSidebarPanel? ctoSidebarPanel;
     private CtoScope? ctoScope;
@@ -37,7 +38,7 @@ internal sealed partial class MainWindow
         if (ctoWorkerManager is not null)
             return ctoWorkerManager;
 
-        ctoWorkerManager = new CtoWorkerManager(state)
+        ctoWorkerManager = new CtoWorkerManager(state, agentCatalog)
         {
             TargetsProvider = BuildEnabledCtoTargets,
             ExtraEnvironmentProvider = BuildCtoExtraEnvironment,

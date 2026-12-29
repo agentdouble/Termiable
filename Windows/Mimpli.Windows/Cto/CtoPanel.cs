@@ -112,6 +112,8 @@ internal sealed partial class CtoPanel : IDisposable
         (dictation, dictationBar, microphoneButton) = BuildDictation(dictationClient);
 
         BuildLayout();
+        workerManager.Catalog.Changed += OnCatalogChanged;
+        RefreshCatalog();
         RefreshHeaderControls();
         RenderWorkers();
         RenderTranscript();
@@ -401,11 +403,15 @@ internal sealed partial class CtoPanel : IDisposable
             return;
 
         var cto = workspace.Cto;
+        // Another agent can be chosen while this one answers.
+        var agent = cto.AgentKind;
+        var catalog = workerManager.Catalog.Snapshots;
+        var launch = CtoAgentChoices.Validate(agent, cto.GetModelOverride(agent), cto.GetEffortOverride(agent), catalog);
         var targets = getTargets();
         var userMsg = new ChatableMessage
         {
             Role = ChatableMessageRole.User,
-            Agent = cto.AgentKind,
+            Agent = agent,
             Text = userPrompt
         };
         transcript.Messages.Add(userMsg);
@@ -413,7 +419,7 @@ internal sealed partial class CtoPanel : IDisposable
         var assistantMsg = new ChatableMessage
         {
             Role = ChatableMessageRole.Assistant,
-            Agent = cto.AgentKind,
+            Agent = agent,
             Text = ""
         };
         transcript.Messages.Add(assistantMsg);
@@ -424,7 +430,7 @@ internal sealed partial class CtoPanel : IDisposable
 
         ShowTurnRunning(true);
 
-        var convId = cto.GetConversationId(cto.AgentKind);
+        var convId = cto.GetConversationId(agent);
         var wrapped = CtoPromptBuilder.WrapUserPrompt(
             userPrompt: userPrompt,
             tabId: cto.TabId,
@@ -435,12 +441,10 @@ internal sealed partial class CtoPanel : IDisposable
             screenMode: cto.ScreenAccessMode,
             peekabooStatus: CtoPeekabooBridge.Inspect(),
             workerSettings: cto.WorkerSettings,
-            orchestrator: cto.AgentKind);
+            orchestrator: agent,
+            snapshots: catalog);
 
         var useWslOrchestrator = !string.IsNullOrWhiteSpace(cto.OrchestratorDistribution);
-        var orchestratorLocation = useWslOrchestrator
-            ? new ExecutionLocation(HostKind.Wsl, "~", cto.OrchestratorDistribution!.Trim())
-            : ExecutionLocation.Home;
 
         var extraDirs = useWslOrchestrator
             ? targets
@@ -454,14 +458,14 @@ internal sealed partial class CtoPanel : IDisposable
                 .ToArray();
 
         var request = new ChatableTurnRequest(
-            Agent: cto.AgentKind,
+            Agent: agent,
             Prompt: wrapped,
-            Location: orchestratorLocation,
+            Location: cto.OrchestratorLocation,
             Connections: workspace.Connections,
             ConversationId: convId,
             TabId: cto.TabId,
-            Model: cto.GetModelOverride(cto.AgentKind),
-            Effort: cto.GetEffortOverride(cto.AgentKind),
+            Model: launch.Model,
+            Effort: launch.Effort,
             ExtraEnvironment: getExtraEnv(),
             AdditionalDirectories: extraDirs);
 
@@ -476,7 +480,7 @@ internal sealed partial class CtoPanel : IDisposable
                     switch (update)
                     {
                         case ChatableStreamUpdate.ConversationId cid:
-                            cto.SetConversationId(cto.AgentKind, cid.Id);
+                            cto.SetConversationId(agent, cid.Id);
                             queueSave();
                             break;
                         case ChatableStreamUpdate.TextDelta delta:
@@ -512,7 +516,7 @@ internal sealed partial class CtoPanel : IDisposable
                     {
                         case ChatableTurnOutcome.Succeeded ok:
                             if (!string.IsNullOrWhiteSpace(ok.Result.ConversationId))
-                                cto.SetConversationId(cto.AgentKind, ok.Result.ConversationId);
+                                cto.SetConversationId(agent, ok.Result.ConversationId);
                             assistantMsg.Text = string.IsNullOrWhiteSpace(ok.Result.ResponseText)
                                 ? buf.ToString()
                                 : ok.Result.ResponseText;
@@ -588,6 +592,7 @@ internal sealed partial class CtoPanel : IDisposable
     public void Dispose()
     {
         disposed = true;
+        workerManager.Catalog.Changed -= OnCatalogChanged;
         streamThrottle.Stop();
         activeTurn?.Cancel();
         dictationNoteTimer.Stop();

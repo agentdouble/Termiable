@@ -11,6 +11,7 @@ using Mimpli.Windows.Terminal;
 using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
+using Termiable.Core.Execution;
 using Termiable.Core.Voice;
 using Termiable.Core.Workspace;
 
@@ -39,12 +40,14 @@ internal static class CtoSelfTest
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Ui.InstallApplicationStyles(app);
             var store = new WorkspaceStore(Path.Combine(root.FullName, "Profile"));
+            var project = new ProjectState { Name = "Essai", Location = new ExecutionLocation(HostKind.Local, root.FullName) };
             store.Save(new WorkspaceState
             {
-                Cto = new CtoState { AgentKind = ChatableAgentKind.Codex },
+                Cto = new CtoState { AgentKind = ChatableAgentKind.Codex, EnabledProjectIds = [project.Id] },
+                Projects = [project],
                 Preferences = new Preferences { GlobalDictation = new GlobalDictationPreferences { Shortcut = TestShortcut } }
             });
-            var window = new MainWindow(store, StandInVoice.Saying(Spoken))
+            var window = new MainWindow(store, StandInVoice.Saying(Spoken), CtoSampleCatalog.Create())
             {
                 Width = 1280,
                 Height = 800,
@@ -64,6 +67,7 @@ internal static class CtoSelfTest
                 VerifyDictatedMessage(window, agent);
                 VerifyMessageAfterStop(window, agent);
                 VerifyGlobalDictation(window, store, agent);
+                CtoSettingsSelfTest.Verify(window, store, agent);
             }
             finally
             {
@@ -72,6 +76,7 @@ internal static class CtoSelfTest
                 app.Shutdown();
             }
             Console.WriteLine("CTO conversation (typed, dictated, sent again after a stop, spoken from another application) passed");
+            Console.WriteLine("CTO settings (AGY, Claude, Codex and back: lists, default model, effort, saved, launched) passed");
             return 0;
         }
         catch (Exception error)
@@ -92,6 +97,23 @@ internal static class CtoSelfTest
         Click(window, Send);
         ExpectRunning(window);
         ExpectAnswer(window, "Première réponse.");
+    }
+
+    internal static void Ask(MainWindow window, string question, string answer)
+    {
+        Composer(window).Text = question;
+        Click(window, Send);
+        ExpectAnswer(window, answer);
+    }
+
+    /// <summary>Everything under <paramref name="root"/>, shown or not: a flyout closes when the window is not active.</summary>
+    internal static IEnumerable<T> Parts<T>(DependencyObject root) where T : DependencyObject
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            if (child is T match) yield return match;
+            foreach (var part in Parts<T>(child)) yield return part;
+        }
     }
 
     private static void VerifyDictatedMessage(MainWindow window, StandInAgent agent)
@@ -239,7 +261,7 @@ internal static class CtoSelfTest
         }
     }
 
-    private static void Until(Func<bool> reached, string failure)
+    internal static void Until(Func<bool> reached, string failure)
     {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
         while (!reached())
@@ -260,17 +282,28 @@ internal static class CtoSelfTest
         } while (DateTime.UtcNow < deadline);
     }
 
-    /// <summary>A <c>codex</c> command, first on the PATH of this process, that answers after two seconds.</summary>
-    private sealed class StandInAgent
+    /// <summary>
+    /// The three agent commands, first on the PATH of this process. Each notes how it was started;
+    /// <c>codex</c> also answers, after two seconds.
+    /// </summary>
+    internal sealed class StandInAgent
     {
+        private readonly string folder;
         private readonly string reply;
 
         internal StandInAgent(string folder)
         {
+            this.folder = folder;
             reply = Path.Combine(folder, "reply.jsonl");
+            foreach (var kind in new[] { ChatableAgentKind.Agy, ChatableAgentKind.Claude })
+            {
+                File.WriteAllText(Path.Combine(folder, kind.ToWireName() + ".cmd"),
+                    $"@echo off\r\n>\"%~dp0{kind.ToWireName()}.args\" echo(%*\r\n", Encoding.ASCII);
+            }
             // It keeps the answer chosen when it starts, whatever the next turn is told to say.
             File.WriteAllText(Path.Combine(folder, "codex.cmd"), """
                 @echo off
+                >"%~dp0codex.args" echo(%*
                 set "MINE=%~dp0reply-%RANDOM%%RANDOM%.jsonl"
                 copy /y "%~dp0reply.jsonl" "%MINE%" >nul
                 "%SystemRoot%\System32\ping.exe" -n 3 127.0.0.1 >nul
@@ -278,6 +311,23 @@ internal static class CtoSelfTest
                 """.ReplaceLineEndings("\r\n") + "\r\n", Encoding.ASCII);
             Environment.SetEnvironmentVariable("PATH", folder + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH"));
         }
+
+        internal void Forget(ChatableAgentKind kind) => File.Delete(ArgumentsOf(kind));
+
+        /// <summary>The arguments this agent was last started with.</summary>
+        internal string Command(ChatableAgentKind kind)
+        {
+            var text = "";
+            Until(() =>
+            {
+                try { text = File.Exists(ArgumentsOf(kind)) ? File.ReadAllText(ArgumentsOf(kind)) : ""; }
+                catch (IOException) { }
+                return text.Contains('\n');
+            }, $"{kind} was not started.");
+            return text;
+        }
+
+        private string ArgumentsOf(ChatableAgentKind kind) => Path.Combine(folder, kind.ToWireName() + ".args");
 
         internal void WillAnswer(string text) => File.WriteAllLines(reply,
         [

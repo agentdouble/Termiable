@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Mimpli.Windows.Cto;
 using Mimpli.Windows.Terminal;
 using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
@@ -41,7 +42,7 @@ internal static class WindowPreviews
             var workspace = SampleWorkspace(SampleProject(profile.FullName));
             store.Save(workspace);
 
-            var window = new MainWindow(store)
+            var window = new MainWindow(store, agentCatalog: CtoSampleCatalog.Create())
             {
                 Width = PreviewWidth,
                 Height = PreviewHeight,
@@ -90,6 +91,8 @@ internal static class WindowPreviews
                     window.PreviewCtoConversation([]);
                     window.PreviewRunningWorker(RunningWorker, "Vérification des chemins Windows et WSL");
                     Save("cto");
+
+                    CaptureCtoSettings(window, name => Path.Combine(outputDirectory, $"termiable-windows-cto-settings-{name}-{suffix}.png"));
 
                     window.PreviewCtoConversation(SampleConversation());
                     Save("cto-conversation");
@@ -141,6 +144,34 @@ internal static class WindowPreviews
         {
             try { profile.Delete(recursive: true); } catch { }
         }
+    }
+
+    /// <summary>The settings under the CTO pill: each agent for CTO and fixed workers, then the grid.</summary>
+    private static void CaptureCtoSettings(MainWindow window, Func<string, string> path)
+    {
+        var card = window.PreviewCtoSettings();
+        var settings = new CtoSettingsSelfTest.Settings(card);
+        void Save(string name)
+        {
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            card.Arrange(new Rect(card.DesiredSize));
+            card.UpdateLayout();
+            SavePng(card, path(name));
+        }
+
+        settings.Dynamic.IsChecked = false;
+        foreach (var agent in CtoAgentChoices.Agents)
+        {
+            settings.Pick(agent, workers: false);
+            settings.Pick(agent, workers: true);
+            Save(agent.ToWireName());
+        }
+        settings.Pick(ChatableAgentKind.Agy, workers: false);
+        settings.Dynamic.IsChecked = true;
+        foreach (var (level, agent) in CtoTaskComplexityExtensions.All.Zip(CtoAgentChoices.Agents))
+            settings.Choose($"Agent, niveau {level.ToTitle()}", agent.ToWireName());
+        Save("dynamic");
     }
 
     internal static IEnumerable<double> SampleVoice() => Enumerable.Range(0, 220).Select(static i =>

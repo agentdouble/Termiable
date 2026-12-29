@@ -136,12 +136,13 @@ public static class CtoPromptBuilder
         CtoScreenAccessMode screenMode,
         CtoPeekabooStatus? peekabooStatus,
         CtoWorkerSettings workerSettings,
-        ChatableAgentKind orchestrator)
+        ChatableAgentKind orchestrator,
+        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null)
     {
         var sb = new StringBuilder();
         if (includeFullInstructions)
         {
-            sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator));
+            sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator, snapshots));
             sb.AppendLine();
             sb.AppendLine("[Message utilisateur]");
             sb.Append(userPrompt);
@@ -159,7 +160,7 @@ public static class CtoPromptBuilder
             sb.AppendLine(screenDir);
         }
 
-        if (BuildWorkerSettingsDirective(workerSettings, orchestrator) is { } workerDir)
+        if (BuildWorkerSettingsDirective(workerSettings, orchestrator, snapshots) is { } workerDir)
         {
             sb.AppendLine();
             sb.AppendLine(workerDir);
@@ -189,7 +190,8 @@ public static class CtoPromptBuilder
         CtoScreenAccessMode screenMode,
         CtoPeekabooStatus? peekabooStatus,
         CtoWorkerSettings workerSettings,
-        ChatableAgentKind orchestrator)
+        ChatableAgentKind orchestrator,
+        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Tu es le CTO orchestrateur de Termiable (Windows / WSL / SSH).");
@@ -208,7 +210,7 @@ public static class CtoPromptBuilder
         sb.AppendLine($"- Lister / lire / arrêter : `mimpli call cto_worker_list`, `cto_worker_read`, `cto_worker_stop` avec `tab_id=\"{tabId:D}\"`.");
         sb.AppendLine("Si le CLI `mimpli` n'est pas disponible dans cet environnement, tu peux émettre un bloc ```cto-action\\n{\"action\":\"spawn\",\"target_id\":\"...\",\"name\":\"...\",\"prompt\":\"...\"}\\n```.");
 
-        if (BuildWorkerSettingsDirective(workerSettings, orchestrator) is { } wdir)
+        if (BuildWorkerSettingsDirective(workerSettings, orchestrator, snapshots) is { } wdir)
         {
             sb.AppendLine();
             sb.AppendLine(wdir);
@@ -230,22 +232,38 @@ public static class CtoPromptBuilder
         return sb.ToString().TrimEnd();
     }
 
-    public static string? BuildWorkerSettingsDirective(CtoWorkerSettings settings, ChatableAgentKind orchestrator)
+    /// <summary>Explains the worker settings to the orchestrator; <c>null</c> when CTO is left free to choose.</summary>
+    public static string? BuildWorkerSettingsDirective(
+        CtoWorkerSettings settings,
+        ChatableAgentKind orchestrator,
+        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null)
     {
         if (settings.IsDynamic)
         {
-            var profiles = settings.ResolveProfiles(orchestrator);
-            var lines = profiles.Select(p =>
-                $"- {p.Complexity.ToTitle()} ({p.Complexity.ToGuidance()}) : agent `{p.Agent.ToWireName()}`, modèle `{p.Model ?? "défaut"}`, effort `{p.Effort ?? "défaut"}`");
-            return "[Mode dynamique des workers actif]\nChoisis le niveau adapté à chaque tâche dans cette grille :\n" + string.Join('\n', lines);
+            var levels = settings.ResolveProfiles(orchestrator, snapshots).Select(static profile =>
+            {
+                var model = profile.Model is null ? "modèle par défaut (ne passe pas `model`)" : $"`\"model\":\"{profile.Model}\"`";
+                var effort = profile.Effort is null ? "sans `effort`" : $"`\"effort\":\"{profile.Effort}\"`";
+                return $"- {profile.Complexity.ToTitle()} ({profile.Complexity.ToGuidance()}) : `\"agent\":\"{profile.Agent.ToWireName()}\"`, {model}, {effort}";
+            });
+            return $"""
+                [Workers — mode dynamique actif]
+                À chaque lancement de worker (`cto_worker_spawn` / `spawn`), évalue la complexité de la tâche et passe ensemble l’`agent`, le `model` et l’`effort` du niveau correspondant. En cas de doute, prends le niveau Standard.
+                {string.Join('\n', levels)}
+                Si l’utilisateur demande explicitement un agent, un modèle ou un effort, sa demande passe avant cette grille.
+                Un worker repris (`cto_worker_send` / `send`) garde son agent et son modèle.
+                Si le résultat d’un lancement contient `notice`, transmets cette information à l’utilisateur.
+                """;
         }
 
-        if (settings.Agent is { } fixedAgent)
-        {
-            return $"[Workers configurés en mode fixe] Termiable applique automatiquement l'agent `{fixedAgent.ToWireName()}` (modèle/effort configurés). Ne force pas un autre agent.";
-        }
-
-        return null;
+        if (settings.Agent is not { } agent)
+            return null;
+        static string Named(string? value) => value is null ? "défaut de l’agent" : $"`{value}`";
+        return $"""
+            [Workers — réglage fixe]
+            Agent : `{agent.ToWireName()}` · modèle : {Named(settings.GetModel(agent))} · effort : {Named(settings.GetEffort(agent))}.
+            Termiable applique ce réglage à chaque worker : ne passe ni `agent`, ni `model`, ni `effort`. Si l’utilisateur veut autre chose, indique-lui les réglages du CTO (section « Agents workers »).
+            """;
     }
 
     public static string? BuildScreenAccessDirective(

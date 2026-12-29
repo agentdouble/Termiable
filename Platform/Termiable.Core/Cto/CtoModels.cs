@@ -379,6 +379,12 @@ public sealed class CtoState
     public List<string> CollapsedMachineKeys { get; set; } = [];
     public List<CtoWorkerRecord> Workers { get; set; } = [];
 
+    /// <summary>Where CTO itself runs.</summary>
+    [JsonIgnore]
+    public ExecutionLocation OrchestratorLocation => string.IsNullOrWhiteSpace(OrchestratorDistribution)
+        ? ExecutionLocation.Home
+        : new ExecutionLocation(HostKind.Wsl, "~", OrchestratorDistribution.Trim());
+
     [JsonIgnore]
     public ChatableAgentKind AgentKind
     {
@@ -404,6 +410,13 @@ public sealed class CtoState
         ModelOverrides.TryGetValue(agent.ToWireName(), out var raw) && !string.IsNullOrWhiteSpace(raw)
             ? raw.Trim()
             : null;
+
+    /// <summary>Gives CTO's agent a model, and drops the recorded effort when this model refuses it.</summary>
+    public void ChooseModel(ChatableAgentKind agent, string? model, ChatableAgentConfigSnapshot? snapshot)
+    {
+        SetModelOverride(agent, model);
+        SetEffortOverride(agent, CtoAgentChoices.AcceptedEffort(agent, model, GetEffortOverride(agent), snapshot));
+    }
 
     public void SetModelOverride(ChatableAgentKind agent, string? model)
     {

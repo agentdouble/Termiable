@@ -6,7 +6,8 @@ using Termiable.Core.Terminal;
 
 namespace Termiable.Core.Chatable;
 
-public sealed record ChatableModelOption(string Id, string Label);
+/// <param name="Efforts">Efforts this model accepts: <c>null</c> = any effort of the agent, empty = none can be passed.</param>
+public sealed record ChatableModelOption(string Id, string Label, IReadOnlyList<string>? Efforts = null);
 
 public sealed record ChatableAgentConfigSnapshot(
     ChatableAgentKind Agent,
@@ -14,13 +15,35 @@ public sealed record ChatableAgentConfigSnapshot(
     string? ConfiguredEffort,
     IReadOnlyList<ChatableModelOption> AvailableModels,
     IReadOnlyList<string> AvailableEfforts,
-    bool IsFallback = false);
+    bool IsFallback = false)
+{
+    /// <summary><c>false</c> while the agent's model list is unknown: a model missing from it may still exist.</summary>
+    public bool HasModelCatalog { get; init; } = true;
+
+    /// <summary><c>false</c> once the agent is known to be missing from the machine, or signed out.</summary>
+    public bool IsAvailable { get; init; } = true;
+
+    public ChatableModelOption? Option(string? model) => model is null
+        ? null
+        : AvailableModels.FirstOrDefault(option => string.Equals(option.Id, model, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Same, for a model that may be written by its display name, as AGY does in its own settings.</summary>
+    public ChatableModelOption? OptionNamed(string? model) => Option(model) ?? (model is null
+        ? null
+        : AvailableModels.FirstOrDefault(option => string.Equals(option.Label, model, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary><c>null</c> = the agent's own default model. When that one is known to be gone, the first the agent offers.</summary>
+    public string? FallbackModel =>
+        HasModelCatalog && ConfiguredModel is not null && OptionNamed(ConfiguredModel) is null
+            ? AvailableModels.FirstOrDefault()?.Id
+            : null;
+}
 
 /// <summary>
 /// Discovers available models and reasoning effort options (<c>low</c>, <c>medium</c>, <c>high</c>, <c>xhigh</c> / <c>max</c>)
 /// for <c>agy</c> (<c>~/.gemini/antigravity-cli/settings.json</c> + <c>agy models</c>),
 /// <c>claude</c> (<c>~/.claude/settings.json</c> + <c>opus</c>/<c>sonnet</c>/<c>haiku</c>),
-/// and <c>codex</c> (<c>~/.codex/config.toml</c> <c>model</c> &amp; <c>model_reasoning_effort</c>)
+/// and <c>codex</c> (<c>~/.codex/config.toml</c> <c>model</c> &amp; <c>model_reasoning_effort</c> + <c>~/.codex/models_cache.json</c>)
 /// across Local (Windows &amp; Linux), WSL, and SSH.
 /// </summary>
 public static class ChatableAgentConfig
@@ -42,13 +65,15 @@ public static class ChatableAgentConfig
 
     public static string FormatEffortLabel(string effort) => effort.Trim().ToLowerInvariant() switch
     {
-        "none" => "None",
+        "none" => "Aucun",
         "minimal" => "Minimal",
         "low" => "Low",
         "medium" => "Medium",
         "high" => "High",
         "xhigh" => "XHigh",
         "max" => "Max",
+        "ultra" => "Ultra",
+        "persistent" => "Persistent",
         _ => effort
     };
 
@@ -67,8 +92,7 @@ public static class ChatableAgentConfig
             {
                 var path = Path.Combine(home, ".gemini", "antigravity-cli", "settings.json");
                 var (model, effort) = ParseAgySettings(TryReadBytes(path));
-                List<ChatableModelOption> models = model is not null ? [new(model, model)] : [];
-                return new ChatableAgentConfigSnapshot(agent, model, effort, models, DefaultEfforts(agent));
+                return AgySnapshot(model, effort, discovered: []);
             }
             case ChatableAgentKind.Claude:
             {
@@ -82,8 +106,7 @@ public static class ChatableAgentConfig
             {
                 var path = Path.Combine(home, ".codex", "config.toml");
                 var (model, effort) = ParseCodexConfig(TryReadText(path));
-                List<ChatableModelOption> models = model is not null ? [new(model, model)] : [];
-                return new ChatableAgentConfigSnapshot(agent, model, effort, models, DefaultEfforts(agent));
+                return CodexSnapshot(model, effort, ParseCodexModelsCache(TryReadBytes(Path.Combine(home, ".codex", "models_cache.json"))));
             }
         }
     }
@@ -111,9 +134,25 @@ public static class ChatableAgentConfig
             return quick;
 
         var discovered = await FetchLocalAgyModelsAsync(cancellation).ConfigureAwait(false);
-        var mergedModels = MergeConfiguredModel(discovered, quick.ConfiguredModel);
-        return quick with { AvailableModels = mergedModels };
+        return AgySnapshot(quick.ConfiguredModel, quick.ConfiguredEffort, discovered);
     }
+
+    private static ChatableAgentConfigSnapshot AgySnapshot(string? model, string? effort, IReadOnlyList<ChatableModelOption> discovered) =>
+        new(ChatableAgentKind.Agy, model, effort,
+            discovered.Count > 0 || model is null ? discovered : [new(model, model, AgyEfforts(model))],
+            DefaultEfforts(ChatableAgentKind.Agy))
+        {
+            HasModelCatalog = discovered.Count > 0
+        };
+
+    /// <summary>The configured model stands in for an unknown list; a known one decides alone what can be chosen.</summary>
+    private static ChatableAgentConfigSnapshot CodexSnapshot(string? model, string? effort, IReadOnlyList<ChatableModelOption> cache) =>
+        new(ChatableAgentKind.Codex, model, effort,
+            cache.Count > 0 || model is null ? cache : [new(model, model)],
+            DefaultEfforts(ChatableAgentKind.Codex))
+        {
+            HasModelCatalog = cache.Count > 0
+        };
 
     private static async Task<IReadOnlyList<ChatableModelOption>> FetchLocalAgyModelsAsync(CancellationToken cancellation)
     {
@@ -154,7 +193,7 @@ public static class ChatableAgentConfig
             import json, os, shutil, subprocess, sys
             agent = sys.argv[1]
             discover = sys.argv[2] == "1"
-            out = {"settings_json": None, "codex_toml": None, "models_raw": ""}
+            out = {"settings_json": None, "codex_toml": None, "codex_models": None, "models_raw": ""}
             if agent == "agy":
                 p = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
                 if os.path.isfile(p):
@@ -182,6 +221,11 @@ public static class ChatableAgentConfig
                 if os.path.isfile(p):
                     try: out["codex_toml"] = open(p, "r", encoding="utf-8").read()
                     except Exception: pass
+                try:
+                    cache = json.load(open(os.path.expanduser("~/.codex/models_cache.json"), "r", encoding="utf-8"))
+                    keys = ("slug", "display_name", "visibility", "supported_reasoning_levels")
+                    out["codex_models"] = json.dumps({"models": [{k: m.get(k) for k in keys} for m in cache["models"]]})
+                except Exception: pass
             print(json.dumps(out))
             """;
 
@@ -219,8 +263,7 @@ public static class ChatableAgentConfig
                     var modelsRaw = root.TryGetProperty("models_raw", out var mEl) && mEl.ValueKind == JsonValueKind.String
                         ? mEl.GetString() ?? ""
                         : "";
-                    var models = MergeConfiguredModel(ParseAgyModelsOutput(modelsRaw), model);
-                    return new ChatableAgentConfigSnapshot(agent, model, effort, models, DefaultEfforts(agent));
+                    return AgySnapshot(model, effort, ParseAgyModelsOutput(modelsRaw));
                 }
                 case ChatableAgentKind.Claude:
                 {
@@ -234,8 +277,10 @@ public static class ChatableAgentConfig
                         ? tEl.GetString() ?? ""
                         : "";
                     var (model, effort) = ParseCodexConfig(toml);
-                    List<ChatableModelOption> models = model is not null ? [new(model, model)] : [];
-                    return new ChatableAgentConfigSnapshot(agent, model, effort, models, DefaultEfforts(agent));
+                    var cache = root.TryGetProperty("codex_models", out var cEl) && cEl.ValueKind == JsonValueKind.String
+                        ? Encoding.UTF8.GetBytes(cEl.GetString() ?? "")
+                        : null;
+                    return CodexSnapshot(model, effort, ParseCodexModelsCache(cache));
                 }
             }
         }
@@ -248,7 +293,10 @@ public static class ChatableAgentConfig
                 ConfiguredEffort: null,
                 AvailableModels: fallbackModels,
                 AvailableEfforts: DefaultEfforts(agent),
-                IsFallback: true);
+                IsFallback: true)
+            {
+                HasModelCatalog = agent == ChatableAgentKind.Claude
+            };
         }
     }
 
@@ -292,6 +340,48 @@ public static class ChatableAgentConfig
         return null;
     }
 
+    /// <summary>
+    /// An AGY model carries its effort in its identifier (<c>…-high</c>) and the CLI refuses any other;
+    /// models without one, and display names, accept none.
+    /// </summary>
+    internal static IReadOnlyList<string> AgyEfforts(string model) =>
+        !model.Contains('(') && InferEffortFromAgyModelLabel(model) is { } effort ? [effort] : [];
+
+    /// <summary>Models Codex offers in its own picker, from the catalog it caches in <c>~/.codex/models_cache.json</c>.</summary>
+    public static IReadOnlyList<ChatableModelOption> ParseCodexModelsCache(byte[]? jsonBytes)
+    {
+        if (jsonBytes is null || jsonBytes.Length == 0) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonBytes);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("models", out var entries) || entries.ValueKind != JsonValueKind.Array)
+                return [];
+
+            var result = new List<ChatableModelOption>();
+            foreach (var entry in entries.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object ||
+                    TryGetCleanString(entry, "slug") is not { } slug || TryGetCleanString(entry, "visibility") != "list")
+                    continue;
+                string[]? efforts = null;
+                if (entry.TryGetProperty("supported_reasoning_levels", out var levels) && levels.ValueKind == JsonValueKind.Array)
+                {
+                    efforts = [.. levels.EnumerateArray()
+                        .Where(static level => level.ValueKind == JsonValueKind.Object)
+                        .Select(static level => TryGetCleanString(level, "effort"))
+                        .OfType<string>()];
+                }
+                result.Add(new ChatableModelOption(slug, TryGetCleanString(entry, "display_name") ?? slug, efforts));
+            }
+            return result;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
     public static IReadOnlyList<ChatableModelOption> ParseAgyModelsOutput(string? output)
     {
         if (string.IsNullOrWhiteSpace(output)) return [];
@@ -309,7 +399,7 @@ public static class ChatableAgentConfig
             var id = trimmed[..tab].Trim();
             var label = trimmed[(tab + 1)..].Trim();
             if (id.Length > 0 && label.Length > 0 && seen.Add(id))
-                result.Add(new ChatableModelOption(id, label));
+                result.Add(new ChatableModelOption(id, label, AgyEfforts(id)));
         }
 
         return result;
@@ -404,21 +494,6 @@ public static class ChatableAgentConfig
         var list = new List<ChatableModelOption>(BuiltInClaudeModels);
         if (!string.IsNullOrEmpty(configuredModel) &&
             !list.Any(m => string.Equals(m.Id, configuredModel, StringComparison.OrdinalIgnoreCase)))
-        {
-            list.Insert(0, new ChatableModelOption(configuredModel, configuredModel));
-        }
-        return list;
-    }
-
-    private static List<ChatableModelOption> MergeConfiguredModel(
-        IReadOnlyList<ChatableModelOption> discovered,
-        string? configuredModel)
-    {
-        var list = new List<ChatableModelOption>(discovered);
-        if (!string.IsNullOrEmpty(configuredModel) &&
-            !list.Any(m =>
-                string.Equals(m.Id, configuredModel, StringComparison.Ordinal) ||
-                string.Equals(m.Label, configuredModel, StringComparison.OrdinalIgnoreCase)))
         {
             list.Insert(0, new ChatableModelOption(configuredModel, configuredModel));
         }

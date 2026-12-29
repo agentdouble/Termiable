@@ -35,12 +35,16 @@ public sealed class CtoWorkerManager : IDisposable
     public Func<IReadOnlyDictionary<string, string?>>? ExtraEnvironmentProvider { get; set; }
     public Func<CtoPeekabooStatus>? PeekabooStatusProvider { get; set; }
 
+    /// <summary>Models and efforts the workers can be given.</summary>
+    public CtoAgentCatalog Catalog { get; }
+
     public event Action<bool>? WorkersChanged;
     public event Action<CtoWorkerRecord>? WorkerFinished;
 
-    public CtoWorkerManager(WorkspaceState workspace)
+    public CtoWorkerManager(WorkspaceState workspace, CtoAgentCatalog? catalog = null)
     {
         this.workspace = workspace;
+        Catalog = catalog ?? new CtoAgentCatalog();
         foreach (var w in workspace.Cto.Workers)
             w.RestoreFromDisk();
     }
@@ -83,16 +87,20 @@ public sealed class CtoWorkerManager : IDisposable
             machineName = target.MachineName ?? target.Distribution;
         }
 
+        await Catalog.EnsureLoadedAsync(cto.OrchestratorLocation, workspace.Connections, cancellation).ConfigureAwait(false);
+        var snapshots = Catalog.For(baseLocation);
         var launch = options.ComputerUse
             ? cto.ComputerUseSettings.Resolve(
                 cto.AgentKind,
                 cto.GetModelOverride(cto.AgentKind),
-                cto.GetEffortOverride(cto.AgentKind))
+                cto.GetEffortOverride(cto.AgentKind),
+                snapshots)
             : cto.WorkerSettings.ResolveLaunch(
                 cto.AgentKind,
                 options.Agent,
                 options.Model,
-                options.Effort);
+                options.Effort,
+                snapshots);
 
         var workerId = Guid.NewGuid();
         var displayName = !string.IsNullOrWhiteSpace(options.Name)
