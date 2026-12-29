@@ -64,6 +64,7 @@ internal sealed partial class CtoPanel : IDisposable
     private ChatableMessage? streamingMessage;
     private MarkdownView? streamingMarkdownView;
     private TextBlock? streamingActivityText;
+    private string liveActivity = "";
     private readonly DispatcherTimer streamThrottle;
     private bool disposed;
 
@@ -116,6 +117,7 @@ internal sealed partial class CtoPanel : IDisposable
 
         BuildLayout();
         BuildCommands();
+        BuildCompletions();
         workerManager.Catalog.Changed += OnCatalogChanged;
         RefreshCatalog();
         RefreshHeaderControls();
@@ -144,31 +146,6 @@ internal sealed partial class CtoPanel : IDisposable
     internal void RefreshRuntimeOptions() => RefreshHeaderControls();
 
     internal void FocusComposer() => composer.Focus();
-
-    internal void NotifyWorkerFinished(CtoWorkerRecord worker)
-    {
-        var outcome = worker.Status switch
-        {
-            CtoWorkerStatus.Done => "a terminé.",
-            CtoWorkerStatus.Cancelled => "s’est arrêté.",
-            _ => "a rencontré une erreur."
-        };
-        var summary = string.IsNullOrWhiteSpace(worker.LastError)
-            ? Truncate(worker.LastSummary, 400)
-            : worker.LastError!;
-        transcript.Messages.Add(new ChatableMessage
-        {
-            Role = ChatableMessageRole.Assistant,
-            Agent = worker.Agent,
-            Text = $"**{worker.Name}** {outcome}\n\n{summary}".Trim()
-        });
-        chatableStore.SaveTranscript(workspace.Cto.TabId, transcript);
-        RenderWorkers();
-        // While an answer streams, its live view owns the end of the transcript.
-        if (activeTurn is null)
-            RenderTranscript();
-        KeepForGoal(worker);
-    }
 
     internal void InspectWorker(Guid workerId)
     {
@@ -307,6 +284,8 @@ internal sealed partial class CtoPanel : IDisposable
     {
         if (message.Role == ChatableMessageRole.User)
             return UserBubble(message.Text);
+        if (message.Role == ChatableMessageRole.System)
+            return EventLine(message.Text);
         if (message == streamingMessage)
             return LiveAnswer(message);
 
@@ -332,7 +311,7 @@ internal sealed partial class CtoPanel : IDisposable
         var spinner = Ui.SignView(ActivitySign.Working, 14);
         spinner.Margin = new Thickness(0, 0, 8, 0);
         activityRow.Children.Add(spinner);
-        streamingActivityText = Ui.Label("Réflexion…", size: 12.5, muted: true);
+        streamingActivityText = Ui.Label(liveActivity, size: 12.5, muted: true);
         streamingActivityText.TextTrimming = TextTrimming.CharacterEllipsis;
         activityRow.Children.Add(streamingActivityText);
         container.Children.Add(activityRow);
@@ -423,7 +402,6 @@ internal sealed partial class CtoPanel : IDisposable
             return;
 
         var goal = CtoGoalCommand.Parse(userPrompt);
-        EndGoal();
         goalActive = goal.IsGoal;
         // The conversation keeps the message as it was written.
         transcript.Messages.Add(new ChatableMessage
@@ -448,8 +426,14 @@ internal sealed partial class CtoPanel : IDisposable
     }
 
     /// <summary>Asks CTO. The prompt depends on its agent, and on whether that agent already knows the conversation.</summary>
-    private void StartTurn(Func<ChatableAgentKind, bool, string> prompt)
+    /// <param name="activity">Shown until the agent says what it does.</param>
+    /// <param name="withoutAnswer">What the conversation shows when the agent could not answer.</param>
+    private void StartTurn(
+        Func<ChatableAgentKind, bool, string> prompt,
+        string activity = "Réflexion…",
+        Func<string>? withoutAnswer = null)
     {
+        liveActivity = activity;
         var cto = workspace.Cto;
         // Another agent can be chosen while this one answers.
         var agent = cto.AgentKind;
@@ -554,6 +538,8 @@ internal sealed partial class CtoPanel : IDisposable
                             break;
                         case ChatableTurnOutcome.Failed fail:
                             assistantMsg.Error = fail.ErrorMessage;
+                            if (withoutAnswer is not null && string.IsNullOrWhiteSpace(assistantMsg.Text))
+                                assistantMsg.Text = withoutAnswer();
                             break;
                         case ChatableTurnOutcome.Cancelled:
                             if (string.IsNullOrWhiteSpace(assistantMsg.Text))
@@ -568,8 +554,9 @@ internal sealed partial class CtoPanel : IDisposable
                         return;
                     if (waiting.TryDequeue(out var next))
                         SendPrompt(next);
-                    else
-                        ReportToGoal();
+                    // After a stop, CTO stays quiet until the next message or the next worker.
+                    else if (outcome is not ChatableTurnOutcome.Cancelled)
+                        ReportCompletions();
                 }, DispatcherPriority.Background);
             });
     }
@@ -610,10 +597,9 @@ internal sealed partial class CtoPanel : IDisposable
         }
     }
 
-    /// <summary>The user wants CTO to stop: finished workers must not start it again.</summary>
     private void StopAnswer()
     {
-        EndGoal();
+        goalActive = false;
         CancelTurn();
     }
 
@@ -624,12 +610,6 @@ internal sealed partial class CtoPanel : IDisposable
         ShowTurnRunning(false);
     }
 
-    private static string Truncate(string text, int max)
-    {
-        var clean = (text ?? "").Trim();
-        return clean.Length <= max ? clean : clean[..(max - 1)] + "…";
-    }
-
     public void Dispose()
     {
         disposed = true;
@@ -637,7 +617,7 @@ internal sealed partial class CtoPanel : IDisposable
         streamThrottle.Stop();
         activeTurn?.Cancel();
         dictationNoteTimer.Stop();
-        goalReportTimer.Stop();
+        completionTimer.Stop();
         dictation.Dispose();
     }
 }

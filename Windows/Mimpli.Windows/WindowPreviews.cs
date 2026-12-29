@@ -97,6 +97,10 @@ internal static class WindowPreviews
                     window.PreviewCtoConversation(SampleConversation());
                     Save("cto-conversation");
 
+                    window.PreviewCtoConversation(FinishedWorkerConversation());
+                    Save("cto-finished");
+                    window.PreviewCtoConversation(SampleConversation());
+
                     window.PreviewCtoComposer("Vérifie les tests sur @");
                     Save("cto-projects");
                     window.PreviewCtoComposer("/");
@@ -308,6 +312,32 @@ internal static class WindowPreviews
             Role = ChatableMessageRole.Assistant,
             Agent = ChatableAgentKind.Agy,
             Text = "Le service redémarre. Je te préviens dès que la reconnexion est vérifiée."
+        }
+    ];
+
+    private static ChatableMessage[] FinishedWorkerConversation() =>
+    [
+        new() { Text = "Répare l’ouverture du menu au clavier et lance les tests du moteur." },
+        new()
+        {
+            Role = ChatableMessageRole.Assistant,
+            Agent = ChatableAgentKind.Claude,
+            Text = "Deux workers sont partis. Je te fais un retour dès qu’ils ont fini."
+        },
+        new()
+        {
+            Role = ChatableMessageRole.System,
+            Text = CtoCompletions.Describe(
+            [
+                new() { Name = "Menu au clavier", Status = CtoWorkerStatus.Done },
+                new() { Name = "Tests du moteur", Status = CtoWorkerStatus.Done }
+            ])
+        },
+        new()
+        {
+            Role = ChatableMessageRole.Assistant,
+            Agent = ChatableAgentKind.Claude,
+            Text = "Le menu s’ouvre au clavier et les 15 tests du moteur passent. Tu peux le vérifier sur [la capture du menu](https://exemple.test/menu.png)."
         }
     ];
 

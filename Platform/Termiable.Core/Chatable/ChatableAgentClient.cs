@@ -58,7 +58,11 @@ public sealed record ChatableTurnResult(
     string? ConversationId,
     string ResponseText,
     ChatableUsageSummary? Usage,
-    IReadOnlyList<ChatableQuestionPrompt> PromptChoices);
+    IReadOnlyList<ChatableQuestionPrompt> PromptChoices)
+{
+    /// <summary>The last message of the turn: <see cref="ResponseText"/> without what the agent said between its tools.</summary>
+    public string Conclusion { get; init; } = ResponseText;
+}
 
 public abstract record ChatableStreamUpdate
 {
@@ -1464,7 +1468,7 @@ public sealed partial class ChatableAgentClient
     // Stream Accumulator & Live NDJSON Parsers (agy, claude, codex)
     // -------------------------------------------------------------------------
 
-    private sealed class StreamAccumulator(
+    internal sealed class StreamAccumulator(
         ChatableAgentKind agent,
         string? initialConversationId,
         string initialText,
@@ -1479,6 +1483,8 @@ public sealed partial class ChatableAgentClient
         private IReadOnlyList<ChatableQuestionPrompt> capturedPrompts = [];
         private bool claudeStreamedAnyDelta;
         private bool sawToolSinceLastText;
+        /// <summary>Where the text written after the last tool starts.</summary>
+        private int lastMessageStart;
         private string? lastLoggedActivity;
 
         private void UpdateConversationId(string? cid)
@@ -1516,6 +1522,8 @@ public sealed partial class ChatableAgentClient
                 accumulatedText.Append("\n\n");
                 onUpdate(new ChatableStreamUpdate.TextDelta("\n\n"));
             }
+            if (sawToolSinceLastText)
+                lastMessageStart = accumulatedText.Length;
             sawToolSinceLastText = false;
             accumulatedText.Append(delta);
             onUpdate(new ChatableStreamUpdate.Activity(null));
@@ -1631,6 +1639,8 @@ public sealed partial class ChatableAgentClient
                                 accumulatedText.Append("\n\n");
                                 onUpdate(new ChatableStreamUpdate.TextDelta("\n\n"));
                             }
+                            if (sawToolSinceLastText)
+                                lastMessageStart = accumulatedText.Length;
                             sawToolSinceLastText = false;
                             accumulatedText.Append(ev.Text);
                             onUpdate(new ChatableStreamUpdate.TextDelta(ev.Text));
@@ -1664,6 +1674,8 @@ public sealed partial class ChatableAgentClient
                             accumulatedText.Append("\n\n");
                             onUpdate(new ChatableStreamUpdate.TextDelta("\n\n"));
                         }
+                        // Codex sends whole messages, and concludes with the last one.
+                        lastMessageStart = accumulatedText.Length;
                         accumulatedText.Append(ev.Text);
                         onUpdate(new ChatableStreamUpdate.Activity(null));
                         onUpdate(new ChatableStreamUpdate.LiveOutput(null));
@@ -1691,6 +1703,16 @@ public sealed partial class ChatableAgentClient
             }
         }
 
+        private string Conclusion(string accumulated)
+        {
+            var lastMessage = accumulated[lastMessageStart..].Trim();
+            var result = finalResultResponse?.Trim() ?? "";
+            // Claude reports its last message; AGY reports everything it wrote, steps included.
+            return result.Length == 0 || (lastMessage.Length > 0 && result.EndsWith(lastMessage, StringComparison.Ordinal))
+                ? lastMessage
+                : result;
+        }
+
         public ChatableTurnOutcome Finish(int exitCode, string stderrText)
         {
             var succeeded = finalResultSuccess == true || (finalResultSuccess is null && exitCode == 0);
@@ -1712,7 +1734,10 @@ public sealed partial class ChatableAgentClient
                     ConversationId: capturedConversationId,
                     ResponseText: finalText,
                     Usage: capturedUsage,
-                    PromptChoices: choices));
+                    PromptChoices: choices)
+                {
+                    Conclusion = Conclusion(accumulated)
+                });
             }
 
             if (!string.IsNullOrWhiteSpace(finalResultError))

@@ -346,12 +346,15 @@ public sealed class CtoWorkerManager : IDisposable
                             : ok.Result.ResponseText;
                         if (ok.Result.Usage is { } u)
                             worker.Usage = worker.Usage is null ? u : worker.Usage.Merged(u);
-                        worker.LastSummary = turn.Response.Trim();
+                        turn.Conclusion = string.IsNullOrWhiteSpace(ok.Result.Conclusion)
+                            ? CtoText.ConclusionIn(turn.Response)
+                            : ok.Result.Conclusion.Trim();
+                        worker.LastSummary = turn.Conclusion;
                         worker.LastError = null;
                         worker.Status = CtoWorkerStatus.Done;
                         worker.ClosedAt = DateTimeOffset.UtcNow;
 
-                        var extracted = CtoWorkerArtifactsExtractor.Extract(turn.Response, worker.EffectiveDirectory);
+                        var extracted = CtoWorkerArtifactsExtractor.Extract($"{turn.Response}\n\n{turn.Conclusion}", worker.EffectiveDirectory);
                         if (!extracted.IsEmpty)
                         {
                             worker.TestLinks = CtoWorkerArtifactsExtractor.DeduplicateLinks(extracted.Links.Concat(worker.TestLinks));
@@ -362,12 +365,15 @@ public sealed class CtoWorkerManager : IDisposable
 
                     case ChatableTurnOutcome.Failed fail:
                         turn.Error = fail.ErrorMessage;
+                        // How far it got, rather than the result of an earlier turn.
+                        worker.LastSummary = CtoText.ConclusionIn(turn.Response);
                         worker.LastError = fail.ErrorMessage;
                         worker.Status = CtoWorkerStatus.Error;
                         notifyFinished = true;
                         break;
 
                     case ChatableTurnOutcome.Cancelled:
+                        worker.LastSummary = CtoText.ConclusionIn(turn.Response);
                         worker.Status = CtoWorkerStatus.Cancelled;
                         break;
                 }

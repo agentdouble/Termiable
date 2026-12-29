@@ -223,8 +223,8 @@ public sealed class CtoCommandsTests : IDisposable
         var failed = new CtoWorkerRecord { Name = "Build", Status = CtoWorkerStatus.Error, LastError = "code 1" };
         var running = new CtoWorkerRecord { Name = "Docs" };
 
-        var report = CtoPromptBuilder.BuildGoalWorkerReport(
-            [done, failed], [done, failed, running], Guid.NewGuid(), false, new CtoWorkerSettings(), ChatableAgentKind.Codex);
+        var report = CtoPromptBuilder.BuildWorkerCompletion(
+            [done, failed], [done, failed, running], Guid.NewGuid(), false, new CtoWorkerSettings(), ChatableAgentKind.Codex, goalMode: true);
 
         Assert.Contains("1 autre(s) agent(s) encore en cours : Docs", report);
         Assert.Contains($"worker_id: `{done.Id:D}`", report);
@@ -240,8 +240,8 @@ public sealed class CtoCommandsTests : IDisposable
         var finished = Enumerable.Range(0, 12)
             .Select(static _ => new CtoWorkerRecord { LastSummary = new string('x', 9000), LastError = new string('y', 9000), Status = CtoWorkerStatus.Error })
             .ToArray();
-        var report = CtoPromptBuilder.BuildGoalWorkerReport(
-            finished, finished, Guid.NewGuid(), false, new CtoWorkerSettings(), ChatableAgentKind.Claude);
+        var report = CtoPromptBuilder.BuildWorkerCompletion(
+            finished, finished, Guid.NewGuid(), false, new CtoWorkerSettings(), ChatableAgentKind.Claude, goalMode: true);
         Assert.InRange(report.Length, 12_000, 30_000);
     }
 

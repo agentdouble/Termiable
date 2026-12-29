@@ -71,6 +71,7 @@ internal sealed class CtoWorkerCard
         text.Children.Add(name);
         text.Children.Add(model);
         text.Children.Add(activity);
+        activity.TextTrimming = TextTrimming.WordEllipsis;
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         foreach (var button in new[] { proofs, stop, resume, close })
@@ -134,10 +135,10 @@ internal sealed class CtoWorkerCard
         model.Text = worker.DisplayModelLabel;
         activity.Text = worker.Status switch
         {
-            CtoWorkerStatus.Running => FirstLine(worker.LiveActivity) ?? "En cours…",
-            CtoWorkerStatus.Done => FirstLine(worker.LastSummary) ?? "Terminé",
-            CtoWorkerStatus.Error => FirstLine(worker.LastError) ?? "Erreur",
-            _ => FirstLine(worker.LastError) ?? FirstLine(worker.LastSummary) ?? "Arrêté"
+            CtoWorkerStatus.Running => CtoText.Headline(worker.LiveActivity) ?? "En cours…",
+            CtoWorkerStatus.Done => CtoText.Headline(worker.LastSummary) ?? "Terminé",
+            CtoWorkerStatus.Error => CtoText.Headline(worker.LastError) ?? "Erreur",
+            _ => CtoText.Headline(worker.LastError) ?? CtoText.Headline(worker.LastSummary) ?? "Arrêté"
         };
         activity.SetResourceReference(TextBlock.ForegroundProperty, failed ? Ui.KeyAttention : Ui.KeyMuted);
 
@@ -224,14 +225,4 @@ internal sealed class CtoWorkerCard
         LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
         TextTrimming = TextTrimming.CharacterEllipsis
     };
-
-    /// <summary>First line that says something: Markdown headings and marks are dropped.</summary>
-    internal static string? FirstLine(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return null;
-        var lines = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        var line = lines.FirstOrDefault(static candidate => !candidate.StartsWith('#')) ?? lines[0];
-        return line.TrimStart('#', '*', '-', '>', '•', ' ').Replace("**", "");
-    }
 }

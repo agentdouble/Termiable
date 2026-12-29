@@ -234,6 +234,7 @@ public static class CtoPromptBuilder
         sb.AppendLine($"- Lancer un worker : `mimpli call cto_worker_spawn '{{\"tab_id\":\"{tabId:D}\",\"target_id\":\"<UUID>\",\"name\":\"...\",\"prompt\":\"...\",\"isolated\":false}}'`");
         sb.AppendLine($"- Reprendre un worker : `mimpli call cto_worker_send '{{\"tab_id\":\"{tabId:D}\",\"worker_id\":\"<UUID>\",\"prompt\":\"...\"}}'`");
         sb.AppendLine($"- Lister / lire / arrêter : `mimpli call cto_worker_list`, `cto_worker_read`, `cto_worker_stop` avec `tab_id=\"{tabId:D}\"`.");
+        sb.AppendLine("Un worker travaille en arrière-plan : n’attends pas sa fin dans une boucle, informe l’utilisateur et termine ta réponse. Termiable te réveille automatiquement avec le résultat dès qu’un worker termine.");
         sb.AppendLine("Si le CLI `mimpli` n'est pas disponible dans cet environnement, tu peux émettre un bloc ```cto-action\\n{\"action\":\"spawn\",\"target_id\":\"...\",\"name\":\"...\",\"prompt\":\"...\"}\\n```.");
 
         if (BuildWorkerSettingsDirective(workerSettings, orchestrator, snapshots) is { } wdir)
@@ -258,19 +259,19 @@ public static class CtoPromptBuilder
         return sb.ToString().TrimEnd();
     }
 
-    /// <summary>Hands the reports of finished workers back to CTO, so that it checks its criteria and goes on.</summary>
-    public static string BuildGoalWorkerReport(
+    /// <summary>Hands the results of finished workers back to CTO, which reports them and goes on if needed.</summary>
+    public static string BuildWorkerCompletion(
         IReadOnlyList<CtoWorkerRecord> finished,
         IReadOnlyList<CtoWorkerRecord> workers,
         Guid tabId,
         bool detailedReplies,
         CtoWorkerSettings workerSettings,
         ChatableAgentKind orchestrator,
-        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null)
+        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
+        bool goalMode = false)
     {
         // Claude and AGY get the prompt on their command line, which Windows cuts at 32,767 characters.
         var reportLimit = Math.Min(4000, 12_000 / Math.Max(1, finished.Count));
-        string Cut(string text, string more) => text.Length <= reportLimit ? text : text[..reportLimit] + more;
         var running = workers.Where(static worker => worker.Status == CtoWorkerStatus.Running).ToArray();
         var sb = new StringBuilder();
         sb.AppendLine($"[Événement CTO — Fin d’exécution d’agent(s) (tab_id={tabId:D})]");
@@ -287,7 +288,7 @@ public static class CtoPromptBuilder
             if (!string.IsNullOrWhiteSpace(worker.WorktreeBranch))
                 sb.AppendLine($"- worktree Git: `{worker.WorktreeBranch}`");
             if (!string.IsNullOrWhiteSpace(worker.LastError))
-                sb.AppendLine($"- erreur: {Cut(worker.LastError.Trim(), "…")}");
+                sb.AppendLine($"- erreur: {CtoText.Shorten(worker.LastError, reportLimit)}");
             if (worker.TestLinks.Count > 0)
                 sb.AppendLine($"- liens de test : {string.Join(", ", worker.TestLinks.Select(static link => $"[{link.Title}]({link.Target})"))}");
             if (worker.Screenshots.Count > 0)
@@ -295,7 +296,7 @@ public static class CtoPromptBuilder
             var report = worker.LastSummary.Trim();
             sb.AppendLine(report.Length == 0
                 ? "Résultat : (aucune sortie texte)"
-                : $"Résultat :\n{Cut(report, "\n… [utilise `cto_worker_read` pour la suite]")}");
+                : $"Résultat :\n{CtoText.Shorten(report, reportLimit, "\n… [utilise `cto_worker_read` pour la suite]")}");
         }
 
         if (BuildWorkerSettingsDirective(workerSettings, orchestrator, snapshots) is { } directive)
@@ -305,10 +306,16 @@ public static class CtoPromptBuilder
         }
         sb.AppendLine();
         sb.AppendLine(detailedReplies ? DetailedReplyDirective : ShortReplyDirective);
+        if (goalMode)
+        {
+            sb.AppendLine();
+            sb.AppendLine(GoalWorkerCompletionReminder);
+        }
         sb.AppendLine();
-        sb.AppendLine(GoalWorkerCompletionReminder);
-        sb.AppendLine();
-        sb.Append("Transmets un compte-rendu à l’utilisateur en relayant les liens cliquables et/ou captures fournis pour tester le résultat. Ne relance un agent que si une étape suivante ou une correction est nécessaire pour finir la demande en cours.");
+        sb.Append(detailedReplies
+            ? "Transmets un compte-rendu complet et détaillé à l’utilisateur"
+            : "Transmets un compte-rendu court et direct (1 à 3 phrases maximum) à l’utilisateur");
+        sb.Append(" en relayant les liens cliquables et/ou captures fournis pour tester le résultat. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours.");
         return sb.ToString();
     }
 
@@ -408,7 +415,7 @@ public static class CtoPromptBuilder
         string.Join('\n', workers.Select(w =>
         {
             var wt = string.IsNullOrWhiteSpace(w.WorktreeBranch) ? "" : $" · branche `{w.WorktreeBranch}`";
-            var summary = string.IsNullOrWhiteSpace(w.LastSummary) ? "" : $" — {w.LastSummary.Replace('\n', ' ').Trim()[..Math.Min(120, w.LastSummary.Trim().Length)]}";
+            var summary = CtoText.Headline(w.LastSummary, 120) is { } headline ? $" — {headline}" : "";
             return $"- `{w.Name}` (`worker_id`: `{w.Id:D}`, statut: `{w.Status.ToString().ToLowerInvariant()}`, cycle: `{w.Lifecycle.ToString().ToLowerInvariant()}`, dossier: `{w.EffectiveDirectory}`{wt}){summary}";
         }));
 }

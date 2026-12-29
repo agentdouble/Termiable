@@ -63,7 +63,8 @@ internal sealed partial class MainWindow
             _ = Dispatcher.InvokeAsync(() =>
             {
                 if (closing) return;
-                ctoPanel?.NotifyWorkerFinished(worker);
+                // Whatever page is shown, even before the CTO page was ever opened.
+                EnsureCtoPanel().NotifyWorkerFinished(worker);
                 RenderAgentsPanel();
                 RenderRail();
                 QueueSave();

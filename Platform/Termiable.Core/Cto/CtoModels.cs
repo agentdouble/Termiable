@@ -163,6 +163,8 @@ public sealed class CtoWorkerTurn
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Prompt { get; set; } = "";
     public string Response { get; set; } = "";
+    /// <summary>Its last message, without the steps announced before; null for turns saved before this was kept.</summary>
+    public string? Conclusion { get; set; }
     public List<string> Activities { get; set; } = [];
     public string? Error { get; set; }
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -296,6 +298,9 @@ public sealed class CtoWorkerRecord
             LiveOutputPreview = null;
             LastError ??= "Interrompu lors de la fermeture de Termiable.";
         }
+        // Before turns kept their conclusion, the summary was all the worker had written, steps first.
+        if (Turns.LastOrDefault() is { Conclusion: null, Activities.Count: > 0 } last && LastSummary == last.Response.Trim())
+            LastSummary = CtoText.ConclusionIn(LastSummary);
     }
 
     public Dictionary<string, object?> ToControlDictionary(bool includeTranscript = false, int maxChars = 8000)
@@ -349,11 +354,7 @@ public sealed class CtoWorkerRecord
         return dict;
     }
 
-    private static string Truncate(string text, int limit)
-    {
-        var trimmed = (text ?? "").Trim();
-        return trimmed.Length <= limit ? trimmed : trimmed[..limit] + "\n… [tronqué]";
-    }
+    private static string Truncate(string text, int limit) => CtoText.Shorten(text, limit, "\n… [tronqué]");
 }
 
 /// <summary>

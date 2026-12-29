@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Threading;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Termiable.Core.Execution;
@@ -20,11 +19,8 @@ internal sealed partial class CtoPanel
     /// <summary>Where the word starts whose suggestions were closed with Escape.</summary>
     private int dismissedAt = -1;
 
-    /// <summary>The last request came with <c>/goal</c>: finished workers go back to CTO until its criteria are met.</summary>
+    /// <summary>The last request came with <c>/goal</c>: CTO checks its criteria each time a worker finishes.</summary>
     private bool goalActive;
-    private readonly List<CtoWorkerRecord> goalReports = [];
-    /// <summary>Workers that finish together are reported together.</summary>
-    private readonly DispatcherTimer goalReportTimer = new() { Interval = TimeSpan.FromMilliseconds(800) };
 
     private void BuildCommands()
     {
@@ -32,7 +28,6 @@ internal sealed partial class CtoPanel
         composer.SelectionChanged += (_, _) => RefreshSuggestions();
         composer.GotKeyboardFocus += (_, _) => RefreshSuggestions(changed: true);
         composer.LostKeyboardFocus += (_, _) => CloseSuggestions();
-        goalReportTimer.Tick += (_, _) => ReportToGoal();
         root.IsVisibleChanged += (_, _) =>
         {
             if (root.IsVisible) _ = DiscoverSkills();
@@ -190,7 +185,8 @@ internal sealed partial class CtoPanel
     private void LeaveConversation()
     {
         waiting.Clear();
-        EndGoal();
+        goalActive = false;
+        ForgetCompletions();
         CancelTurn();
         streamThrottle.Stop();
         streamingMessage = null;
@@ -242,47 +238,6 @@ internal sealed partial class CtoPanel
         // The answer being written keeps its view.
         transcriptStack.Children.Add(BuildMessageElement(help));
         transcriptScroll.ScrollToEnd();
-    }
-
-    // -- Goal mode -----------------------------------------------------------------------------
-
-    private void EndGoal()
-    {
-        goalActive = false;
-        goalReports.Clear();
-        goalReportTimer.Stop();
-    }
-
-    private void KeepForGoal(CtoWorkerRecord worker)
-    {
-        if (!goalActive)
-            return;
-        goalReports.RemoveAll(report => report.Id == worker.Id);
-        goalReports.Add(worker);
-        goalReportTimer.Stop();
-        goalReportTimer.Start();
-    }
-
-    /// <summary>Wakes CTO with what its workers brought back. While it answers, the reports wait for the end.</summary>
-    private void ReportToGoal()
-    {
-        goalReportTimer.Stop();
-        if (!goalActive || activeTurn is not null || goalReports.Count == 0)
-            return;
-        var finished = goalReports.ToArray();
-        goalReports.Clear();
-        StartTurn((agent, isFirst) =>
-        {
-            var cto = workspace.Cto;
-            var catalog = workerManager.Catalog.Snapshots;
-            var report = CtoPromptBuilder.BuildGoalWorkerReport(
-                finished, workerManager.Workers, cto.TabId, cto.DetailedReplies, cto.WorkerSettings, agent, catalog);
-            return isFirst
-                ? CtoPromptBuilder.BuildSystemInstructions(
-                    cto.TabId, getTargets(), workerManager.Workers, cto.DetailedReplies, cto.ScreenAccessMode,
-                    CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, catalog, goalMode: true) + "\n\n" + report
-                : report;
-        });
     }
 
     private static Border GoalBadge()

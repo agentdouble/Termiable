@@ -73,7 +73,7 @@ internal static class CtoSettingsSelfTest
                 if (effort is not null) settings.Choose("Effort des workers", effort);
                 else if (settings.IsShown("Effort des workers")) throw new InvalidOperationException("AGY carries the effort in its model.");
             }
-            Expect(Launch(window, agent, kind), command);
+            Expect(Launch(window, store, agent, kind), command);
             CtoSelfTest.Until(() => store.Load().Cto.WorkerSettings is var saved && saved.Agent == kind && saved.GetModel(kind) == id,
                 $"The model of the {kind} workers was not saved.");
         }
@@ -93,20 +93,24 @@ internal static class CtoSettingsSelfTest
             if (kind != Agy && settings.Box("Effort, niveau Standard").Value != expected.Effort)
                 throw new InvalidOperationException($"The Standard level of {kind} came with another effort.");
             // CTO asks for nothing: the Standard level applies.
-            Expect(Launch(window, agent, kind), $"{(kind == Codex ? "-m" : "--model")} {expected.Model}");
+            Expect(Launch(window, store, agent, kind), $"{(kind == Codex ? "-m" : "--model")} {expected.Model}");
             CtoSelfTest.Until(() => store.Load().Cto.WorkerSettings is var saved && saved.IsDynamic &&
                                     saved.ResolveProfiles(Codex, CtoSampleCatalog.Snapshots)[1] is var level && level.Agent == kind && level.Model == expected.Model,
                 $"The Standard level of {kind} was not saved.");
         }
     }
 
-    private static string Launch(MainWindow window, CtoSelfTest.StandInAgent agent, ChatableAgentKind kind)
+    private static string Launch(MainWindow window, WorkspaceStore store, CtoSelfTest.StandInAgent agent, ChatableAgentKind kind)
     {
         agent.Forget(kind);
+        var reports = CtoCompletionsSelfTest.Reports(store);
         var spawn = window.PreviewSpawnWorker("Vérifie le modèle");
         CtoSelfTest.Until(() => spawn.IsCompleted, "The worker did not start.");
         spawn.GetAwaiter().GetResult();
-        return agent.Command(kind);
+        var command = agent.Command(kind);
+        // CTO starts an agent too once the worker is done.
+        CtoCompletionsSelfTest.UntilReported(store, reports);
+        return command;
     }
 
     private static void ExpectModelsOf(ChatableAgentKind kind, ChoiceBox model)

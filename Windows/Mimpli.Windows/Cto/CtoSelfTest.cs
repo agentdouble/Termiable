@@ -69,6 +69,7 @@ internal static class CtoSelfTest
                 VerifyMessageAfterStop(window, agent);
                 VerifyGlobalDictation(window, store, agent);
                 CtoCommandsSelfTest.Verify(window, store, agent);
+                CtoCompletionsSelfTest.Verify(window, store, agent);
                 CtoSettingsSelfTest.Verify(window, store, agent);
             }
             finally
@@ -79,6 +80,7 @@ internal static class CtoSelfTest
             }
             Console.WriteLine("CTO conversation (typed, dictated, sent again after a stop, spoken from another application) passed");
             Console.WriteLine("CTO commands (@project, /new, /clear, /history, /plan, /goal, /model, /effort, /terminal, /help) passed");
+            Console.WriteLine("CTO reports of finished workers (conclusion, waiting, grouped, failed) passed");
             Console.WriteLine("CTO settings (AGY, Claude, Codex and back: lists, default model, effort, saved, launched) passed");
             return 0;
         }
@@ -104,9 +106,14 @@ internal static class CtoSelfTest
 
     internal static void Ask(MainWindow window, string question, string answer)
     {
+        Submit(window, question);
+        ExpectAnswer(window, answer);
+    }
+
+    internal static void Submit(MainWindow window, string question)
+    {
         Composer(window).Text = question;
         Click(window, Send);
-        ExpectAnswer(window, answer);
     }
 
     /// <summary>Everything under <paramref name="root"/>, shown or not: a flyout closes when the window is not active.</summary>
@@ -213,11 +220,13 @@ internal static class CtoSelfTest
     }
 
     /// <summary>What CTO was asked, as saved on disk.</summary>
-    internal static string[] Asked(WorkspaceStore store) =>
-        new ChatableStore(store.DirectoryPath).LoadTranscript(store.Load().Cto.TabId).Messages
-            .Where(static message => message.Role == ChatableMessageRole.User)
-            .Select(static message => message.Text)
-            .ToArray();
+    internal static string[] Asked(WorkspaceStore store) => Said(store, ChatableMessageRole.User);
+
+    internal static string[] Said(WorkspaceStore store, ChatableMessageRole role) =>
+        Messages(store).Where(message => message.Role == role).Select(static message => message.Text).ToArray();
+
+    internal static ChatableMessage[] Messages(WorkspaceStore store) =>
+        [.. new ChatableStore(store.DirectoryPath).LoadTranscript(store.Load().Cto.TabId).Messages];
 
     private static void ExpectRunning(MainWindow window)
     {
@@ -228,7 +237,7 @@ internal static class CtoSelfTest
             throw new InvalidOperationException("The running turn is not shown in the conversation.");
     }
 
-    private static void ExpectAnswer(MainWindow window, string answer)
+    internal static void ExpectAnswer(MainWindow window, string answer)
     {
         Until(() => Answers(window).Contains(answer), $"CTO did not show « {answer} ».");
         Until(() => Find<Button>(window, IsNamed(Send)) is not null, "The composer did not become available again.");
@@ -277,7 +286,7 @@ internal static class CtoSelfTest
         }
     }
 
-    private static void PumpFor(TimeSpan duration)
+    internal static void PumpFor(TimeSpan duration)
     {
         var deadline = DateTime.UtcNow + duration;
         do
@@ -349,11 +358,15 @@ internal static class CtoSelfTest
 
         private string ArgumentsOf(ChatableAgentKind kind) => Path.Combine(folder, kind.ToWireName() + ".args");
 
-        internal void WillAnswer(string text) => File.WriteAllLines(reply,
+        /// <summary>The messages of its next turns: the last one is its conclusion.</summary>
+        internal void WillAnswer(params string[] texts) => File.WriteAllLines(reply,
         [
             """{"type":"thread.started","thread_id":"stand-in"}""",
-            JsonSerializer.Serialize(new { type = "item.completed", item = new { type = "agent_message", text } }),
+            .. texts.Select(static text => JsonSerializer.Serialize(new { type = "item.completed", item = new { type = "agent_message", text } })),
             """{"type":"turn.completed"}"""
         ]);
+
+        internal void WillFail(string message) =>
+            File.WriteAllLines(reply, [JsonSerializer.Serialize(new { type = "turn.failed", error = new { message } })]);
     }
 }
