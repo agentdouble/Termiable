@@ -227,12 +227,12 @@ final class WorkspaceWindowTests: XCTestCase {
         // 1. Settings (all panes at 1040 and 640)
         resetWidth(1040)
         workspace.showSettings()
-        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .connections, .agents] {
+        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .notifications, .connections, .agents] {
             workspace.detail.settingsPanel.select(pane)
             assertWindowBounded("Settings \(pane) @1040", expectedWidth: 1040)
         }
         resetWidth(640)
-        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .connections, .agents] {
+        for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .notifications, .connections, .agents] {
             workspace.detail.settingsPanel.select(pane)
             assertWindowBounded("Settings \(pane) @640", expectedWidth: 640)
         }

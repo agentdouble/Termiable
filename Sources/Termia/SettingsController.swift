@@ -9,6 +9,7 @@ final class SettingsController: NSViewController {
     var onShowArchivedProjects: (() -> Void)?
 
     private let settings: TermiaSettings
+    private let notifications: CTONotificationManager
     private(set) var pane: SettingsPane = .general
     private(set) var searchResults: [SettingsSearchEntry] = []
     private let titleLabel = SettingsLayout.title("")
@@ -21,6 +22,7 @@ final class SettingsController: NSViewController {
     let connectionsView = ConnectionsSettingsView()
     let archivesView = WorktreeArchivesView()
     private lazy var sidebarSettings = SidebarSettingsView(settings: settings)
+    lazy var notificationSettings = NotificationSettingsView(settings: settings, notifications: notifications)
     private lazy var agentBrowserSettings = AgentBrowserSettingsView(settings: settings)
     private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
     private let rootPath = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
@@ -40,8 +42,9 @@ final class SettingsController: NSViewController {
         ("Agents", ShortcutAction.agentActions),
     ]
 
-    init(settings: TermiaSettings) {
+    init(settings: TermiaSettings, notifications: CTONotificationManager? = nil) {
         self.settings = settings
+        self.notifications = notifications ?? CTONotificationManager(preferencesProvider: { settings.ctoNotificationPreferences })
         super.init(nibName: nil, bundle: nil)
         navigation.onSelect = { [weak self] pane in
             self?.onShow?()
@@ -138,6 +141,9 @@ final class SettingsController: NSViewController {
             sidebarSettings.refresh()
             display(sidebarSettings, title: pane.title)
         case .shortcuts: display(keyboard, title: pane.title)
+        case .notifications:
+            notificationSettings.refresh()
+            display(notificationSettings, title: pane.title)
         case .connections:
             connectionsView.reload()
             display(connectionsView, title: pane.title)

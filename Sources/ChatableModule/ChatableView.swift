@@ -13,6 +13,10 @@ public final class ChatableView: NSView {
     public var onStatusChanged: ((TerminalProgramStatus?) -> Void)?
     /// Fired whenever the open CTO workers list or a worker's sidebar-relevant state changes.
     public var onWorkersChanged: (([CTOWorkerRecord]) -> Void)?
+    /// Fired when a CTO assistant response finishes successfully.
+    public var onCTOAssistantMessageFinished: ((_ messageID: UUID, _ text: String) -> Void)?
+    /// Fired when a CTO worker finishes a turn (`.done` or `.error`).
+    public var onCTOWorkerFinished: ((CTOWorkerRecord) -> Void)?
     public var onOpenInTerminal: ((ChatableTabState) -> Void)?
     public var onOpenWorkerInChatable: ((CTOWorkerRecord) -> Void)?
     public var onOpenWorkerInTerminal: ((CTOWorkerRecord) -> Void)?
@@ -1675,6 +1679,7 @@ public final class ChatableView: NSView {
 
         if state.mode == .cto, let text = completedResponseText {
             executeCTOActionDirectives(in: text)
+            onCTOAssistantMessageFinished?(messageID, text)
         }
 
         voiceEngine?.setCTOThinking(false)
@@ -2383,6 +2388,9 @@ public final class ChatableView: NSView {
 
     private func handleCTOWorkerFinished(_ worker: CTOWorkerRecord) {
         guard state.mode == .cto else { return }
+        if worker.status == .done || worker.status == .error {
+            onCTOWorkerFinished?(worker)
+        }
         pendingCTOWorkerCompletions.removeAll { $0.id == worker.id }
         pendingCTOWorkerCompletions.append(worker)
         ctoCompletionDebounceWork?.cancel()

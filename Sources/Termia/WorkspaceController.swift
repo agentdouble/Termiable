@@ -27,6 +27,7 @@ final class WorkspaceController: NSSplitViewController {
     let worktreeQueue = DispatchQueue(label: "Mimpli.Worktrees", qos: .userInitiated)
     var preparingWorktrees: Set<UUID> = []
     let settings: TermiaSettings
+    let ctoNotifications: CTONotificationManager
     var document = WorkspaceDocument()
     private(set) var sessionIndex = WorkspaceSessionIndex()
     var runs: [UUID: WorkspaceSession] = [:]
@@ -77,12 +78,22 @@ final class WorkspaceController: NSSplitViewController {
         try CTOPeekabooBridge.run(args: args, mode: mode, workingDirectory: directory)
     }
 
-    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), ctoStore: CTOStateStore? = nil) {
+    init(
+        settings: TermiaSettings,
+        store: WorkspaceStore = WorkspaceStore(),
+        ctoStore: CTOStateStore? = nil,
+        ctoNotifications: CTONotificationManager? = nil
+    ) {
         self.settings = settings
         self.store = store
         self.ctoStore = ctoStore ?? CTOStateStore(workspaceStore: store)
-        detail = WorkspaceDetail(settings: settings)
+        let manager = ctoNotifications ?? CTONotificationManager(preferencesProvider: { settings.ctoNotificationPreferences })
+        self.ctoNotifications = manager
+        detail = WorkspaceDetail(settings: settings, notifications: manager)
         super.init(nibName: nil, bundle: nil)
+        manager.onOpenNotificationTarget = { [weak self] tabID, workerID in
+            self?.handleCTONotificationClick(tabID: tabID, workerID: workerID)
+        }
         // The custom split view needs its items before the controller sets it up.
         let split = SkySplitView()
         split.isVertical = true
