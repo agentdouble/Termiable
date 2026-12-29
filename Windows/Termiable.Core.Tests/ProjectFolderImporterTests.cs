@@ -40,7 +40,7 @@ public sealed class ProjectFolderImporterTests : IDisposable
             CreateSubdir(Path.Combine("workspace", ignored));
 
         var found = ProjectFolderImporter.ScanSubdirectories(parent);
-        var names = found.Select(Path.GetFileName).ToArray();
+        var names = found.Select(static p => Path.GetFileName(p)!).ToArray();
 
         Assert.Equal(["Alpha", "beta", "zeta"], names);
     }
