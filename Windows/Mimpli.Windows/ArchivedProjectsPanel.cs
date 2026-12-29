@@ -92,7 +92,7 @@ internal sealed class ArchivedProjectsPanel
             var title = Ui.Label("No archived projects", size: 15, bold: true);
             title.HorizontalAlignment = HorizontalAlignment.Center;
             empty.Children.Add(title);
-            var hint = Ui.Label("Archived projects stay hidden from the active sidebar and Kanban filters until restored.", size: 12.5, muted: true);
+            var hint = Ui.Label("Archived projects stay hidden from the active sidebar until restored.", size: 12.5, muted: true);
             hint.Margin = new Thickness(0, 6, 0, 0);
             hint.HorizontalAlignment = HorizontalAlignment.Center;
             empty.Children.Add(hint);

@@ -7,15 +7,12 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
-using Mimpli.Windows.Kanban;
-using Mimpli.Windows.SoftwareFactory;
 using Mimpli.Windows.Terminal;
 using Termiable.Core.Agents;
 using Termiable.Core.Chatable;
 using Termiable.Core.Execution;
 using Termiable.Core.Explorer;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
@@ -24,7 +21,6 @@ internal sealed partial class MainWindow : Window
 {
     private readonly WorkspaceStore store;
     private readonly WorkspaceState state;
-    private readonly KanbanStore kanbanStore;
     private readonly ChatableStore chatableStore;
     private readonly RemoteReconnectMonitor reconnectMonitor = new();
     private readonly DispatcherTimer saving;
@@ -91,9 +87,6 @@ internal sealed partial class MainWindow : Window
     private readonly List<string> discoveredWslDistributions = [];
 
     private WorkspaceViewKind activeView = WorkspaceViewKind.Projects;
-    private KanbanBoardDocument cachedLocalKanbanBoard = new();
-    private KanbanPanel? kanbanPanel;
-    private SoftwareFactoryPanel? softwareFactoryPanel;
     private ArchivedProjectsPanel? archivedProjectsPanel;
     private SessionState? active;
     private bool systemEventsSubscribed;
@@ -105,19 +98,7 @@ internal sealed partial class MainWindow : Window
     {
         this.store = store;
         state = store.Load();
-        kanbanStore = new KanbanStore(customDataDirectory: store.DirectoryPath, isPrimaryStore: store.IsPrimary);
         chatableStore = new ChatableStore(store.DirectoryPath);
-
-        try
-        {
-            cachedLocalKanbanBoard = kanbanStore.Load().Document;
-            kanbanStore.BoardChanged += OnKanbanBoardChanged;
-            kanbanStore.StartWatching();
-        }
-        catch
-        {
-            cachedLocalKanbanBoard = new KanbanBoardDocument();
-        }
 
         Title = AppChannel.Title;
         Icon = Ui.CreateAppWindowIcon();
@@ -218,16 +199,6 @@ internal sealed partial class MainWindow : Window
         }
     }
 
-    private void OnKanbanBoardChanged(object? sender, KanbanLoadSnapshot snapshot)
-    {
-        _ = Dispatcher.InvokeAsync(() =>
-        {
-            if (closing) return;
-            cachedLocalKanbanBoard = snapshot.Document;
-            RenderSidebar();
-        }, DispatcherPriority.Background);
-    }
-
     private async Task DiscoverWslDistributionsAsync()
     {
         try
@@ -250,8 +221,6 @@ internal sealed partial class MainWindow : Window
             if (changed)
             {
                 RenderRail();
-                kanbanPanel?.RefreshMachinesAndReload();
-                softwareFactoryPanel?.RefreshMachinesAndReload();
             }
         }
         catch
@@ -331,8 +300,6 @@ internal sealed partial class MainWindow : Window
         view.Items.Add(Ui.Item("Toggle Sidebar", ToggleSidebar, "Ctrl+Shift+B"));
         view.Items.Add(new Separator());
         view.Items.Add(Ui.Item("Projects", () => SwitchView(WorkspaceViewKind.Projects)));
-        view.Items.Add(Ui.Item("Kanban", () => SwitchView(WorkspaceViewKind.Kanban)));
-        view.Items.Add(Ui.Item("SoftwareFactory", () => SwitchView(WorkspaceViewKind.Factory)));
         view.Items.Add(Ui.Item("Archived Projects", () => SwitchView(WorkspaceViewKind.ArchivedProjects)));
         view.Items.Add(Ui.Item("Settings", () => SwitchView(WorkspaceViewKind.Settings)));
         menu.Items.Add(view);
@@ -441,7 +408,7 @@ internal sealed partial class MainWindow : Window
         };
     }
 
-    internal void SwitchView(WorkspaceViewKind nextView, SoftwareFactorySubTab? sfTab = null, int? settingsTabIndex = null)
+    internal void SwitchView(WorkspaceViewKind nextView, int? settingsTabIndex = null)
     {
         if (activeView == WorkspaceViewKind.Projects && nextView != WorkspaceViewKind.Projects)
             ParkBrowsers(body);
@@ -458,17 +425,6 @@ internal sealed partial class MainWindow : Window
                     SelectDefaultSessionForActiveMachine();
                 break;
 
-            case WorkspaceViewKind.Kanban:
-                body.Content = EnsureKanbanPanel().View;
-                break;
-
-            case WorkspaceViewKind.Factory:
-                var sf = EnsureSoftwareFactoryPanel();
-                if (sfTab.HasValue)
-                    sf.SelectSubTab(sfTab.Value);
-                body.Content = sf.View;
-                break;
-
             case WorkspaceViewKind.ArchivedProjects:
                 var archived = EnsureArchivedProjectsPanel();
                 archived.Refresh();
@@ -480,39 +436,6 @@ internal sealed partial class MainWindow : Window
                 break;
         }
     }
-
-    private KanbanPanel EnsureKanbanPanel()
-    {
-        if (kanbanPanel is not null)
-            return kanbanPanel;
-
-        kanbanPanel = new KanbanPanel(
-            owner: this,
-            workspace: state,
-            localStore: kanbanStore,
-            getWslDistributions: GetKnownWslDistributions,
-            queueSave: QueueSave,
-            openSfSettings: () => SwitchView(WorkspaceViewKind.Factory, SoftwareFactorySubTab.Settings),
-            openUrl: OpenUrl);
-        kanbanPanel.LocalBoardUpdated += () =>
-        {
-            try
-            {
-                cachedLocalKanbanBoard = kanbanStore.Load().Document;
-                RenderSidebar();
-            }
-            catch { }
-        };
-        return kanbanPanel;
-    }
-
-    private SoftwareFactoryPanel EnsureSoftwareFactoryPanel() =>
-        softwareFactoryPanel ??= new SoftwareFactoryPanel(
-            owner: this,
-            workspace: state,
-            getWslDistributions: GetKnownWslDistributions,
-            queueSave: QueueSave,
-            openUrl: OpenUrl);
 
     private ArchivedProjectsPanel EnsureArchivedProjectsPanel() =>
         archivedProjectsPanel ??= new ArchivedProjectsPanel(
@@ -549,10 +472,7 @@ internal sealed partial class MainWindow : Window
             diff.ApplyTheme();
         foreach (var chat in chatables.Values)
             chat.ApplyTheme();
-        kanbanPanel?.ApplyTheme();
-        softwareFactoryPanel?.ApplyTheme();
         archivedProjectsPanel?.ApplyTheme();
-        settingsSfView?.ApplyTheme();
 
         if (activeView == WorkspaceViewKind.Projects)
         {
@@ -764,10 +684,6 @@ internal sealed partial class MainWindow : Window
         foreach (var session in state.Sessions)
             DisposeSessionTabs(session, detachRemoteChatableOnly: true);
 
-        kanbanPanel?.Dispose();
-        softwareFactoryPanel?.Dispose();
-        kanbanStore.BoardChanged -= OnKanbanBoardChanged;
-        kanbanStore.Dispose();
         control?.Dispose();
 
         shutdownComplete = true;

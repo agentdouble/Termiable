@@ -93,7 +93,7 @@ final class CTOViewTests: XCTestCase {
         XCTAssertEqual(controller.sidebarAgentItems().map(\.id), [chat.state.id])
 
         // Leaving and coming back finds the same conversation.
-        controller.rail.kanbanButton.performClick(nil)
+        controller.rail.settingsButton.performClick(nil)
         XCTAssertFalse(controller.rail.ctoButton.isActive)
         XCTAssertNil(chat.window)
         XCTAssertFalse(controller.detail.cto.sidebar.isDescendant(of: controller.sidebar.view))
@@ -345,9 +345,17 @@ final class CTOViewTests: XCTestCase {
     }
 
     func testWorkspacesSavedBeforeTheViewStillLoad() throws {
-        let data = Data(#"{"projects":[],"spaces":[]}"#.utf8)
+        let data = Data(#"{"projects":[],"spaces":[],"kanban_file":"/tmp/legacy-kanban.json","softwareFactory":{"enabled":true}}"#.utf8)
         XCTAssertNil(try JSONDecoder().decode(WorkspaceDocument.self, from: data).cto)
         XCTAssertEqual(ChatableTabState(directory: "/tmp/CTO", mode: .cto, ctoProjectsOnly: true).tabTitle, "CTO")
+
+        let suite = "Mimpli.LegacyDefaults.\(UUID())"
+        suites.append(suite)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(UUID().uuidString, forKey: "kanbanConnectionID")
+        defaults.set(["rejected"], forKey: "collapsedKanbanColumns")
+        let settings = TermiaSettings(defaults: defaults)
+        XCTAssertEqual(settings.projectsRoot, TermiaSettings.defaultRoot)
     }
 
     @MainActor func testCTODetailedRepliesPreferenceSurvivesWorkspaceRelaunch() throws {

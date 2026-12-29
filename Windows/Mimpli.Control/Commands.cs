@@ -4,7 +4,7 @@ using Termiable.Core.Control;
 internal sealed class Commands(string configuration)
 {
     private const string UsageText =
-        "Usage: Mimpli.Control [--dev|--prod|--config PATH] state [spaces|projects [SPACE_UUID]|sessions [PROJECT_UUID]|panes SESSION_UUID|kanban [PROJECT_UUID]|--full] | tools [ACTION|--full] | call ACTION [JSON] | skills | mcp";
+        "Usage: Mimpli.Control [--dev|--prod|--config PATH] state [spaces|projects [SPACE_UUID]|sessions [PROJECT_UUID]|panes SESSION_UUID|--full] | tools [ACTION|--full] | call ACTION [JSON] | skills | mcp";
 
     private async Task<JsonElement> Call(string tool, JsonElement arguments, bool browser = false)
     {
@@ -41,21 +41,10 @@ internal sealed class Commands(string configuration)
             ["tools", var name] => ToolSchemas.Find(ToolSchemas.Control, Name(name)),
             ["call", var name] => await Call(Name(name), ControlWire.Empty),
             ["call", var name, var json] => await Call(Name(name), JsonSerializer.Deserialize<JsonElement>(json)),
-            ["state", "kanban"] => await Call("mimpli_kanban_list", ControlWire.Empty),
-            ["state", "kanban", var projectId] => await CallKanbanForProject(projectId),
             ["state", .. var query] => View(await Call("mimpli_state", ControlWire.Empty), query),
             ["skills"] => SkillStatus(),
             _ => throw new InvalidOperationException(UsageText)
         };
-    }
-
-    private Task<JsonElement> CallKanbanForProject(string projectId)
-    {
-        if (!Guid.TryParse(projectId, out _))
-            throw new InvalidOperationException("Use an exact UUID returned by mimpli state.");
-
-        var args = JsonSerializer.SerializeToElement(new { project_id = projectId }, ControlWire.Json);
-        return Call("mimpli_kanban_list", args);
     }
 
     private static string Name(string name) =>
@@ -186,14 +175,10 @@ internal sealed class Commands(string configuration)
                     "active_connection_id",
                     "selection",
                     "projects_root",
-                    "kanban_file",
-                    "kanban_count",
                     "connections");
 
                 summary.TryAdd("view", "projects");
                 summary.TryAdd("active_connection_id", null);
-                summary.TryAdd("kanban_file", null);
-                summary.TryAdd("kanban_count", 0);
                 summary["spaces"] = spaces.Select(SummarizeSpace).ToArray();
                 summary["projects"] = projects.Select(SummarizeProject).ToArray();
                 summary["session_count"] = sessions.Length;
@@ -278,7 +263,7 @@ internal sealed class Commands(string configuration)
             }
 
             default:
-                throw new InvalidOperationException("Use state [spaces|projects [SPACE_UUID]|sessions [PROJECT_UUID]|panes SESSION_UUID|kanban [PROJECT_UUID]|--full].");
+                throw new InvalidOperationException("Use state [spaces|projects [SPACE_UUID]|sessions [PROJECT_UUID]|panes SESSION_UUID|--full].");
         }
     }
 

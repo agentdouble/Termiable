@@ -58,30 +58,6 @@ public static class AppChannel
             isProd ? "com.agentdouble.termia" : "com.agentdouble.termish.dev");
     }
 
-    public static string KanbanFilePath(string channel, string? customDataDirectory = null, bool isPrimaryStore = true)
-    {
-        if (Environment.GetEnvironmentVariable("MIMPLI_KANBAN_FILE") is { Length: > 0 } envFile)
-            return Path.GetFullPath(ExpandHome(envFile));
-        if (!isPrimaryStore && !string.IsNullOrWhiteSpace(customDataDirectory))
-            return Path.Combine(customDataDirectory, "kanban.json");
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var stateRoot = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
-        if (string.IsNullOrWhiteSpace(stateRoot))
-            stateRoot = Path.Combine(home, ".local", "state");
-        return Path.Combine(stateRoot, "mimpli", channel == "prod" ? "kanban.json" : "kanban-dev.json");
-    }
-
-    public static string SoftwareFactoryHome()
-    {
-        if (Environment.GetEnvironmentVariable("SFACTORY_HOME") is { Length: > 0 } sfHome)
-            return Path.GetFullPath(ExpandHome(sfHome));
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var stateRoot = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
-        if (string.IsNullOrWhiteSpace(stateRoot))
-            stateRoot = Path.Combine(home, ".local", "state");
-        return Path.Combine(stateRoot, "softwarefactory");
-    }
-
     public static string ExpandHome(string path)
     {
         if (string.IsNullOrEmpty(path)) return path;

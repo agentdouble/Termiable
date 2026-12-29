@@ -17,12 +17,11 @@ final class WindowPreviewTests: XCTestCase {
         }
         for mode in [InterfaceAppearance.night, .day] {
             for scene in ["session", "collapsed", "project", "remote", "empty"]
-                + ["kanban", "kanban-panel", "kanban-edit", "kanban-compose", "kanban-wide"]
-                + ["cto", "cto-collapsed", "cto-empty", "cto-wide", "factory"]
+                + ["cto", "cto-collapsed", "cto-empty", "cto-wide"]
                 + ["archives"] + SettingsPane.allCases.map({ "settings-\($0.rawValue)" }) {
                 try render(scene: scene, mode: mode, to: URL(fileURLWithPath: output))
             }
-            for scene in ["session", "kanban", "cto", "settings-general"] {
+            for scene in ["session", "cto", "settings-general"] {
                 for (name, width) in [("min", SidebarLayout.minimumWidth), ("max", SidebarLayout.maximumWidth)] {
                     try render(scene: scene, sidebarWidth: width, suffix: "-sidebar-\(name)", mode: mode, to: URL(fileURLWithPath: output))
                 }
@@ -124,11 +123,11 @@ final class WindowPreviewTests: XCTestCase {
             header.leadingAnchor.constraint(equalTo: split.view.leadingAnchor, constant: placement.leading),
             header.centerYAnchor.constraint(equalTo: split.view.topAnchor, constant: placement.centerFromTop),
         ])
-        if ["collapsed", "kanban-wide", "cto-wide"].contains(scene) { sidebarItem.isCollapsed = true }
+        if ["collapsed", "cto-wide"].contains(scene) { sidebarItem.isCollapsed = true }
         window.layoutIfNeeded()
         let radis = SSHConnection(name: "radis", host: "radis.example")
         let codein = SSHConnection(name: "codein", host: "codein.example")
-        let hasOwnSidebar = ["cto", "kanban", "settings", "archives"].contains { scene.hasPrefix($0) }
+        let hasOwnSidebar = ["cto", "settings", "archives"].contains { scene.hasPrefix($0) }
         header.update(machine: hasOwnSidebar ? nil : .init(scene == "remote" ? radis : nil, in: [codein, radis]))
         header.update(sidebarCollapsed: sidebarItem.isCollapsed)
         detail.setSidebarCollapsed(sidebarItem.isCollapsed)
@@ -156,44 +155,6 @@ final class WindowPreviewTests: XCTestCase {
             rail.updateMachines(document.connections, activeConnectionID: radis.id)
             sidebar.update(document, activeConnectionID: radis.id, selecting: formable.sessions[0])
             detail.show(placeholder: "Aucune session", button: "Nouvelle session")
-        case let scene where scene.hasPrefix("kanban"):
-            sidebar.update(document)
-            rail.setActiveTab(.kanban)
-            sidebar.selectTab(.kanban)
-            detail.showTab(.kanban)
-            sidebar.setContext(detail.kanban.filterView)
-            func task(_ title: String, _ status: KanbanStatus, _ project: WorkspaceProject, pr: Int? = nil) -> KanbanTicket {
-                KanbanTicket(title: title, status: status, projectID: project.id, projectName: project.name, projectPath: project.path,
-                             prURL: pr.map { "https://github.com/agentdouble/\(project.name)/pull/\($0)" })
-            }
-            var paused = task("Synchroniser les notes du jour", .todo, notes)
-            paused.paused = true
-            var running = task("Corriger le redimensionnement du terminal", .inProgress, mimpli)
-            running.jobID = "preview-running"
-            var question = task("Clarifier le raccourci de partage", .inProgress, brefgo, pr: 12)
-            question.description = "Le raccourci actuel entre en conflit avec celui du système.\n\n- Choisir une combinaison libre\n- Mettre à jour `Shortcut.swift`"
-            question.jobID = "preview-question"
-            question.replies = [KanbanReply(text: "Regarde d’abord les raccourcis déjà pris.")]
-            question.needsAttention = true
-            question.error = "Quel raccourci faut-il utiliser pour le partage ?"
-            detail.kanban.updateMachines([SSHConnection(name: "radis", host: "radis.example")], selected: .local)
-            detail.kanban.update(
-                tickets: [task("Ajouter l’export CSV", .todo, brefgo), paused, running, question,
-                          task("Isoler le module Kanban", .review, mimpli, pr: 42),
-                          task("Restaurer les onglets au lancement", .done, mimpli, pr: 39), task("Importer le journal", .done, notes, pr: 7)],
-                projects: [mimpli, brefgo, notes].map { KanbanProjectOption(id: $0.id, name: $0.name, path: $0.path) }
-            )
-            window.layoutIfNeeded()
-            switch scene {
-            case "kanban-panel": detail.kanban.openTicket(question)
-            case "kanban-edit":
-                detail.kanban.openTicket(question)
-                detail.kanban.panel?.beginEditing()
-            case "kanban-compose":
-                detail.kanban.setProjectFilter(brefgo.id)
-                detail.kanban.compose()
-            default: break
-            }
         case let scene where scene.hasPrefix("cto"):
             let formable = WorkspaceProject(path: "/srv/formable", connectionID: radis.id)
             document.connections = [codein, radis]
@@ -220,11 +181,6 @@ final class WindowPreviewTests: XCTestCase {
             detail.cto.sidebar.update(document.ctoSections, conversations: scene == "cto-empty" ? [] : [
                 .init(id: UUID(), title: "Pilotage", location: "mimpli · Pilotage"),
             ]) { id in id.map { WorkspaceMachineAccent.color(for: $0, in: document.connections) } ?? WorkspaceTheme.spark }
-        case "factory":
-            sidebar.update(document)
-            rail.setActiveTab(.factory)
-            sidebar.selectTab(.factory)
-            detail.showTab(.factory)
         case "archives":
             sidebar.update(document)
             rail.setActiveTab(.archivedProjects)

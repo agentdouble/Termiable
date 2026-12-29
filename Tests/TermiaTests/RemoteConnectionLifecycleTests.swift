@@ -3,7 +3,6 @@ import XCTest
 @testable import RemoteSSH
 @testable import SpacesModule
 @testable import ChatableModule
-@testable import KanbanModule
 @testable import Termia
 
 private final class SpyTurnHandle: ChatableTurnHandle, @unchecked Sendable {
@@ -109,7 +108,6 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
     @MainActor func testDeletingOfflineRemoteMachineWithAttachedStateAndCheckingUIEntryPoints() throws {
         _ = NSApplication.shared
         let store = WorkspaceStore(url: tempRoot.appendingPathComponent("workspace.json"))
-        let kanbanStore = KanbanStore(url: tempRoot.appendingPathComponent("kanban.json"))
 
         let offline = SSHConnection(name: "Serveur HS", host: "offline.invalid", user: "ops", port: 2222, projectsRoot: "/srv")
         let localDir = tempRoot.appendingPathComponent("local-app", isDirectory: true)
@@ -174,8 +172,7 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
         try store.save(doc)
 
         let (settings, suite) = try makeSettings()
-        settings.kanbanConnectionID = offline.id
-        let controller = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let controller = WorkspaceController(settings: settings, store: store)
         stubOfflineSSH(on: controller)
         var terminateCalls = 0
         controller.terminateRemoteSessionHandler = { _, _, _ in terminateCalls += 1 }
@@ -215,27 +212,24 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
         XCTAssertEqual(reloaded.cto?.conversation.ctoTargets?.count, 1)
         XCTAssertEqual(reloaded.projects.first?.sessions.first?.chatableTabs?.first?.ctoTargets?.count, 1)
         XCTAssertNotEqual(reloaded.selectedSessionID, remoteSession.id)
-        XCTAssertNil(settings.kanbanConnectionID)
         XCTAssertNil(controller.activeConnectionID)
         XCTAssertTrue(controller.rail.machineButtons.isEmpty)
 
         // 4. Reopening the workspace from disk must never bring the deleted machine back.
         let (reloadedSettings, _) = try makeSettings(suiteName: suite)
-        let reopened = WorkspaceController(settings: reloadedSettings, store: store, kanbanStore: kanbanStore)
+        let reopened = WorkspaceController(settings: reloadedSettings, store: store)
         stubOfflineSSH(on: reopened)
         _ = reopened.view
         reopened.loadProjects()
         defer { reopened.stopAll() }
         XCTAssertTrue(reopened.document.connections.isEmpty)
         XCTAssertTrue(reopened.rail.machineButtons.isEmpty)
-        XCTAssertNil(reopened.settings.kanbanConnectionID)
         XCTAssertEqual(reopened.document.ctoSections.count, 1, "only Ce Mac remains, no orphan machine section")
     }
 
     @MainActor func testDeletingMachineFromRailDetachesRunningRemoteWorkersWithoutInterruptingAndPreservesSSHFiles() throws {
         _ = NSApplication.shared
         let store = WorkspaceStore(url: tempRoot.appendingPathComponent("workspace.json"))
-        let kanbanStore = KanbanStore(url: tempRoot.appendingPathComponent("kanban.json"))
 
         // Synthetic user SSH files inside tempRoot (never touches ~/.ssh).
         let sshDir = tempRoot.appendingPathComponent("fake-ssh", isDirectory: true)
@@ -264,7 +258,7 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
         try store.save(doc)
 
         let (settings, _) = try makeSettings()
-        let controller = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let controller = WorkspaceController(settings: settings, store: store)
         stubOfflineSSH(on: controller)
         let window = makeOffscreenWindow(for: controller)
         defer {
@@ -316,7 +310,6 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
     @MainActor func testDeletingMachineRollsBackCompletelyWhenWorkspaceSaveFails() throws {
         _ = NSApplication.shared
         let store = WorkspaceStore(url: tempRoot.appendingPathComponent("workspace.json"))
-        let kanbanStore = KanbanStore(url: tempRoot.appendingPathComponent("kanban.json"))
 
         let machine = SSHConnection(name: "Serveur", host: "srv.invalid")
         let localDir = tempRoot.appendingPathComponent("local", isDirectory: true)
@@ -341,7 +334,7 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
         try store.save(doc)
 
         let (settings, _) = try makeSettings()
-        let controller = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let controller = WorkspaceController(settings: settings, store: store)
         stubOfflineSSH(on: controller)
         _ = controller.view
         controller.loadProjects()
@@ -363,10 +356,9 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
     @MainActor func testAddAndEditRemoteMachineRejectsDuplicatesAndPropagatesRename() throws {
         _ = NSApplication.shared
         let store = WorkspaceStore(url: tempRoot.appendingPathComponent("workspace.json"))
-        let kanbanStore = KanbanStore(url: tempRoot.appendingPathComponent("kanban.json"))
 
         let (settings, _) = try makeSettings()
-        let controller = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let controller = WorkspaceController(settings: settings, store: store)
         stubOfflineSSH(on: controller)
         _ = controller.view
         controller.loadProjects()
@@ -425,7 +417,6 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
     @MainActor func testOfflineRemoteSessionDeletionOffersLocalFallbackAndArchivedProjectCanBeRemoved() throws {
         _ = NSApplication.shared
         let store = WorkspaceStore(url: tempRoot.appendingPathComponent("workspace.json"))
-        let kanbanStore = KanbanStore(url: tempRoot.appendingPathComponent("kanban.json"))
 
         let offline = SSHConnection(name: "Offline", host: "offline.invalid")
         let project = WorkspaceProject(path: "/srv/app", connectionID: offline.id)
@@ -444,7 +435,7 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
         try store.save(doc)
 
         let (settings, _) = try makeSettings()
-        let controller = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let controller = WorkspaceController(settings: settings, store: store)
         stubOfflineSSH(on: controller)
         let window = makeOffscreenWindow(for: controller)
         defer {
@@ -486,7 +477,6 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
     @MainActor func testOrphanRemoteWorktreeArchiveCanBeDiscardedLocallyWithoutSSH() async throws {
         _ = NSApplication.shared
         let store = WorkspaceStore(url: tempRoot.appendingPathComponent("workspace.json"))
-        let kanbanStore = KanbanStore(url: tempRoot.appendingPathComponent("kanban.json"))
 
         let orphan = ArchivedWorktree(
             id: UUID(),
@@ -500,7 +490,7 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
         try store.save(doc)
 
         let (settings, _) = try makeSettings()
-        let controller = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let controller = WorkspaceController(settings: settings, store: store)
         _ = controller.view
         controller.loadProjects()
         defer { controller.stopAll() }
@@ -518,12 +508,11 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
         XCTAssertTrue(try store.load().archivedWorktrees.isEmpty)
     }
 
-    @MainActor func testCreateRenameDeletePersistenceAcrossSpacesProjectsSessionsCTOKanbanAndShortcuts() throws {
+    @MainActor func testCreateRenameDeletePersistenceAcrossSpacesProjectsSessionsCTOAndShortcuts() throws {
         _ = NSApplication.shared
         let store = WorkspaceStore(url: tempRoot.appendingPathComponent("workspace.json"))
-        let kanbanStore = KanbanStore(url: tempRoot.appendingPathComponent("kanban.json"))
         let (settings, suite) = try makeSettings()
-        let controller = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let controller = WorkspaceController(settings: settings, store: store)
         stubOfflineSSH(on: controller)
         let window = makeOffscreenWindow(for: controller)
         defer {
@@ -599,55 +588,7 @@ final class RemoteConnectionLifecycleTests: XCTestCase {
         XCTAssertTrue(try store.load().cto?.folders.isEmpty == true)
         XCTAssertNil(try store.load().cto?.conversation.ctoTargets)
 
-        // 7. Kanban ticket create -> update -> delete confirmation has non-Return destructive button -> persists.
-        controller.showKanban()
-        controller.createKanbanTicket(from: KanbanTicketDraft(
-            request: "Titre initial\nDétail",
-            status: .todo,
-            projectID: nil,
-            projectName: nil,
-            projectPath: nil,
-            progress: nil,
-            prURL: nil,
-            branch: nil,
-            jobID: nil,
-            paused: false,
-            needsAttention: false,
-            error: nil
-        ))
-        let createdTicket = try XCTUnwrap(try kanbanStore.load().document.tickets.first)
-        XCTAssertEqual(createdTicket.title, "Titre initial")
-
-        controller.updateKanbanTicket(id: createdTicket.id, draft: KanbanTicketDraft(
-            request: "Titre modifié\nDétail",
-            status: .todo,
-            projectID: nil,
-            projectName: nil,
-            projectPath: nil,
-            progress: nil,
-            prURL: nil,
-            branch: nil,
-            jobID: nil,
-            paused: false,
-            needsAttention: false,
-            error: nil
-        ))
-        XCTAssertEqual(try kanbanStore.load().document.tickets.first?.title, "Titre modifié")
-
-        let card = try XCTUnwrap(controller.detail.kanban.cardViews(in: .todo).first)
-        card.actions.delete(createdTicket.id)
-        let kanbanDeleteSheet = try XCTUnwrap(window.attachedSheet)
-        let destructive = try XCTUnwrap(
-            descendants(of: try XCTUnwrap(kanbanDeleteSheet.contentView))
-                .compactMap { $0 as? NSButton }
-                .first { $0.title == "Supprimer" }
-        )
-        XCTAssertEqual(destructive.keyEquivalent, "", "destructive Kanban delete button must not bind Return")
-        window.endSheet(kanbanDeleteSheet, returnCode: .alertFirstButtonReturn)
-        pumpMainRunLoop(until: { window.attachedSheet == nil })
-        XCTAssertTrue(try kanbanStore.load().document.tickets.isEmpty)
-
-        // 8. Shortcuts setting change & reset persists after re-reading UserDefaults.
+        // 7. Shortcuts setting change & reset persists after re-reading UserDefaults.
         let custom = Shortcut("l", [.command, .shift])
         settings.setShortcut(custom, for: .openCTO)
         let (reloadedSettings, _) = try makeSettings(suiteName: suite)

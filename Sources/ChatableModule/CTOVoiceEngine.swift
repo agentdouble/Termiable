@@ -173,7 +173,7 @@ public enum CTOVoiceReviewMode: String, Codable, Equatable, CaseIterable, Sendab
 public enum CTOVoiceVocabulary {
     public static let baseTechnicalTerms: [String] = [
         "Termiable", "Chatable", "CTO", "CTA", "AGY", "Antigravity", "Claude", "Codex",
-        "Peekaboo", "MCP", "Silero", "Kokoro", "Whisper", "Kanban", "SoftwareFactory",
+        "Peekaboo", "MCP", "Silero", "Kokoro", "Whisper",
         "Git", "worktree", "commit", "push", "pull request", "PR", "rebase", "merge",
         "SSH", "agentia", "radis", "Caffeine", "ovh3", "Tailscale", "tmux", "Docker",
         "Swift", "SwiftUI", "AppKit", "React", "Next.js", "TypeScript", "Python",

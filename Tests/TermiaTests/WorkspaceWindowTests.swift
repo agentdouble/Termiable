@@ -153,8 +153,7 @@ final class WorkspaceWindowTests: XCTestCase {
                                     "toggle stays clear of the workspace tabs")
     }
 
-    /// Opening Kanban (including cards with PR pills, expanded rejected column, and long pause
-    /// titles), Settings, Archived Projects, Compose, Agents, File Explorer, Git Diff, or many
+    /// Opening Settings, Archived Projects, Compose, Agents, File Explorer, Git Diff, or many
     /// terminal tabs and split/dock panes must never widen the window or push panes off-screen.
     func testModesAndMultipleTerminalsNeverWidenWindowOrOverflowRightPane() throws {
         _ = NSApplication.shared
@@ -169,8 +168,7 @@ final class WorkspaceWindowTests: XCTestCase {
         try settings.setProjectsRoot(root.path)
 
         let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
-        let kanbanStore = KanbanStore(url: root.appendingPathComponent("kanban.json"))
-        let workspace = WorkspaceController(settings: settings, store: store, kanbanStore: kanbanStore)
+        let workspace = WorkspaceController(settings: settings, store: store)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
@@ -226,48 +224,7 @@ final class WorkspaceWindowTests: XCTestCase {
             }
         }
 
-        // 1. Kanban: collapsed, expanded, with long titles, PR links, and long pause label.
-        let projectOption = KanbanProjectOption(id: UUID(), name: "VeryLongSoftwareFactoryProjectName", path: "/tmp/very-long")
-        var denseTicket = KanbanTicket(
-            id: UUID(),
-            title: String(repeating: "Long task description that wraps inside its column ", count: 4),
-            status: .review,
-            projectID: projectOption.id,
-            projectName: projectOption.name,
-            projectPath: projectOption.path
-        )
-        denseTicket.prURLs = [
-            "https://github.com/org/repo/pull/101",
-            "https://github.com/org/repo/pull/102",
-            "https://github.com/org/repo/pull/103",
-        ]
-        denseTicket.needsAttention = true
-        let pauseState = KanbanPauseState(all: false, projects: [KanbanPausedProject(name: projectOption.name, path: projectOption.path)])
-        workspace.detail.kanban.update(tickets: [denseTicket], projects: [projectOption], pauseState: pauseState)
-
-        workspace.showKanban()
-        assertWindowBounded("Kanban collapsed @1040", expectedWidth: 1040)
-        workspace.detail.kanban.setShowsRejected(true)
-        assertWindowBounded("Kanban expanded @1040", expectedWidth: 1040)
-        workspace.detail.kanban.setShowsRejected(false)
-        workspace.detail.kanban.openTicket(denseTicket)
-        assertWindowBounded("Kanban panel @1040", expectedWidth: 1040)
-        resetWidth(640)
-        assertWindowBounded("Kanban panel @640", expectedWidth: 640)
-        workspace.detail.kanban.closePanel()
-        assertWindowBounded("Kanban collapsed @640", expectedWidth: 640)
-
-        // When wide enough, Kanban columns still expand to fill the visible scroll width.
-        let plainTicket = KanbanTicket(id: UUID(), title: "Short task", status: .todo,
-                                       projectID: projectOption.id, projectName: projectOption.name, projectPath: projectOption.path)
-        workspace.detail.kanban.update(tickets: [plainTicket], projects: [projectOption], pauseState: KanbanPauseState())
-        resetWidth(1900)
-        assertWindowBounded("Kanban wide @1900", expectedWidth: 1900)
-        let todoColumn = try XCTUnwrap(workspace.detail.kanban.columnView(for: .todo))
-        XCTAssertGreaterThan(todoColumn.bounds.width, 220, "columns should stretch evenly when the window is wide")
-        workspace.leaveTab()
-
-        // 2. Settings (all 4 panes at 1040 and 640)
+        // 1. Settings (all panes at 1040 and 640)
         resetWidth(1040)
         workspace.showSettings()
         for pane in [SettingsPane.shortcuts, .general, .appearance, .sidebar, .connections, .agents] {
@@ -347,14 +304,13 @@ final class WorkspaceWindowTests: XCTestCase {
         assertWindowBounded("Splits restored to 1040", expectedWidth: 1040)
         assertPanesContained("Splits restored to 1040", in: run.layout, panes: Array(run.panes.values))
 
-        // Round-trip Kanban (expanded) -> back to split terminals: right pane stays inside window
-        workspace.showKanban()
-        workspace.detail.kanban.setShowsRejected(true)
-        assertWindowBounded("Kanban round-trip @1040", expectedWidth: 1040)
+        // Round-trip CTO -> back to split terminals: right pane stays inside window
+        workspace.openCTO()
+        assertWindowBounded("CTO round-trip @1040", expectedWidth: 1040)
         workspace.leaveTab()
         workspace.render(focus: false)
-        assertWindowBounded("Return from Kanban @1040", expectedWidth: 1040)
-        assertPanesContained("Return from Kanban @1040", in: run.layout, panes: Array(run.panes.values))
+        assertWindowBounded("Return from CTO @1040", expectedWidth: 1040)
+        assertPanesContained("Return from CTO @1040", in: run.layout, panes: Array(run.panes.values))
 
         // 6. Restored 3-pane split with nil dividerFractions
         let restoredRecord = SessionRecord(title: "Restored")
@@ -450,8 +406,7 @@ final class WorkspaceWindowTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = TermiaSettings(defaults: defaults)
         let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
-        let workspace = WorkspaceController(settings: settings, store: store,
-                                            kanbanStore: KanbanStore(url: root.appendingPathComponent("kanban.json")))
+        let workspace = WorkspaceController(settings: settings, store: store)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 500),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

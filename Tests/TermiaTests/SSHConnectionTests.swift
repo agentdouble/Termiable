@@ -116,12 +116,5 @@ final class SSHConnectionTests: XCTestCase {
         XCTAssertThrowsError(try gitDiff.snapshot(directories: [project.path], scope: .all)) { error in
             XCTAssertTrue(error.localizedDescription.contains("Linux ou macOS"))
         }
-        let kanban = RemoteKanbanBridge()
-        XCTAssertThrowsError(try kanban.loadBoard(winConnection)) { error in
-            XCTAssertTrue(error.localizedDescription.contains("Linux ou macOS"))
-        }
-        let sfResult = kanban.runSFCommand(winConnection, arguments: ["status"])
-        XCTAssertNotEqual(sfResult.exitCode, 0)
-        XCTAssertTrue(sfResult.stderr.contains("Linux ou macOS"))
     }
 }

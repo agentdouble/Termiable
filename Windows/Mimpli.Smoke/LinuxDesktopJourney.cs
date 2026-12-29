@@ -122,27 +122,8 @@ internal static class LinuxDesktopJourney
                         return page.GetProperty("url").GetString() == site.Address + "/keep";
                     }, "WebKitGTK browser did not finish navigating to /keep.");
 
-                    // 4. 7-Column Kanban & All Main Views (Projects, Kanban, SoftwareFactory, Settings)
-                    var ticket = await DesktopJourney.Call(access, "kanban_create", new
-                    {
-                        title = "Valider Termiable sur Ubuntu 26.04",
-                        description = "GTK4 + Cairo/Pango + POSIX PTY + WebKitGTK 6.0",
-                        status = "in_progress",
-                        project_id = project,
-                        pr_url = "https://github.com/agentdouble/termia/pull/101"
-                    });
-                    var ticketId = ticket.GetProperty("id").GetGuid();
-                    await DesktopJourney.Call(access, "kanban_update", new
-                    {
-                        id = ticketId,
-                        status = "review",
-                        reply = "Parcours complet validé sur agentia !"
-                    });
-                    var boardList = await DesktopJourney.Call(access, "kanban_list", new { project_id = project });
-                    if (boardList.GetProperty("tickets").GetArrayLength() != 1)
-                        throw new InvalidOperationException("Kanban ticket count mismatch.");
-
-                    foreach (var viewName in new[] { "kanban", "factory", "settings", "projects" })
+                    // 4. Main Views (Settings, Projects)
+                    foreach (var viewName in new[] { "settings", "projects" })
                     {
                         await DesktopJourney.Call(access, "view", new { view = viewName });
                         await Task.Delay(350);
@@ -206,7 +187,7 @@ internal static class LinuxDesktopJourney
                 }
             }
 
-            Console.WriteLine("Linux GTK4 desktop startup, 2 POSIX PTY splits, CWD inheritance, worktree archive, Chatable 'cta', Kanban, Factory, WebKitGTK 6.0 MCP and AES-GCM cookie restore passed!");
+            Console.WriteLine("Linux GTK4 desktop startup, 2 POSIX PTY splits, CWD inheritance, worktree archive, Chatable 'cta', WebKitGTK 6.0 MCP and AES-GCM cookie restore passed!");
         }
         finally
         {

@@ -8,9 +8,6 @@ final class RemotePythonScriptsTests: XCTestCase {
             "fs.py",
             "git_diff.py",
             "worktree_archive.py",
-            "kanban_bridge.py",
-            "sf_activity.py",
-            "sf_settings.py",
         ]
         for filename in expected {
             let source = RemotePythonScripts.source(named: filename)

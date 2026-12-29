@@ -36,26 +36,12 @@ internal static class DesktopJourney
                     await ExpectOutput(access, first, $"Write-Output ('MIMPLI_DESKTOP_' + '{marker}')", $"MIMPLI_DESKTOP_{marker}");
                     await ExpectOutput(access, second, "Write-Output ('MIMPLI_OTHER_' + 'PANE')", "MIMPLI_OTHER_PANE");
 
-                    // Exercise Chatable & Kanban & Views over Control API
+                    // Exercise Chatable & Views over Control API
                     var chat = await Call(access, "chatable_open", new { session_id = sessionId, agent = "agy", split = true });
                     if (!chat.TryGetProperty("tab_id", out _))
                         throw new InvalidOperationException("chatable_open did not return tab_id.");
 
-                    var ticket = await Call(access, "kanban_create", new
-                    {
-                        title = "Windows Kanban Smoke",
-                        description = "Verify 7-column Kanban control API",
-                        status = "todo",
-                        project_id = project
-                    });
-                    var ticketId = ticket.GetProperty("id").GetGuid();
-                    await Call(access, "kanban_update", new { id = ticketId, status = "review", reply = "LGTM" });
-                    var listed = await Call(access, "kanban_list", new { project_id = project });
-                    if (listed.GetProperty("tickets").GetArrayLength() != 1)
-                        throw new InvalidOperationException("Kanban ticket was not listed.");
-
-                    await Call(access, "view", new { view = "kanban" });
-                    await Call(access, "view", new { view = "factory" });
+                    await Call(access, "view", new { view = "settings" });
                     await Call(access, "view", new { view = "projects" });
 
                     // Embedded WebView2 Agent Browser MCP checks
@@ -140,7 +126,7 @@ internal static class DesktopJourney
                 }
             }
 
-            Console.WriteLine("Windows desktop startup, ConPTY splits, Chatable, Kanban, Factory, owned WebView2 tabs and DPAPI cookie restore passed");
+            Console.WriteLine("Windows desktop startup, ConPTY splits, Chatable, owned WebView2 tabs and DPAPI cookie restore passed");
         }
         finally
         {

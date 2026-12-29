@@ -51,8 +51,6 @@ extension WorkspaceController {
             "revision": Bundle.main.object(forInfoDictionaryKey: "TermishCommit") as? String ?? "unbundled",
             "view": controlView,
             "active_connection_id": optional(activeConnectionID),
-            "kanban_file": kanbanStore.url.path,
-            "kanban_count": kanbanDocument.tickets.count,
             "projects_root": settings.projectsRoot,
             "selection": selectionValue,
             "cto": document.cto.map { cto in

@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Linux.Native;
 
 namespace Termiable.Linux.Ui;
@@ -456,34 +455,6 @@ internal static unsafe class GtkUi
             sb.AppendLine($".tl-machine-accent-{i} {{ color: {hex}; font-weight: 700; }}");
             sb.AppendLine($"button.tl-machine-rail-{i} {{ color: {hex}; font-family: \"JetBrains Mono\", monospace; font-weight: 700; }}");
             sb.AppendLine($"button.tl-machine-rail-active-{i} {{ background-color: {bgSelected}; border-color: {hex}; color: {hex}; }}");
-        }
-
-        // Kanban 10-color project card classes
-        foreach (var theme in KanbanProjectColorExtensions.AllThemes)
-        {
-            var pal = theme.ForAppearance(p.IsNight);
-            var slug = theme.Name;
-            sb.AppendLine($$"""
-                .tl-kcard-{{slug}} {
-                    background-color: {{WorkspaceTheme.Hex(pal.CardBackground)}};
-                    border: 1px solid {{WorkspaceTheme.Hex(pal.Border)}};
-                    border-left: 4px solid {{WorkspaceTheme.Hex(pal.AccentBar)}};
-                    border-radius: 6px;
-                    padding: 8px 10px;
-                }
-                .tl-kcard-{{slug}}-paused {
-                    background-color: {{WorkspaceTheme.Hex(pal.PausedBackground)}};
-                    border: 1px solid {{WorkspaceTheme.Hex(pal.Border)}};
-                    border-left: 4px solid {{WorkspaceTheme.Hex(pal.AccentBar)}};
-                    border-radius: 6px;
-                    padding: 8px 10px;
-                }
-                .tl-kcard-label-{{slug}} {
-                    color: {{WorkspaceTheme.Hex(pal.LabelText)}};
-                    font-size: 11px;
-                    font-weight: 700;
-                }
-                """);
         }
 
         LinuxNative.tl_gtk_apply_css(sb.ToString());

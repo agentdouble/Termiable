@@ -5,7 +5,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
-using Mimpli.Windows.SoftwareFactory;
 using Mimpli.Windows.Terminal;
 using Termiable.Core.Agents;
 using Termiable.Core.Control;
@@ -18,8 +17,6 @@ namespace Mimpli.Windows;
 
 internal sealed partial class MainWindow
 {
-    private SoftwareFactorySettingsView? settingsSfView;
-
     private FrameworkElement BuildInlineSettingsView(int? selectTabIndex = null)
     {
         var outer = new DockPanel();
@@ -47,13 +44,6 @@ internal sealed partial class MainWindow
         tabs.Items.Add(new TabItem { Header = "Connections", Content = BuildConnectionSettings() });
         tabs.Items.Add(new TabItem { Header = "Shortcuts", Content = BuildShortcutSettings() });
         tabs.Items.Add(new TabItem { Header = "Agents", Content = BuildAgentsSettings() });
-
-        settingsSfView = new SoftwareFactorySettingsView(
-            owner: this,
-            workspace: state,
-            getWslDistributions: GetKnownWslDistributions,
-            showMachinePicker: true);
-        tabs.Items.Add(new TabItem { Header = "SoftwareFactory", Content = settingsSfView.View });
 
         if (selectTabIndex is int idx && idx >= 0 && idx < tabs.Items.Count)
             tabs.SelectedIndex = idx;
@@ -255,8 +245,6 @@ internal sealed partial class MainWindow
             state.Connections.Add(connection);
             Reload();
             RenderRail();
-            kanbanPanel?.RefreshMachinesAndReload();
-            softwareFactoryPanel?.RefreshMachinesAndReload();
             QueueSave();
         }));
         actions.Children.Add(Ui.Button("Edit…", () =>
@@ -271,8 +259,6 @@ internal sealed partial class MainWindow
             Reload();
             RenderRail();
             RenderSidebar();
-            kanbanPanel?.RefreshMachinesAndReload();
-            softwareFactoryPanel?.RefreshMachinesAndReload();
             QueueSave();
         }));
         actions.Children.Add(Ui.DangerButton("Remove", () =>
@@ -294,8 +280,6 @@ internal sealed partial class MainWindow
             Reload();
             RenderRail();
             RenderSidebar();
-            kanbanPanel?.RefreshMachinesAndReload();
-            softwareFactoryPanel?.RefreshMachinesAndReload();
             QueueSave();
         }));
         cardStack.Children.Add(actions);

@@ -10,9 +10,7 @@ using Termiable.Core.Execution;
 using Termiable.Core.Explorer;
 using Termiable.Core.GitDiff;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Core.Markdown;
-using Termiable.Core.SoftwareFactory;
 using Termiable.Core.Terminal;
 using Termiable.Core.Workspace;
 
@@ -22,7 +20,6 @@ TestWorkspaceMachinesAndReconnect();
 await TestExplorerRecoveryAndSyntax();
 await TestGitDiffEndToEnd();
 TestMarkdownAndChatable();
-await TestKanbanActivityAndSoftwareFactory();
 await TestAgentsSkillsAndControl();
 
 var distro = Value("--wsl");
@@ -439,120 +436,6 @@ static void TestMarkdownAndChatable()
     Console.WriteLine("GFM Markdown tables/tasks/choices and Chatable store/attachments/history passed");
 }
 
-static async Task TestKanbanActivityAndSoftwareFactory()
-{
-    var dir = Directory.CreateTempSubdirectory("termiable-kanban-");
-    try
-    {
-        var kanbanPath = Path.Combine(dir.FullName, "kanban.json");
-        // Seed with extra top-level SoftwareFactory key "auto_merge": true and legacy alias status
-        await File.WriteAllTextAsync(kanbanPath, """
-            {
-              "version": 1,
-              "auto_merge": true,
-              "tickets": [
-                {
-                  "id": "11111111-1111-1111-1111-111111111111",
-                  "title": "Idea 1",
-                  "status": "proposed",
-                  "project_path": "/home/agentia/Projects/termia"
-                }
-              ]
-            }
-            """);
-
-        using var store = new KanbanStore(kanbanPath);
-        var board = store.Load().Document;
-        Check(board.Tickets.Count == 1 && board.Tickets[0].Status == KanbanStatus.Ideas, "Kanban status alias parsing failed.");
-
-        var created = store.CreateTicket(new KanbanTicketDraft
-        {
-            Request = "Port Linux GTK4\nFull WebKitGTK 6.0 + POSIX PTY",
-            Status = KanbanStatus.Review,
-            ProjectName = "termia",
-            ProjectPath = "/home/agentia/Projects/termia",
-            PrUrl = "https://github.com/agentdouble/termia/pull/42",
-            JobId = "job_abc123"
-        });
-        Check(created.Title == "Port Linux GTK4" && created.Description.Contains("WebKitGTK"), "Single-field SplitRequest failed.");
-        Check(KanbanTicket.ShortPrLabel(created.PrUrl!) == "PR #42", "ShortPrLabel failed.");
-
-        // Replying on a review job with job_id must transition back to in_progress and append review_feedback
-        var replied = store.UpdateTicket(created.Id, new KanbanTicketDraft
-        {
-            AddedReply = new KanbanReply(Guid.NewGuid(), "user", "Also add role sparkline charts!", DateTimeOffset.UtcNow),
-            ChangedFields = []
-        });
-        Check(replied is not null && replied.Status == KanbanStatus.InProgress &&
-              replied.Replies.Count == 1 && replied.ReviewFeedback?.Contains("sparkline") == true,
-            "Kanban reply transition & review_feedback failed.");
-
-        var cleared = store.ClearIdeas();
-        Check(cleared == 1 && store.Load().Document.Tickets.All(t => t.Status != KanbanStatus.Ideas), "Kanban ClearIdeas failed.");
-
-        // Verify extraTopLevel "auto_merge": true was preserved losslessly!
-        using var rawDoc = JsonDocument.Parse(await File.ReadAllTextAsync(kanbanPath));
-        Check(rawDoc.RootElement.GetProperty("auto_merge").GetBoolean(), "KanbanStore lost extraTopLevel auto_merge key!");
-
-        // Project palette deterministic non-colliding colors
-        var p1 = new KanbanProjectOption(Guid.NewGuid(), "p1", "/a/p1");
-        var p2 = new KanbanProjectOption(Guid.NewGuid(), "p2", "/a/p2");
-        var resolver = new KanbanProjectPaletteResolver([p1, p2], null, store.Load().Document.ProjectColors);
-        Check(resolver.ColorFor(p1) != resolver.ColorFor(p2), "KanbanProjectPaletteResolver collided on distinct projects.");
-
-        // Synthetic factory.sqlite3 test for SqliteReader, KanbanAgentActivityStore & SoftwareFactoryRoleCharts
-        var sfHome = Path.Combine(dir.FullName, "sf");
-        var coordDir = Path.Combine(sfHome, "runs", "job_abc123", "attempt-1", "coordinator");
-        Directory.CreateDirectory(coordDir);
-        await File.WriteAllTextAsync(Path.Combine(coordDir, "agent.log"),
-            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Analyse terminée\"}]}}\n");
-
-        var dbPath = Path.Combine(sfHome, "factory.sqlite3");
-        const string pyInit = """
-            import sqlite3, sys
-            con = sqlite3.connect(sys.argv[1])
-            con.executescript('''
-              CREATE TABLE jobs (id TEXT PRIMARY KEY, state TEXT, attempt INTEGER, plan TEXT, feedback TEXT, profile TEXT);
-              CREATE TABLE events (seq INTEGER PRIMARY KEY, job TEXT, time TEXT, kind TEXT, detail TEXT);
-              CREATE TABLE task_outputs (id INTEGER PRIMARY KEY, job TEXT, url TEXT, slug TEXT);
-              CREATE TABLE unblock_runs (id TEXT PRIMARY KEY, job_id TEXT, state TEXT, action TEXT, summary TEXT, sf_commit TEXT, sf_branch TEXT, error TEXT, created_at TEXT);
-              CREATE TABLE agent_usage (seq INTEGER PRIMARY KEY, created_at TEXT, project TEXT, role TEXT, provider TEXT, input_tokens INTEGER, output_tokens INTEGER, thinking_tokens INTEGER, cache_read_tokens INTEGER, cache_creation_tokens INTEGER, cost_usd REAL);
-              INSERT INTO jobs VALUES ('job_abc123','running',1,'{"criteria":["GTK4 ready"],"tasks":[{"id":"t1","instructions":"Build UI"}]}','','{"github_origin":"agentdouble/termia"}');
-              INSERT INTO events VALUES (1,'job_abc123','2026-12-21T07:00:01Z','job_started','{}');
-              INSERT INTO task_outputs VALUES (1,'job_abc123','https://github.com/agentdouble/termia/pull/42','agentdouble/termia');
-              INSERT INTO agent_usage VALUES (1,'2026-12-21T07:01:00Z','termia','coordinator','agy',12000,1500,500,8000,0,0.08);
-              INSERT INTO agent_usage VALUES (2,'2026-12-21T07:35:00Z','termia','worker','codex',25000,4000,1000,10000,0,0.19);
-            ''')
-            con.commit()
-            con.close()
-            """;
-        if (Executable.TryFind("python3") is { } py3)
-        {
-            await CommandRunner.Run(new(py3, ["-c", pyInit, dbPath]));
-            var activityStore = new KanbanAgentActivityStore(sfHome, KanbanMachineTarget.Local);
-            var actSnap = await activityStore.LoadSnapshotAsync("job_abc123");
-            Check(actSnap.Sources.Count >= 2 && actSnap.PlanCriteria.Contains("GTK4 ready"),
-                "KanbanAgentActivityStore failed to read factory.sqlite3 + attempt-1/coordinator/agent.log.");
-            var agentSrc = actSnap.Sources.FirstOrDefault(s => s.Kind == KanbanActivitySourceKind.Agent)
-                ?? throw new InvalidOperationException("Agent log source attempt-1/coordinator/agent.log was not discovered.");
-            var parsedLog = await activityStore.LoadSourceContentAsync(agentSrc, actSnap);
-            Check(parsedLog.Markdown.Contains("Analyse terminée", StringComparison.Ordinal) ||
-                  parsedLog.RawText.Contains("Analyse terminée", StringComparison.Ordinal),
-                "KanbanAgentLogParser failed to format NDJSON.");
-
-            var usageRows = SoftwareFactoryRoleCharts.LoadLocalUsageHistory(sfHome);
-            var charts = SoftwareFactoryRoleCharts.BuildSeries(usageRows, mode: SFRoleChartMode.Cumulative);
-            Check(charts.Count == 2 && charts.Any(c => c.Role == "coordinator") && charts.Any(c => c.Role == "worker"),
-                "SoftwareFactoryRoleCharts failed to bucket agent_usage from SQLite.");
-        }
-    }
-    finally
-    {
-        dir.Delete(recursive: true);
-    }
-    Console.WriteLine("Kanban 7-column store, lock, extraTopLevel, SQLite live activity inspector and SF role charts passed");
-}
-
 static async Task TestAgentsSkillsAndControl()
 {
     Check(AgentProcessIdentity.CleanClaudeTitle("✳ Fix GTK4 layout") == "Fix GTK4 layout" &&
@@ -591,9 +474,6 @@ static async Task TestAgentsSkillsAndControl()
         var (wslCodexArgs, _) = ChatableAgentClient.BuildCliInvocation(
             ChatableAgentKind.Codex, "hello", "~/Projects/app", null, [], null, null, posixPaths: true);
         Check(!wslCodexArgs.Contains("-C"), "Codex WSL invocation must not pass unexpanded '-C ~/...' literal.");
-        var wslTarget = KanbanMachineTarget.ForWsl("Ubuntu");
-        Check(wslTarget.IsWsl && wslTarget.IsRemote && wslTarget.ToExecutionLocation("/home/u").Distribution == "Ubuntu",
-            "KanbanMachineTarget.ForWsl failed.");
 
         var calls = 0;
         using var server = new ControlServer(dir.FullName, (request, _) =>
@@ -604,14 +484,9 @@ static async Task TestAgentsSkillsAndControl()
         });
         var address = JsonSerializer.Deserialize<ControlAddress>(await File.ReadAllBytesAsync(server.Registration), ControlWire.Json)!;
 
-        Check(ToolSchemas.Control.GetArrayLength() == 21, $"Expected 21 control tools, found {ToolSchemas.Control.GetArrayLength()}.");
-        var kanbanArgs = JsonSerializer.SerializeToElement(new
-        {
-            title = "Test ticket",
-            job_id = "sf_job_non_uuid_42",
-            pr_urls = new[] { "https://github.com/agentdouble/termia/pull/1" }
-        });
-        var result = await ControlWire.Call(address, new(address.Token, "mimpli_kanban_create", kanbanArgs));
+        Check(ToolSchemas.Control.GetArrayLength() == 17, $"Expected 17 control tools, found {ToolSchemas.Control.GetArrayLength()}.");
+        var viewArgs = JsonSerializer.SerializeToElement(new { view = "settings" });
+        var result = await ControlWire.Call(address, new(address.Token, "mimpli_view", viewArgs));
         Check(result.GetProperty("running").GetBoolean(), "Control payload missing.");
 
         try
@@ -628,7 +503,7 @@ static async Task TestAgentsSkillsAndControl()
     {
         dir.Delete(recursive: true);
     }
-    Console.WriteLine("Agent process identity (Codex/Claude/AGY), BrowserAgentLaunch and 21-tool Control protocol passed");
+    Console.WriteLine("Agent process identity (Codex/Claude/AGY), BrowserAgentLaunch and 17-tool Control protocol passed");
 }
 
 static void Check(bool value, string message)

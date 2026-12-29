@@ -8,17 +8,12 @@ using Termiable.Core.Agents;
 using Termiable.Core.Execution;
 using Termiable.Core.Explorer;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
 
 internal sealed partial class MainWindow
 {
-    private const string KanbanIconPath =
-        "M 4,4 L 9,4 L 9,20 L 4,20 Z M 10.5,4 L 15.5,4 L 15.5,15 L 10.5,15 Z M 17,4 L 22,4 L 22,18 L 17,18 Z";
-    private const string FactoryIconPath =
-        "M 3,20 L 3,10 L 9,14 L 9,10 L 15,14 L 15,6 L 21,6 L 21,20 Z";
     private const string ArchiveIconPath =
         "M 3,5 L 21,5 L 21,9 L 3,9 Z M 5,9 L 5,19 L 19,19 L 19,9 M 10,13 L 14,13";
     private const string SettingsGearPath =
@@ -227,21 +222,6 @@ internal sealed partial class MainWindow
                 connectionId: captured.Id,
                 distribution: null));
         }
-
-        railTopStack.Children.Add(BuildRailDivider());
-
-        // 4. Kanban & SoftwareFactory Views
-        railTopStack.Children.Add(BuildNavRailButton(
-            icon: Ui.StrokeIcon(KanbanIconPath, 16),
-            tooltip: "Kanban Board",
-            isActive: activeView == WorkspaceViewKind.Kanban,
-            onClick: () => SwitchView(WorkspaceViewKind.Kanban)));
-
-        railTopStack.Children.Add(BuildNavRailButton(
-            icon: Ui.StrokeIcon(FactoryIconPath, 16),
-            tooltip: "SoftwareFactory",
-            isActive: activeView == WorkspaceViewKind.Factory,
-            onClick: () => SwitchView(WorkspaceViewKind.Factory)));
 
         // Bottom stack: 3 circular usage rings + divider + Day/Night toggle + Archived Projects + Settings
         foreach (var agent in SessionAgentKindExtensions.All)
@@ -495,10 +475,9 @@ internal sealed partial class MainWindow
 
         var connId = state.ActiveConnectionId;
         var distro = state.ActiveDistribution;
-        var paletteResolver = BuildSidebarColorResolver();
 
         foreach (var project in state.Projects.Where(p => !p.IsArchived && p.SpaceId is null && BelongsToMachine(p.Location, connId, distro)))
-            sidebar.Items.Add(ProjectRow(project, paletteResolver));
+            sidebar.Items.Add(ProjectRow(project));
 
         foreach (var session in state.Sessions.Where(s => s.SpaceId is null && s.ProjectId is null && BelongsToMachine(s.Location, connId, distro)))
             sidebar.Items.Add(SessionRow(session));
@@ -523,7 +502,7 @@ internal sealed partial class MainWindow
                 actions: [("+", () => _ = AddProject(captured.Id, create: false), "Add project to space")]);
 
             foreach (var project in state.Projects.Where(p => !p.IsArchived && p.SpaceId == captured.Id))
-                row.Items.Add(ProjectRow(project, paletteResolver));
+                row.Items.Add(ProjectRow(project));
 
             foreach (var session in state.Sessions.Where(s => s.SpaceId == captured.Id && s.ProjectId is null))
                 row.Items.Add(SessionRow(session));
@@ -556,30 +535,8 @@ internal sealed partial class MainWindow
         updatingSidebar = false;
     }
 
-    private KanbanProjectPaletteResolver BuildSidebarColorResolver()
+    private TreeViewItem ProjectRow(ProjectState project)
     {
-        var projectOptions = state.Projects
-            .Where(static p => !p.IsArchived)
-            .Select(static p => new KanbanProjectOption(p.Id, p.Name, p.Location.Directory))
-            .ToArray();
-        return new KanbanProjectPaletteResolver(projectOptions, cachedLocalKanbanBoard.Tickets, cachedLocalKanbanBoard.ProjectColors);
-    }
-
-    private TreeViewItem ProjectRow(ProjectState project, KanbanProjectPaletteResolver colorResolver)
-    {
-        var projOption = new KanbanProjectOption(project.Id, project.Name, project.Location.Directory);
-        var resolvedColor = colorResolver.ColorFor(projOption);
-        var customColor = colorResolver.CustomColorFor(projOption);
-
-        var dot = new Ellipse
-        {
-            Width = 8,
-            Height = 8,
-            Fill = Ui.Brush(resolvedColor.AccentBar(Ui.Theme.IsNight)),
-            Margin = new Thickness(0, 0, 7, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
         var menu = new ContextMenu();
         menu.Items.Add(Ui.Item("New Terminal", () => AddSession(project.Location, project)));
         menu.Items.Add(Ui.Item("New Chatable", () =>
@@ -590,7 +547,6 @@ internal sealed partial class MainWindow
             OpenChatable(session, null, directory: project.Location.Directory);
         }));
         menu.Items.Add(Ui.Item("New Worktree", () => _ = AddWorktree(project)));
-        menu.Items.Add(BuildProjectColorSubmenu(project, projOption, customColor));
         menu.Items.Add(Ui.Item("Open in Explorer", () => RevealLocationInExplorer(project.Location)));
         if (project.Location.Kind == HostKind.Ssh)
             menu.Items.Add(Ui.Item("Refresh Remote Sessions", () => _ = DiscoverRemote(project)));
@@ -603,7 +559,7 @@ internal sealed partial class MainWindow
             label: project.Name,
             record: project,
             menu: menu,
-            leadingVisual: dot,
+            leadingVisual: null,
             bold: true,
             actions:
             [
@@ -635,67 +591,6 @@ internal sealed partial class MainWindow
         return row;
     }
 
-    private MenuItem BuildProjectColorSubmenu(ProjectState project, KanbanProjectOption option, KanbanProjectColor? customColor)
-    {
-        var sub = new MenuItem { Header = "Couleur des cartes" };
-        sub.Items.Add(Ui.Item(
-            "Automatique",
-            () => _ = SetProjectCardColorAsync(project, option, null),
-            isChecked: customColor is null));
-        sub.Items.Add(new Separator());
-
-        foreach (var color in KanbanProjectColorExtensions.AllColors)
-        {
-            var captured = color;
-            var swatch = new Ellipse
-            {
-                Width = 10,
-                Height = 10,
-                Fill = Ui.Brush(captured.AccentBar(Ui.Theme.IsNight))
-            };
-            sub.Items.Add(Ui.Item(
-                captured.DisplayName(),
-                () => _ = SetProjectCardColorAsync(project, option, captured),
-                icon: swatch,
-                isChecked: customColor == captured));
-        }
-
-        return sub;
-    }
-
-    private async Task SetProjectCardColorAsync(ProjectState project, KanbanProjectOption option, KanbanProjectColor? color)
-    {
-        var key = KanbanProjectPaletteResolver.ProjectKey(option);
-        string[] legacyKeys = [$"name:{project.Name.ToLowerInvariant()}", $"id:{project.Id.ToString("D").ToUpperInvariant()}"];
-
-        try
-        {
-            if (project.Location.Kind == HostKind.Local)
-            {
-                kanbanStore.SetProjectColor(key, color, legacyKeys);
-                cachedLocalKanbanBoard = kanbanStore.Load().Document;
-            }
-            else
-            {
-                var target = project.Location.Kind == HostKind.Wsl
-                    ? KanbanMachineTarget.ForWsl(project.Location.Distribution!)
-                    : KanbanMachineTarget.ForSsh(project.Location.Connection(state.Connections));
-
-                await RemoteKanbanBridge.Shared.SetProjectColorAsync(target, key, color, legacyKeys);
-                // Also mirror locally so local sidebar dots update immediately
-                kanbanStore.SetProjectColor(key, color, legacyKeys);
-                cachedLocalKanbanBoard = kanbanStore.Load().Document;
-            }
-
-            RenderSidebar();
-            kanbanPanel?.RefreshMachinesAndReload();
-        }
-        catch (Exception ex)
-        {
-            Report(ex.GetBaseException().Message);
-        }
-    }
-
     private void ArchiveProject(ProjectState project)
     {
         project.ArchivedAt = DateTimeOffset.UtcNow;
@@ -715,7 +610,6 @@ internal sealed partial class MainWindow
         RenderSidebar();
         RenderAgentsPanel();
         archivedProjectsPanel?.Refresh();
-        kanbanPanel?.RefreshMachinesAndReload();
         QueueSave();
     }
 
@@ -725,7 +619,6 @@ internal sealed partial class MainWindow
         RenderRail();
         RenderSidebar();
         archivedProjectsPanel?.Refresh();
-        kanbanPanel?.RefreshMachinesAndReload();
         QueueSave();
     }
 

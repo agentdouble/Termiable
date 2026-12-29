@@ -10,8 +10,6 @@ namespace Termiable.Core.Workspace;
 public enum WorkspaceViewKind
 {
     Projects,
-    Kanban,
-    Factory,
     Settings,
     ArchivedProjects
 }
@@ -228,11 +226,8 @@ public sealed class Preferences
     public int History { get; set; } = 2000;
     public string ProjectsRoot { get; set; } = Path.Combine(ExecutionLocation.Home.Directory, "Projects");
     public Dictionary<string, string> Shortcuts { get; set; } = [];
-    public Guid? KanbanConnectionId { get; set; }
-    public string? KanbanDistribution { get; set; }
     public double SidebarAgentsHeight { get; set; } = 200.0;
     public bool SidebarAgentsSortRecent { get; set; }
-    public List<string> CollapsedKanbanColumns { get; set; } = ["rejected"];
     public List<Guid> CollapsedMachineIds { get; set; } = [];
 
     [JsonIgnore]

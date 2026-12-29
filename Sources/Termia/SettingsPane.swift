@@ -2,7 +2,7 @@ import Foundation
 
 /// The pages of the settings, in navigation order.
 enum SettingsPane: String, CaseIterable {
-    case general, appearance, sidebar, shortcuts, connections, agents, softwareFactory
+    case general, appearance, sidebar, shortcuts, connections, agents
 
     var title: String {
         switch self {
@@ -12,7 +12,6 @@ enum SettingsPane: String, CaseIterable {
         case .shortcuts: return "Raccourcis"
         case .connections: return "Connexions"
         case .agents: return "Agents"
-        case .softwareFactory: return "SoftwareFactory"
         }
     }
 
@@ -24,7 +23,6 @@ enum SettingsPane: String, CaseIterable {
         case .shortcuts: return "keyboard"
         case .connections: return "server.rack"
         case .agents: return "sparkles"
-        case .softwareFactory: return "cpu"
         }
     }
 
@@ -49,13 +47,6 @@ struct SettingsSearchEntry: Equatable {
         .init(label: "Compter les sessions des projets repliés", pane: .sidebar),
         .init(label: "Connexions SSH", pane: .connections),
         .init(label: "Autoriser les agents à utiliser Chrome", pane: .agents),
-        .init(label: "Machine SoftwareFactory", pane: .softwareFactory),
-        .init(label: "Rôles IA", pane: .softwareFactory),
-        .init(label: "Tâches en parallèle", pane: .softwareFactory),
-        .init(label: "Max par projet", pane: .softwareFactory),
-        .init(label: "Workers par tâche", pane: .softwareFactory),
-        .init(label: "Débloqueurs en parallèle", pane: .softwareFactory),
-        .init(label: "Idées automatiques", pane: .softwareFactory),
     ] + ShortcutAction.allCases.map { .init(label: $0.title, pane: .shortcuts) }
 
     /// Ignores case and accents, so « theme » finds « Thème ». Every word has to match.

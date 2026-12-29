@@ -67,7 +67,6 @@ final class WorkspaceController: NSSplitViewController {
     let archiveQueue = DispatchQueue(label: "Mimpli.WorktreeArchives", qos: .utility)
     var archiveOperations = 0
     let dockPanesState = SessionPanesWorkspaceState()
-    let kanbanFactoryState: KanbanFactoryWorkspaceState
     var openFolderInFinder: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var openExternalURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     /// Test hook overriding destructive confirmation sheets for session/tab closing.
@@ -78,13 +77,10 @@ final class WorkspaceController: NSSplitViewController {
         try CTOPeekabooBridge.run(args: args, mode: mode, workingDirectory: directory)
     }
 
-    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), kanbanStore: KanbanStore? = nil, ctoStore: CTOStateStore? = nil) {
+    init(settings: TermiaSettings, store: WorkspaceStore = WorkspaceStore(), ctoStore: CTOStateStore? = nil) {
         self.settings = settings
         self.store = store
         self.ctoStore = ctoStore ?? CTOStateStore(workspaceStore: store)
-        self.kanbanFactoryState = KanbanFactoryWorkspaceState(
-            kanbanStore: kanbanStore ?? KanbanStore(url: KanbanStore.defaultURL(for: store))
-        )
         detail = WorkspaceDetail(settings: settings)
         super.init(nibName: nil, bundle: nil)
         // The custom split view needs its items before the controller sets it up.
@@ -132,8 +128,6 @@ final class WorkspaceController: NSSplitViewController {
         configureSidebarWidth()
         configureWorktreeArchives()
         configureChromeTabs()
-        configureKanban()
-        configureSoftwareFactory()
         startRemoteReconnectMonitoring()
         detail.terminalTabs.onFileExplorer = { [weak self] in self?.showFileExplorer() }
         detail.terminalTabs.onGitDiff = { [weak self] in self?.showGitDiff() }
@@ -162,12 +156,6 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.onRemoveProject = { [weak self] project in self?.confirmProjectRemoval(project) }
         sidebar.onRemoveSpace = { [weak self] space in self?.confirmSpaceRemoval(space) }
         sidebar.onRenameProject = { [weak self] project in self?.renameProject(project) }
-        sidebar.projectColorInfo = { [weak self] project in
-            self?.kanbanProjectColorInfo(for: project) ?? (.cobalt, nil)
-        }
-        sidebar.onSelectProjectColor = { [weak self] project, color in
-            self?.setKanbanProjectColor(color, for: project)
-        }
         sidebar.onRenameSpace = { [weak self] space in self?.renameSpace(space) }
         sidebar.onArchiveProject = { [weak self] project in self?.setProjectArchived(project, archived: true) }
         detail.archivedProjects.onRestore = { [weak self] project in self?.setProjectArchived(project, archived: false) }
@@ -226,8 +214,6 @@ final class WorkspaceController: NSSplitViewController {
         rail.onEditMachine = { [weak self] connection in self?.editConnectionFromRail(connection) }
         rail.onRemoveMachine = { [weak self] connection in self?.confirmConnectionRemoval(connection) }
         rail.onCTO = { [weak self] in self?.openCTO() }
-        rail.onKanban = { [weak self] in self?.showKanban() }
-        rail.onSoftwareFactory = { [weak self] in self?.showSoftwareFactory() }
         rail.onSettings = { [weak self] in self?.showSettings() }
         detail.settingsPanel.onShow = { [weak self] in self?.showTab(.settings) }
         detail.settingsPanel.onShowArchivedProjects = { [weak self] in self?.showTab(.archivedProjects) }
@@ -289,7 +275,6 @@ final class WorkspaceController: NSSplitViewController {
             canSave = false
             showError("Les projets n’ont pas pu être ouverts", error)
         }
-        loadKanban()
         render()
     }
 
@@ -297,10 +282,8 @@ final class WorkspaceController: NSSplitViewController {
         guard !isShuttingDown else { return }
         isShuttingDown = true
         stopRemoteReconnectMonitoring()
-        stopKanban()
         stopAllChatableTurns()
         flushCTOStateOnShutdown()
-        stopSoftwareFactory()
         dockPanesState.flushAndStopMonitoring()
         document.selectedSessionID = (sidebar.selection as? SessionRecord)?.id ?? document.selectedSessionID
         for run in runs.values {
@@ -509,7 +492,7 @@ final class WorkspaceController: NSSplitViewController {
 
     private func refreshHeader() {
         let connection = activeConnection
-        let machine = activeTab?.keepsProjectTree ?? true
+        let machine = activeTab == nil
             ? MachinePresentation(connection, in: document.connections) : nil
         header.update(machine: machine,
                       detail: connection.map { [$0.destination, $0.projectsRoot].joined(separator: " · ") })
@@ -533,7 +516,6 @@ final class WorkspaceController: NSSplitViewController {
         if activeTab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshSidebarAgents()
         refreshCTOSidebar()
-        refreshKanbanUI()
     }
 
     func sidebarAgentItems() -> [SidebarAgentItem] {
@@ -695,12 +677,6 @@ final class WorkspaceController: NSSplitViewController {
         showTab(.settings)
     }
 
-    func showSoftwareFactorySettings(projectName: String? = nil) {
-        detail.settingsPanel.updateSoftwareFactoryMachines(document.connections, selected: kanbanTarget)
-        showTab(.settings)
-        detail.settingsPanel.showSoftwareFactory(projectName: projectName)
-    }
-
     func showTab(_ tab: WorkspaceTab) {
         guard activeTab != tab, view.window?.attachedSheet == nil else { return }
         if let activeTab { detail.hideTab(activeTab) }
@@ -713,13 +689,9 @@ final class WorkspaceController: NSSplitViewController {
         switch tab {
         case .settings, .archivedProjects: sidebar.setContext(detail.settingsPanel.navigation, keepsAgents: false)
         case .cto: sidebar.setContext(detail.cto.sidebar)
-        case .kanban: sidebar.setContext(detail.kanban.filterView)
-        case .factory: sidebar.setContext(nil)
         }
         if tab == .archivedProjects { detail.archivedProjects.update(document) }
         refreshSidebarAgents()
-        reconcileRemoteKanbanPolling()
-        reconcileSoftwareFactoryPolling()
     }
 
     func showProjects() {
@@ -739,8 +711,6 @@ final class WorkspaceController: NSSplitViewController {
         sidebar.leaveTab(restoreSelection: restoreSelection)
         detail.hideTab(activeTab)
         refreshSidebarAgents()
-        reconcileRemoteKanbanPolling()
-        reconcileSoftwareFactoryPolling()
     }
 
     func refresh(_ record: SessionRecord, focus: Bool = false) {

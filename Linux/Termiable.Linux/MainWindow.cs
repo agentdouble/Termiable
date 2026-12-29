@@ -7,15 +7,12 @@ using Termiable.Core.Control;
 using Termiable.Core.Execution;
 using Termiable.Core.Explorer;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Core.Terminal;
 using Termiable.Core.Workspace;
 using Termiable.Linux.Browser;
 using Termiable.Linux.Control;
 using Termiable.Linux.Dock;
-using Termiable.Linux.Kanban;
 using Termiable.Linux.Native;
-using Termiable.Linux.SoftwareFactory;
 using Termiable.Linux.Terminal;
 using Termiable.Linux.Ui;
 using Termiable.Linux.Views;
@@ -24,10 +21,10 @@ namespace Termiable.Linux;
 
 /// <summary>
 /// Primary GTK4 Linux Desktop Main Window implementing the 3-Column Mistral Architectural Layout:
-/// - Column 0: 48px fixed WorkspaceRail (Monolith T emblem, Ce PC, dynamic SSH machines, Kanban, SoftwareFactory,
+/// - Column 0: 48px fixed WorkspaceRail (Monolith T emblem, Ce PC, dynamic SSH machines,
 ///   3 Cairo UsageRingWidgets for Codex/Claude/AGY, one-click Day/Night toggle, Archived Projects, Settings)
 /// - Column 1: Collapsible 252px Machine-Scoped Project Sidebar + persistent bottom Running Agents Panel
-/// - Column 2: Right Workspace Canvas hosting cached Session Split Docks, Kanban, SoftwareFactory, Archived Projects &amp; Settings.
+/// - Column 2: Right Workspace Canvas hosting cached Session Split Docks, Archived Projects &amp; Settings.
 /// </summary>
 internal sealed partial class MainWindow : IDisposable
 {
@@ -41,7 +38,6 @@ internal sealed partial class MainWindow : IDisposable
     private readonly RemoteReconnectMonitor reconnectMonitor = new();
     private readonly LinuxBrowserProfile browserProfile;
     private readonly ChatableStore chatableStore;
-    private readonly KanbanStore localKanbanStore;
     private readonly ControlServer controlServer;
     private readonly LinuxControlDispatcher controlDispatcher;
     private readonly LinuxTerminalHostContext terminalHost;
@@ -60,8 +56,6 @@ internal sealed partial class MainWindow : IDisposable
     private readonly nint railBox;
     private readonly nint railMachinesBox;
     private readonly nint localRailBtn;
-    private readonly nint kanbanRailBtn;
-    private readonly nint factoryRailBtn;
     private readonly nint themeToggleRailBtn;
     private readonly nint archivedRailBtn;
     private readonly nint settingsRailBtn;
@@ -77,8 +71,6 @@ internal sealed partial class MainWindow : IDisposable
     private readonly nint emptySubtitleLabel;
 
     // Views
-    private readonly LinuxKanbanView kanbanView;
-    private readonly LinuxSoftwareFactoryView softwareFactoryView;
     private readonly LinuxArchivedProjectsView archivedProjectsView;
     private readonly LinuxSettingsView settingsView;
 
@@ -99,8 +91,6 @@ internal sealed partial class MainWindow : IDisposable
     public WorkspaceViewKind ActiveView => activeView;
     public string SelectedItemKind => selectedItemKind;
     public Guid? SelectedItemId => selectedItemId;
-    public KanbanStore LocalKanbanStore => localKanbanStore;
-    public LinuxKanbanView KanbanView => kanbanView;
     public IReadOnlyDictionary<Guid, LinuxSessionDock> OpenSessionDocks => sessionDocks;
 
     public MainWindow(WorkspaceStore store, WorkspaceState state, string channel)
@@ -112,9 +102,6 @@ internal sealed partial class MainWindow : IDisposable
         worktrees = new Worktrees(state, store);
         browserProfile = new LinuxBrowserProfile(store.DirectoryPath);
         chatableStore = new ChatableStore(store.DirectoryPath);
-
-        var kanbanPath = AppChannel.KanbanFilePath(channel, store.DirectoryPath, store.IsPrimary);
-        localKanbanStore = new KanbanStore(kanbanPath);
 
         controlDispatcher = new LinuxControlDispatcher(this);
         controlServer = new ControlServer(
@@ -199,22 +186,6 @@ internal sealed partial class MainWindow : IDisposable
         railMachinesBox = GtkUi.Box(vertical: true, spacing: 4);
         LinuxNative.tl_gtk_box_append(railInner, railMachinesBox);
 
-        LinuxNative.tl_gtk_box_append(railInner, GtkUi.Divider());
-
-        // 3. Kanban & SoftwareFactory Hub Buttons
-        kanbanRailBtn = GtkUi.Button(
-            "▦",
-            () => SwitchView(WorkspaceViewKind.Kanban),
-            tooltip: "Kanban Board (Ctrl+Shift+K)",
-            cssClass: "tl-rail-btn");
-        factoryRailBtn = GtkUi.Button(
-            "⚙",
-            () => SwitchView(WorkspaceViewKind.Factory),
-            tooltip: "SoftwareFactory Hub (Ctrl+Shift+F)",
-            cssClass: "tl-rail-btn");
-        LinuxNative.tl_gtk_box_append(railInner, kanbanRailBtn);
-        LinuxNative.tl_gtk_box_append(railInner, factoryRailBtn);
-
         // Expanding vertical spacer pushing usage rings & utilities to the bottom
         var railSpacer = GtkUi.Box(vertical: true, spacing: 0);
         LinuxNative.tl_gtk_widget_set_expand(railSpacer, 0, 1);
@@ -280,26 +251,6 @@ internal sealed partial class MainWindow : IDisposable
         ParkCanvasWidget(emptyWorkspaceView);
 
         // Secondary full-canvas views
-        kanbanView = new LinuxKanbanView(
-            state,
-            localKanbanStore,
-            WindowHandle,
-            CurrentThemePalette,
-            onOpenSfSettings: () =>
-            {
-                SwitchView(WorkspaceViewKind.Settings);
-                settingsView?.SelectTab(4);
-            },
-            onWorkspaceDirty: MarkWorkspaceDirty);
-        ParkCanvasWidget(kanbanView.RootWidget);
-
-        softwareFactoryView = new LinuxSoftwareFactoryView(
-            state,
-            WindowHandle,
-            CurrentThemePalette,
-            onWorkspaceDirty: MarkWorkspaceDirty);
-        ParkCanvasWidget(softwareFactoryView.RootWidget);
-
         archivedProjectsView = new LinuxArchivedProjectsView(
             state,
             onRestoreProject: proj => SetArchiveProject(proj, archived: false),
@@ -317,8 +268,6 @@ internal sealed partial class MainWindow : IDisposable
             {
                 RebuildRailMachineButtons();
                 RebuildSidebarHeaderAndTree();
-                kanbanView.RebuildMachineDropdown();
-                softwareFactoryView.RebuildMachineDropdown();
             },
             onWorkspaceDirty: MarkWorkspaceDirty);
         ParkCanvasWidget(settingsView.RootWidget);
@@ -438,8 +387,6 @@ internal sealed partial class MainWindow : IDisposable
         foreach (var win in standaloneWindows)
             win.SyncTheme();
 
-        kanbanView.RefreshTheme();
-        softwareFactoryView.RefreshTheme();
         if (activeView == WorkspaceViewKind.Settings)
             settingsView.RefreshCurrentTab();
     }
@@ -450,8 +397,6 @@ internal sealed partial class MainWindow : IDisposable
 
         var isProjects = activeView == WorkspaceViewKind.Projects;
         SetRailButtonActive(localRailBtn, isProjects && state.ActiveConnectionId is null);
-        SetRailButtonActive(kanbanRailBtn, activeView == WorkspaceViewKind.Kanban);
-        SetRailButtonActive(factoryRailBtn, activeView == WorkspaceViewKind.Factory);
         SetRailButtonActive(archivedRailBtn, activeView == WorkspaceViewKind.ArchivedProjects);
         SetRailButtonActive(settingsRailBtn, activeView == WorkspaceViewKind.Settings);
 
@@ -512,11 +457,6 @@ internal sealed partial class MainWindow : IDisposable
             items.Add(($"Switch to {conn.Name}", () => { SelectMachine(conn.Id); SwitchView(WorkspaceViewKind.Projects); }, true));
             items.Add(($"New Project on {conn.Name}…", () => { SelectMachine(conn.Id); _ = PromptCreateProjectAsync(null); }, true));
             items.Add(($"New Terminal on {conn.Name}", () => { SelectMachine(conn.Id); _ = CreateAndSelectSessionInteractiveAsync(null, null, false); }, true));
-            items.Add(($"Open {conn.Name} Kanban", () =>
-            {
-                kanbanView.SelectMachine(conn.Id);
-                SwitchView(WorkspaceViewKind.Kanban);
-            }, true));
             items.Add(("---", null, false));
             items.Add(($"Edit {conn.Name}…", () =>
             {
@@ -574,10 +514,6 @@ internal sealed partial class MainWindow : IDisposable
             dock.SetVisibleInWindow(false);
             ParkCanvasWidget(dock.RootWidget);
         }
-        kanbanView.SetVisible(false);
-        softwareFactoryView.SetVisible(false);
-        ParkCanvasWidget(kanbanView.RootWidget);
-        ParkCanvasWidget(softwareFactoryView.RootWidget);
         ParkCanvasWidget(archivedProjectsView.RootWidget);
         ParkCanvasWidget(settingsView.RootWidget);
         ParkCanvasWidget(emptyWorkspaceView);
@@ -585,16 +521,6 @@ internal sealed partial class MainWindow : IDisposable
 
         switch (activeView)
         {
-            case WorkspaceViewKind.Kanban:
-                AttachCanvasWidget(kanbanView.RootWidget);
-                kanbanView.SetVisible(true);
-                break;
-
-            case WorkspaceViewKind.Factory:
-                AttachCanvasWidget(softwareFactoryView.RootWidget);
-                softwareFactoryView.SetVisible(true);
-                break;
-
             case WorkspaceViewKind.ArchivedProjects:
                 archivedProjectsView.Refresh();
                 AttachCanvasWidget(archivedProjectsView.RootWidget);
@@ -665,8 +591,6 @@ internal sealed partial class MainWindow : IDisposable
         var appTitle = AppChannel.DisplayName;
         return activeView switch
         {
-            WorkspaceViewKind.Kanban => $"Kanban — {appTitle}",
-            WorkspaceViewKind.Factory => $"SoftwareFactory — {appTitle}",
             WorkspaceViewKind.ArchivedProjects => $"Archived Projects — {appTitle}",
             WorkspaceViewKind.Settings => $"Settings — {appTitle}",
             _ when GetSelectedScopedSession() is { } s => $"{(!string.IsNullOrWhiteSpace(s.Conversation) ? s.Conversation : s.Name)} — {appTitle}",
@@ -708,20 +632,6 @@ internal sealed partial class MainWindow : IDisposable
             return 1;
         }
 
-        // Ctrl+Shift+K -> Kanban Board
-        if (ctrl && shift && !alt && keyval is 'k' or 'K')
-        {
-            SwitchView(WorkspaceViewKind.Kanban);
-            return 1;
-        }
-
-        // Ctrl+Shift+F -> SoftwareFactory Hub
-        if (ctrl && shift && !alt && keyval is 'f' or 'F')
-        {
-            SwitchView(WorkspaceViewKind.Factory);
-            return 1;
-        }
-
         // Ctrl+1..9 -> Jump to Running Agent 1..9
         if (ctrl && !shift && !alt && keyval is >= '1' and <= '9')
         {
@@ -744,10 +654,7 @@ internal sealed partial class MainWindow : IDisposable
             }
         }
 
-        // Delegate view-specific shortcuts (Ctrl+S, Ctrl+F, Ctrl+W, Ctrl+R, Alt+Up/Down, N on Kanban)
-        if (activeView == WorkspaceViewKind.Kanban && kanbanView.HandleKey(keyval, ctrl, shift, alt))
-            return 1;
-
+        // Delegate view-specific shortcuts (Ctrl+S, Ctrl+F, Ctrl+W, Ctrl+R, Alt+Up/Down)
         if (activeView == WorkspaceViewKind.Projects &&
             GetSelectedScopedSession() is { } activeSession &&
             sessionDocks.TryGetValue(activeSession.Id, out var activeDock) &&
@@ -974,14 +881,9 @@ internal sealed partial class MainWindow : IDisposable
         }
         sessionDocks.Clear();
 
-        kanbanView.Dispose();
-        UnregisterCanvasWidget(kanbanView.RootWidget);
-        softwareFactoryView.Dispose();
-        UnregisterCanvasWidget(softwareFactoryView.RootWidget);
         UnregisterCanvasWidget(archivedProjectsView.RootWidget);
         UnregisterCanvasWidget(settingsView.RootWidget);
         UnregisterCanvasWidget(emptyWorkspaceView);
-        localKanbanStore.Dispose();
         reconnectMonitor.Dispose();
         controlServer.Dispose();
         if (WindowHandle != 0)

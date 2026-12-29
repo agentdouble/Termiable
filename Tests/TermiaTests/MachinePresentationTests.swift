@@ -100,7 +100,7 @@ final class MachinePresentationTests: XCTestCase {
         XCTAssertEqual(header.machineLabel.stringValue, "radis", "the name is shown as the user wrote it")
         XCTAssertEqual(header.machine?.isRemote, true)
 
-        for tab in [WorkspaceTab.cto, .kanban, .settings, .archivedProjects] {
+        for tab in [WorkspaceTab.cto, .settings, .archivedProjects] {
             workspace.showTab(tab)
             XCTAssertNil(header.machine, "\(tab) spans every machine")
             XCTAssertFalse(header.showsMachine)
@@ -108,8 +108,6 @@ final class MachinePresentationTests: XCTestCase {
             workspace.updateSidebar(selecting: nil)
             XCTAssertFalse(header.showsMachine)
         }
-        workspace.showTab(.factory)
-        XCTAssertEqual(header.machine?.name, "radis", "SoftwareFactory keeps the project tree")
         workspace.leaveTab()
         XCTAssertEqual(header.machine?.name, "radis")
     }

@@ -45,8 +45,7 @@ final class SidebarWidthTests: XCTestCase {
     private var store: WorkspaceStore { WorkspaceStore(url: root.appendingPathComponent("workspace.json")) }
 
     private func open(width: CGFloat = 1040) -> (window: NSWindow, workspace: WorkspaceController) {
-        let workspace = WorkspaceController(settings: settings, store: store,
-                                            kanbanStore: KanbanStore(url: root.appendingPathComponent("kanban.json")))
+        let workspace = WorkspaceController(settings: settings, store: store)
         workspace.launchRemoteTerminal = { _, _, _ in }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -115,13 +114,11 @@ final class SidebarWidthTests: XCTestCase {
                 run.record.chromeTabs = [page]
                 XCTAssertTrue(workspace.selectChromeTab(page.id))
             }),
-            ("Kanban", { workspace.showKanban() }),
             ("CTO", { workspace.openCTO() }),
             ("réglages CTO", {
                 let settings = workspace.ctoChatView().makeCTOSettingsController()
                 _ = settings.view
             }),
-            ("SoftwareFactory", { workspace.showSoftwareFactory() }),
             ("réglages", { workspace.showSettings() }),
             ("projets archivés", { workspace.showTab(.archivedProjects) }),
             ("retour", { workspace.leaveTab() }),
@@ -183,7 +180,7 @@ final class SidebarWidthTests: XCTestCase {
         let frame = clip.convert(clip.bounds, to: nil)
         clip.scroll(to: NSPoint(x: 0, y: 500))
         XCTAssertEqual(clip.bounds.minY, 500, accuracy: 1)
-        for page in pages(workspace).filter({ ["Kanban", "CTO", "SoftwareFactory", "réglages"].contains($0.name) }) {
+        for page in pages(workspace).filter({ ["CTO", "réglages"].contains($0.name) }) {
             page.show()
             window.layoutIfNeeded()
             workspace.leaveTab()
@@ -297,7 +294,7 @@ final class SidebarWidthTests: XCTestCase {
         XCTAssertEqual(settings.sidebarWidth, chosen, accuracy: 0.5)
         workspace.toggleSidebar(nil)
         window.layoutIfNeeded()
-        workspace.showKanban()
+        workspace.openCTO()
         workspace.toggleSidebar(nil)
         XCTAssertEqual(width(workspace), chosen, accuracy: 0.5)
 

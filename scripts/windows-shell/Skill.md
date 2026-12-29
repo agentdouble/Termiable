@@ -15,7 +15,7 @@ Termiable terminal, pass `--dev` for Termiable Dev or `--prod` for Termiable.
 3. Run `call ACTION '{"argument":"value"}'` and verify the result.
 
 `state spaces`, `state projects [SPACE_UUID]`, `state sessions [PROJECT_UUID]`,
-`state panes SESSION_UUID`, and `state kanban [PROJECT_UUID]` focus the output.
+and `state panes SESSION_UUID` focus the output.
 `state --full` includes the complete workspace layout. Actions accept the short
 name or the `mimpli_` prefix.
 
@@ -23,9 +23,6 @@ name or the `mimpli_` prefix.
 project and pass its Linux path. Choose `connection_id` for an existing SSH machine.
 `session_create` with `isolated:true` creates a committed Git worktree.
 
-Kanban tickets live in the JSON file reported by `kanban_file` (`state` and
-`state kanban`). Use `kanban_list`, `kanban_create`, `kanban_update`, and
-`kanban_delete` to manage tickets (`todo`, `in_progress`, `review`, `merge`, `done`).
 Use `chatable_open` (or `cta [--split] [agy|claude|codex] [prompt...]`) to open
 a multi-agent Chatable tab in the active session.
 

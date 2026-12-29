@@ -6,5 +6,3 @@
 @_exported import CodeToolsModule
 @_exported import ChatableModule
 @_exported import SpacesModule
-@_exported import KanbanModule
-@_exported import SoftwareFactoryModule

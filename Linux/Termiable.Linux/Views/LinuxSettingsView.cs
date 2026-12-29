@@ -4,22 +4,19 @@ using Termiable.Core.Agents;
 using Termiable.Core.Control;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Core.Terminal;
 using Termiable.Core.Workspace;
 using Termiable.Linux.Native;
-using Termiable.Linux.SoftwareFactory;
 using Termiable.Linux.Ui;
 
 namespace Termiable.Linux.Views;
 
 /// <summary>
-/// 5-Tab Settings Hub:
+/// 4-Tab Settings Hub:
 /// 1. Shortcuts
 /// 2. Personalization (System/Day/Night, Terminal appearance live Cairo preview + 6 themes + custom hex colors, Projects folder, Archived worktrees)
 /// 3. Connections (Add/Edit/Test/Remove SSH)
 /// 4. Agents (Agent Browser MCP toggle + Password for Agents + installed skills status)
-/// 5. SoftwareFactory (embeds LinuxSoftwareFactorySettingsView)
 /// </summary>
 internal sealed class LinuxSettingsView
 {
@@ -31,13 +28,10 @@ internal sealed class LinuxSettingsView
         ("standalone_terminal", "New Standalone Terminal Window", "Ctrl+Alt+N"),
         ("split_right", "Split Terminal Right", "Ctrl+Shift+D"),
         ("split_down", "Split Terminal Down", "Ctrl+Shift+E"),
-        ("open_kanban", "Open Kanban Board", "Ctrl+Shift+K"),
-        ("open_factory", "Open SoftwareFactory Hub", "Ctrl+Shift+F"),
         ("open_settings", "Open Settings", "Ctrl+,"),
         ("jump_agent_1_9", "Jump to Running Agent 1..9", "Ctrl+1..9"),
         ("explorer_save", "Save File in Explorer", "Ctrl+S"),
-        ("explorer_find", "Find in File / Git Diff", "Ctrl+F"),
-        ("kanban_preview", "Toggle Kanban Markdown Preview", "Ctrl+E")
+        ("explorer_find", "Find in File / Git Diff", "Ctrl+F")
     ];
 
     private readonly WorkspaceState state;
@@ -50,14 +44,13 @@ internal sealed class LinuxSettingsView
     private readonly Action onConnectionsChanged;
     private readonly Action onWorkspaceDirty;
 
-    private readonly nint[] tabButtons = new nint[5];
-    private readonly nint[] tabPages = new nint[5];
+    private readonly nint[] tabButtons = new nint[4];
+    private readonly nint[] tabPages = new nint[4];
 
     private readonly nint shortcutsBox;
     private readonly nint personalizationBox;
     private readonly nint connectionsBox;
     private readonly nint agentsBox;
-    private readonly LinuxSoftwareFactorySettingsView sfSettingsView;
 
     private LinuxNative.DrawCb? termPreviewDrawCb;
     private nint termPreviewCanvas;
@@ -91,8 +84,8 @@ internal sealed class LinuxSettingsView
 
         var header = GtkUi.Box(vertical: false, spacing: 6, cssClass: "tl-toolbar");
         LinuxNative.tl_gtk_box_append(header, GtkUi.Label("SETTINGS", cssClass: "tl-section-title"));
-        string[] names = ["Shortcuts", "Personalization", "Connections", "Agents", "SoftwareFactory"];
-        for (var i = 0; i < 5; i++)
+        string[] names = ["Shortcuts", "Personalization", "Connections", "Agents"];
+        for (var i = 0; i < 4; i++)
         {
             var idx = i;
             tabButtons[i] = GtkUi.Button(names[i], () => SelectTab(idx), cssClass: "tl-tab");
@@ -119,11 +112,7 @@ internal sealed class LinuxSettingsView
         LinuxNative.tl_gtk_widget_set_margins(agentsBox, 16, 16, 20, 20);
         tabPages[3] = GtkUi.Scrolled(agentsBox);
 
-        sfSettingsView = new LinuxSoftwareFactorySettingsView(parentWindow,
-            KanbanMachineTarget.FromPreferences(state.Preferences, state.Connections));
-        tabPages[4] = sfSettingsView.RootWidget;
-
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 4; i++)
             LinuxNative.tl_gtk_box_append(pagesHost, tabPages[i]);
         LinuxNative.tl_gtk_box_append(RootWidget, pagesHost);
 
@@ -132,8 +121,8 @@ internal sealed class LinuxSettingsView
 
     public void SelectTab(int index)
     {
-        activeTab = Math.Clamp(index, 0, 4);
-        for (var i = 0; i < 5; i++)
+        activeTab = Math.Clamp(index, 0, 3);
+        for (var i = 0; i < 4; i++)
         {
             LinuxNative.tl_gtk_widget_set_visible(tabPages[i], i == activeTab ? 1 : 0);
             if (i == activeTab)
@@ -148,9 +137,6 @@ internal sealed class LinuxSettingsView
             case 1: RenderPersonalizationTab(); break;
             case 2: RenderConnectionsTab(); break;
             case 3: _ = RefreshAndRenderAgentsTabAsync(force: false); break;
-            case 4:
-                sfSettingsView.SetTarget(KanbanMachineTarget.FromPreferences(state.Preferences, state.Connections));
-                break;
         }
     }
 
@@ -483,7 +469,7 @@ internal sealed class LinuxSettingsView
         if (state.Connections.Count == 0)
         {
             LinuxNative.tl_gtk_box_append(connectionsBox, GtkUi.Label(
-                "Add remote Linux or macOS servers over SSH to get persistent tmux terminals, remote File Explorer, Git Diff, Chatable, Kanban, and SoftwareFactory in the left machine rail.",
+                "Add remote Linux or macOS servers over SSH to get persistent tmux terminals, remote File Explorer, Git Diff, and Chatable in the left machine rail.",
                 cssClass: "tl-muted", wrap: true));
             return;
         }
@@ -634,7 +620,6 @@ internal sealed class LinuxSettingsView
         state.Sessions.RemoveAll(s => s.Location.ConnectionId == conn.Id);
         state.Connections.RemoveAll(c => c.Id == conn.Id);
         if (state.ActiveConnectionId == conn.Id) state.ActiveConnectionId = null;
-        if (state.Preferences.KanbanConnectionId == conn.Id) state.Preferences.KanbanConnectionId = null;
 
         onWorkspaceDirty();
         onConnectionsChanged();

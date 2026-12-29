@@ -6,17 +6,12 @@ struct SessionPresentation {
 }
 
 enum WorkspaceTab: String {
-    case settings, cto, kanban, factory
+    case settings, cto
     case archivedProjects = "archived_projects"
-
-    /// The other pages lend the sidebar to their own navigation, which spans every machine.
-    var keepsProjectTree: Bool { self == .factory }
 }
 
 final class WorkspaceDetail: NSViewController {
     let cto = CTOViewController()
-    let kanban = KanbanController()
-    let softwareFactory = SoftwareFactoryController()
     let archivedProjects = ArchivedProjectsController()
     let settingsPanel: SettingsController
     private let heading = WorkspaceTheme.label("", size: 13, weight: .semibold)
@@ -159,7 +154,6 @@ final class WorkspaceDetail: NSViewController {
         sidebarCollapsed = collapsed
         if isViewLoaded { panel.setSidebarCollapsed(collapsed) }
         settingsPanel.setSidebarCollapsed(collapsed)
-        kanban.setSidebarCollapsed(collapsed)
     }
 
     func setHeaderInset(_ inset: CGFloat) {
@@ -169,8 +163,6 @@ final class WorkspaceDetail: NSViewController {
         terminalTabs.setLeadingInset(clamped)
         dock.setTopLeftHeaderInset(clamped)
         cto.setHeaderInset(clamped)
-        kanban.setHeaderInset(clamped)
-        softwareFactory.setHeaderInset(clamped)
     }
 
     func show(title: String = "", terminals: TerminalSplitView? = nil, browser: NSView? = nil,
@@ -261,10 +253,6 @@ final class WorkspaceDetail: NSViewController {
             controller = settingsPanel
         case .cto:
             controller = cto
-        case .kanban:
-            controller = kanban
-        case .factory:
-            controller = softwareFactory
         case .archivedProjects:
             controller = archivedProjects
         }
@@ -279,10 +267,6 @@ final class WorkspaceDetail: NSViewController {
             settingsPanel.view.removeFromSuperview()
         case .cto:
             cto.view.removeFromSuperview()
-        case .kanban:
-            kanban.view.removeFromSuperview()
-        case .factory:
-            softwareFactory.view.removeFromSuperview()
         case .archivedProjects:
             archivedProjects.view.removeFromSuperview()
         }

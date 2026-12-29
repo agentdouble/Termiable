@@ -7,7 +7,6 @@ using Termiable.Core.Chatable;
 using Termiable.Core.Control;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
@@ -63,9 +62,6 @@ internal sealed partial class MainWindow
             if (request.Tool == "mimpli_state")
                 return ControlResponse.Success(ControlSnapshot());
 
-            if (request.Tool == "mimpli_kanban_list")
-                return ControlResponse.Success(ControlKanbanList(request.Arguments));
-
             if (request.Tool == "mimpli_terminal_read")
             {
                 var paneId = Id(request.Arguments, "pane_id")!.Value;
@@ -87,7 +83,7 @@ internal sealed partial class MainWindow
             try
             {
                 var result = await ControlAction(request.Tool, request.Arguments, cancellation);
-                if (!closing && request.Tool is not ("mimpli_terminal_send" or "mimpli_kanban_create" or "mimpli_kanban_update" or "mimpli_kanban_delete"))
+                if (!closing && request.Tool != "mimpli_terminal_send")
                     store.Save(state);
                 return ControlResponse.Success(result);
             }
@@ -257,8 +253,6 @@ internal sealed partial class MainWindow
                 var view = String(args, "view")!;
                 var targetView = view switch
                 {
-                    "kanban" => WorkspaceViewKind.Kanban,
-                    "factory" => WorkspaceViewKind.Factory,
                     "settings" => WorkspaceViewKind.Settings,
                     _ => WorkspaceViewKind.Projects
                 };
@@ -267,15 +261,6 @@ internal sealed partial class MainWindow
                 SwitchView(targetView);
                 return new { view };
             }
-
-            case "mimpli_kanban_create":
-                return ControlKanbanCreate(args);
-
-            case "mimpli_kanban_update":
-                return ControlKanbanUpdate(args);
-
-            case "mimpli_kanban_delete":
-                return ControlKanbanDelete(args);
 
             case "mimpli_terminal_send":
             {
@@ -334,335 +319,6 @@ internal sealed partial class MainWindow
                 throw new InvalidOperationException($"Unknown tool: {tool}.");
         }
     }
-
-    // -------------------------------------------------------------------------
-    // Kanban Control Tools (mimpli_kanban_list / create / update / delete)
-    // -------------------------------------------------------------------------
-
-    private object ControlKanbanList(JsonElement args)
-    {
-        var doc = kanbanStore.Load().Document;
-        cachedLocalKanbanBoard = doc;
-
-        var filterProjectId = Id(args, "project_id");
-        var filterProjectPath = KanbanTicket.CleanedOptional(String(args, "project_path"));
-        var filterStatusRaw = String(args, "status");
-        KanbanStatus? filterStatus = !string.IsNullOrWhiteSpace(filterStatusRaw)
-            ? KanbanStatusExtensions.ParseStatus(filterStatusRaw)
-            : null;
-
-        ProjectState? matchedProject = filterProjectId is Guid pid
-            ? state.Projects.FirstOrDefault(p => p.Id == pid)
-            : null;
-        var standardizedFilterPath = filterProjectPath is not null
-            ? KanbanTicket.StandardizeStoredPath(filterProjectPath)
-            : (matchedProject is not null ? KanbanTicket.StandardizeStoredPath(matchedProject.Location.Directory) : null);
-
-        var filtered = doc.Tickets.Where(ticket =>
-        {
-            if (filterStatus.HasValue && ticket.Status != filterStatus.Value)
-                return false;
-
-            if (filterProjectId is Guid targetPid)
-            {
-                if (ticket.ProjectId == targetPid)
-                    return true;
-                if (standardizedFilterPath is not null &&
-                    !string.IsNullOrWhiteSpace(ticket.ProjectPath) &&
-                    string.Equals(KanbanTicket.StandardizeStoredPath(ticket.ProjectPath), standardizedFilterPath, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-                if (matchedProject is not null &&
-                    string.Equals(ticket.DisplayProjectName, matchedProject.Name, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-                return false;
-            }
-
-            if (standardizedFilterPath is not null)
-            {
-                return !string.IsNullOrWhiteSpace(ticket.ProjectPath) &&
-                       string.Equals(KanbanTicket.StandardizeStoredPath(ticket.ProjectPath), standardizedFilterPath, StringComparison.Ordinal);
-            }
-
-            return true;
-        }).ToArray();
-
-        return new
-        {
-            kanban_file = kanbanStore.FilePath,
-            count = filtered.Length,
-            paused_all = doc.Pause.All,
-            paused_projects = doc.Pause.Projects,
-            tickets = filtered.Select(SerializeKanbanTicket).ToArray()
-        };
-    }
-
-    private object ControlKanbanCreate(JsonElement args)
-    {
-        var title = CheckedName(String(args, "title"));
-        var description = String(args, "description")?.Trim() ?? "";
-        var requestText = string.IsNullOrEmpty(description) ? title : $"{title}\n\n{description}";
-
-        var statusRaw = String(args, "status");
-        var status = !string.IsNullOrWhiteSpace(statusRaw)
-            ? KanbanStatusExtensions.ParseStatus(statusRaw)
-            : KanbanStatus.Todo;
-
-        var projectId = Id(args, "project_id");
-        string? projectName = null;
-        var projectPath = KanbanTicket.CleanedOptional(String(args, "project_path"));
-        if (projectId is Guid pid)
-        {
-            var proj = FindProject(pid);
-            projectName = proj.Name;
-            projectPath ??= proj.Location.Directory;
-        }
-        else if (projectPath is not null)
-        {
-            var standardized = KanbanTicket.StandardizeStoredPath(projectPath);
-            var matched = state.Projects.FirstOrDefault(p =>
-                string.Equals(KanbanTicket.StandardizeStoredPath(p.Location.Directory), standardized, StringComparison.Ordinal));
-            if (matched is not null)
-            {
-                projectId = matched.Id;
-                projectName = matched.Name;
-            }
-            else
-            {
-                projectName = KanbanTicket.LastPathComponent(projectPath);
-            }
-        }
-
-        var prUrl = KanbanTicket.CleanedOptional(String(args, "pr_url"));
-        var prUrls = ParseStringList(args, "pr_urls");
-        var replyText = KanbanTicket.CleanedOptional(String(args, "reply"));
-
-        var draft = new KanbanTicketDraft
-        {
-            Request = requestText,
-            Status = status,
-            ProjectId = projectId,
-            ProjectName = projectName,
-            ProjectPath = projectPath,
-            Branch = KanbanTicket.CleanedOptional(String(args, "branch")),
-            PrUrl = prUrl,
-            PrUrls = prUrls,
-            Progress = KanbanTicket.CleanedOptional(String(args, "progress")),
-            JobId = KanbanTicket.CleanedOptional(String(args, "job_id")),
-            Paused = Flag(args, "paused"),
-            NeedsAttention = Flag(args, "needs_attention"),
-            Error = KanbanTicket.CleanedOptional(String(args, "error")),
-            ReviewFeedback = KanbanTicket.CleanedOptional(String(args, "review_feedback")),
-            AddedReply = replyText is not null ? new KanbanReply(text: replyText) : null
-        };
-
-        var created = kanbanStore.CreateTicket(draft);
-        cachedLocalKanbanBoard = kanbanStore.Load().Document;
-        kanbanPanel?.RefreshMachinesAndReload();
-        return SerializeKanbanTicket(created);
-    }
-
-    private object ControlKanbanUpdate(JsonElement args)
-    {
-        var ticketId = Id(args, "id")!.Value;
-        var currentDoc = kanbanStore.Load().Document;
-        var existing = currentDoc.Tickets.FirstOrDefault(t => t.Id == ticketId)
-                       ?? throw Missing("kanban ticket");
-
-        var changedFields = new HashSet<string>(StringComparer.Ordinal);
-        var nextTitle = args.TryGetProperty("title", out var tEl) && tEl.ValueKind == JsonValueKind.String
-            ? CheckedName(tEl.GetString())
-            : existing.Title;
-        var nextDesc = args.TryGetProperty("description", out var dEl) && dEl.ValueKind == JsonValueKind.String
-            ? dEl.GetString()!.Trim()
-            : existing.Description;
-        var requestText = string.IsNullOrEmpty(nextDesc) ? nextTitle : $"{nextTitle}\n\n{nextDesc}";
-
-        var nextStatus = existing.Status;
-        if (args.TryGetProperty("status", out var sEl) && sEl.ValueKind == JsonValueKind.String)
-        {
-            nextStatus = KanbanStatusExtensions.ParseStatus(sEl.GetString());
-            changedFields.Add("status");
-        }
-
-        var nextProjectId = existing.ProjectId;
-        var nextProjectName = existing.ProjectName;
-        var nextProjectPath = existing.ProjectPath;
-        if (args.TryGetProperty("project_id", out _) || args.TryGetProperty("project_path", out _))
-        {
-            changedFields.Add("project");
-            var pid = Id(args, "project_id");
-            var ppath = KanbanTicket.CleanedOptional(String(args, "project_path"));
-            if (pid is Guid explicitPid)
-            {
-                var proj = FindProject(explicitPid);
-                nextProjectId = proj.Id;
-                nextProjectName = proj.Name;
-                nextProjectPath = ppath ?? proj.Location.Directory;
-            }
-            else if (ppath is not null)
-            {
-                var std = KanbanTicket.StandardizeStoredPath(ppath);
-                var matched = state.Projects.FirstOrDefault(p =>
-                    string.Equals(KanbanTicket.StandardizeStoredPath(p.Location.Directory), std, StringComparison.Ordinal));
-                nextProjectId = matched?.Id;
-                nextProjectName = matched?.Name ?? KanbanTicket.LastPathComponent(ppath);
-                nextProjectPath = ppath;
-            }
-            else
-            {
-                nextProjectId = null;
-                nextProjectName = null;
-                nextProjectPath = null;
-            }
-        }
-
-        string? nextBranch = existing.Branch;
-        if (args.TryGetProperty("branch", out var brEl) && brEl.ValueKind == JsonValueKind.String)
-        {
-            nextBranch = KanbanTicket.CleanedOptional(brEl.GetString());
-            changedFields.Add("branch");
-        }
-
-        string? nextPrUrl = existing.PrUrl;
-        List<string>? nextPrUrls = null;
-        if (args.TryGetProperty("pr_url", out _) || args.TryGetProperty("pr_urls", out _))
-        {
-            changedFields.Add("pr_url");
-            nextPrUrl = KanbanTicket.CleanedOptional(String(args, "pr_url"));
-            nextPrUrls = ParseStringList(args, "pr_urls");
-        }
-
-        string? nextProgress = existing.Progress;
-        if (args.TryGetProperty("progress", out var prgEl) && prgEl.ValueKind == JsonValueKind.String)
-        {
-            nextProgress = KanbanTicket.CleanedOptional(prgEl.GetString());
-            changedFields.Add("progress");
-        }
-
-        string? nextJobId = existing.JobId;
-        if (args.TryGetProperty("job_id", out var jobEl) && jobEl.ValueKind == JsonValueKind.String)
-        {
-            nextJobId = KanbanTicket.CleanedOptional(jobEl.GetString());
-            changedFields.Add("job_id");
-        }
-
-        var nextPaused = existing.Paused;
-        if (args.TryGetProperty("paused", out var pauseEl) && pauseEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
-        {
-            nextPaused = pauseEl.GetBoolean();
-            changedFields.Add("paused");
-        }
-
-        bool? nextResumeRequested = null;
-        var nextNeedsAttention = existing.NeedsAttention;
-        var nextError = existing.Error;
-        if (args.TryGetProperty("resume_requested", out var resEl) && resEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
-        {
-            var resumeVal = resEl.GetBoolean();
-            nextResumeRequested = resumeVal;
-            changedFields.Add("resume_requested");
-            if (resumeVal)
-            {
-                nextPaused = false;
-                nextNeedsAttention = false;
-                nextError = null;
-                changedFields.Add("paused");
-                changedFields.Add("needs_attention");
-                changedFields.Add("error");
-            }
-        }
-
-        if (args.TryGetProperty("needs_attention", out var attEl) && attEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
-        {
-            nextNeedsAttention = attEl.GetBoolean();
-            changedFields.Add("needs_attention");
-        }
-
-        if (args.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.String)
-        {
-            nextError = KanbanTicket.CleanedOptional(errEl.GetString());
-            changedFields.Add("error");
-        }
-
-        string? nextReviewFeedback = null;
-        if (args.TryGetProperty("review_feedback", out var rfEl) && rfEl.ValueKind == JsonValueKind.String)
-        {
-            nextReviewFeedback = rfEl.GetString();
-            changedFields.Add("review_feedback");
-        }
-
-        var replyText = KanbanTicket.CleanedOptional(String(args, "reply"));
-
-        var draft = new KanbanTicketDraft
-        {
-            Request = requestText,
-            Status = nextStatus,
-            ProjectId = nextProjectId,
-            ProjectName = nextProjectName,
-            ProjectPath = nextProjectPath,
-            Branch = nextBranch,
-            PrUrl = nextPrUrl,
-            PrUrls = nextPrUrls,
-            Progress = nextProgress,
-            JobId = nextJobId,
-            Paused = nextPaused,
-            ResumeRequested = nextResumeRequested,
-            NeedsAttention = nextNeedsAttention,
-            Error = nextError,
-            ReviewFeedback = nextReviewFeedback,
-            AddedReply = replyText is not null ? new KanbanReply(text: replyText) : null,
-            ChangedFields = changedFields
-        };
-
-        var updated = kanbanStore.UpdateTicket(ticketId, draft)
-                      ?? throw Missing("kanban ticket");
-        cachedLocalKanbanBoard = kanbanStore.Load().Document;
-        kanbanPanel?.RefreshMachinesAndReload();
-        return SerializeKanbanTicket(updated);
-    }
-
-    private object ControlKanbanDelete(JsonElement args)
-    {
-        var ticketId = Id(args, "id")!.Value;
-        if (!kanbanStore.DeleteTicket(ticketId))
-            throw Missing("kanban ticket");
-        cachedLocalKanbanBoard = kanbanStore.Load().Document;
-        kanbanPanel?.RefreshMachinesAndReload();
-        return new { id = ticketId, deleted = true };
-    }
-
-    private static object SerializeKanbanTicket(KanbanTicket ticket) => new
-    {
-        id = ticket.Id,
-        title = ticket.Title,
-        description = ticket.Description,
-        status = ticket.Status.ToWireValue(),
-        project_id = ticket.ProjectId,
-        project_name = ticket.DisplayProjectName,
-        project_path = ticket.ProjectPath,
-        progress = ticket.Progress,
-        pr_url = ticket.PrUrl,
-        pr_urls = ticket.EffectivePrUrls,
-        branch = ticket.Branch,
-        job_id = ticket.JobId,
-        paused = ticket.Paused,
-        resume_requested = ticket.ResumeRequested,
-        needs_attention = ticket.NeedsAttention,
-        error = ticket.Error,
-        review_feedback = ticket.ReviewFeedback,
-        replies = ticket.Replies.Select(static r => new
-        {
-            id = r.Id,
-            text = r.Text,
-            created_at = r.CreatedAt
-        }).ToArray(),
-        created_at = ticket.CreatedAt,
-        updated_at = ticket.UpdatedAt
-    };
 
     // -------------------------------------------------------------------------
     // Chatable Open Control Tool (mimpli_chatable_open)
@@ -962,8 +618,6 @@ internal sealed partial class MainWindow
 
     private string ActiveViewWireName() => activeView switch
     {
-        WorkspaceViewKind.Kanban => "kanban",
-        WorkspaceViewKind.Factory => "factory",
         WorkspaceViewKind.Settings => "settings",
         WorkspaceViewKind.ArchivedProjects => "archived_projects",
         _ => "projects"
@@ -1054,8 +708,6 @@ internal sealed partial class MainWindow
             active_distribution = state.ActiveDistribution,
             selection = active?.Id,
             projects_root = state.Preferences.ProjectsRoot,
-            kanban_file = kanbanStore.FilePath,
-            kanban_count = cachedLocalKanbanBoard.Tickets.Count,
             connections = state.Connections.Select(connection => new
             {
                 id = connection.Id,
@@ -1137,16 +789,6 @@ internal sealed partial class MainWindow
 
     private static Guid? Id(JsonElement args, string key) =>
         Guid.TryParse(String(args, key), out var value) ? value : null;
-
-    private static List<string>? ParseStringList(JsonElement args, string key)
-    {
-        if (!args.TryGetProperty(key, out var el) || el.ValueKind != JsonValueKind.Array)
-            return null;
-        return el.EnumerateArray()
-            .Where(static item => item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
-            .Select(static item => item.GetString()!.Trim())
-            .ToList();
-    }
 
     private static string CheckedName(string? name)
     {

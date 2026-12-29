@@ -7,10 +7,8 @@ final class SettingsController: NSViewController {
     /// Brings the settings back on screen when a page is chosen from the archived projects.
     var onShow: (() -> Void)?
     var onShowArchivedProjects: (() -> Void)?
-    var onSelectSoftwareFactoryMachine: ((UUID?) -> Void)?
 
     private let settings: TermiaSettings
-    let sfSettingsStore: SoftwareFactorySettingsStore
     private(set) var pane: SettingsPane = .general
     private(set) var searchResults: [SettingsSearchEntry] = []
     private let titleLabel = SettingsLayout.title("")
@@ -25,18 +23,6 @@ final class SettingsController: NSViewController {
     private lazy var sidebarSettings = SidebarSettingsView(settings: settings)
     private lazy var agentBrowserSettings = AgentBrowserSettingsView(settings: settings)
     private lazy var terminalStyleSettings = TerminalStyleSettingsView(settings: settings)
-    lazy var softwareFactorySettings: SoftwareFactorySettingsView = {
-        let view = SoftwareFactorySettingsView(store: sfSettingsStore)
-        view.onSelectMachine = { [weak self] connectionID in
-            self?.onSelectSoftwareFactoryMachine?(connectionID)
-        }
-        view.updateMachines(sfConnections, selected: sfMachineTarget)
-        return view
-    }()
-    private var sfConnections: [SSHConnection] = []
-    private var sfMachineTarget: KanbanMachineTarget = .local
-    private var sfViewLoaded = false
-    private var preferredSFProject: String?
     private let rootPath = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.muted)
     private let rootStatus = WorkspaceTheme.label("", size: 12, color: WorkspaceTheme.attention)
     private let appearanceChoice = SegmentedPill(InterfaceAppearance.allCases.map { ($0.title, nil) }, label: "Interface")
@@ -54,9 +40,8 @@ final class SettingsController: NSViewController {
         ("Agents", ShortcutAction.agentActions),
     ]
 
-    init(settings: TermiaSettings, sfSettingsStore: SoftwareFactorySettingsStore = SoftwareFactorySettingsStore()) {
+    init(settings: TermiaSettings) {
         self.settings = settings
-        self.sfSettingsStore = sfSettingsStore
         super.init(nibName: nil, bundle: nil)
         navigation.onSelect = { [weak self] pane in
             self?.onShow?()
@@ -121,20 +106,6 @@ final class SettingsController: NSViewController {
         select(pane)
     }
 
-    func updateSoftwareFactoryMachines(_ connections: [SSHConnection], selected: KanbanMachineTarget) {
-        sfConnections = connections
-        sfMachineTarget = selected
-        sfSettingsStore.target = selected
-        if sfViewLoaded {
-            softwareFactorySettings.updateMachines(connections, selected: selected)
-        }
-    }
-
-    func showSoftwareFactory(projectName: String? = nil) {
-        preferredSFProject = projectName
-        select(.softwareFactory)
-    }
-
     func cancelRecording() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
@@ -173,11 +144,6 @@ final class SettingsController: NSViewController {
         case .agents:
             agentBrowserSettings.refresh()
             display(agentBrowserSettings, title: pane.title)
-        case .softwareFactory:
-            sfViewLoaded = true
-            softwareFactorySettings.updateMachines(sfConnections, selected: sfMachineTarget)
-            softwareFactorySettings.refresh(preferredProject: preferredSFProject)
-            display(softwareFactorySettings, title: pane.title)
         }
     }
 

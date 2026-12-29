@@ -43,10 +43,9 @@ Pour une cible entière, `swift test --filter TerminalCoreTests`. `swift test` s
 Pour un changement d’interface, produire les images puis les regarder, en clair et en sombre :
 
 ```bash
-out="$(mktemp -d)" && mkdir "$out/cto" "$out/window" "$out/sf" "$out/tabs"
+out="$(mktemp -d)" && mkdir "$out/cto" "$out/window" "$out/tabs"
 CTO_SNAPSHOT_DIR="$out/cto" swift test --filter 'CTOWorkerLifecycleTests|ChatTranscriptScrollTests'
 TERMISH_PREVIEW_DIR="$out/window" swift test --filter 'WindowPreviewTests|GitDiffTests|FileExplorerTests'
-TERMISH_SF_PREVIEW_DIR="$out/sf" swift test --filter SoftwareFactoryHubTests
 TERMISH_TAB_PREVIEW_DIR="$out/tabs" swift test --filter TabClosingTests
 ```
 
@@ -99,8 +98,6 @@ Ne jamais inscrire d’hôte, de clé ou de jeton dans le dépôt.
 | Mode vocal CTO (micro, dictée, VAD/barge-in, overlay flottant, voix) | Automatique + manuel | `CTOVoiceAudioCaptureTests`, `CTODictationRouterTests`, `CTOPushToTalkGestureTests`, `CTOSpeechFloorTests`, `ChatableCTOTests` | Micro réel, audio haut-parleurs, annulation d’écho VPIO, transparence overlay et autorisations macOS nécessitent un contrôle manuel |
 | Conversation CTO et Chatable : stabilité du défilement (streaming, sorties d’outils, workers, fin de tour, redimensionnement), position conservée quand l’utilisateur remonte, rendu clair/sombre | Automatique + manuel | `ChatTranscriptScrollTests` (captures `conversation-*` avec `CTO_SNAPSHOT_DIR`) | Inertie du trackpad à vérifier à la main. `NSTextView` fait défiler son parent dès que sa taille change : `KanbanMarkdownTextView` neutralise ce comportement, ne pas le retirer |
 | Chatable (onglets directs, pièces jointes, file d’attente, historique) | Automatique + manuel | `ChatableTests`, `ChatableModuleTests` | L’action UI « Effacer l’historique de ce dossier » n’a pas encore de test UI dédié |
-| Kanban (création, édition, déplacement, filtres, pause, suppression, vidage idées) | Automatique + manuel | `KanbanTests`, `KanbanClearIdeasTests`, `KanbanModuleTests`, `RemoteKanbanSSHTests`, `RemoteConnectionLifecycleTests` | Synchronisation Kanban SSH sur serveur réel opt-in |
-| SoftwareFactory Hub et réglages | Automatique + manuel | `SoftwareFactoryHubTests`, `SoftwareFactorySettingsTests`, `SoftwareFactoryModuleTests` | Appels `sf rpc` réels (QA, débloqueur, file de fusion) dépendent d’un service `sf` actif |
 | Explorateur de fichiers et Git Diff (création, renommage, corbeille, édition, diff) | Automatique + manuel | `FileExplorerTests`, `GitDiffTests`, `CodeToolsModuleTests`, `FileExplorerSSHTests` (opt-in) | Opérations sur vrai serveur SSH opt-in |
 | Navigateur intégré Chromium/CEF et navigateur agent | Automatique + manuel | `ChromiumTabTests`, `BrowserModuleTests`, `AgentBrowserCoreTests` (opt-in), `scripts/test-chromium-integration.py` (opt-in) | Test intégration Chromium ouvre une fenêtre jetable et peut être sensible sur la persistance cookies |
 | Password for Agents (courtier natif, suppression de compte, déconnexion) | Automatique + manuel | `NativePasswordsTests`, `scripts/test-passwords-integration.py` (opt-in) | Boutons SwiftUI `PasswordPanel` (`Supprimer le compte`, `Déconnecter Mimpli`) non couverts en test UI automatisé |

@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Core.Workspace;
 using Termiable.Linux.Browser;
 using Termiable.Linux.Dock;
@@ -476,11 +475,19 @@ internal sealed partial class MainWindow
 
     private ProjectState? FindMatchingProject(ExecutionLocation location)
     {
-        var normTarget = KanbanTicket.StandardizeStoredPath(location.Directory);
+        static string NormalizePath(string raw)
+        {
+            var normalized = raw.Trim().Replace('\\', '/');
+            while (normalized.Length > 1 && normalized.EndsWith('/'))
+                normalized = normalized[..^1];
+            return normalized;
+        }
+
+        var normTarget = NormalizePath(location.Directory);
         return state.Projects.FirstOrDefault(p =>
             p.Location.Kind == location.Kind &&
             p.Location.ConnectionId == location.ConnectionId &&
-            string.Equals(KanbanTicket.StandardizeStoredPath(p.Location.Directory), normTarget, StringComparison.Ordinal));
+            string.Equals(NormalizePath(p.Location.Directory), normTarget, StringComparison.Ordinal));
     }
 
     private void EnsureProjectHasOpenSessionAndSelect(ProjectState project)
@@ -1164,90 +1171,6 @@ internal sealed partial class MainWindow
         catch (Exception ex)
         {
             GtkDialogs.ShowInfo(WindowHandle, "Close Session Failed", ex.Message);
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // 10 KanbanProjectColor + Automatic Picker Modal ("Couleur des cartes…")
-    // -------------------------------------------------------------------------
-
-    private void ShowProjectColorModal(ProjectState project)
-    {
-        nint dlg = 0;
-        var onClose = GtkUi.Pin<LinuxNative.BoolCb>(_ =>
-        {
-            if (dlg != 0) LinuxNative.tl_gtk_window_destroy(dlg);
-            dlg = 0;
-            return 1;
-        });
-        dlg = LinuxNative.tl_gtk_dialog_new(WindowHandle, $"Couleur des cartes · {project.Name}", 400, 460, 1, onClose, 0);
-
-        var root = GtkUi.Box(vertical: true, spacing: 8, cssClass: "tl-window");
-        LinuxNative.tl_gtk_widget_set_margins(root, 16, 16, 16, 16);
-        LinuxNative.tl_gtk_box_append(root, GtkUi.Label($"Choisir la couleur des cartes Kanban pour {project.Name} :", cssClass: "tl-bold", wrap: true));
-
-        void PickColor(KanbanProjectColor? chosen)
-        {
-            if (dlg != 0)
-            {
-                LinuxNative.tl_gtk_window_destroy(dlg);
-                dlg = 0;
-            }
-            _ = ApplyProjectKanbanColorAsync(project, chosen);
-        }
-
-        LinuxNative.tl_gtk_box_append(root, GtkUi.Button("Automatique (Palette équilibrée)", () => PickColor(null)));
-
-        var gridList = GtkUi.Box(vertical: true, spacing: 6);
-        foreach (var theme in KanbanProjectColorExtensions.AllThemes)
-        {
-            var capturedColor = theme.Color;
-            var slug = theme.Name;
-            var cardBtn = GtkUi.Button(
-                $"●  {theme.DisplayName} ({slug})",
-                () => PickColor(capturedColor),
-                cssClass: $"tl-kcard-{slug}");
-            LinuxNative.tl_gtk_box_append(gridList, cardBtn);
-        }
-
-        LinuxNative.tl_gtk_box_append(root, GtkUi.Scrolled(gridList, hPolicy: 1, vPolicy: 0, hexpand: true, vexpand: true));
-        LinuxNative.tl_gtk_box_append(root, GtkUi.Button("Fermer", () =>
-        {
-            if (dlg != 0) LinuxNative.tl_gtk_window_destroy(dlg);
-            dlg = 0;
-        }));
-
-        LinuxNative.tl_gtk_window_set_child(dlg, root);
-        LinuxNative.tl_gtk_window_present(dlg);
-    }
-
-    private async Task ApplyProjectKanbanColorAsync(ProjectState project, KanbanProjectColor? color)
-    {
-        var storageKey = KanbanTicket.StandardizeStoredPath(project.Location.Directory);
-        var removeAliases = new[]
-        {
-            $"id:{project.Id:D}".ToLowerInvariant(),
-            $"name:{project.Name.Trim().ToLowerInvariant()}"
-        };
-
-        try
-        {
-            if (project.Location.Kind == HostKind.Local)
-            {
-                localKanbanStore.SetProjectColor(storageKey, color, removeAliases);
-            }
-            else if (project.Location.ConnectionId is { } cid &&
-                     state.Connections.FirstOrDefault(c => c.Id == cid) is { } conn)
-            {
-                var target = KanbanMachineTarget.ForSsh(conn);
-                await RemoteKanbanBridge.Shared.SetProjectColorAsync(target, storageKey, color, removeAliases).ConfigureAwait(false);
-            }
-
-            await kanbanView.ReloadBoardAsync(forceRemote: true).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            GtkDialogs.ShowInfo(WindowHandle, "Couleur des cartes", ex.Message);
         }
     }
 }

@@ -5,7 +5,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List spaces, projects, SSH connection IDs, sessions, tabs and live panes, including selection, Kanban board summary and channel.",
+    "description": "List spaces, projects, SSH connection IDs, sessions, tabs and live panes, including selection and channel.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -291,15 +291,13 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Show Projects, Kanban, SoftwareFactory or Settings in the main window.",
+    "description": "Show Projects or Settings in the main window.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "view": {
           "enum": [
             "projects",
-            "kanban",
-            "factory",
             "settings"
           ],
           "type": "string"
@@ -311,217 +309,6 @@
       "type": "object"
     },
     "name": "mimpli_view"
-  },
-  {
-    "annotations": {
-      "destructiveHint": false,
-      "openWorldHint": false,
-      "readOnlyHint": true
-    },
-    "description": "List Kanban tickets, optionally filtered by project or status.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "project_id": {
-          "type": "string"
-        },
-        "project_path": {
-          "type": "string"
-        },
-        "status": {
-          "enum": [
-            "rejected",
-            "ideas",
-            "todo",
-            "in_progress",
-            "review",
-            "merge",
-            "done"
-          ],
-          "type": "string"
-        }
-      },
-      "required": [],
-      "type": "object"
-    },
-    "name": "mimpli_kanban_list"
-  },
-  {
-    "annotations": {
-      "destructiveHint": false,
-      "openWorldHint": false,
-      "readOnlyHint": false
-    },
-    "description": "Create a ticket on the Kanban board under file lock.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "branch": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "error": {
-          "type": "string"
-        },
-        "job_id": {
-          "type": "string"
-        },
-        "needs_attention": {
-          "type": "boolean"
-        },
-        "paused": {
-          "type": "boolean"
-        },
-        "pr_url": {
-          "type": "string"
-        },
-        "pr_urls": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "progress": {
-          "type": "string"
-        },
-        "project_id": {
-          "type": "string"
-        },
-        "project_path": {
-          "type": "string"
-        },
-        "reply": {
-          "type": "string"
-        },
-        "review_feedback": {
-          "type": "string"
-        },
-        "status": {
-          "enum": [
-            "rejected",
-            "ideas",
-            "todo",
-            "in_progress",
-            "review",
-            "merge",
-            "done"
-          ],
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "title"
-      ],
-      "type": "object"
-    },
-    "name": "mimpli_kanban_create"
-  },
-  {
-    "annotations": {
-      "destructiveHint": false,
-      "openWorldHint": false,
-      "readOnlyHint": false
-    },
-    "description": "Update an existing Kanban ticket, append a user reply, pause/resume or request resumption.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "branch": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "error": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "job_id": {
-          "type": "string"
-        },
-        "needs_attention": {
-          "type": "boolean"
-        },
-        "paused": {
-          "type": "boolean"
-        },
-        "pr_url": {
-          "type": "string"
-        },
-        "pr_urls": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "progress": {
-          "type": "string"
-        },
-        "project_id": {
-          "type": "string"
-        },
-        "project_path": {
-          "type": "string"
-        },
-        "reply": {
-          "type": "string"
-        },
-        "resume_requested": {
-          "type": "boolean"
-        },
-        "review_feedback": {
-          "type": "string"
-        },
-        "status": {
-          "enum": [
-            "rejected",
-            "ideas",
-            "todo",
-            "in_progress",
-            "review",
-            "merge",
-            "done"
-          ],
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "type": "object"
-    },
-    "name": "mimpli_kanban_update"
-  },
-  {
-    "annotations": {
-      "destructiveHint": true,
-      "openWorldHint": false,
-      "readOnlyHint": false
-    },
-    "description": "Delete a Kanban ticket by ID.",
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id"
-      ],
-      "type": "object"
-    },
-    "name": "mimpli_kanban_delete"
   },
   {
     "annotations": {

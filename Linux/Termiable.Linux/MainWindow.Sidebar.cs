@@ -1,7 +1,6 @@
 using Termiable.Core.Agents;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
-using Termiable.Core.Kanban;
 using Termiable.Core.Workspace;
 using Termiable.Linux.Native;
 using Termiable.Linux.Ui;
@@ -351,7 +350,7 @@ internal sealed partial class MainWindow
     }
 
     // =========================================================================
-    // SIDEBAR CONTEXT MENUS (Space / Project / Session + 10 Kanban Colors)
+    // SIDEBAR CONTEXT MENUS (Space / Project / Session)
     // =========================================================================
 
     private void ShowSpaceContextMenu(nint anchor, SpaceState space, double x = -1, double y = -1)
@@ -389,7 +388,6 @@ internal sealed partial class MainWindow
             ("New Isolated Worktree Session (⑂)", () => _ = CreateAndSelectSessionInteractiveAsync(project.Id, project.SpaceId, true), true),
             ("---", null, false),
             ("Rename…", () => _ = PromptRenameInteractiveAsync("project", project.Id, project.Name), true),
-            ("Couleur des cartes…", () => ShowProjectColorModal(project), true),
             ("Open in File Manager", () => GtkUi.OpenInFileManager(project.Location.Directory), isLocal)
         };
 

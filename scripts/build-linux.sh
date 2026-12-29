@@ -193,12 +193,12 @@ Version=1.0
 Type=Application
 Name=$display_name
 GenericName=AI-Native Terminal & Agent Workspace
-Comment=Multi-machine POSIX & SSH tmux terminals, Chatable, Chrome MCP, File Explorer, Git Diff, Kanban & SoftwareFactory
+Comment=Multi-machine POSIX & SSH tmux terminals, Chatable, Chrome MCP, File Explorer & Git Diff
 Exec="$output_dir/Termiable" --channel $channel
 Icon=$output_dir/termiable.svg
 Terminal=false
 Categories=System;TerminalEmulator;Development;IDE;
-Keywords=terminal;shell;ssh;tmux;codex;claude;agy;kanban;git;agent;
+Keywords=terminal;shell;ssh;tmux;codex;claude;agy;git;agent;
 StartupNotify=true
 StartupWMClass=Termiable
 EOF
@@ -271,8 +271,7 @@ run_gui_desktop_smoke() {
 
     "$output_dir/mimpli" --config "$cfg" state >/dev/null
     "$output_dir/mimpli" --config "$cfg" call project_attach "{\"path\":\"$smoke_proj\"}" >/dev/null
-    "$output_dir/mimpli" --config "$cfg" call kanban_create '{"title":"Linux GTK4 Smoke Ticket","status":"todo"}' >/dev/null
-    for v in kanban factory settings projects; do
+    for v in settings projects; do
         "$output_dir/mimpli" --config "$cfg" call view "{\"view\":\"$v\"}" >/dev/null
         sleep 0.2
     done

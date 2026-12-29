@@ -5,15 +5,6 @@ extension WorkspaceController {
     @MainActor func performControl(_ tool: String, arguments args: [String: Any]) async throws -> [String: Any] {
         try ControlTools.validate(tool, arguments: args)
         if tool == "mimpli_state" { return controlSnapshot() }
-        if tool == "mimpli_kanban_list" { return try controlKanbanList(args) }
-        if tool == "mimpli_kanban_create" || tool == "mimpli_kanban_update" || tool == "mimpli_kanban_delete" {
-            guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
-            switch tool {
-            case "mimpli_kanban_create": return try controlKanbanCreate(args)
-            case "mimpli_kanban_update": return try controlKanbanUpdate(args)
-            default: return try controlKanbanDelete(args)
-            }
-        }
         if tool == "mimpli_terminal_read" {
             let (_, pane) = try controlPane(controlID(args, "pane_id")!)
             return ["pane_id": pane.id.uuidString, "running": pane.terminal.isRunning,
@@ -96,8 +87,6 @@ extension WorkspaceController {
         case "mimpli_view":
             switch args["view"] as! String {
             case "cto": openCTO()
-            case "kanban": showKanban()
-            case "factory": showSoftwareFactory()
             case "settings": showSettings()
             default: controlRefresh(selecting: sidebar.selection as AnyObject?)
             }

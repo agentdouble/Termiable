@@ -128,17 +128,6 @@ extension ProjectSidebar {
                 menu.addItem(.separator())
             }
             add("Renommer…", #selector(renameProject(_:)), to: menu, for: project)
-            if let colorInfo = projectColorInfo?(project), onSelectProjectColor != nil {
-                let colorItem = menu.addItem(withTitle: "Couleur du projet", action: nil, keyEquivalent: "")
-                colorItem.image = colorInfo.effective.swatchImage(size: 10)
-                colorItem.submenu = KanbanProjectColor.makeSelectionMenu(
-                    title: "Couleur du projet",
-                    selected: colorInfo.custom,
-                    target: self,
-                    action: #selector(selectProjectColor(_:)),
-                    representedObject: { ProjectColorSelectionPayload(project: project, color: $0) }
-                )
-            }
             if project.connectionID == nil {
                 add("Ouvrir dans le Finder", #selector(openProjectInFinder(_:)), to: menu, for: project)
             } else {
@@ -201,12 +190,6 @@ extension ProjectSidebar {
         if let project = sender.representedObject as? WorkspaceProject { onRenameProject?(project) }
     }
 
-    @objc private func selectProjectColor(_ sender: NSMenuItem) {
-        if let payload = sender.representedObject as? ProjectColorSelectionPayload {
-            onSelectProjectColor?(payload.project, payload.color)
-        }
-    }
-
     @objc private func renameSpace(_ sender: NSMenuItem) {
         if let space = sender.representedObject as? WorkspaceSpace { onRenameSpace?(space) }
     }
@@ -229,15 +212,5 @@ extension ProjectSidebar {
 
     @objc private func openProjectInFinder(_ sender: NSMenuItem) {
         if let project = sender.representedObject as? WorkspaceProject { onOpenProjectInFinder?(project) }
-    }
-}
-
-private final class ProjectColorSelectionPayload: NSObject {
-    let project: WorkspaceProject
-    let color: KanbanProjectColor?
-
-    init(project: WorkspaceProject, color: KanbanProjectColor?) {
-        self.project = project
-        self.color = color
     }
 }

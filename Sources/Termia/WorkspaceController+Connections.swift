@@ -87,7 +87,6 @@ extension WorkspaceController {
         for run in Array(runs.values) where run.connection?.id == connection.id {
             detachSessionForRemovedConnection(run.record)
         }
-        syncKanbanConnections()
         for view in chatableViews.values {
             view.refreshWorkerMachineColors()
         }
@@ -159,7 +158,6 @@ extension WorkspaceController {
             selectionWasRemoved = false
         }
 
-        syncKanbanConnections()
         for view in chatableViews.values {
             view.refreshWorkerMachineColors()
         }

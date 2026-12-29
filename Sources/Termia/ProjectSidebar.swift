@@ -75,8 +75,6 @@ final class ProjectSidebar: NSViewController, NSOutlineViewDataSource, NSOutline
     var onRemoveSpace: ((WorkspaceSpace) -> Void)?
     var onArchiveProject: ((WorkspaceProject) -> Void)?
     var onRenameProject: ((WorkspaceProject) -> Void)?
-    var projectColorInfo: ((WorkspaceProject) -> (effective: KanbanProjectColor, custom: KanbanProjectColor?))?
-    var onSelectProjectColor: ((WorkspaceProject, KanbanProjectColor?) -> Void)?
     var onRenameSpace: ((WorkspaceSpace) -> Void)?
     var onDrop: ((WorkspaceDrop) -> Bool)?
     var onNewSession: ((WorkspaceProject) -> Void)?

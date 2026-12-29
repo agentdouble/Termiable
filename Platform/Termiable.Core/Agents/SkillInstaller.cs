@@ -19,7 +19,7 @@ public sealed class SkillInstaller
 {
     public const string ReceiptFileName = ".mimpli-skill.json";
     private const string LegacyWindowsReceiptFileName = ".mimpli-windows.json";
-    public const int CurrentRevision = 5;
+    public const int CurrentRevision = 6;
 
     private static readonly (string Agent, string Folder)[] TargetAgents =
     [
@@ -634,7 +634,6 @@ public sealed class SkillInstaller
         3. Run `call ACTION '{"argument":"value"}'` and verify the result.
 
         Use `state spaces`, `state projects [SPACE_UUID]`, `state sessions [PROJECT_UUID]`,
-        `state panes SESSION_UUID`, or `state kanban [PROJECT_UUID]` for focused output,
-        and `state --full` only when needed.
+        or `state panes SESSION_UUID` for focused output, and `state --full` only when needed.
         """;
 }

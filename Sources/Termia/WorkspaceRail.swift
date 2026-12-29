@@ -13,14 +13,10 @@ final class WorkspaceRail: NSViewController {
     var onEditMachine: ((SSHConnection) -> Void)?
     var onRemoveMachine: ((SSHConnection) -> Void)?
     var onCTO: (() -> Void)?
-    var onKanban: (() -> Void)?
-    var onSoftwareFactory: (() -> Void)?
     var onSettings: (() -> Void)?
 
     let projectsButton = RailButton(symbol: MachinePresentation.localSymbol, help: MachinePresentation.localName)
     let ctoButton = RailButton(symbol: "point.3.connected.trianglepath.dotted", help: "CTO")
-    let kanbanButton = RailButton(symbol: "rectangle.split.3x1", help: "Kanban")
-    let factoryButton = RailButton(symbol: "cpu", help: "SoftwareFactory")
     let settingsButton = RailButton(symbol: "gearshape", help: "Réglages (⌘,)")
     private(set) var machineButtons: [RailMachineButton] = []
 
@@ -59,11 +55,6 @@ final class WorkspaceRail: NSViewController {
         ctoButton.target = self
         ctoButton.action = #selector(openCTO)
         ctoButton.setAccessibilityIdentifier("rail.cto")
-        kanbanButton.target = self
-        kanbanButton.action = #selector(openKanban)
-        factoryButton.target = self
-        factoryButton.action = #selector(openSoftwareFactory)
-        factoryButton.setAccessibilityIdentifier("sidebar.softwareFactory")
         settingsButton.target = self
         settingsButton.action = #selector(openSettings)
 
@@ -86,9 +77,7 @@ final class WorkspaceRail: NSViewController {
         viewsStack.orientation = .vertical
         viewsStack.alignment = .centerX
         viewsStack.spacing = 6
-        for button in [ctoButton, kanbanButton, factoryButton] {
-            viewsStack.addArrangedSubview(button)
-        }
+        viewsStack.addArrangedSubview(ctoButton)
 
         let topStack = NSStackView(views: [machinesStack, machineDivider, viewsStack])
         topStack.orientation = .vertical
@@ -123,7 +112,7 @@ final class WorkspaceRail: NSViewController {
             railContent.addSubview(child)
         }
 
-        for button in [projectsButton, ctoButton, kanbanButton, factoryButton, settingsButton] {
+        for button in [projectsButton, ctoButton, settingsButton] {
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: 34),
                 button.heightAnchor.constraint(equalToConstant: 34),
@@ -244,8 +233,6 @@ final class WorkspaceRail: NSViewController {
         if let activeTab {
             switch activeTab {
             case .cto: selectedView = ctoButton
-            case .kanban: selectedView = kanbanButton
-            case .factory: selectedView = factoryButton
             case .settings, .archivedProjects: selectedView = settingsButton
             }
             indicatorColor = WorkspaceTheme.spark
@@ -257,7 +244,7 @@ final class WorkspaceRail: NSViewController {
             indicatorColor = WorkspaceTheme.spark
         }
 
-        for button in [projectsButton, ctoButton, kanbanButton, factoryButton, settingsButton] {
+        for button in [projectsButton, ctoButton, settingsButton] {
             button.isActive = (button === selectedView)
         }
         for button in machineButtons {
@@ -284,8 +271,6 @@ final class WorkspaceRail: NSViewController {
     }
 
     @objc private func openCTO() { onCTO?() }
-    @objc private func openKanban() { onKanban?() }
-    @objc private func openSoftwareFactory() { onSoftwareFactory?() }
     @objc private func openSettings() { onSettings?() }
 }
 

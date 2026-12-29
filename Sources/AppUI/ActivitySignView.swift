@@ -5,7 +5,7 @@ public enum ActivitySign: Equatable, Sendable {
     case none, waiting, working, paused
 }
 
-/// Wordless activity mark shared by the sidebar, the Agents panel and the Kanban cards.
+/// Wordless activity mark shared by the sidebar and the Agents panel.
 /// Owners describe the state in their own tooltip and accessibility label.
 public final class ActivitySignView: NSView {
     public static let size: CGFloat = 14

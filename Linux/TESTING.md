@@ -57,12 +57,12 @@ xvfb-run -a -s "-screen 0 1440x900x24" \
 
 Ce parcours valide de bout en bout :
 
-- Le serveur de contrôle local sur socket Unix privé (`AF_UNIX`, permissions `0700`/`0600`) et les **21 outils `mimpli_*`**.
+- Le serveur de contrôle local sur socket Unix privé (`AF_UNIX`, permissions `0700`/`0600`) et les **17 outils `mimpli_*`**.
 - La création d’espaces, de projets avec accents et espaces, de deux panneaux POSIX `forkpty` divisés avec héritage du répertoire courant lu dans `/proc/<fg_pgrp>/cwd`, ainsi que la création et l’archivage d’un worktree Git isolé (`termish/*`).
 - L’ouverture d’un onglet **Chatable** divisé côte à côte depuis l’intérieur d’un shell POSIX via la commande `cta --split agy`.
 - Le navigateur intégré **WebKitGTK 6.0** piloté en arrière-plan via MCP (`browser_open`, `browser_read`, refus d’accès croisé depuis un second panneau terminal, `browser_fill`, `browser_click` déclenchant un dialogue JavaScript différé, `browser_dialog`, capture PNG `browser_screenshot` et `browser_navigate`).
 - La fermeture propre sur `SIGTERM`, le chiffrement `AES-256-GCM` des cookies de session (`Browser/session.enc`), la réouverture de l’application et la restauration effective du cookie `HttpOnly` dans `WebKitGTK 6.0`.
-- Les mutations du **Kanban à 7 colonnes** sous verrou `flock` et la navigation entre les vues `Projects`, `Kanban`, `SoftwareFactory` et `Settings`, avec capture PNG automatique des fenêtres lorsque `TERMIABLE_SCREENSHOT_DIR` est défini.
+- La navigation entre les vues `Projects` et `Settings`, avec capture PNG automatique des fenêtres lorsque `TERMIABLE_SCREENSHOT_DIR` est défini.
 
 ## Vérification croisée de la compilation depuis macOS
 

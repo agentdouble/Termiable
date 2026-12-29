@@ -17,7 +17,6 @@ public enum ControlTools {
     }
     private static let boolean: [String: Any] = ["type": "boolean"]
     private static let stringArray: [String: Any] = ["type": "array", "items": ["type": "string"]]
-    private static let kanbanStatuses = ["rejected", "ideas", "todo", "in_progress", "review", "merge", "done"]
     private static func integer(_ min: Int, _ max: Int) -> [String: Any] { ["type": "integer", "minimum": min, "maximum": max] }
     private static func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], _ required: [String] = [], read: Bool = false, destructive: Bool = false) -> [String: Any] {
         ["name": name, "description": description,
@@ -42,21 +41,7 @@ public enum ControlTools {
              ["kind": string(["machine", "space", "project", "session", "pane", "tab"]), "id": string()], ["kind", "id"]),
         tool("mimpli_disclosure", "Expand/collapse an SSH machine, space or project. Collapsing a machine or space also folds its contents, keeping their terminals running.",
              ["kind": string(["machine", "space", "project"]), "id": string(), "expanded": boolean], ["kind", "id", "expanded"]),
-        tool("mimpli_view", "Show Projects, CTO, Kanban, SoftwareFactory or Settings in the main window.", ["view": string(["projects", "cto", "kanban", "factory", "settings"])], ["view"]),
-        tool("mimpli_kanban_list", "List Kanban tickets and return the shared kanban_file path. Optional filters by project_id, project_path or status.",
-             ["project_id": string(), "project_path": string(), "status": string(kanbanStatuses)], read: true),
-        tool("mimpli_kanban_create", "Create a Kanban ticket saved to the shared JSON board. Pass project_id or project_path to link a project.",
-             ["title": string(), "description": string(), "status": string(kanbanStatuses),
-              "project_id": string(), "project_path": string(), "progress": string(),
-              "pr_url": string(), "pr_urls": stringArray, "branch": string(), "job_id": string(),
-              "paused": boolean, "needs_attention": boolean, "error": string(), "review_feedback": string(), "reply": string()], ["title"]),
-        tool("mimpli_kanban_update", "Update a Kanban ticket's status, paused state, resume_requested, progress, PR URL(s), branch, job_id, attention, error, review_feedback or append a user reply. Pass empty string to clear optional text fields.",
-             ["id": string(), "title": string(), "description": string(), "status": string(kanbanStatuses),
-              "project_id": string(), "project_path": string(), "progress": string(),
-              "pr_url": string(), "pr_urls": stringArray, "branch": string(), "job_id": string(),
-              "paused": boolean, "resume_requested": boolean, "needs_attention": boolean, "error": string(), "review_feedback": string(), "reply": string()], ["id"]),
-        tool("mimpli_kanban_delete", "Delete a Kanban ticket by UUID.",
-             ["id": string()], ["id"], destructive: true),
+        tool("mimpli_view", "Show Projects, CTO or Settings in the main window.", ["view": string(["projects", "cto", "settings"])], ["view"]),
         tool("mimpli_terminal_read", "Read up to 500 latest rendered terminal lines, including scrollback. Does not execute commands or start a saved terminal.",
              ["pane_id": string(), "lines": integer(1, 500)], ["pane_id"], read: true),
         tool("mimpli_terminal_send", "Send exact text/control bytes to a running terminal. submit appends Return. This can execute commands or answer an agent; read afterwards to verify.",
@@ -116,7 +101,7 @@ public enum ControlTools {
             case "string":
                 guard let text = value as? String else { throw ControlFailure("\(key) must be a string.") }
                 if let values = property["enum"] as? [String], !values.contains(text) { throw ControlFailure("Invalid \(key).") }
-                if key == "id" || (key.hasSuffix("_id") && key != "job_id") {
+                if key == "id" || key.hasSuffix("_id") {
                     guard UUID(uuidString: text) != nil else { throw ControlFailure("\(key) must be a UUID from mimpli_state.") }
                 }
                 guard text.utf8.count <= 65536 else { throw ControlFailure("\(key) is too long.") }
