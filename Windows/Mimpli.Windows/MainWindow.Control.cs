@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using Termiable.Core.Agents;
 using Termiable.Core.Chatable;
 using Termiable.Core.Control;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Workspace;
@@ -61,6 +62,9 @@ internal sealed partial class MainWindow
 
             if (request.Tool == "mimpli_state")
                 return ControlResponse.Success(ControlSnapshot());
+
+            if (request.Tool is "mimpli_cto_worker_list" or "mimpli_cto_worker_read")
+                return ControlResponse.Success(await ControlCtoActionAsync(request.Tool, request.Arguments, cancellation));
 
             if (request.Tool == "mimpli_terminal_read")
             {
@@ -253,10 +257,11 @@ internal sealed partial class MainWindow
                 var view = String(args, "view")!;
                 var targetView = view switch
                 {
+                    "cto" => WorkspaceViewKind.Cto,
                     "settings" => WorkspaceViewKind.Settings,
                     _ => WorkspaceViewKind.Projects
                 };
-                if (targetView == WorkspaceViewKind.Projects && state.Preferences.HideSidebar)
+                if (targetView is WorkspaceViewKind.Projects or WorkspaceViewKind.Cto && state.Preferences.HideSidebar)
                     ToggleSidebar();
                 SwitchView(targetView);
                 return new { view };
@@ -295,6 +300,13 @@ internal sealed partial class MainWindow
             case "mimpli_chatable_open":
                 return ControlChatableOpen(args);
 
+            case "mimpli_cto_worker_spawn":
+            case "mimpli_cto_worker_send":
+            case "mimpli_cto_worker_stop":
+            case "mimpli_cto_worker_remove":
+            case "mimpli_cto_peekaboo":
+                return await ControlCtoActionAsync(tool, args, cancellation);
+
             case "mimpli_tab_move":
             {
                 var tabId = Id(args, "tab_id")!.Value;
@@ -326,6 +338,18 @@ internal sealed partial class MainWindow
 
     private object ControlChatableOpen(JsonElement args)
     {
+        if (string.Equals(String(args, "mode"), "cto", StringComparison.OrdinalIgnoreCase))
+        {
+            SwitchView(WorkspaceViewKind.Cto);
+            return new
+            {
+                id = state.Cto.TabId,
+                tab_id = state.Cto.TabId,
+                mode = "cto",
+                agent = state.Cto.AgentKind.ToWireName()
+            };
+        }
+
         SessionState targetSession;
         Guid? besideTabId = null;
         string? paneLiveDir = null;
@@ -618,6 +642,7 @@ internal sealed partial class MainWindow
 
     private string ActiveViewWireName() => activeView switch
     {
+        WorkspaceViewKind.Cto => "cto",
         WorkspaceViewKind.Settings => "settings",
         WorkspaceViewKind.ArchivedProjects => "archived_projects",
         _ => "projects"
@@ -706,14 +731,27 @@ internal sealed partial class MainWindow
             view = ActiveViewWireName(),
             active_connection_id = state.ActiveConnectionId,
             active_distribution = state.ActiveDistribution,
+            wsl_distributions = GetKnownWslDistributions(),
             selection = active?.Id,
             projects_root = state.Preferences.ProjectsRoot,
+            cto = new
+            {
+                tab_id = state.Cto.TabId,
+                agent = state.Cto.AgentKind.ToWireName(),
+                orchestrator_distribution = state.Cto.OrchestratorDistribution,
+                detailed_replies = state.Cto.DetailedReplies,
+                screen_access_mode = state.Cto.ScreenAccessMode.ToWireValue(),
+                worker_count = state.Cto.Workers.Count,
+                running_workers = ctoWorkerManager?.RunningCount ?? 0,
+                enabled_project_ids = state.Cto.EnabledProjectIds
+            },
             connections = state.Connections.Select(connection => new
             {
                 id = connection.Id,
                 name = connection.Name,
                 host = connection.Host,
                 port = connection.Port,
+                platform = connection.Platform.ToString().ToLowerInvariant(),
                 expanded = !state.Preferences.CollapsedMachineIds.Contains(connection.Id)
             }),
             spaces = state.Spaces.Select(static space => new
@@ -789,6 +827,16 @@ internal sealed partial class MainWindow
 
     private static Guid? Id(JsonElement args, string key) =>
         Guid.TryParse(String(args, key), out var value) ? value : null;
+
+    private static string[]? ParseStringList(JsonElement args, string key)
+    {
+        if (!args.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.Array)
+            return null;
+        return value.EnumerateArray()
+            .Where(static el => el.ValueKind == JsonValueKind.String)
+            .Select(static el => el.GetString() ?? "")
+            .ToArray();
+    }
 
     private static string CheckedName(string? name)
     {

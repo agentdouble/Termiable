@@ -291,13 +291,14 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Show Projects or Settings in the main window.",
+    "description": "Show Projects, CTO or Settings in the main window.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "view": {
           "enum": [
             "projects",
+            "cto",
             "settings"
           ],
           "type": "string"
@@ -420,7 +421,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Open a multi-agent Chatable tab in a session (optionally split beside the active terminal) and send an optional initial prompt.",
+    "description": "Open a multi-agent Chatable or CTO orchestrator tab in a session (optionally split beside the active terminal) and send an optional initial prompt.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -433,6 +434,13 @@
           "type": "string"
         },
         "directory": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "direct",
+            "cto"
+          ],
           "type": "string"
         },
         "pane_id": {
@@ -452,6 +460,221 @@
       "type": "object"
     },
     "name": "mimpli_chatable_open"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Spawn an asynchronous headless CTO worker agent scoped inside an enabled CTO project (local Windows, WSL or SSH), with optional isolated Git worktree or fast local computer_use mode.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "enum": [
+            "agy",
+            "claude",
+            "codex"
+          ],
+          "type": "string"
+        },
+        "computer_use": {
+          "type": "boolean"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "isolated": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_worker_spawn"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Resume an existing CTO headless worker using its preserved conversation ID and folder/worktree.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "worker_id",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_worker_send"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List all headless worker agents managed by a CTO tab along with statuses, folders, branches, and resumability.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_worker_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read the full turn-by-turn transcript and latest output of a CTO headless worker.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_chars": {
+          "maximum": 60000,
+          "minimum": 500,
+          "type": "integer"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_worker_read"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Stop a running CTO headless worker without deleting its history or conversation ID.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_worker_stop"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Remove a non-running CTO headless worker from the CTO tab's worker list.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "worker_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_worker_remove"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Execute peekaboo-win directly from Termiable for a local CTO tab, enforcing its screen access mode (off/viewOnly/control).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "args"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_peekaboo"
   },
   {
     "annotations": {

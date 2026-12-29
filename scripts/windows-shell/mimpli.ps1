@@ -39,16 +39,18 @@ function global:mimpli {
 
 function global:cta {
     if ($args.Count -gt 0 -and ($args[0] -eq '-h' -or $args[0] -eq '--help')) {
-        Write-Output 'Usage: cta [--split|-s] [--tab|-t] [agy|claude|codex] [prompt...]'
+        Write-Output 'Usage: cta [--split|-s] [--tab|-t] [--cto] [agy|claude|codex] [prompt...]'
         Write-Output ''
-        Write-Output 'Open a Chatable agent chat tab in Termiable for the current directory.'
+        Write-Output 'Open a Chatable or CTO tab in Termiable for the current directory.'
         Write-Output '  --split, -s       Split the Chatable tab beside the current terminal'
         Write-Output '  --tab, -t         Open Chatable as a tab in the current dock group'
+        Write-Output '  --cto             Open the CTO orchestrator view'
         Write-Output '  agy|claude|codex  Select the initial agent (default: AGY)'
         return
     }
 
     $split = $false
+    $ctoMode = $false
     $agent = $null
     $index = 0
     while ($index -lt $args.Count) {
@@ -58,6 +60,9 @@ function global:cta {
             $index++
         } elseif ($token -eq '--tab' -or $token -eq '-t') {
             $split = $false
+            $index++
+        } elseif ($token -eq '--cto') {
+            $ctoMode = $true
             $index++
         } elseif ($token -eq '--') {
             $index++
@@ -81,6 +86,7 @@ function global:cta {
     if ($env:MIMPLI_CONTROL_CONFIG -and (Test-Path -LiteralPath $env:MIMPLI_CONTROL_CONFIG) -and
         $env:MIMPLI_CONTROL_EXE -and (Test-Path -LiteralPath $env:MIMPLI_CONTROL_EXE)) {
         $controlPayload = [ordered]@{ directory = $cwd }
+        if ($ctoMode) { $controlPayload['mode'] = 'cto' }
         $parsedPane = [Guid]::Empty
         if ($env:MIMPLI_PANE_ID -and [Guid]::TryParse($env:MIMPLI_PANE_ID, [ref]$parsedPane)) {
             $controlPayload['pane_id'] = $parsedPane.ToString('D')

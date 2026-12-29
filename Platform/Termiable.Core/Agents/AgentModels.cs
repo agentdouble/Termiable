@@ -209,4 +209,7 @@ public sealed record LiveAgentEntry(
     Guid? ConnectionId,
     string? Distribution,
     DateTimeOffset ActivitySince,
-    bool IsChatable);
+    bool IsChatable,
+    bool IsCtoWorker = false,
+    Guid? CtoWorkerId = null,
+    Guid? CtoTabId = null);

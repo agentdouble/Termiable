@@ -64,7 +64,7 @@ internal sealed partial class MainWindow
             var chatableItem = Ui.Item("Chatable", () => OpenChatable(session, node));
             var chromeItem = Ui.Item("Chrome", () => AddBrowser(session, node));
             chromeItem.IsEnabled = session.Location.Kind != HostKind.Ssh;
-            var explorerItem = Ui.Item("File Explorer", () => OpenExplorer(session, node));
+            var explorerItem = Ui.Item("Explorateur de fichiers", () => OpenExplorer(session, node));
             var gitDiffItem = Ui.Item("Git Diff", () => OpenGitDiff(session, node));
             Ui.Menu(add, terminalItem, chatableItem, chromeItem, explorerItem, gitDiffItem);
         };
@@ -216,14 +216,80 @@ internal sealed partial class MainWindow
             QueueSave();
         }
 
-        var button = isSelected
-            ? Ui.SelectedButton(buttonContent, SelectThisTab, tooltip)
-            : Ui.FlatButton(buttonContent, SelectThisTab, tooltip);
+        // Direct close button (×) visible on active tab and on hover without shifting tab width.
+        var tabRow = new DockPanel { LastChildFill = true };
+        var closeBtn = new TextBlock
+        {
+            Text = "×",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(7, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Width = 14,
+            TextAlignment = TextAlignment.Center,
+            Opacity = isSelected ? 0.72 : 0.0,
+            Cursor = Cursors.Hand,
+            ToolTip = "Fermer l’onglet"
+        };
+        closeBtn.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyMuted);
+        closeBtn.MouseEnter += (_, _) =>
+        {
+            closeBtn.Opacity = 1.0;
+            closeBtn.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyText);
+        };
+        closeBtn.MouseLeave += (_, _) =>
+        {
+            closeBtn.Opacity = isSelected ? 0.72 : 0.0;
+            closeBtn.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyMuted);
+        };
+        closeBtn.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            _ = CloseAnyTabAsync(session, id);
+        };
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        tabRow.Children.Add(closeBtn);
 
-        button.MaxWidth = 210;
+        if (buttonContent is UIElement contentEl)
+        {
+            tabRow.Children.Add(contentEl);
+        }
+        else
+        {
+            tabRow.Children.Add(new TextBlock
+            {
+                Text = buttonContent.ToString(),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 155
+            });
+        }
+
+        var button = isSelected
+            ? Ui.SelectedButton(tabRow, SelectThisTab, tooltip)
+            : Ui.FlatButton(tabRow, SelectThisTab, tooltip);
+
+        button.MaxWidth = 220;
         button.MinHeight = 26;
-        button.Padding = new Thickness(9, 3, 9, 3);
+        button.Padding = new Thickness(9, 3, 6, 3);
         button.AllowDrop = true;
+        button.MouseEnter += (_, _) =>
+        {
+            if (!isSelected) closeBtn.Opacity = 0.72;
+        };
+        button.MouseLeave += (_, _) =>
+        {
+            if (!isSelected) closeBtn.Opacity = 0.0;
+        };
+        button.MouseDown += (_, e) =>
+        {
+            if (e.ChangedButton == MouseButton.Middle)
+            {
+                e.Handled = true;
+                _ = CloseAnyTabAsync(session, id);
+            }
+        };
 
         button.PreviewMouseLeftButtonDown += (_, e) => tabDragOrigin = e.GetPosition(this);
         button.MouseMove += (_, e) =>
@@ -254,33 +320,37 @@ internal sealed partial class MainWindow
         var menu = new ContextMenu();
         if (terminal is not null)
         {
-            menu.Items.Add(Ui.Item("Rename…", () =>
+            menu.Items.Add(Ui.Item("Renommer…", () =>
             {
-                if (Ui.Ask(this, "Rename Tab", "Name", terminal.Name) is not { } name)
+                if (Ui.Ask(this, "Renommer l’onglet", "Nom", terminal.Name) is not { } name)
                     return;
                 terminal.Name = name;
                 RedrawSession(session);
                 QueueSave();
             }));
-            if (session.Tabs.Count > 1)
-                menu.Items.Add(Ui.Item("Close Tab", () => _ = CloseTab(terminal, session)));
         }
         else if (chatable is not null)
         {
-            menu.Items.Add(Ui.Item("Rename…", () =>
+            menu.Items.Add(Ui.Item("Renommer…", () =>
             {
-                if (Ui.Ask(this, "Rename Chatable", "Title", chatable.GetTabTitle()) is not { } name)
+                if (Ui.Ask(this, "Renommer Chatable", "Titre", chatable.GetTabTitle()) is not { } name)
                     return;
                 chatable.Title = name;
                 RedrawSession(session);
                 RenderAgentsPanel();
                 QueueSave();
             }));
-            menu.Items.Add(Ui.Item("Close Tab", () => CloseDockTab(session, id)));
         }
-        else
+        menu.Items.Add(Ui.Item("Fermer", () => _ = CloseAnyTabAsync(session, id)));
+        if (node.Tabs.Count > 1)
         {
-            menu.Items.Add(Ui.Item("Close Tab", () => CloseDockTab(session, id)));
+            menu.Items.Add(Ui.Item("Fermer les autres", () => _ = CloseMultipleTabsAsync(session, node.Tabs.Where(t => t != id).ToArray())));
+            var idxInGroup = node.Tabs.IndexOf(id);
+            if (idxInGroup >= 0 && idxInGroup < node.Tabs.Count - 1)
+            {
+                var rightTabs = node.Tabs.Skip(idxInGroup + 1).ToArray();
+                menu.Items.Add(Ui.Item("Fermer les onglets à droite", () => _ = CloseMultipleTabsAsync(session, rightTabs)));
+            }
         }
 
         button.ContextMenu = menu;
@@ -628,6 +698,67 @@ internal sealed partial class MainWindow
             DockLayout.Add(session, session.Explorer.Id, group, select: true);
         RedrawSession(session);
         QueueSave();
+    }
+
+    private bool TabHasRunningActivity(SessionState session, Guid tabId)
+    {
+        if (session.Tabs.FirstOrDefault(t => t.Id == tabId) is { } termTab)
+        {
+            return termTab.Root.Panes().Any(p =>
+            {
+                var live = panes.GetValueOrDefault(p.Id);
+                return live is not null && (live.AgentKind.HasValue || live.Running);
+            });
+        }
+        if (chatables.TryGetValue(tabId, out var chat))
+            return chat.GetLiveAgentInfo().State == Termiable.Core.Agents.AgentProgramState.Working;
+        return false;
+    }
+
+    private async Task CloseAnyTabAsync(SessionState session, Guid tabId, bool confirm = true)
+    {
+        if (session.Tabs.FirstOrDefault(t => t.Id == tabId) is { } termTab)
+        {
+            if (session.Tabs.Count <= 1)
+            {
+                await RemoveSession(session, confirm: confirm);
+                return;
+            }
+            if (confirm && TabHasRunningActivity(session, tabId))
+            {
+                if (!Ui.Confirm(this, Title, $"Fermer l’onglet « {termTab.Name} » ? Les processus en cours seront arrêtés.", "Fermer", destructive: true))
+                    return;
+            }
+            await CloseTab(termTab, session);
+            return;
+        }
+
+        if (confirm && TabHasRunningActivity(session, tabId))
+        {
+            if (!Ui.Confirm(this, Title, "Un agent est encore en cours dans cet onglet. Fermer quand même ?", "Fermer", destructive: true))
+                return;
+        }
+        CloseDockTab(session, tabId);
+    }
+
+    private async Task CloseMultipleTabsAsync(SessionState session, IReadOnlyList<Guid> tabIds)
+    {
+        if (tabIds.Count == 0) return;
+        var activeCount = tabIds.Count(id => TabHasRunningActivity(session, id));
+        if (activeCount > 0)
+        {
+            var msg = activeCount == 1
+                ? "1 onglet contient un processus ou agent actif. Fermer ces onglets ?"
+                : $"{activeCount} onglets contiennent des processus ou agents actifs. Fermer ces onglets ?";
+            if (!Ui.Confirm(this, Title, msg, "Fermer", destructive: true))
+                return;
+        }
+
+        foreach (var id in tabIds)
+        {
+            if (!state.Sessions.Contains(session)) break;
+            await CloseAnyTabAsync(session, id, confirm: false);
+        }
     }
 
     private void CloseDockTab(SessionState session, Guid id, bool redraw = true)

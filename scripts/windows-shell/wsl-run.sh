@@ -3,6 +3,16 @@ export TERM="${TERM:-xterm-256color}"
 export COLORTERM="${COLORTERM:-truecolor}"
 export TERM_PROGRAM="${TERM_PROGRAM:-Termiable}"
 
+for _termiable_dir in "$HOME/.local/bin" "$HOME/.npm-global/bin" "$HOME/.volta/bin" "$HOME/.bun/bin" "$HOME/.cargo/bin" /usr/local/bin; do
+    if [ -d "$_termiable_dir" ]; then
+        case ":$PATH:" in
+            *":$_termiable_dir:"*) ;;
+            *) PATH="$_termiable_dir:$PATH" ;;
+        esac
+    fi
+done
+export PATH
+
 if [ -z "${MIMPLI_SHELL_ROOT:-}" ]; then
     MIMPLI_SHELL_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
     export MIMPLI_SHELL_ROOT

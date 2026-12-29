@@ -40,20 +40,20 @@ internal sealed class LocationDialog
         status.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
 
         var panel = new StackPanel { Margin = new Thickness(16) };
-        dialog = Ui.Dialog(owner, terminal ? "New Terminal" : create ? "New Project" : "Open Existing Folder", panel, width: 480);
+        dialog = Ui.Dialog(owner, terminal ? "Nouveau terminal" : create ? "Nouveau projet" : "Ouvrir un dossier", panel, width: 490);
 
         panel.Children.Add(Ui.Label("Machine", muted: true));
         panel.Children.Add(choices);
 
         if (create)
         {
-            panel.Children.Add(Ui.Label("Project name", muted: true));
+            panel.Children.Add(Ui.Label("Nom du projet", muted: true));
             panel.Children.Add(name);
         }
 
-        panel.Children.Add(Ui.Label(create ? "Projects folder" : "Folder", muted: true));
+        panel.Children.Add(Ui.Label(create ? "Dossier des projets" : "Dossier (chemin Windows, Linux ou \\\\wsl.localhost\\…)", muted: true));
         var row = new DockPanel { Margin = new Thickness(0, 4, 0, 6) };
-        var browse = Ui.Button("Browse…", () => _ = Browse());
+        var browse = Ui.Button("Parcourir…", () => _ = Browse());
         browse.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(browse, Dock.Right);
         row.Children.Add(browse);
@@ -65,12 +65,28 @@ internal sealed class LocationDialog
         {
             _ = Accept();
             return false;
-        }, create ? "Create" : "Open");
+        }, create ? "Créer" : "Ouvrir");
 
         choices.SelectionChanged += (_, _) =>
         {
-            if (choices.SelectedItem is Choice selected)
+            if (choices.SelectedItem is not Choice selected)
+                return;
+            var currentText = path.Text.Trim();
+            if (selected.Location.Kind == HostKind.Wsl &&
+                (WslPaths.TryParseDrivePath(currentText, out _, out _) || WslPaths.TryParseWslUncPath(currentText, out _, out _)))
+            {
+                path.Text = WslPaths.ToWslPath(currentText);
+            }
+            else if (selected.Location.Kind == HostKind.Local &&
+                     currentText.StartsWith("/mnt/", StringComparison.OrdinalIgnoreCase) &&
+                     WslPaths.ToWindowsPath(currentText) is { } winMapped)
+            {
+                path.Text = winMapped;
+            }
+            else
+            {
                 path.Text = selected.Location.Directory;
+            }
         };
 
         choices.Items.Add(new Choice(
@@ -133,7 +149,15 @@ internal sealed class LocationDialog
     private ExecutionLocation SelectedLocation()
     {
         var choice = (Choice)(choices.SelectedItem ?? choices.Items[0]!);
-        return choice.Location with { Directory = path.Text.Trim() };
+        var rawPath = path.Text.Trim();
+        if (choice.Location.Kind == HostKind.Local &&
+            WslPaths.TryParseWslUncPath(rawPath, out var uncDistro, out var uncLinux))
+        {
+            return new ExecutionLocation(HostKind.Wsl, uncLinux, uncDistro);
+        }
+        if (choice.Location.Kind == HostKind.Wsl)
+            return choice.Location with { Directory = WslPaths.ToWslPath(rawPath) };
+        return choice.Location with { Directory = rawPath };
     }
 
     private async Task Accept()
@@ -201,13 +225,25 @@ internal sealed class LocationDialog
         }
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        buttons.Children.Add(Ui.Button("Open Path", () => _ = Reload(folder.Text.Trim())));
+        buttons.Children.Add(Ui.Button("Ouvrir le chemin", () => _ = Reload(folder.Text.Trim())));
         buttons.Children.Add(Ui.Button("Parent", () =>
         {
-            var current = folder.Text.TrimEnd('/');
-            var index = current.LastIndexOf('/');
-            _ = Reload(index <= 0 ? "/" : current[..index]);
+            var isWin = WindowsRemoteShell.LooksLikeWindowsPath(folder.Text);
+            if (isWin)
+            {
+                var trimmed = folder.Text.TrimEnd('\\', '/');
+                var idx = trimmed.LastIndexOfAny(['\\', '/']);
+                _ = Reload(idx <= 2 ? (trimmed.Length >= 2 ? trimmed[..2] + "\\" : trimmed) : trimmed[..idx]);
+            }
+            else
+            {
+                var current = folder.Text.TrimEnd('/');
+                var index = current.LastIndexOf('/');
+                _ = Reload(index <= 0 ? "/" : current[..index]);
+            }
         }));
+        if (selected.Kind == HostKind.Wsl)
+            buttons.Children.Add(Ui.Button("Disque C: (/mnt/c)", () => _ = Reload("/mnt/c")));
         panel.Children.Add(buttons);
         panel.Children.Add(list);
         panel.Children.Add(message);
@@ -216,12 +252,20 @@ internal sealed class LocationDialog
         {
             if (list.SelectedItem is string child)
             {
-                var baseDir = folder.Text == "/" ? "" : folder.Text.TrimEnd('/');
-                _ = Reload(baseDir + "/" + child);
+                if (WindowsRemoteShell.LooksLikeWindowsPath(folder.Text))
+                {
+                    var baseDir = folder.Text.TrimEnd('\\', '/');
+                    _ = Reload(baseDir + "\\" + child);
+                }
+                else
+                {
+                    var baseDir = folder.Text == "/" ? "" : folder.Text.TrimEnd('/');
+                    _ = Reload(baseDir + "/" + child);
+                }
             }
         };
 
-        Ui.AcceptCancel(panel, pickerWindow, () => folder.Text.Length > 0, "Choose");
+        Ui.AcceptCancel(panel, pickerWindow, () => folder.Text.Length > 0, "Choisir");
         _ = Reload(selected.Directory);
         if (pickerWindow.ShowDialog() == true)
             path.Text = folder.Text;

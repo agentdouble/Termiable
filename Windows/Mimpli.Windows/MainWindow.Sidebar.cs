@@ -49,8 +49,8 @@ internal sealed partial class MainWindow
         if (state.ActiveConnectionId is Guid connId)
             return state.Connections.FirstOrDefault(c => c.Id == connId)?.Name ?? "SSH";
         if (!string.IsNullOrWhiteSpace(state.ActiveDistribution))
-            return state.ActiveDistribution!;
-        return "Windows";
+            return $"{state.ActiveDistribution} (WSL)";
+        return "Ce PC";
     }
 
     private uint ActiveMachineAccentRgb()
@@ -180,8 +180,8 @@ internal sealed partial class MainWindow
                           string.IsNullOrWhiteSpace(state.ActiveDistribution);
         var localAccent = WorkspaceTheme.AccentForMachine(0).Color(isNight);
         railTopStack.Children.Add(BuildMachineRailButton(
-            monogram: "WI",
-            tooltip: "Windows (Local)",
+            monogram: "PC",
+            tooltip: "Ce PC (Windows local)",
             accentRgb: localAccent,
             isActive: localActive,
             onClick: () => SelectMachine(null, null),
@@ -190,6 +190,7 @@ internal sealed partial class MainWindow
 
         // 2. Discovered / Referenced WSL Distributions
         var wslDistros = GetKnownWslDistributions();
+        var wslInfoMap = GetDiscoveredWslInfo().ToDictionary(static d => d.Name, StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < wslDistros.Count; i++)
         {
             var distro = wslDistros[i];
@@ -197,9 +198,12 @@ internal sealed partial class MainWindow
                             state.ActiveConnectionId is null &&
                             string.Equals(state.ActiveDistribution, distro, StringComparison.OrdinalIgnoreCase);
             var wslAccent = WorkspaceTheme.AccentForMachine(1 + i).Color(isNight);
+            var wslTip = wslInfoMap.TryGetValue(distro, out var info)
+                ? $"{distro} (WSL {info.Version} · {info.State}{(info.IsDefault ? " · défaut" : "")})"
+                : $"{distro} (WSL)";
             railTopStack.Children.Add(BuildMachineRailButton(
                 monogram: WorkspaceTheme.Monogram(distro),
-                tooltip: $"{distro} (WSL)",
+                tooltip: wslTip,
                 accentRgb: wslAccent,
                 isActive: wslActive,
                 onClick: () => SelectMachine(null, distro),
@@ -215,13 +219,33 @@ internal sealed partial class MainWindow
             var sshAccent = WorkspaceTheme.AccentForMachine(captured.Id).Color(isNight);
             railTopStack.Children.Add(BuildMachineRailButton(
                 monogram: WorkspaceTheme.Monogram(captured.Name),
-                tooltip: $"{captured.Name} ({captured.User}@{captured.Host})",
+                tooltip: $"{captured.Name} ({(captured.User.Length > 0 ? captured.User + "@" : "")}{captured.Host})",
                 accentRgb: sshAccent,
                 isActive: sshActive,
                 onClick: () => SelectMachine(captured.Id, null),
                 connectionId: captured.Id,
                 distribution: null));
         }
+
+        railTopStack.Children.Add(BuildRailDivider());
+
+        // 4. CTO Orchestrator View
+        var runningCtoWorkers = ctoWorkerManager?.RunningCount ?? 0;
+        var ctoLabel = new TextBlock
+        {
+            Text = runningCtoWorkers > 0 ? $"CTO" : "CTO",
+            FontFamily = Ui.MonoFont,
+            FontSize = 10,
+            FontWeight = FontWeights.Bold,
+            Foreground = Ui.Brush(activeView == WorkspaceViewKind.Cto || runningCtoWorkers > 0 ? Ui.Theme.Accent : Ui.Theme.Text),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        railTopStack.Children.Add(BuildNavRailButton(
+            icon: ctoLabel,
+            tooltip: runningCtoWorkers > 0 ? $"CTO ({runningCtoWorkers} worker actif)" : "CTO — Orchestrateur multi-projets",
+            isActive: activeView == WorkspaceViewKind.Cto,
+            onClick: () => SwitchView(WorkspaceViewKind.Cto)));
 
         // Bottom stack: 3 circular usage rings + divider + Day/Night toggle + Archived Projects + Settings
         foreach (var agent in SessionAgentKindExtensions.All)
@@ -237,18 +261,18 @@ internal sealed partial class MainWindow
 
         var modeText = state.Preferences.AppearanceMode switch
         {
-            InterfaceAppearanceMode.System => $"System ({(isNight ? "Night" : "Day")})",
-            InterfaceAppearanceMode.Day => "Day",
-            _ => "Night"
+            InterfaceAppearanceMode.System => $"Système ({(isNight ? "Sombre" : "Clair")})",
+            InterfaceAppearanceMode.Day => "Clair",
+            _ => "Sombre"
         };
         railBottomStack.Children.Add(BuildNavRailButton(
             icon: Ui.StrokeIcon(isNight ? SunIconPath : MoonIconPath, 16),
-            tooltip: $"Switch Appearance · Current: {modeText}",
+            tooltip: $"Changer l’apparence · Actuel : {modeText}",
             isActive: false,
             onClick: ToggleDayNightQuick));
 
         var archivedCount = state.Projects.Count(static p => p.IsArchived);
-        var archivedTooltip = archivedCount > 0 ? $"Archived Projects ({archivedCount})" : "Archived Projects";
+        var archivedTooltip = archivedCount > 0 ? $"Projets archivés ({archivedCount})" : "Projets archivés";
         railBottomStack.Children.Add(BuildNavRailButton(
             icon: Ui.StrokeIcon(ArchiveIconPath, 16),
             tooltip: archivedTooltip,
@@ -257,7 +281,7 @@ internal sealed partial class MainWindow
 
         railBottomStack.Children.Add(BuildNavRailButton(
             icon: Ui.StrokeIcon(SettingsGearPath, 16),
-            tooltip: "Settings",
+            tooltip: "Réglages",
             isActive: activeView == WorkspaceViewKind.Settings,
             onClick: () => SwitchView(WorkspaceViewKind.Settings)));
     }
@@ -422,13 +446,14 @@ internal sealed partial class MainWindow
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(8, 7, 8, 8)
         };
+        sidebarHeaderBorder = headerContainer;
         headerContainer.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
         DockPanel.SetDock(headerContainer, Dock.Top);
 
         var stack = new StackPanel();
 
         var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
-        var toggleBtn = Ui.FlatButton(Ui.StrokeIcon(SidebarTogglePath, 15), ToggleSidebar, "Collapse sidebar (Ctrl+Shift+B)");
+        var toggleBtn = Ui.FlatButton(Ui.StrokeIcon(SidebarTogglePath, 15), ToggleSidebar, "Replier la barre latérale (Ctrl+Shift+B)");
         toggleBtn.Padding = new Thickness(5, 3, 5, 3);
         toggleBtn.MinHeight = 26;
         toggleBtn.Margin = new Thickness(0, 0, 6, 0);
@@ -437,16 +462,29 @@ internal sealed partial class MainWindow
         topRow.Children.Add(activeMachineTitleLabel);
         stack.Children.Add(topRow);
 
-        var newButton = Ui.Button("+ New", () => { }, "Create in active machine");
+        var newButton = Ui.Button("+ Nouveau", () => { }, "Créer dans la machine active");
         newButton.HorizontalAlignment = HorizontalAlignment.Stretch;
         newButton.Click += (_, _) =>
         {
-            Ui.Menu(
-                newButton,
-                Ui.Item("Space…", () => NewSpaceForMachine(state.ActiveConnectionId, state.ActiveDistribution)),
-                Ui.Item("New Project…", () => _ = AddProject(null, create: true)),
-                Ui.Item("Existing Folder…", () => _ = AddProject(null, create: false)),
-                Ui.Item("Terminal", () => _ = ChooseTerminal()));
+            var menuItems = new List<object>
+            {
+                Ui.Item("Nouveau terminal (Ctrl+T)", NewHomeTerminal),
+                Ui.Item("Terminal (choisir dossier / WSL / SSH)…", () => _ = ChooseTerminal())
+            };
+            var distros = GetKnownWslDistributions();
+            if (distros.Count > 0 && state.ActiveConnectionId is null && string.IsNullOrWhiteSpace(state.ActiveDistribution))
+            {
+                foreach (var d in distros)
+                {
+                    var capturedDistro = d;
+                    menuItems.Add(Ui.Item($"Terminal WSL ({capturedDistro})", () => NewWslTerminal(capturedDistro)));
+                }
+            }
+            menuItems.Add(new Separator());
+            menuItems.Add(Ui.Item("Nouveau projet…", () => _ = AddProject(null, create: true)));
+            menuItems.Add(Ui.Item("Ouvrir un dossier existant…", () => _ = AddProject(null, create: false)));
+            menuItems.Add(Ui.Item("Nouvel espace…", () => NewSpaceForMachine(state.ActiveConnectionId, state.ActiveDistribution)));
+            Ui.Menu(newButton, [.. menuItems]);
         };
         stack.Children.Add(newButton);
 
@@ -959,7 +997,11 @@ internal sealed partial class MainWindow
         foreach (var (tabId, chatPanel) in chatables)
             liveChatMap[tabId] = chatPanel.GetLiveAgentInfo();
 
-        return SidebarAgentsAggregator.BuildEntries(state, livePaneMap, liveChatMap);
+        return SidebarAgentsAggregator.BuildEntries(
+            state,
+            livePaneMap,
+            liveChatMap,
+            ctoWorkers: BuildCtoWorkerAgentEntries());
     }
 
     internal void RenderAgentsPanel()
@@ -1114,7 +1156,7 @@ internal sealed partial class MainWindow
         mainLine.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyText);
         textStack.Children.Add(mainLine);
 
-        var subText = (entry.IsChatable ? "Chatable · " : "") + entry.State.ToStatusLabel();
+        var subText = (entry.IsCtoWorker ? "CTO · " : entry.IsChatable ? "Chatable · " : "") + entry.State.ToStatusLabel();
         var subLine = Ui.Label(subText, size: 10.5, muted: true);
         subLine.TextTrimming = TextTrimming.CharacterEllipsis;
         if (entry.State is AgentProgramState.Approval or AgentProgramState.Error)
@@ -1146,6 +1188,15 @@ internal sealed partial class MainWindow
 
     private void JumpToAgent(LiveAgentEntry entry)
     {
+        if (entry.IsCtoWorker)
+        {
+            SwitchView(WorkspaceViewKind.Cto);
+            if (entry.CtoWorkerId is Guid wid)
+                EnsureCtoPanel().InspectWorker(wid);
+            RenderAgentsPanel();
+            return;
+        }
+
         var session = state.Sessions.FirstOrDefault(s => s.Id == entry.SessionId);
         if (session is null)
             return;

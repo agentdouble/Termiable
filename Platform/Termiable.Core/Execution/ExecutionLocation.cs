@@ -41,6 +41,23 @@ public sealed class HostKindJsonConverter : JsonConverter<HostKind>
     }
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<RemoteHostPlatform>))]
+public enum RemoteHostPlatform
+{
+    Auto,
+    Posix,
+    Windows
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<WindowsShellPreference>))]
+public enum WindowsShellPreference
+{
+    Auto,
+    Pwsh,
+    PowerShell,
+    Cmd
+}
+
 public sealed record SshConnection(
     Guid Id,
     string Name,
@@ -48,8 +65,14 @@ public sealed record SshConnection(
     string User,
     int Port,
     string IdentityFile,
-    string ProjectsRoot)
+    string ProjectsRoot,
+    RemoteHostPlatform Platform = RemoteHostPlatform.Auto)
 {
+    [JsonIgnore]
+    public bool LooksLikeWindows =>
+        Platform == RemoteHostPlatform.Windows ||
+        (Platform == RemoteHostPlatform.Auto && WindowsRemoteShell.LooksLikeWindowsPath(ProjectsRoot));
+
     public string[] Arguments(bool interactive)
     {
         if (string.IsNullOrWhiteSpace(Host) || Host.StartsWith('-') ||
@@ -126,13 +149,29 @@ public sealed record ExecutionLocation(
         return baseDir + "/" + name.TrimStart('/');
     }
 
-    public ConsoleCommand Shell(IReadOnlyList<SshConnection> connections, Guid paneId, string? resumeAgent = null, string? resumeId = null)
+    public ConsoleCommand Shell(
+        IReadOnlyList<SshConnection> connections,
+        Guid paneId,
+        string? resumeAgent = null,
+        string? resumeId = null,
+        WindowsShellPreference shellPreference = WindowsShellPreference.Auto,
+        bool? remoteIsWindows = null)
     {
         if (Kind == HostKind.Ssh)
         {
+            var connection = Connection(connections);
+            var isWindowsRemote = remoteIsWindows ?? connection.LooksLikeWindows;
+            if (isWindowsRemote)
+            {
+                return new(SshExe,
+                [
+                    .. connection.Arguments(true),
+                    WindowsRemoteShell.InteractiveTerminalCommand(Directory)
+                ]);
+            }
             return new(SshExe,
             [
-                .. Connection(connections).Arguments(true),
+                .. connection.Arguments(true),
                 RemotePathExport + "exec /bin/sh \"$HOME/.local/share/termish/ssh-v1/session.sh\" " +
                 Posix.Command([paneId.ToString(), Directory])
             ]);
@@ -146,10 +185,17 @@ public sealed record ExecutionLocation(
 
         if (OperatingSystem.IsWindows())
         {
-            var powershell = Executable.Find("pwsh.exe",
-                Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
-            List<string> shellArgs = ["-NoLogo", "-NoExit"];
-            return new(powershell, shellArgs, AppChannel.ExpandHome(Directory));
+            var workDir = AppChannel.ExpandHome(Directory);
+            var winPowerShell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            var cmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+
+            return shellPreference switch
+            {
+                WindowsShellPreference.Cmd => new(cmdExe, ["/K"], workDir),
+                WindowsShellPreference.PowerShell => new(winPowerShell, ["-NoLogo", "-NoExit"], workDir),
+                WindowsShellPreference.Pwsh => new(Executable.Find("pwsh.exe", winPowerShell), ["-NoLogo", "-NoExit"], workDir),
+                _ => new(Executable.Find("pwsh.exe", winPowerShell), ["-NoLogo", "-NoExit"], workDir)
+            };
         }
 
         var userShell = ResolvePosixUserShell();
@@ -207,9 +253,8 @@ public sealed record ExecutionLocation(
     {
         if (string.IsNullOrWhiteSpace(Distribution) || Distribution.StartsWith('-') || Distribution.Contains('\0'))
             throw new InvalidOperationException("Select a WSL distribution.");
-        if (Directory != "~" && !Directory.StartsWith("~/", StringComparison.Ordinal) && !Directory.StartsWith('/'))
-            throw new InvalidOperationException("Enter an absolute Linux path.");
-        return ["--distribution", Distribution, "--cd", Directory];
+        var wslDirectory = WslPaths.ResolveWslDirectory(Directory);
+        return ["--distribution", Distribution, "--cd", wslDirectory];
     }
 }
 

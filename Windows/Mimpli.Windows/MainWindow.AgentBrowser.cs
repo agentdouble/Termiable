@@ -81,19 +81,24 @@ internal sealed partial class MainWindow
             if (skillInstaller is not null)
                 _ = skillInstaller.EnrollAsync(location);
 
+            var wslDir = WslPaths.ResolveWslDirectory(location.Directory);
             environment["WSLENV"] = BuildWslEnvironmentVar(environment.Keys);
             return command with
             {
                 Arguments =
                 [
                     "--distribution", location.Distribution!,
-                    "--cd", location.Directory,
+                    "--cd", wslDir,
                     "--exec", "/bin/sh", "-c",
                     "exec /bin/sh \"$MIMPLI_SHELL_ROOT/wsl-run.sh\""
                 ],
                 Environment = environment
             };
         }
+
+        var isCmd = Path.GetFileName(command.Executable).Equals("cmd.exe", StringComparison.OrdinalIgnoreCase);
+        if (isCmd)
+            return command with { Environment = environment };
 
         var psScriptPath = Path.Combine(shellRoot, "mimpli.ps1");
         if (File.Exists(psScriptPath))
