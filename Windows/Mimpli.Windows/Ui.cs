@@ -12,7 +12,7 @@ using Termiable.Core.Identity;
 
 namespace Mimpli.Windows;
 
-internal static class Ui
+internal static partial class Ui
 {
     internal const string KeySidebar = "Mistral.Sidebar";
     internal const string KeyCanvas = "Mistral.Canvas";
@@ -67,6 +67,7 @@ internal static class Ui
 
     internal static void InstallApplicationStyles(Application app)
     {
+        app.Resources.MergedDictionaries.Add(LoadShellStyles());
         ApplyTheme(ThemePalette.Night, app.Resources);
 
         BorderedButtonStyle = BuildButtonStyle(
@@ -86,26 +87,29 @@ internal static class Ui
             pressedBgKey: KeySelected);
 
         PrimaryButtonStyle = BuildButtonStyle(
-            normalBgKey: KeyAccent,
-            normalBorderKey: KeyAccent,
-            normalFgKey: KeyOnAccent,
+            normalBgKey: KeyText,
+            normalBorderKey: KeyText,
+            normalFgKey: KeyCanvas,
             hoverBgKey: KeySpark,
             hoverBorderKey: KeySpark,
             pressedBgKey: KeySpark,
-            bold: true);
+            bold: true,
+            hoverFgKey: KeyOnAccent);
+        // A border in the fill's own colour leaves a hairline seam in the rounded corners.
+        PrimaryButtonStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+        PrimaryButtonStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(11, 6, 11, 6)));
 
         SelectedButtonStyle = BuildButtonStyle(
             normalBgKey: KeySelected,
-            normalBorderKey: KeyAccent,
+            normalBorderKey: KeyBorder,
             normalFgKey: KeyText,
             hoverBgKey: KeySelected,
-            hoverBorderKey: KeyAccent,
-            pressedBgKey: KeySelected,
-            bold: true);
+            hoverBorderKey: KeyBorder,
+            pressedBgKey: KeySelected);
 
         DangerButtonStyle = BuildButtonStyle(
             normalBgKey: KeyCard,
-            normalBorderKey: KeyAttention,
+            normalBorderKey: KeyBorder,
             normalFgKey: KeyAttention,
             hoverBgKey: KeyHover,
             hoverBorderKey: KeyAttention,
@@ -113,13 +117,11 @@ internal static class Ui
 
         app.Resources[typeof(Button)] = BorderedButtonStyle;
         app.Resources[typeof(TextBox)] = BuildTextBoxStyle();
-        app.Resources[typeof(CheckBox)] = BuildCheckBoxStyle();
         app.Resources[typeof(ComboBoxItem)] = BuildComboBoxItemStyle();
         app.Resources[typeof(ComboBox)] = BuildComboBoxStyle();
         app.Resources[typeof(Separator)] = BuildSeparatorStyle();
         app.Resources[typeof(MenuItem)] = BuildMenuItemStyle();
         app.Resources[typeof(ContextMenu)] = BuildContextMenuStyle();
-        app.Resources[typeof(Menu)] = BuildMenuBarStyle();
         app.Resources[typeof(TabItem)] = BuildTabItemStyle();
         app.Resources[typeof(TabControl)] = BuildTabControlStyle();
         app.Resources[typeof(ListBoxItem)] = BuildListBoxItemStyle();
@@ -136,8 +138,10 @@ internal static class Ui
 
         var sidebar = Brush(palette.Sidebar);
         var canvas = Brush(palette.Canvas);
-        var selected = Brush(palette.Selected);
-        var hover = Brush(palette.Hover);
+        var opaqueSelected = Brush(palette.Selected);
+        // Translucent ink, so the same state reads equally on the sidebar, the canvas and cards.
+        var selected = Brush(palette.Text, palette.IsNight ? 0.075 : 0.055);
+        var hover = Brush(palette.Text, palette.IsNight ? 0.045 : 0.035);
         var border = Brush(palette.Border);
         var text = Brush(palette.Text);
         var muted = Brush(palette.Muted);
@@ -161,6 +165,7 @@ internal static class Ui
         resources[KeyCard] = card;
         resources[KeyInput] = input;
         resources[KeyOnAccent] = onAccent;
+        resources[KeyMessage] = Brush(palette.IsNight ? 0x222227u : 0xEFEDE6u);
 
         resources[SystemColors.WindowBrushKey] = card;
         resources[SystemColors.WindowTextBrushKey] = text;
@@ -169,9 +174,9 @@ internal static class Ui
         resources[SystemColors.MenuBrushKey] = card;
         resources[SystemColors.MenuBarBrushKey] = sidebar;
         resources[SystemColors.MenuTextBrushKey] = text;
-        resources[SystemColors.HighlightBrushKey] = selected;
+        resources[SystemColors.HighlightBrushKey] = opaqueSelected;
         resources[SystemColors.HighlightTextBrushKey] = text;
-        resources[SystemColors.InactiveSelectionHighlightBrushKey] = selected;
+        resources[SystemColors.InactiveSelectionHighlightBrushKey] = opaqueSelected;
         resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = text;
         resources[SystemColors.GrayTextBrushKey] = muted;
     }
@@ -183,7 +188,8 @@ internal static class Ui
         string hoverBgKey,
         string? hoverBorderKey,
         string pressedBgKey,
-        bool bold = false)
+        bool bold = false,
+        string? hoverFgKey = null)
     {
         var style = new Style(typeof(Button));
         style.Setters.Add(new Setter(Control.FontFamilyProperty, SansFont));
@@ -192,6 +198,7 @@ internal static class Ui
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 5, 10, 5)));
         style.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 28.0));
         style.Setters.Add(new Setter(FrameworkElement.CursorProperty, Cursors.Hand));
+        style.Setters.Add(new Setter(FrameworkElement.FocusVisualStyleProperty, ShellStyle("FocusVisual")));
         style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(normalFgKey)));
         style.Setters.Add(new Setter(Control.BackgroundProperty,
             normalBgKey is not null ? new DynamicResourceExtension(normalBgKey) : Brushes.Transparent));
@@ -220,6 +227,8 @@ internal static class Ui
         hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(hoverBgKey), "Chrome"));
         if (hoverBorderKey is not null)
             hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(hoverBorderKey), "Chrome"));
+        if (hoverFgKey is not null)
+            hoverTrigger.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(hoverFgKey)));
         template.Triggers.Add(hoverTrigger);
 
         var pressTrigger = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
@@ -241,7 +250,7 @@ internal static class Ui
         style.Setters.Add(new Setter(Control.FontSizeProperty, 12.5));
         style.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension(KeyInput)));
         style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(KeyText)));
-        style.Setters.Add(new Setter(TextBoxBase.CaretBrushProperty, new DynamicResourceExtension(KeyAccent)));
+        style.Setters.Add(new Setter(TextBoxBase.CaretBrushProperty, new DynamicResourceExtension(KeyText)));
         style.Setters.Add(new Setter(TextBoxBase.SelectionBrushProperty, new DynamicResourceExtension(KeyAccent)));
         style.Setters.Add(new Setter(TextBoxBase.SelectionOpacityProperty, 0.30));
         style.Setters.Add(new Setter(Control.BorderBrushProperty, new DynamicResourceExtension(KeyBorder)));
@@ -265,69 +274,11 @@ internal static class Ui
         template.VisualTree = border;
 
         var focusTrigger = new Trigger { Property = UIElement.IsKeyboardFocusWithinProperty, Value = true };
-        focusTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(KeyAccent), "Chrome"));
+        focusTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(KeyMuted), "Chrome"));
         template.Triggers.Add(focusTrigger);
 
         var disabledTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
         disabledTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.5, "Chrome"));
-        template.Triggers.Add(disabledTrigger);
-
-        style.Setters.Add(new Setter(Control.TemplateProperty, template));
-        return style;
-    }
-
-    private static Style BuildCheckBoxStyle()
-    {
-        var style = new Style(typeof(CheckBox));
-        style.Setters.Add(new Setter(Control.FontFamilyProperty, SansFont));
-        style.Setters.Add(new Setter(Control.FontSizeProperty, 12.5));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(KeyText)));
-        style.Setters.Add(new Setter(FrameworkElement.CursorProperty, Cursors.Hand));
-        style.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
-
-        var template = new ControlTemplate(typeof(CheckBox));
-        var panel = new FrameworkElementFactory(typeof(StackPanel));
-        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
-        panel.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-
-        var box = new FrameworkElementFactory(typeof(Border));
-        box.Name = "Box";
-        box.SetValue(FrameworkElement.WidthProperty, 16.0);
-        box.SetValue(FrameworkElement.HeightProperty, 16.0);
-        box.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
-        box.SetValue(Border.BackgroundProperty, new DynamicResourceExtension(KeyInput));
-        box.SetValue(Border.BorderBrushProperty, new DynamicResourceExtension(KeyBorder));
-        box.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        box.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-
-        var check = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
-        check.Name = "CheckMark";
-        check.SetValue(System.Windows.Shapes.Path.DataProperty, Geometry.Parse("M 3,8 L 6.5,11.5 L 13,4.5"));
-        check.SetValue(Shape.StrokeProperty, new DynamicResourceExtension(KeyOnAccent));
-        check.SetValue(Shape.StrokeThicknessProperty, 1.8);
-        check.SetValue(Shape.StrokeStartLineCapProperty, PenLineCap.Round);
-        check.SetValue(Shape.StrokeEndLineCapProperty, PenLineCap.Round);
-        check.SetValue(Shape.StrokeLineJoinProperty, PenLineJoin.Round);
-        check.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
-        box.AppendChild(check);
-
-        var content = new FrameworkElementFactory(typeof(ContentPresenter));
-        content.SetValue(FrameworkElement.MarginProperty, new Thickness(7, 0, 0, 0));
-        content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        content.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
-
-        panel.AppendChild(box);
-        panel.AppendChild(content);
-        template.VisualTree = panel;
-
-        var checkedTrigger = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
-        checkedTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(KeyAccent), "Box"));
-        checkedTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(KeyAccent), "Box"));
-        checkedTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "CheckMark"));
-        template.Triggers.Add(checkedTrigger);
-
-        var disabledTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-        disabledTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45));
         template.Triggers.Add(disabledTrigger);
 
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
@@ -434,7 +385,7 @@ internal static class Ui
         editableBox.SetValue(Control.BackgroundProperty, Brushes.Transparent);
         editableBox.SetValue(Control.BorderThicknessProperty, new Thickness(0));
         editableBox.SetValue(Control.ForegroundProperty, new DynamicResourceExtension(KeyText));
-        editableBox.SetValue(TextBoxBase.CaretBrushProperty, new DynamicResourceExtension(KeyAccent));
+        editableBox.SetValue(TextBoxBase.CaretBrushProperty, new DynamicResourceExtension(KeyText));
         editableBox.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 3, 24, 3));
         editableBox.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         editableBox.SetValue(UIElement.VisibilityProperty, Visibility.Hidden);
@@ -528,18 +479,6 @@ internal static class Ui
         return style;
     }
 
-    private static Style BuildMenuBarStyle()
-    {
-        var style = new Style(typeof(Menu));
-        style.Setters.Add(new Setter(Control.FontFamilyProperty, SansFont));
-        style.Setters.Add(new Setter(Control.FontSizeProperty, 12.5));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension(KeySidebar)));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(KeyText)));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, new DynamicResourceExtension(KeyBorder)));
-        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 0, 1)));
-        return style;
-    }
-
     private static Style BuildMenuItemStyle()
     {
         var style = new Style(typeof(MenuItem));
@@ -549,11 +488,6 @@ internal static class Ui
         style.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 5, 10, 5)));
 
-        // TopLevelHeader template (menu bar items like _File, _Terminal, _View)
-        var topHeaderTrigger = new Trigger { Property = MenuItem.RoleProperty, Value = MenuItemRole.TopLevelHeader };
-        topHeaderTrigger.Setters.Add(new Setter(Control.TemplateProperty, BuildTopLevelMenuTemplate()));
-        style.Triggers.Add(topHeaderTrigger);
-
         // SubmenuHeader template (nested submenus like Couleur des cartes)
         var subHeaderTrigger = new Trigger { Property = MenuItem.RoleProperty, Value = MenuItemRole.SubmenuHeader };
         subHeaderTrigger.Setters.Add(new Setter(Control.TemplateProperty, BuildSubmenuItemTemplate(hasSubmenu: true)));
@@ -562,57 +496,6 @@ internal static class Ui
         // Default leaf MenuItem template
         style.Setters.Add(new Setter(Control.TemplateProperty, BuildSubmenuItemTemplate(hasSubmenu: false)));
         return style;
-    }
-
-    private static ControlTemplate BuildTopLevelMenuTemplate()
-    {
-        var template = new ControlTemplate(typeof(MenuItem));
-        var grid = new FrameworkElementFactory(typeof(Grid));
-
-        var border = new FrameworkElementFactory(typeof(Border));
-        border.Name = "ItemBorder";
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
-        border.SetValue(Border.PaddingProperty, new Thickness(8, 3, 8, 3));
-        border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-
-        var header = new FrameworkElementFactory(typeof(ContentPresenter));
-        header.SetValue(ContentPresenter.ContentSourceProperty, "Header");
-        header.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
-        border.AppendChild(header);
-        grid.AppendChild(border);
-
-        var popup = new FrameworkElementFactory(typeof(Popup));
-        popup.Name = "PART_Popup";
-        popup.SetValue(Popup.PlacementProperty, PlacementMode.Bottom);
-        popup.SetValue(Popup.AllowsTransparencyProperty, true);
-        popup.SetValue(UIElement.FocusableProperty, false);
-        popup.SetBinding(Popup.IsOpenProperty, new Binding("IsSubmenuOpen") { RelativeSource = RelativeSource.TemplatedParent });
-
-        var popupBorder = new FrameworkElementFactory(typeof(Border));
-        popupBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
-        popupBorder.SetValue(Border.BackgroundProperty, new DynamicResourceExtension(KeyCard));
-        popupBorder.SetValue(Border.BorderBrushProperty, new DynamicResourceExtension(KeyBorder));
-        popupBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        popupBorder.SetValue(Border.PaddingProperty, new Thickness(4));
-
-        var itemsHost = new FrameworkElementFactory(typeof(StackPanel));
-        itemsHost.SetValue(Panel.IsItemsHostProperty, true);
-        itemsHost.SetValue(KeyboardNavigation.DirectionalNavigationProperty, KeyboardNavigationMode.Cycle);
-        popupBorder.AppendChild(itemsHost);
-        popup.AppendChild(popupBorder);
-        grid.AppendChild(popup);
-
-        template.VisualTree = grid;
-
-        var highlight = new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true };
-        highlight.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(KeyHover), "ItemBorder"));
-        template.Triggers.Add(highlight);
-
-        var open = new Trigger { Property = MenuItem.IsSubmenuOpenProperty, Value = true };
-        open.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(KeySelected), "ItemBorder"));
-        template.Triggers.Add(open);
-
-        return template;
     }
 
     private static ControlTemplate BuildSubmenuItemTemplate(bool hasSubmenu)
@@ -641,10 +524,9 @@ internal static class Ui
         checkMark.Name = "CheckGlyph";
         checkMark.SetValue(TextBlock.TextProperty, "✓");
         checkMark.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
-        checkMark.SetValue(TextBlock.ForegroundProperty, new DynamicResourceExtension(KeyAccent));
+        checkMark.SetValue(TextBlock.ForegroundProperty, new DynamicResourceExtension(KeyText));
         checkMark.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         checkMark.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
-        Grid.SetColumn(new UIElement(), 0);
         checkMark.SetValue(Grid.ColumnProperty, 0);
         row.AppendChild(checkMark);
 
@@ -965,7 +847,7 @@ internal static class Ui
         if (fill is not null)
             path.Fill = fill;
         else
-            path.SetResourceReference(Shape.FillProperty, KeyText);
+            FollowForeground(path, Shape.FillProperty);
 
         return new Viewbox
         {
@@ -989,7 +871,7 @@ internal static class Ui
         if (stroke is not null)
             path.Stroke = stroke;
         else
-            path.SetResourceReference(Shape.StrokeProperty, KeyText);
+            FollowForeground(path, Shape.StrokeProperty);
 
         var canvas = new Grid { Width = 24, Height = 24 };
         canvas.Children.Add(path);
@@ -1062,6 +944,7 @@ internal static class Ui
         };
         win.SetResourceReference(Control.BackgroundProperty, KeyCanvas);
         win.SetResourceReference(Control.ForegroundProperty, KeyText);
+        ThemeTitleBar(win);
         return win;
     }
 
@@ -1084,6 +967,7 @@ internal static class Ui
         };
         win.SetResourceReference(Control.BackgroundProperty, KeyCanvas);
         win.SetResourceReference(Control.ForegroundProperty, KeyText);
+        ThemeTitleBar(win);
         return win;
     }
 
@@ -1129,7 +1013,7 @@ internal static class Ui
         return dialog.ShowDialog() == true ? text.Text.Trim() : null;
     }
 
-    internal static bool Confirm(Window? owner, string title, string message, string confirmLabel = "Confirm", bool destructive = false)
+    internal static bool Confirm(Window? owner, string title, string message, string confirmLabel = "Confirmer", bool destructive = false)
     {
         var panel = new StackPanel { Margin = new Thickness(16) };
         var body = Label(message, size: 13);
@@ -1143,7 +1027,7 @@ internal static class Ui
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        var cancel = Button("Cancel", () => dialog.DialogResult = false);
+        var cancel = Button("Annuler", () => dialog.DialogResult = false);
         cancel.IsCancel = true;
         var ok = destructive
             ? DangerButton(confirmLabel, () => dialog.DialogResult = true)
@@ -1162,7 +1046,7 @@ internal static class Ui
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        var cancel = Button("Cancel", () => dialog.DialogResult = false);
+        var cancel = Button("Annuler", () => dialog.DialogResult = false);
         cancel.IsCancel = true;
         var ok = PrimaryButton(label, () =>
         {

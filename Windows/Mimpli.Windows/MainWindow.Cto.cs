@@ -16,6 +16,21 @@ internal sealed partial class MainWindow
     private CtoWorkerManager? ctoWorkerManager;
     private CtoPanel? ctoPanel;
     private CtoSidebarPanel? ctoSidebarPanel;
+    private CtoScope? ctoScope;
+
+    private CtoScope EnsureCtoScope()
+    {
+        if (ctoScope is not null)
+            return ctoScope;
+        ctoScope = new CtoScope(this, state);
+        ctoScope.Changed += () =>
+        {
+            ctoSidebarPanel?.Refresh();
+            ctoPanel?.RefreshScope();
+            QueueSave();
+        };
+        return ctoScope;
+    }
 
     private CtoWorkerManager EnsureCtoWorkerManager()
     {
@@ -64,9 +79,11 @@ internal sealed partial class MainWindow
             workspace: state,
             workerManager: EnsureCtoWorkerManager(),
             chatableStore: chatableStore,
+            scope: EnsureCtoScope(),
             getTargets: BuildEnabledCtoTargets,
             getWslDistributions: GetKnownWslDistributions,
             getExtraEnv: BuildCtoExtraEnvironment,
+            machineColor: MachineColor,
             queueSave: QueueSave,
             openLink: OpenCtoProofLink);
     }
@@ -74,10 +91,10 @@ internal sealed partial class MainWindow
     private CtoSidebarPanel EnsureCtoSidebarPanel()
     {
         return ctoSidebarPanel ??= new CtoSidebarPanel(
-            owner: this,
             workspace: state,
+            scope: EnsureCtoScope(),
             getWslDistributions: GetKnownWslDistributions,
-            onScopeChanged: () => ctoPanel?.RefreshScope(),
+            machineColor: MachineColor,
             queueSave: QueueSave);
     }
 
@@ -152,7 +169,7 @@ internal sealed partial class MainWindow
                 PaneId: null,
                 ChatableTabId: null,
                 ProjectId: worker.TargetId,
-                ProjectName: string.IsNullOrWhiteSpace(worker.MachineName) ? "CTO" : $"CTO · {worker.MachineName}",
+                ProjectName: worker.MachineName ?? worker.Distribution ?? "",
                 ConversationTitle: worker.Name,
                 ConnectionId: worker.ConnectionId,
                 Distribution: worker.Distribution,

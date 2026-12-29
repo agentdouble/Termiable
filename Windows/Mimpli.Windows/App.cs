@@ -16,7 +16,7 @@ internal static class App
             return Terminal.TerminalSelfTest.Run();
 
         if (arguments.Length >= 2 && arguments[0] == "--capture-preview")
-            return Terminal.TerminalSelfTest.CaptureWindowPreviews(arguments[1]);
+            return WindowPreviews.Capture(arguments[1]);
 
         var directory = arguments.Length >= 2 && arguments[0] == "--data"
             ? Path.GetFullPath(arguments[1])

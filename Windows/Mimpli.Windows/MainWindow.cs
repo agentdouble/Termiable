@@ -26,63 +26,47 @@ internal sealed partial class MainWindow : Window
     private readonly DispatcherTimer saving;
     private readonly DispatcherTimer agentsClock;
 
-    // 3-Column Mistral Layout Elements
+    // Rail, sidebar and page
     private readonly Grid frame = new();
-    private readonly StackPanel railTopStack = new() { Margin = new Thickness(0, 8, 0, 4) };
+    private readonly StackPanel railTopStack = new() { Margin = new Thickness(0, 7, 0, 4) };
     private readonly StackPanel railBottomStack = new() { Margin = new Thickness(0, 4, 0, 8) };
     private readonly Border sidebarColumnBorder = new() { BorderThickness = new Thickness(0, 0, 1, 0) };
     private readonly ContentControl sidebarPrimaryHost = new();
     private readonly GridSplitter sidebarResizeSplitter = new()
     {
-        Width = 4,
-        HorizontalAlignment = HorizontalAlignment.Stretch,
+        Width = 5,
+        HorizontalAlignment = HorizontalAlignment.Right,
         VerticalAlignment = VerticalAlignment.Stretch,
         Background = Brushes.Transparent,
         ShowsPreview = true,
         ResizeDirection = GridResizeDirection.Columns,
-        ResizeBehavior = GridResizeBehavior.PreviousAndNext
+        ResizeBehavior = GridResizeBehavior.CurrentAndNext
     };
-    private Border? sidebarHeaderBorder;
+    private Border? sidebarHeader;
+    private readonly ContentControl sidebarNewIcon = new() { Focusable = false, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid sidebarLayoutGrid = new();
-    private readonly TextBlock activeMachineTitleLabel = new()
-    {
-        FontFamily = Ui.MonoFont,
-        FontSize = 11.5,
-        FontWeight = FontWeights.Bold,
-        VerticalAlignment = VerticalAlignment.Center,
-        TextTrimming = TextTrimming.CharacterEllipsis
-    };
     private readonly TreeView sidebar = new()
     {
-        BorderThickness = new Thickness(0),
-        Background = Brushes.Transparent,
-        Padding = new Thickness(6, 4, 6, 8)
+        Style = Ui.ShellStyle("SidebarTree"),
+        Padding = new Thickness(0, 2, 0, 8)
     };
     private readonly GridSplitter agentsSplitter = new()
     {
         Height = 5,
         HorizontalAlignment = HorizontalAlignment.Stretch,
-        VerticalAlignment = VerticalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Top,
         Background = Brushes.Transparent,
         ShowsPreview = true,
         ResizeDirection = GridResizeDirection.Rows,
-        ResizeBehavior = GridResizeBehavior.PreviousAndNext
+        ResizeBehavior = GridResizeBehavior.PreviousAndCurrent
     };
     private readonly Border agentsPanelBorder = new() { BorderThickness = new Thickness(0, 1, 0, 0) };
-    private readonly TextBlock agentsCountBadge = new()
-    {
-        FontFamily = Ui.MonoFont,
-        FontSize = 11,
-        FontWeight = FontWeights.SemiBold,
-        VerticalAlignment = VerticalAlignment.Center
-    };
-    private Button? agentsSortButton;
     private readonly ScrollViewer agentsListScroll = new()
     {
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
     };
-    private readonly StackPanel agentsListStack = new() { Margin = new Thickness(6, 2, 6, 6) };
+    private readonly StackPanel agentsListStack = new() { Margin = new Thickness(6, 0, 6, 6) };
 
     private readonly ContentControl body = new();
     private readonly Border feedbackBorder = new()
@@ -279,171 +263,148 @@ internal sealed partial class MainWindow : Window
         SetResourceReference(BackgroundProperty, Ui.KeyCanvas);
         SetResourceReference(ForegroundProperty, Ui.KeyText);
         FontFamily = Ui.SansFont;
+        UseLayoutRounding = true;
+        InstallWindowChrome();
 
-        var outer = new DockPanel();
-
-        // Top Menu Bar
-        var menu = new Menu { Padding = new Thickness(6, 3, 6, 3) };
-        DockPanel.SetDock(menu, Dock.Top);
-        outer.Children.Add(menu);
-
-        var file = new MenuItem { Header = "_Fichier" };
-        file.Items.Add(Ui.Item("Nouveau terminal", NewHomeTerminal, "Ctrl+T"));
-        file.Items.Add(Ui.Item("Nouveau terminal (projet)", NewTerminal, "Ctrl+Shift+N"));
-        file.Items.Add(Ui.Item("Nouveau Chatable", () =>
-        {
-            if (active is { } s)
-            {
-                SwitchView(WorkspaceViewKind.Projects);
-                OpenChatable(s, null);
-            }
-        }));
-        file.Items.Add(Ui.Item("Nouvelle fenêtre terminal", OpenStandalone, "Ctrl+Alt+N"));
-        file.Items.Add(new Separator());
-        file.Items.Add(Ui.Item("Nouveau projet…", () => _ = AddProject(null, create: true)));
-        file.Items.Add(Ui.Item("Ouvrir un dossier…", () => _ = AddProject(null, create: false)));
-        file.Items.Add(Ui.Item("Nouvel espace…", () => NewSpaceForMachine(state.ActiveConnectionId, state.ActiveDistribution)));
-        file.Items.Add(new Separator());
-        file.Items.Add(Ui.Item("Quitter", Close));
-        menu.Items.Add(file);
-
-        var terminal = new MenuItem { Header = "_Terminal" };
-        terminal.Items.Add(Ui.Item("Nouvel onglet", AddTerminalTab, "Ctrl+Shift+T"));
-        terminal.Items.Add(Ui.Item("Diviser à droite", () => Split(false), "Ctrl+Shift+D"));
-        terminal.Items.Add(Ui.Item("Diviser en bas", () => Split(true), "Ctrl+Alt+D"));
-        terminal.Items.Add(Ui.Item("Fermer le panneau", () => _ = ClosePane(), "Ctrl+Shift+K"));
-        terminal.Items.Add(Ui.Item("Fermer l’onglet", () => _ = CloseTab(), "Ctrl+W"));
-        terminal.Items.Add(new Separator());
-        terminal.Items.Add(Ui.Item("Redémarrer le panneau", RestartPane));
-        terminal.Items.Add(Ui.Item("Copier", () => ActivePane()?.Copy(), "Ctrl+Shift+C"));
-        terminal.Items.Add(Ui.Item("Coller", () => ActivePane()?.Paste(), "Ctrl+Shift+V"));
-        menu.Items.Add(terminal);
-
-        var view = new MenuItem { Header = "_Affichage" };
-        view.Items.Add(Ui.Item("Afficher/masquer la barre latérale", ToggleSidebar, "Ctrl+Shift+B"));
-        view.Items.Add(new Separator());
-        view.Items.Add(Ui.Item("Projets", () => SwitchView(WorkspaceViewKind.Projects)));
-        view.Items.Add(Ui.Item("CTO", () => SwitchView(WorkspaceViewKind.Cto)));
-        view.Items.Add(Ui.Item("Projets archivés", () => SwitchView(WorkspaceViewKind.ArchivedProjects)));
-        view.Items.Add(Ui.Item("Réglages", () => SwitchView(WorkspaceViewKind.Settings)));
-        menu.Items.Add(view);
-
-        // Bottom Feedback Bar
-        feedbackBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
-        feedbackBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
-        feedback.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
-        var fbDock = new DockPanel();
-        var closeFb = Ui.FlatButton("✕", () => Report(null), "Dismiss");
-        closeFb.Padding = new Thickness(6, 1, 6, 1);
-        closeFb.MinHeight = 20;
-        DockPanel.SetDock(closeFb, Dock.Right);
-        fbDock.Children.Add(closeFb);
-        fbDock.Children.Add(feedback);
-        feedbackBorder.Child = fbDock;
-        DockPanel.SetDock(feedbackBorder, Dock.Bottom);
-        outer.Children.Add(feedbackBorder);
-
-        // 3-Column Frame: [Col 0: 48px Rail] [Col 1: Resizable Sidebar + Agents] [Col 2: 4px Splitter] [Col 3: * Canvas]
-        var initialSidebarWidth = Math.Clamp(state.Preferences.SidebarWidth, 150, 380);
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(initialSidebarWidth), MinWidth = 0, MaxWidth = 420 });
-        frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        frame.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 420 });
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 390 });
+        frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(BandHeight) });
+        frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Column 0: Fixed 48px Workspace Rail (always visible even when sidebar is collapsed)
-        var railBorder = new Border
-        {
-            Width = 48,
-            BorderThickness = new Thickness(0, 0, 1, 0)
-        };
-        railBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
-        railBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+        var band = BuildTopBand();
+        Grid.SetColumnSpan(band, 2);
+        frame.Children.Add(band);
 
-        var railDock = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(railBottomStack, Dock.Bottom);
-        railDock.Children.Add(railBottomStack);
-        var railTopScroll = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = railTopStack
-        };
-        railDock.Children.Add(railTopScroll);
-        railBorder.Child = railDock;
-        Grid.SetColumn(railBorder, 0);
-        frame.Children.Add(railBorder);
+        var rail = BuildRailColumn();
+        Grid.SetRow(rail, 1);
+        frame.Children.Add(rail);
 
-        // Column 1: Collapsible 252px Machine-Scoped Sidebar + Draggable Splitter + Running Agents Panel
-        sidebarColumnBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
-        sidebarColumnBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
-
-        var sidebarOuterDock = new DockPanel();
-        sidebarOuterDock.Children.Add(BuildSidebarColumnHeader());
-
-        sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 80 });
-        sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(0) });
-        sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34) });
-
-        sidebarPrimaryHost.Content = sidebar;
-        Grid.SetRow(sidebarPrimaryHost, 0);
-        sidebarLayoutGrid.Children.Add(sidebarPrimaryHost);
-
-        agentsSplitter.DragCompleted += (_, _) =>
-        {
-            var newHeight = sidebarLayoutGrid.RowDefinitions[2].ActualHeight;
-            if (newHeight >= 72)
-            {
-                state.Preferences.SidebarAgentsHeight = Math.Clamp(newHeight, 90, 520);
-                QueueSave();
-            }
-        };
-        Grid.SetRow(agentsSplitter, 1);
-        sidebarLayoutGrid.Children.Add(agentsSplitter);
-
-        BuildAgentsPanel();
-        Grid.SetRow(agentsPanelBorder, 2);
-        sidebarLayoutGrid.Children.Add(agentsPanelBorder);
-
-        sidebarOuterDock.Children.Add(sidebarLayoutGrid);
-        sidebarColumnBorder.Child = sidebarOuterDock;
+        BuildSidebarColumn();
+        Grid.SetRow(sidebarColumnBorder, 1);
         Grid.SetColumn(sidebarColumnBorder, 1);
         frame.Children.Add(sidebarColumnBorder);
 
-        sidebarResizeSplitter.DragCompleted += (_, _) =>
-        {
-            if (state.Preferences.HideSidebar) return;
-            var w = Math.Clamp(frame.ColumnDefinitions[1].ActualWidth, 150, 380);
-            state.Preferences.SidebarWidth = w;
-            frame.ColumnDefinitions[1].Width = new GridLength(w);
-            QueueSave();
-        };
-        Grid.SetColumn(sidebarResizeSplitter, 2);
-        frame.Children.Add(sidebarResizeSplitter);
-
-        // Column 3: Main Canvas + Hidden WebView2 Parking Surface
-        Grid.SetColumn(parking, 3);
+        // Hidden browsers wait behind the page, so WebView2 keeps its window.
+        Grid.SetColumn(parking, 2);
+        Grid.SetRowSpan(parking, 2);
         Panel.SetZIndex(parking, -1);
         KeyboardNavigation.SetTabNavigation(parking, KeyboardNavigationMode.None);
         frame.Children.Add(parking);
 
-        var mainSurface = new Border { Padding = new Thickness(0), Child = body };
-        mainSurface.SetResourceReference(Border.BackgroundProperty, Ui.KeyCanvas);
-        Grid.SetColumn(mainSurface, 3);
-        frame.Children.Add(mainSurface);
+        var page = new Border { Child = body };
+        page.SetResourceReference(Border.BackgroundProperty, Ui.KeyCanvas);
+        Grid.SetColumn(page, 2);
+        Grid.SetRowSpan(page, 2);
+        frame.Children.Add(page);
 
-        outer.Children.Add(frame);
-        Content = outer;
+        sidebarResizeSplitter.DragCompleted += (_, _) =>
+        {
+            if (state.Preferences.HideSidebar) return;
+            state.Preferences.SidebarWidth = Math.Clamp(frame.ColumnDefinitions[1].ActualWidth, 150, 380);
+            ApplySidebarWidth();
+            QueueSave();
+        };
+        Grid.SetColumn(sidebarResizeSplitter, 1);
+        Grid.SetRow(sidebarResizeSplitter, 1);
+        frame.Children.Add(sidebarResizeSplitter);
 
-        BuildUsageRings();
+        var caption = BuildCaptionButtons();
+        Grid.SetColumn(caption, 2);
+        Panel.SetZIndex(caption, 10);
+        frame.Children.Add(caption);
+
+        chromeRoot.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        chromeRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        chromeRoot.Children.Add(frame);
+        BuildFeedbackBar();
+        Grid.SetRow(feedbackBorder, 1);
+        chromeRoot.Children.Add(feedbackBorder);
+        Content = chromeRoot;
+
+        BuildUsageMeters();
 
         sidebar.SelectedItemChanged += (_, e) =>
         {
             if (!updatingSidebar && (e.NewValue as TreeViewItem)?.Tag is SessionState session)
-            {
-                SwitchView(WorkspaceViewKind.Projects);
                 SelectSession(session, updateSidebar: false);
-            }
         };
+    }
+
+    private void BuildFeedbackBar()
+    {
+        feedbackBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
+        feedbackBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+        feedback.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
+        feedback.VerticalAlignment = VerticalAlignment.Center;
+        var row = new DockPanel();
+        var close = Ui.IconButton(Icons.Close, () => Report(null), "Masquer", iconSize: 11, size: 22);
+        DockPanel.SetDock(close, Dock.Right);
+        row.Children.Add(close);
+        row.Children.Add(feedback);
+        feedbackBorder.Child = row;
+    }
+
+    private Border BuildRailColumn()
+    {
+        var rail = new Border { BorderThickness = new Thickness(0, 0, 1, 0) };
+        rail.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
+        rail.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+
+        var column = new DockPanel();
+        DockPanel.SetDock(railBottomStack, Dock.Bottom);
+        column.Children.Add(railBottomStack);
+        column.Children.Add(new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false,
+            Content = railTopStack
+        });
+        rail.Child = column;
+        return rail;
+    }
+
+    private void BuildSidebarColumn()
+    {
+        sidebarColumnBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
+        sidebarColumnBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
+
+        var column = new DockPanel();
+        column.Children.Add(BuildSidebarColumnHeader());
+
+        sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 80 });
+        sidebarLayoutGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(AgentsHeaderHeight + 1) });
+        sidebarPrimaryHost.Content = sidebar;
+        sidebarPrimaryHost.Focusable = false;
+        sidebarLayoutGrid.Children.Add(sidebarPrimaryHost);
+
+        BuildAgentsPanel();
+        Grid.SetRow(agentsPanelBorder, 1);
+        sidebarLayoutGrid.Children.Add(agentsPanelBorder);
+
+        agentsSplitter.DragCompleted += (_, _) =>
+        {
+            state.Preferences.SidebarAgentsHeight = Math.Clamp(sidebarLayoutGrid.RowDefinitions[1].ActualHeight, 90, 520);
+            RenderAgentsPanel();
+            QueueSave();
+        };
+        Grid.SetRow(agentsSplitter, 1);
+        sidebarLayoutGrid.Children.Add(agentsSplitter);
+
+        column.Children.Add(sidebarLayoutGrid);
+        sidebarColumnBorder.Child = column;
+    }
+
+    private void ApplySidebarWidth()
+    {
+        var hidden = state.Preferences.HideSidebar;
+        frame.ColumnDefinitions[1].Width = new GridLength(hidden ? 0 : Math.Clamp(state.Preferences.SidebarWidth, 150, 380));
+        sidebarColumnBorder.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
+        sidebarResizeSplitter.Visibility = sidebarColumnBorder.Visibility;
+        if (appMenuButton is not null)
+            appMenuButton.Visibility = sidebarColumnBorder.Visibility;
+        RenderBandTitle();
     }
 
     internal void SwitchView(WorkspaceViewKind nextView, int? settingsTabIndex = null)
@@ -488,29 +449,27 @@ internal sealed partial class MainWindow : Window
 
     private void UpdateSidebarModeForView()
     {
+        if (sidebarHeader is not null)
+            sidebarHeader.Visibility = activeView == WorkspaceViewKind.Cto ? Visibility.Collapsed : Visibility.Visible;
         if (activeView == WorkspaceViewKind.Cto)
         {
-            if (sidebarHeaderBorder is not null)
-                sidebarHeaderBorder.Visibility = Visibility.Collapsed;
             var ctoSide = EnsureCtoSidebarPanel();
             ctoSide.Refresh();
             sidebarPrimaryHost.Content = ctoSide.View;
         }
         else
         {
-            if (sidebarHeaderBorder is not null)
-                sidebarHeaderBorder.Visibility = activeView == WorkspaceViewKind.Projects
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
             sidebarPrimaryHost.Content = sidebar;
         }
+        MarkCurrentSession();
     }
 
     private ArchivedProjectsPanel EnsureArchivedProjectsPanel() =>
         archivedProjectsPanel ??= new ArchivedProjectsPanel(
             workspace: state,
             onRestore: RestoreArchivedProject,
-            onRemove: project => RemoveProject(project, confirm: true));
+            onRemove: project => RemoveProject(project, confirm: true),
+            machineColor: MachineColor);
 
     private void UpdateAppearance()
     {
@@ -518,24 +477,15 @@ internal sealed partial class MainWindow : Window
         state.Preferences.Dark = palette.IsNight;
         Ui.ApplyTheme(palette);
 
-        var treeStyle = new Style(typeof(TreeViewItem));
-        treeStyle.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(Ui.KeyText)));
-        treeStyle.Setters.Add(new Setter(Control.FontFamilyProperty, Ui.SansFont));
-        treeStyle.Setters.Add(new Setter(Control.FontSizeProperty, 12.5));
-        treeStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(3, 2, 3, 2)));
-        sidebar.ItemContainerStyle = treeStyle;
-
-        var sidebarWidth = Math.Clamp(state.Preferences.SidebarWidth, 150, 380);
-        frame.ColumnDefinitions[1].Width = new GridLength(state.Preferences.HideSidebar ? 0 : sidebarWidth);
-        frame.ColumnDefinitions[2].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 4);
-        sidebarColumnBorder.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
-        sidebarResizeSplitter.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
+        foreach (Window window in Application.Current.Windows)
+            Ui.ThemeTitleBar(window);
+        ApplySidebarWidth();
         UpdateSidebarModeForView();
 
         RenderRail();
         RenderSidebar();
         RenderAgentsPanel();
-        RefreshUsageRingVisuals();
+        RefreshUsageMeters();
 
         foreach (var pane in panes.Values)
             pane.Appearance();
@@ -558,24 +508,10 @@ internal sealed partial class MainWindow : Window
         }
     }
 
-    private void ToggleDayNightQuick()
-    {
-        var currentlyNight = Ui.Theme.IsNight;
-        state.Preferences.AppearanceMode = currentlyNight
-            ? InterfaceAppearanceMode.Day
-            : InterfaceAppearanceMode.Night;
-        UpdateAppearance();
-        QueueSave();
-    }
-
     private void ToggleSidebar()
     {
         state.Preferences.HideSidebar = !state.Preferences.HideSidebar;
-        var w = Math.Clamp(state.Preferences.SidebarWidth, 150, 380);
-        frame.ColumnDefinitions[1].Width = new GridLength(state.Preferences.HideSidebar ? 0 : w);
-        frame.ColumnDefinitions[2].Width = new GridLength(state.Preferences.HideSidebar ? 0 : 4);
-        sidebarColumnBorder.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
-        sidebarResizeSplitter.Visibility = state.Preferences.HideSidebar ? Visibility.Collapsed : Visibility.Visible;
+        ApplySidebarWidth();
         if (!state.Preferences.HideSidebar)
             RenderAgentsPanel();
         QueueSave();
@@ -587,38 +523,21 @@ internal sealed partial class MainWindow : Window
         var panel = new StackPanel
         {
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            MaxWidth = 420
+            VerticalAlignment = VerticalAlignment.Center
         };
-
-        var iconImg = new Image
-        {
-            Source = Ui.CreateAppWindowIcon(),
-            Width = 56,
-            Height = 56,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 14)
-        };
-        RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
-        panel.Children.Add(iconImg);
-
-        var heading = Ui.Label(AppChannel.Title, size: 28, bold: true);
+        var heading = Ui.Label("Aucune session", size: 18, mono: true);
+        heading.FontWeight = FontWeights.Medium;
         heading.HorizontalAlignment = HorizontalAlignment.Center;
+        heading.Margin = new Thickness(0, 0, 0, 14);
         panel.Children.Add(heading);
 
-        var machineTag = Ui.Label(ActiveMachineDisplayTitle(), size: 12, muted: true, mono: true);
-        machineTag.HorizontalAlignment = HorizontalAlignment.Center;
-        machineTag.Margin = new Thickness(0, 4, 0, 18);
-        panel.Children.Add(machineTag);
-
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        actions.Children.Add(Ui.PrimaryButton("Ouvrir un dossier…", () => _ = AddProject(null, create: false)));
-        actions.Children.Add(Ui.Button("Nouveau projet…", () => _ = AddProject(null, create: true)));
-        actions.Children.Add(Ui.Button("Nouveau terminal", NewHomeTerminal));
-        actions.Children.Add(Ui.Button("Ouvrir CTO", () => SwitchView(WorkspaceViewKind.Cto)));
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        actions.Children.Add(Ui.PrimaryButton("Nouvelle session", NewHomeTerminal));
+        actions.Children.Add(Ui.Button("Ouvrir un dossier…", () => _ = AddProject(null, create: false)));
         panel.Children.Add(actions);
 
         body.Content = panel;
+        MarkCurrentSession();
     }
 
     private void SelectSession(SessionState session, bool updateSidebar = true, Guid? paneId = null, Guid? dockTabId = null)
@@ -632,6 +551,7 @@ internal sealed partial class MainWindow : Window
         if (activeView != WorkspaceViewKind.Projects)
         {
             activeView = WorkspaceViewKind.Projects;
+            UpdateSidebarModeForView();
             RenderRail();
         }
 
@@ -666,6 +586,8 @@ internal sealed partial class MainWindow : Window
         RenderSession();
         if (updateSidebar && sidebarRows.TryGetValue(session.Id, out var row))
             row.IsSelected = true;
+        MarkCurrentSession();
+        RenderAgentsPanel();
 
         if (session.FocusedDockTab == session.ActiveTab.Id)
             ActivateWhenReady(Pane(session, session.ActiveTab, session.ActiveTab.ActivePane));
@@ -706,7 +628,7 @@ internal sealed partial class MainWindow : Window
             return;
         if (controlBusy || changing.Count > 0)
         {
-            Report($"{AppChannel.Title} is finishing a workspace operation.");
+            Report($"{AppChannel.Title} termine une opération en cours.");
             return;
         }
 
@@ -731,7 +653,7 @@ internal sealed partial class MainWindow : Window
         {
             if (MessageBox.Show(
                     this,
-                    error.Message + "\n\nClose without saving?",
+                    error.Message + "\n\nFermer sans enregistrer ?",
                     Title,
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning) != MessageBoxResult.Yes)

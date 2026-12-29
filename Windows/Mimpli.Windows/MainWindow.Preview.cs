@@ -1,0 +1,57 @@
+using Termiable.Core.Chatable;
+using Termiable.Core.Cto;
+using Termiable.Core.Identity;
+using Termiable.Core.Workspace;
+
+namespace Mimpli.Windows;
+
+/// <summary>Entry points used by <c>--capture-preview</c> to drive the real window.</summary>
+internal sealed partial class MainWindow
+{
+    internal void PreviewAppearance(InterfaceAppearanceMode mode)
+    {
+        state.Preferences.AppearanceMode = mode;
+        UpdateAppearance();
+    }
+
+    internal void PreviewToggleSidebar() => ToggleSidebar();
+
+    internal void PreviewMachine(Guid? connectionId, string? distribution) => SelectMachine(connectionId, distribution);
+
+    internal void PreviewSession(Guid sessionId)
+    {
+        if (state.Sessions.FirstOrDefault(session => session.Id == sessionId) is { } session)
+            SelectSession(session);
+    }
+
+    internal void PreviewTerminalInput(string text)
+    {
+        foreach (var pane in panes.Values)
+            pane.Send(text);
+    }
+
+    /// <summary>The panel reads its conversation once, when it opens: write it, then open a new panel.</summary>
+    internal void PreviewCtoConversation(IEnumerable<ChatableMessage> messages)
+    {
+        var transcript = chatableStore.LoadTranscript(state.Cto.TabId);
+        transcript.Messages = [.. messages];
+        chatableStore.SaveTranscript(state.Cto.TabId, transcript);
+        ctoPanel?.Dispose();
+        ctoPanel = null;
+        SwitchView(WorkspaceViewKind.Cto);
+    }
+
+    /// <summary>Loading a profile cancels its running workers: put one back at work for the picture.</summary>
+    internal void PreviewRunningWorker(string name, string activity)
+    {
+        foreach (var worker in state.Cto.Workers.Where(worker => worker.Name == name))
+        {
+            worker.Status = CtoWorkerStatus.Running;
+            worker.LastError = null;
+            worker.LiveActivity = activity;
+        }
+        ctoPanel?.RefreshWorkersUi();
+        ctoSidebarPanel?.Refresh();
+        RenderAgentsPanel();
+    }
+}

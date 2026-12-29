@@ -22,6 +22,17 @@ La compilation croisée complète (.NET 10 WPF `win-x64` / `win-arm64` + `Termia
 dotnet build Windows/Mimpli.Windows/Mimpli.Windows.csproj -c Release -r win-x64
 ```
 
+## Captures de l’interface
+
+Après un changement visuel, produire les captures puis les regarder en Nuit et en Jour. La commande ouvre la vraie fenêtre sur un profil jetable et fonctionne aussi depuis une session SSH.
+
+```powershell
+$app = 'dist\windows\win-x64\Mimpli.exe'
+Start-Process $app -ArgumentList '--capture-preview', "$env:TEMP\termiable-captures" -Wait
+```
+
+Elle couvre les terminaux (barre latérale ouverte et repliée), une machine WSL, le CTO vide et en conversation, et les réglages. Elle ne montre ni les ombres ni le cadre natif de la fenêtre. Ne commiter aucune image.
+
 ## Couverture de la suite automatique (`Mimpli.Smoke`)
 
 Le parcours `-DesktopSmoke` démarre une instance isolée (`--data`) et valide de bout en bout :
@@ -35,8 +46,8 @@ Le parcours `-DesktopSmoke` démarre une instance isolée (`--data`) et valide d
 
 ## Parcours interactifs à contrôler sur Windows 11
 
-- **Design System Mistral & Thème `System` / `Day` / `Night`** : basculer le thème Windows sombre/clair en mode `System`, puis utiliser le bouton Soleil/Lune du rail gauche ; vérifier que la barre latérale, les onglets, les terminaux (Mode 2031), l’explorateur de fichiers, Git Diff et Chatable basculent immédiatement avec un contraste net.
-- ** Architecture à 3 colonnes & Rail Machines (`48px`)** : basculer entre `Windows`, les distributions WSL détectées et les machines SSH dans le rail gauche ; replier la barre latérale (`Ctrl+Shift+B`) en vérifiant que le rail `48px` reste accessible ; contrôler les 3 anneaux circulaires de quota (`Codex`, `Claude`, `AGY`) et leurs popups de fenêtres de réinitialisation, ainsi que le panneau persistant **Agents** en bas de la colonne projets (tri par état / activité récente et navigation `Ctrl+1..9`).
+- **Design System Mistral & Thème `System` / `Day` / `Night`** : basculer le thème Windows sombre/clair en mode `System`, puis choisir **Apparence** dans le menu `⋯` de la barre du haut ; vérifier que la barre latérale, les onglets, les terminaux (Mode 2031), l’explorateur de fichiers, Git Diff et Chatable basculent immédiatement avec un contraste net.
+- **Fenêtre et rail (`48px`)** : déplacer, agrandir (y compris par ancrage au survol du bouton) et réduire la fenêtre depuis la barre du haut ; vérifier l’ordre du rail (CTO, Ce PC, WSL, SSH) ; basculer entre `Ce PC`, les distributions WSL détectées et les machines SSH dans le rail gauche ; replier la barre latérale (`Ctrl+Shift+B`) en vérifiant que le rail `48px` reste accessible ; contrôler les 3 jauges de quota (`Codex`, `Claude`, `AGY`) et leurs popups de fenêtres de réinitialisation, ainsi que le panneau persistant **Agents** en bas de la colonne projets (tri par état / activité récente et navigation `Ctrl+1..9`).
 - **Terminal & Protocoles avancés** : tester les polices italiques, soulignements (`Single`, `Double`, `Curly`, `Dotted`, `Dashed`), tracés vectoriels `U+2500..U+259F`, protocole clavier Kitty (`CSI u`), `modifyOtherKeys`, `Alt+Entrée` / `Alt+Retour arrière` / `Alt+Échap`, clavier AZERTY (`AltGr`), `OSC 52` (presse-papiers), `OSC 7503` (`cta` ouvrant Chatable), reprise automatique des conversations **Codex, Claude Code et AGY**, héritage du CWD lors d’un split, reconnexion automatique SSH après coupure/veille, et actions du menu contextuel (`Open in Explorer`, `Create Project from Folder`, y compris dans une fenêtre terminal détachée).
 - **Les 5 types d’onglets de session (`+`)** :
   - **Terminal** : splits horizontaux/verticaux, glisser-déposer d’onglets entre groupes du dock.
@@ -44,4 +55,4 @@ Le parcours `-DesktopSmoke` démarre une instance isolée (`--data`) et valide d
   - **Chrome (WebView2)** : bouton `🔑` Password for Agents, bannière d’approbation de redirection cross-origin, popups interceptées sans perte de focus terminal et fermeture automatique des onglets appartenant à un agent lorsque son panneau terminal est fermé.
   - **File Explorer** : coloration syntaxique nette sans double rendu, récupération automatique des brouillons non sauvegardés (`ExplorerRecovery`), aperçu PDF/images et `Reveal in Explorer`.
   - **Git Diff** : modes `Unified` et `Split` (défilement vertical synchronisé), filtres `All` / `Unstaged` / `Staged`, compteurs `+add / -del`, navigation entre hunks (`Alt+Haut` / `Alt+Bas`), recherche `Ctrl+F`, `Stage` / `Unstage` / `Discard` / corbeille sur Windows, WSL et SSH.
-- **Projets archivés** : vérifier l’archivage et la restauration depuis **Archived Projects**.
+- **Projets archivés** : vérifier l’archivage et la restauration depuis **Projets archivés**.

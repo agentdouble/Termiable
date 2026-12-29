@@ -4,8 +4,6 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Termiable.Core.Chatable;
-using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Terminal;
@@ -210,7 +208,7 @@ internal static class TerminalSelfTest
         }
     }
 
-    private static void PumpWpfRender()
+    internal static void PumpWpfRender()
     {
         var frame = new DispatcherFrame();
         _ = Dispatcher.CurrentDispatcher.BeginInvoke(
@@ -249,157 +247,5 @@ internal static class TerminalSelfTest
         }
 
         return count;
-    }
-
-    internal static int CaptureWindowPreviews(string outputDirectory)
-    {
-        var tempRoot = Directory.CreateTempSubdirectory("termiable-win-preview-");
-        try
-        {
-            Directory.CreateDirectory(outputDirectory);
-            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            Ui.InstallApplicationStyles(app);
-
-            var localProjDir = Directory.CreateDirectory(Path.Combine(tempRoot.FullName, "TermiableWin")).FullName;
-            var store = new WorkspaceStore(Path.Combine(tempRoot.FullName, "Profile"));
-            var sshId = Guid.NewGuid();
-            var winProjId = Guid.NewGuid();
-            var wslProjId = Guid.NewGuid();
-            var sshProjId = Guid.NewGuid();
-            var sessionId = Guid.NewGuid();
-
-            var ws = new WorkspaceState
-            {
-                Preferences = new Preferences
-                {
-                    AppearanceMode = InterfaceAppearanceMode.Night,
-                    SidebarWidth = 232,
-                    WindowsShell = WindowsShellPreference.Auto
-                },
-                Connections =
-                [
-                    new SshConnection(sshId, "ovh3", "100.64.0.10", "ubuntu", 22, "", "/home/ubuntu/projets", RemoteHostPlatform.Posix)
-                ],
-                Projects =
-                [
-                    new ProjectState { Id = winProjId, Name = "TermiableWin", Location = new ExecutionLocation(HostKind.Local, localProjDir) },
-                    new ProjectState { Id = wslProjId, Name = "api-linux", Location = new ExecutionLocation(HostKind.Wsl, "/home/dev/api-linux", Distribution: "Ubuntu-24.04") },
-                    new ProjectState { Id = sshProjId, Name = "prod-cluster", Location = new ExecutionLocation(HostKind.Ssh, "/home/ubuntu/projets/prod-cluster", ConnectionId: sshId) }
-                ],
-                Sessions =
-                [
-                    new SessionState
-                    {
-                        Id = sessionId,
-                        Name = "TermiableWin 1",
-                        ProjectId = winProjId,
-                        Location = new ExecutionLocation(HostKind.Local, localProjDir)
-                    }
-                ],
-                SelectedSession = sessionId,
-                Cto = new CtoState
-                {
-                    DetailedReplies = false,
-                    ScreenAccessMode = CtoScreenAccessMode.ViewOnly,
-                    EnabledProjectIds = [winProjId, wslProjId, sshProjId],
-                    Workers =
-                    [
-                        new CtoWorkerRecord
-                        {
-                            Name = "WSL Terminal Bridge",
-                            Agent = ChatableAgentKind.Agy,
-                            Model = "gemini-4-neon-high",
-                            Effort = "high",
-                            HostKind = HostKind.Wsl,
-                            Distribution = "Ubuntu-24.04",
-                            Directory = "/home/dev/api-linux",
-                            Status = CtoWorkerStatus.Running,
-                            LiveActivity = "Vérification traduction chemins Windows <-> WSL…"
-                        },
-                        new CtoWorkerRecord
-                        {
-                            Name = "SSH Remote Diagnostics",
-                            Agent = ChatableAgentKind.Claude,
-                            Model = "sonnet",
-                            Effort = "medium",
-                            HostKind = HostKind.Ssh,
-                            ConnectionId = sshId,
-                            MachineName = "ovh3",
-                            Directory = "/home/ubuntu/projets/prod-cluster",
-                            Status = CtoWorkerStatus.Cancelled,
-                            LastSummary = "Session SSH prête ; en attente de validation avant déploiement."
-                        }
-                    ]
-                }
-            };
-            store.Save(ws);
-
-            var window = new MainWindow(store)
-            {
-                Width = 1280,
-                Height = 800,
-                WindowStartupLocation = WindowStartupLocation.Manual,
-                Left = -2400,
-                Top = -2400,
-                ShowInTaskbar = false,
-                ShowActivated = false
-            };
-
-            try
-            {
-                window.Show();
-                PumpFor(TimeSpan.FromMilliseconds(1400));
-
-                var termPath = Path.Combine(outputDirectory, "termiable-windows-terminals.png");
-                SaveElementPng(window, 1280, 800, termPath);
-                Console.WriteLine("Saved preview: " + termPath);
-
-                window.SwitchView(WorkspaceViewKind.Cto);
-                PumpFor(TimeSpan.FromMilliseconds(500));
-
-                var ctoPath = Path.Combine(outputDirectory, "termiable-windows-cto.png");
-                SaveElementPng(window, 1280, 800, ctoPath);
-                Console.WriteLine("Saved preview: " + ctoPath);
-            }
-            finally
-            {
-                window.Close();
-                PumpFor(TimeSpan.FromMilliseconds(300));
-                app.Shutdown();
-            }
-
-            return 0;
-        }
-        catch (Exception error)
-        {
-            Console.Error.WriteLine("CaptureWindowPreviews FAILED: " + error);
-            return 1;
-        }
-        finally
-        {
-            try { tempRoot.Delete(recursive: true); } catch { }
-        }
-    }
-
-    private static void PumpFor(TimeSpan duration)
-    {
-        var deadline = DateTime.UtcNow + duration;
-        while (DateTime.UtcNow < deadline)
-        {
-            PumpWpfRender();
-            Thread.Sleep(25);
-        }
-    }
-
-    private static void SaveElementPng(FrameworkElement element, int width, int height, string filePath)
-    {
-        var w = Math.Max(1, (int)Math.Ceiling(element.ActualWidth > 0 ? element.ActualWidth : width));
-        var h = Math.Max(1, (int)Math.Ceiling(element.ActualHeight > 0 ? element.ActualHeight : height));
-        var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-        bmp.Render(element);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bmp));
-        using var fs = File.Create(filePath);
-        encoder.Save(fs);
     }
 }

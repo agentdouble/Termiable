@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Microsoft.Win32;
 using Mimpli.Windows.Terminal;
 using Termiable.Core.Agents;
@@ -30,27 +31,21 @@ internal sealed partial class MainWindow
 
         var headerBorder = new Border
         {
+            Height = BandHeight,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(16, 9, 16, 9)
+            Padding = new Thickness(16, 0, CaptionReserve, 0),
+            Child = Ui.Label("Réglages", size: 12.5, bold: true)
         };
-        headerBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
         headerBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
-
-        var headerRow = new DockPanel();
-        var doneBtn = Ui.Button("Retour aux projets", () => SwitchView(WorkspaceViewKind.Projects));
-        DockPanel.SetDock(doneBtn, Dock.Right);
-        headerRow.Children.Add(doneBtn);
-        headerRow.Children.Add(Ui.Label("Réglages", size: 14, bold: true));
-        headerBorder.Child = headerRow;
         DockPanel.SetDock(headerBorder, Dock.Top);
         outer.Children.Add(headerBorder);
 
         SettingsSectionItem[] sections =
         [
-            new("Apparence & Terminal", "apparence theme clair sombre nuit jour mistral palette police historique shell powershell pwsh cmd wsl projets archives", BuildPersonalizationSettings),
+            new("Apparence et terminal", "apparence theme clair sombre nuit jour mistral palette police historique shell powershell pwsh cmd wsl projets archives", BuildPersonalizationSettings),
             new("Connexions SSH", "ssh machine distant windows linux macos openssh cle hote port tester supprimer", BuildConnectionSettings),
             new("Raccourcis clavier", "raccourci shortcut clavier ctrl terminal onglet pane sidebar agent", BuildShortcutSettings),
-            new("Agents & CTO", "agent browser webview2 password skill codex claude agy cto peekaboo ecran", BuildAgentsSettings)
+            new("Agents et CTO", "agent browser webview2 password skill codex claude agy cto peekaboo ecran", BuildAgentsSettings)
         ];
 
         var split = new Grid();
@@ -62,23 +57,19 @@ internal sealed partial class MainWindow
             BorderThickness = new Thickness(0, 0, 1, 0),
             Padding = new Thickness(10, 12, 10, 12)
         };
-        navBorder.SetResourceReference(Border.BackgroundProperty, Ui.KeySidebar);
         navBorder.SetResourceReference(Border.BorderBrushProperty, Ui.KeyBorder);
 
         var navDock = new DockPanel();
-        var searchBox = new TextBox
-        {
-            Margin = new Thickness(0, 0, 0, 10),
-            MinHeight = 28,
-            ToolTip = "Filtrer les sections de réglages"
-        };
-        var searchLabel = Ui.Label("Rechercher", size: 11, muted: true);
-        searchLabel.Margin = new Thickness(0, 0, 0, 4);
-        var searchStack = new StackPanel();
-        searchStack.Children.Add(searchLabel);
-        searchStack.Children.Add(searchBox);
-        DockPanel.SetDock(searchStack, Dock.Top);
-        navDock.Children.Add(searchStack);
+        var searchBox = new TextBox { MinHeight = 28 };
+        System.Windows.Automation.AutomationProperties.SetName(searchBox, "Rechercher dans les réglages");
+        var searchField = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        searchField.Children.Add(searchBox);
+        var searchHint = Ui.Placeholder(searchBox, "Rechercher");
+        searchHint.Margin = new Thickness(11, 0, 0, 0);
+        searchHint.VerticalAlignment = VerticalAlignment.Center;
+        searchField.Children.Add(searchHint);
+        DockPanel.SetDock(searchField, Dock.Top);
+        navDock.Children.Add(searchField);
 
         var navList = new StackPanel();
         var contentHost = new ContentControl();
@@ -101,12 +92,18 @@ internal sealed partial class MainWindow
             foreach (var (sec, idx) in visible)
             {
                 var captured = idx;
-                var btn = captured == selectedIdx
-                    ? Ui.SelectedButton(sec.Title, () => SelectSection(captured))
-                    : Ui.FlatButton(sec.Title, () => SelectSection(captured));
+                var btn = Ui.FlatButton(sec.Title, () => SelectSection(captured));
+                btn.Style = Ui.ShellStyle("Pill");
+                btn.Height = 30;
+                btn.FontSize = 12.5;
+                btn.Padding = new Thickness(10, 0, 10, 0);
+                btn.BorderThickness = new Thickness(0);
                 btn.HorizontalContentAlignment = HorizontalAlignment.Left;
-                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
-                btn.Margin = new Thickness(0, 0, 0, 4);
+                btn.Margin = new Thickness(0, 0, 0, 2);
+                if (captured == selectedIdx)
+                    btn.SetResourceReference(BackgroundProperty, Ui.KeySelected);
+                else
+                    btn.Background = Brushes.Transparent;
                 navList.Children.Add(btn);
             }
         }
@@ -132,11 +129,6 @@ internal sealed partial class MainWindow
         return outer;
     }
 
-    private sealed record AppearanceChoice(InterfaceAppearanceMode Mode, string Label)
-    {
-        public override string ToString() => Label;
-    }
-
     private FrameworkElement BuildPersonalizationSettings()
     {
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -144,35 +136,30 @@ internal sealed partial class MainWindow
 
         // Appearance card
         var appearanceStack = new StackPanel();
-        appearanceStack.Children.Add(Ui.Label("Interface Appearance", size: 14, bold: true));
-
-        var modeChoices = new[]
-        {
-            new AppearanceChoice(InterfaceAppearanceMode.System, "Système (suivre le thème Windows clair / sombre)"),
-            new AppearanceChoice(InterfaceAppearanceMode.Night, "Sombre (Mistral Obsidian)"),
-            new AppearanceChoice(InterfaceAppearanceMode.Day, "Clair (Mistral Ivory)")
-        };
-        var modeCombo = new ComboBox { ItemsSource = modeChoices, MinWidth = 320, Margin = new Thickness(0, 6, 0, 10) };
-        modeCombo.SelectedItem = modeChoices.FirstOrDefault(c => c.Mode == state.Preferences.AppearanceMode) ?? modeChoices[1];
-        modeCombo.SelectionChanged += (_, _) =>
-        {
-            if (modeCombo.SelectedItem is not AppearanceChoice chosen)
-                return;
-            state.Preferences.AppearanceMode = chosen.Mode;
-            UpdateAppearance();
-            QueueSave();
-        };
-        Field(appearanceStack, "Mode", modeCombo);
+        appearanceStack.Children.Add(Ui.Label("Apparence", size: 14, bold: true));
+        var modes = Ui.Segmented(
+            [("Système", InterfaceAppearanceMode.System), ("Clair", InterfaceAppearanceMode.Day), ("Sombre", InterfaceAppearanceMode.Night)],
+            state.Preferences.AppearanceMode,
+            mode =>
+            {
+                state.Preferences.AppearanceMode = mode;
+                UpdateAppearance();
+                QueueSave();
+            });
+        modes.Margin = new Thickness(0, 10, 0, 12);
+        appearanceStack.Children.Add(modes);
 
         var termBtnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-        termBtnRow.Children.Add(Ui.Button("Terminal Palette & Preview…", () => ShowTerminalAppearanceDialog(this)));
-        termBtnRow.Children.Add(Ui.Button($"Archived Worktrees ({state.Archives.Count})…", () => ShowArchivesDialog(this)));
+        termBtnRow.Children.Add(Ui.Button("Palette du terminal…", () => ShowTerminalAppearanceDialog(this)));
+        termBtnRow.Children.Add(Ui.Button($"Worktrees archivés ({state.Archives.Count})…", () => ShowArchivesDialog(this)));
         appearanceStack.Children.Add(termBtnRow);
         panel.Children.Add(Ui.Card(appearanceStack));
 
         // Terminal & Workspace card
         var termStack = new StackPanel();
-        termStack.Children.Add(Ui.Label("Terminal, Shell Windows & WSL", size: 14, bold: true));
+        var termTitle = Ui.Label("Terminal", size: 14, bold: true);
+        termTitle.Margin = new Thickness(0, 0, 0, 10);
+        termStack.Children.Add(termTitle);
 
         var shellChoices = new[]
         {
@@ -228,7 +215,7 @@ internal sealed partial class MainWindow
 
         var root = new TextBox { Text = state.Preferences.ProjectsRoot, MinWidth = 360 };
         var rootRow = new DockPanel();
-        var browse = Ui.Button("Browse…", () =>
+        var browse = Ui.Button("Parcourir…", () =>
         {
             var picker = new OpenFolderDialog
             {
@@ -241,14 +228,14 @@ internal sealed partial class MainWindow
         DockPanel.SetDock(browse, Dock.Right);
         rootRow.Children.Add(browse);
         rootRow.Children.Add(root);
-        Field(termStack, "Default local projects folder", rootRow);
+        Field(termStack, "Dossier des projets locaux", rootRow);
 
         var status = Ui.Label("", size: 12);
         status.TextWrapping = TextWrapping.Wrap;
         status.Margin = new Thickness(0, 0, 0, 8);
         termStack.Children.Add(status);
 
-        termStack.Children.Add(Ui.PrimaryButton("Apply", () =>
+        var apply = Ui.PrimaryButton("Appliquer", () =>
         {
             if (!double.TryParse(font.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var size) &&
                 !double.TryParse(font.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out size) ||
@@ -258,7 +245,7 @@ internal sealed partial class MainWindow
                 !Path.IsPathFullyQualified(root.Text.Trim()))
             {
                 status.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAttention);
-                status.Text = "Enter a font size from 9 to 30, 0 to 20,000 history lines, and an absolute projects folder.";
+                status.Text = "La police va de 9 à 30, l’historique de 0 à 20 000 lignes, et le dossier des projets doit être un chemin absolu.";
                 return;
             }
 
@@ -267,9 +254,11 @@ internal sealed partial class MainWindow
             state.Preferences.ProjectsRoot = root.Text.Trim();
             UpdateAppearance();
             QueueSave();
-            status.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyAccent);
-            status.Text = "Preferences saved.";
-        }));
+            status.SetResourceReference(TextBlock.ForegroundProperty, Ui.KeyMuted);
+            status.Text = "Les réglages sont enregistrés.";
+        });
+        apply.HorizontalAlignment = HorizontalAlignment.Left;
+        termStack.Children.Add(apply);
 
         panel.Children.Add(Ui.Card(termStack));
         scroll.Content = panel;
@@ -283,7 +272,7 @@ internal sealed partial class MainWindow
 
         var preview = new TerminalCanvas(engine) { Height = 126, Focusable = false, IsHitTestVisible = false, Margin = new Thickness(0, 6, 0, 12) };
         var panel = new StackPanel { Margin = new Thickness(16) };
-        var dialog = Ui.Dialog(owner, "Terminal Palette", panel, width: 520);
+        var dialog = Ui.Dialog(owner, "Palette du terminal", panel, width: 520);
 
         var selection = new ComboBox { ItemsSource = TerminalPalette.Names, SelectedItem = state.Preferences.TerminalTheme };
         if (selection.SelectedIndex < 0)
@@ -292,9 +281,9 @@ internal sealed partial class MainWindow
 
         var custom = state.Preferences.CustomColors ?? TerminalPalette.Create("Termiable", state.Preferences.EffectiveDark, null).Colors;
         var customPanel = new StackPanel();
-        var background = ColorField(customPanel, "Background (#RRGGBB)", custom.Background);
-        var text = ColorField(customPanel, "Text (#RRGGBB)", custom.Text);
-        var highlight = ColorField(customPanel, "Selection (#RRGGBB)", custom.Selection);
+        var background = ColorField(customPanel, "Fond (#RRGGBB)", custom.Background);
+        var text = ColorField(customPanel, "Texte (#RRGGBB)", custom.Text);
+        var highlight = ColorField(customPanel, "Sélection (#RRGGBB)", custom.Selection);
         panel.Children.Add(customPanel);
         panel.Children.Add(preview);
 
@@ -318,7 +307,7 @@ internal sealed partial class MainWindow
         highlight.TextChanged += (_, _) => Refresh();
         Refresh();
 
-        Ui.AcceptCancel(panel, dialog, () => selection.SelectedItem as string != "Custom" || ChosenColors() is not null, "Apply");
+        Ui.AcceptCancel(panel, dialog, () => selection.SelectedItem as string != "Custom" || ChosenColors() is not null, "Appliquer");
         if (dialog.ShowDialog() != true)
             return;
 
@@ -591,18 +580,18 @@ internal sealed partial class MainWindow
         void Refresh() =>
             list.ItemsSource = state.Archives.Select(static archive => new ArchiveItem(
                 archive,
-                $"{archive.ProjectName} · {archive.Destination.Directory}{(archive.Moved ? "" : " · Move pending")}")).ToArray();
+                $"{archive.ProjectName} · {archive.Destination.Directory}{(archive.Moved ? "" : " · Déplacement en attente")}")).ToArray();
 
         Refresh();
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-        buttons.Children.Add(Ui.Button("Open Local Folder", () =>
+        buttons.Children.Add(Ui.Button("Ouvrir le dossier local", () =>
         {
             var path = Path.Combine(store.DirectoryPath, "Archives");
             Directory.CreateDirectory(path);
             OpenUrl(path);
         }));
-        buttons.Children.Add(Ui.Button("Retry Pending Moves", async () =>
+        buttons.Children.Add(Ui.Button("Reprendre les déplacements", async () =>
         {
             foreach (var archive in state.Archives.Where(static archive => !archive.Moved).ToArray())
             {
@@ -623,7 +612,7 @@ internal sealed partial class MainWindow
         }));
         buttons.Children.Add(Ui.DangerButton("Empty Archives…", async () =>
         {
-            if (!Ui.Confirm(dialog, "Empty Archives", "Delete files in archived worktrees? Git branches are preserved.", "Empty", destructive: true))
+            if (!Ui.Confirm(dialog, "Vider les archives", "Supprimer les fichiers des worktrees archivés ? Les branches Git sont conservées.", "Vider", destructive: true))
                 return;
             foreach (var archive in state.Archives.Where(static archive => archive.Moved).ToArray())
             {
@@ -653,8 +642,8 @@ internal sealed partial class MainWindow
     {
         var panel = new StackPanel { MaxWidth = 680, Margin = new Thickness(20, 16, 20, 24), HorizontalAlignment = HorizontalAlignment.Left };
         var cardStack = new StackPanel();
-        cardStack.Children.Add(Ui.Label("Keyboard Shortcuts", size: 14, bold: true));
-        var sub = Ui.Label("Focus a field and press a Ctrl shortcut to rebind, or Backspace/Delete to reset.", size: 12, muted: true);
+        cardStack.Children.Add(Ui.Label("Raccourcis clavier", size: 14, bold: true));
+        var sub = Ui.Label("Cliquer sur un champ puis saisir un raccourci avec Ctrl. Retour arrière rétablit la valeur d’origine.", size: 12, muted: true);
         sub.Margin = new Thickness(0, 4, 0, 12);
         cardStack.Children.Add(sub);
 
@@ -701,7 +690,7 @@ internal sealed partial class MainWindow
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             DockPanel.SetDock(keyBox, Dock.Right);
             row.Children.Add(keyBox);
-            row.Children.Add(Ui.Label(captured.Name, size: 12.5));
+            row.Children.Add(Ui.Label(ShortcutLabel(captured.Name), size: 12.5));
             cardStack.Children.Add(row);
         }
 
@@ -715,10 +704,10 @@ internal sealed partial class MainWindow
 
         // 1. Agent Browser
         var browserStack = new StackPanel();
-        browserStack.Children.Add(Ui.Label("Integrated Agent Browser", size: 14, bold: true));
+        browserStack.Children.Add(Ui.Label("Navigateur des agents", size: 14, bold: true));
         var browserCheck = new CheckBox
         {
-            Content = "Expose WebView2 Agent Browser MCP tools (mimpli_browser) to terminal agents",
+            Content = "Les agents des terminaux peuvent utiliser le navigateur intégré",
             IsChecked = state.Preferences.AgentBrowser,
             Margin = new Thickness(0, 8, 0, 4)
         };
@@ -737,22 +726,22 @@ internal sealed partial class MainWindow
 
         // 2. Password for Agents
         var pfaStack = new StackPanel();
-        pfaStack.Children.Add(Ui.Label("Password for Agents Companion", size: 14, bold: true));
+        pfaStack.Children.Add(Ui.Label("Password for Agents", size: 14, bold: true));
         var pfaStatus = Ui.Label(
-            PasswordBrokerClient.IsAvailable() ? "Companion pipe detected." : "Companion pipe not currently active.",
+            PasswordBrokerClient.IsAvailable() ? "L’application compagnon est ouverte." : "L’application compagnon n’est pas ouverte.",
             size: 12,
             muted: true,
             mono: true);
         pfaStatus.Margin = new Thickness(0, 6, 0, 8);
         pfaStack.Children.Add(pfaStatus);
 
-        var pfaBtn = Ui.Button("Check / Connect Companion", async () =>
+        var pfaBtn = Ui.Button("Vérifier la connexion", async () =>
         {
             try
             {
                 var reply = await PasswordBrokerClient.SendAsync("state");
                 var paired = reply.TryGetProperty("paired", out var pEl) && pEl.ValueKind == JsonValueKind.True;
-                pfaStatus.Text = paired ? "Connected & paired (protocol v1)." : "Companion reachable — click 🔑 in a Chrome tab to pair.";
+                pfaStatus.Text = paired ? "L’application compagnon est associée." : "L’application compagnon répond. L’association se fait avec 🔑 dans un onglet Chrome.";
             }
             catch (Exception ex)
             {
@@ -765,7 +754,7 @@ internal sealed partial class MainWindow
 
         // 3. Bundled Skill Installation
         var skillsStack = new StackPanel();
-        skillsStack.Children.Add(Ui.Label("Bundled CLI Skill (Codex & Claude Code)", size: 14, bold: true));
+        skillsStack.Children.Add(Ui.Label("Skill Termiable pour les agents", size: 14, bold: true));
         var skillsSummary = Ui.Label("", size: 12, muted: true, mono: true);
         skillsSummary.TextWrapping = TextWrapping.Wrap;
         skillsSummary.Margin = new Thickness(0, 6, 0, 8);
@@ -774,7 +763,7 @@ internal sealed partial class MainWindow
         {
             if (skillInstaller is null || !File.Exists(skillInstaller.SkillsStatusPath))
             {
-                skillsSummary.Text = "Bundled mimpli skill is enrolled automatically for primary profiles.";
+                skillsSummary.Text = "Le skill s’installe automatiquement dans les profils principaux.";
                 return;
             }
             try
@@ -789,7 +778,7 @@ internal sealed partial class MainWindow
                             $"{(item.TryGetProperty("state", out var s) ? s.GetString() : "")} " +
                             $"({(item.TryGetProperty("path", out var p) ? p.GetString() : "")})")
                         .ToArray();
-                    skillsSummary.Text = lines.Length > 0 ? string.Join("\n", lines) : "No skills recorded yet.";
+                    skillsSummary.Text = lines.Length > 0 ? string.Join("\n", lines) : "Aucun skill installé.";
                 }
             }
             catch (Exception ex)
@@ -800,7 +789,7 @@ internal sealed partial class MainWindow
         RefreshSkillsStatusText();
         skillsStack.Children.Add(skillsSummary);
 
-        var enrollBtn = Ui.Button("Verify / Reinstall Skill", async () =>
+        var enrollBtn = Ui.Button("Réinstaller le skill", async () =>
         {
             if (skillInstaller is null)
                 return;
@@ -863,6 +852,21 @@ internal sealed partial class MainWindow
         new("Sidebar", Key.B, ModifierKeys.Control | ModifierKeys.Shift),
         .. Enumerable.Range(0, 9).Select(static index => new Shortcut("Agent " + (index + 1), Key.D1 + index, ModifierKeys.Control))
     ];
+
+    // Shortcut names are the keys of the saved preferences: only their label is translated.
+    private static string ShortcutLabel(string name) => name switch
+    {
+        "Quick terminal" => "Nouveau terminal",
+        "New terminal" => "Nouvelle session dans le projet",
+        "New window" => "Nouvelle fenêtre",
+        "New tab" => "Nouvel onglet",
+        "Split right" => "Diviser à droite",
+        "Split down" => "Diviser en bas",
+        "Close pane" => "Fermer le panneau",
+        "Close tab" => "Fermer l’onglet",
+        "Sidebar" => "Barre latérale",
+        _ => name
+    };
 
     private KeyGesture ShortcutFor(string name)
     {
