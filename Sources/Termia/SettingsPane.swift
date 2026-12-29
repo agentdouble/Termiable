@@ -2,7 +2,7 @@ import Foundation
 
 /// The pages of the settings, in navigation order.
 enum SettingsPane: String, CaseIterable {
-    case general, appearance, sidebar, shortcuts, notifications, connections, agents
+    case general, appearance, sidebar, shortcuts, notifications, connections, agents, mcp
 
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum SettingsPane: String, CaseIterable {
         case .notifications: return "Notifications"
         case .connections: return "Connexions"
         case .agents: return "Agents"
+        case .mcp: return "MCP"
         }
     }
 
@@ -25,6 +26,7 @@ enum SettingsPane: String, CaseIterable {
         case .notifications: return "bell"
         case .connections: return "server.rack"
         case .agents: return "sparkles"
+        case .mcp: return "puzzlepiece.extension"
         }
     }
 
@@ -55,6 +57,8 @@ struct SettingsSearchEntry: Equatable {
         .init(label: "Uniquement quand Termiable est en arrière-plan", pane: .notifications),
         .init(label: "Connexions SSH", pane: .connections),
         .init(label: "Autoriser les agents à utiliser Chrome", pane: .agents),
+        .init(label: "Serveurs MCP du CTO", pane: .mcp),
+        .init(label: "Serveurs MCP des Workers", pane: .mcp),
         .init(label: CTOVoiceShortcutKind.standard.title, pane: .shortcuts),
         .init(label: CTOVoiceShortcutKind.goal.title, pane: .shortcuts),
     ] + ShortcutAction.allCases.map { .init(label: $0.title, pane: .shortcuts) }

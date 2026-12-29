@@ -21,6 +21,7 @@ final class SettingsController: NSViewController {
     private let keyboard = NSStackView()
     let connectionsView = ConnectionsSettingsView()
     let archivesView = WorktreeArchivesView()
+    let mcpSettings = MCPSettingsView()
     private lazy var sidebarSettings = SidebarSettingsView(settings: settings)
     lazy var notificationSettings = NotificationSettingsView(settings: settings, notifications: notifications)
     private lazy var agentBrowserSettings = AgentBrowserSettingsView(settings: settings)
@@ -165,6 +166,9 @@ final class SettingsController: NSViewController {
         case .agents:
             agentBrowserSettings.refresh()
             display(agentBrowserSettings, title: pane.title)
+        case .mcp:
+            mcpSettings.refresh()
+            display(mcpSettings, title: pane.title)
         }
     }
 

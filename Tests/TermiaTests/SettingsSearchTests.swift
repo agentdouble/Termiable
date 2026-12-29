@@ -9,6 +9,8 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(SettingsSearchEntry.matching("raccourcis").count, ShortcutAction.allCases.count + CTOVoiceShortcutKind.allCases.count)
         XCTAssertEqual(SettingsSearchEntry.matching("goal").map(\.label), [CTOVoiceShortcutKind.goal.title])
         XCTAssertEqual(SettingsSearchEntry.matching("goal").map(\.pane), [.shortcuts])
+        XCTAssertEqual(SettingsSearchEntry.matching("mcp").map(\.pane), [.mcp, .mcp])
+        XCTAssertEqual(SettingsSearchEntry.matching("workers").map(\.pane), [.mcp])
         XCTAssertTrue(SettingsSearchEntry.matching("  ").isEmpty)
         XCTAssertTrue(SettingsSearchEntry.matching("introuvable").isEmpty)
     }

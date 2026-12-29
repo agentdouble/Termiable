@@ -157,6 +157,15 @@ final class WorkspaceController: NSSplitViewController {
             self?.describeConnectionRemoval(connection)
                 ?? "Aucun fichier ne sera supprimé sur la machine distante. Vos clés et votre configuration SSH ne seront pas modifiées."
         }
+        detail.settingsPanel.mcpSettings.readContext = { [weak self] in
+            guard let conversation = self?.document.cto?.conversation else {
+                return MCPInspectionContext()
+            }
+            return MCPInspectionContext(
+                ctoRuntime: conversation.agent,
+                workerSettings: conversation.ctoWorkerSettings
+            )
+        }
 
         sidebar.onAddProject = { [weak self] space, connection in self?.addProject(in: space, on: connection) }
         sidebar.onAttachProject = { [weak self] space, connection in self?.attachProject(in: space, on: connection) }

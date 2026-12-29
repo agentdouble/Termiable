@@ -195,6 +195,16 @@ final class WindowPreviewTests: XCTestCase {
             detail.showTab(.settings)
             sidebar.setContext(detail.settingsPanel.navigation, keepsAgents: false)
             detail.settingsPanel.connectionsView.read = { [SSHConnection(name: "radis", host: "radis.example"), SSHConnection(name: "codein", host: "codein.example")] }
+            detail.settingsPanel.mcpSettings.inspect = { _ in
+                let context = MCPInspectionContext(ctoRuntime: .agy, workersMode: .dynamic([.agy, .claude, .codex]))
+                return MCPInspectionSnapshot(context: context, servers: [
+                    MCPServerEntry(name: "blender", runtime: .agy, scopes: [.cto, .workers], transport: .stdio, targetSummary: "mcp-for-blender", isEnabled: true, sourcePath: "~/.gemini/config/mcp_config.json"),
+                    MCPServerEntry(name: "unreal-mcp", runtime: .agy, scopes: [.cto, .workers], transport: .http, targetSummary: "http://127.0.0.1:8000/mcp", isEnabled: true, sourcePath: "~/.gemini/config/mcp_config.json"),
+                    MCPServerEntry(name: "linear", runtime: .claude, scopes: [.workers], transport: .http, targetSummary: "https://mcp.linear.app/mcp", isEnabled: true, sourcePath: "~/.claude.json"),
+                    MCPServerEntry(name: "docs-sse", runtime: .claude, scopes: [.workers], transport: .sse, targetSummary: "https://docs.example.com/sse", isEnabled: false, sourcePath: "~/.claude.json"),
+                    MCPServerEntry(name: "node_repl", runtime: .codex, scopes: [.workers], transport: .stdio, targetSummary: "npx @modelcontextprotocol/server-filesystem", isEnabled: true, sourcePath: "~/.codex/config.toml"),
+                ])
+            }
             let page = scene.split(separator: "-").last.flatMap { SettingsPane(rawValue: String($0)) }
             detail.settingsPanel.select(page ?? .general)
         default:
