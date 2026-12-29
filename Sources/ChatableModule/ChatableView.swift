@@ -983,7 +983,8 @@ public final class ChatableView: NSView {
             self.refreshAutocomplete()
         }
         inputView.onSelectionChanged = { [weak self] in
-            self?.refreshAutocomplete()
+            guard let self, !self.isUpdatingInputProgrammatically else { return }
+            self.refreshAutocomplete()
         }
         inputView.onPasteImages = { [weak self] images, urls in
             guard let self else { return false }
@@ -1059,6 +1060,13 @@ public final class ChatableView: NSView {
         composerContentStack.addArrangedSubview(inputRow)
         composerFrame.addSubview(composerContentStack)
 
+        inlineMenu.machineColorProvider = { [weak self] connectionID, connectionName in
+            WorkspaceMachineAccent.color(
+                forConnectionID: connectionID,
+                name: connectionName,
+                in: self?.availableConnectionsProvider?() ?? []
+            )
+        }
         inlineMenu.onSelect = { [weak self] item in
             self?.applyAutocompleteItem(item)
         }
@@ -1312,8 +1320,7 @@ public final class ChatableView: NSView {
         WorkspaceTheme.setBorder(composerFrame, color: WorkspaceTheme.border)
         WorkspaceTheme.fill(scrollToBottomButton, color: WorkspaceTheme.sidebar)
         WorkspaceTheme.setBorder(scrollToBottomButton, color: WorkspaceTheme.border)
-        WorkspaceTheme.fill(inlineMenu, color: WorkspaceTheme.sidebar)
-        WorkspaceTheme.setBorder(inlineMenu, color: WorkspaceTheme.border)
+        inlineMenu.refreshAppearance()
         inputView.textColor = WorkspaceTheme.text
         inputView.insertionPointColor = WorkspaceTheme.spark
         inputView.typingAttributes = [
@@ -1828,6 +1835,11 @@ public final class ChatableView: NSView {
             let matched = ChatableSlashCatalog.filter(slashCommands, query: query)
             inlineMenu.update(items: matched.map(ChatableAutocompleteItem.slash))
         case .file(let query, _):
+            if state.mode == .cto {
+                let matched = ChatableProjectMentionCatalog.filter(ctoAutocompleteProjects, query: query)
+                inlineMenu.update(items: matched.map(ChatableAutocompleteItem.project))
+                return
+            }
             if !indexedFiles.isEmpty {
                 let matched = ChatableFileIndex.filter(indexedFiles, query: query)
                 inlineMenu.update(items: matched.map(ChatableAutocompleteItem.file))
@@ -1848,6 +1860,18 @@ public final class ChatableView: NSView {
         switch item {
         case .file(let relativePath):
             let token = relativePath.contains(where: { $0.isWhitespace }) ? "@\"\(relativePath)\" " : "@\(relativePath) "
+            let current = inputView.string as NSString
+            if case .file(_, let range) = trigger, NSMaxRange(range) <= current.length {
+                let mutable = NSMutableString(string: current)
+                mutable.replaceCharacters(in: range, with: token)
+                setInputTextProgrammatically(mutable as String, cursorLocation: range.location + (token as NSString).length)
+            } else {
+                setInputTextProgrammatically(inputView.string + token)
+            }
+            focus()
+
+        case .project(let project):
+            let token = "\(project.mentionToken) "
             let current = inputView.string as NSString
             if case .file(_, let range) = trigger, NSMaxRange(range) <= current.length {
                 let mutable = NSMutableString(string: current)
@@ -2612,6 +2636,9 @@ public final class ChatableView: NSView {
         onStateChanged?(state)
         syncHeader()
         refreshEmptyState()
+        if activeTrigger != nil {
+            refreshAutocomplete()
+        }
         return true
     }
 

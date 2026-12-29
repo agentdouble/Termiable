@@ -16,6 +16,7 @@ extension ChatableView {
 
     public func refreshWorkerMachineColors() {
         activeWorkersBar.refreshMachineColors()
+        inlineMenu.refreshAppearance()
         for (workerID, cards) in activeWorkerCardRows {
             guard let worker = ctoManager?.worker(id: workerID) else { continue }
             let color = machineAccentColor(for: worker)
