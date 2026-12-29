@@ -6,30 +6,26 @@ using Termiable.Core.Voice;
 
 namespace Mimpli.Windows.Voice;
 
-internal enum DictationPhase { Idle, Starting, Recording, Transcribing, Downloading }
+/// <summary>The program that listens and transcribes. The self-tests bring their own.</summary>
+internal sealed record DictationEngine(string Executable, params string[] Arguments)
+{
+    internal static DictationEngine Installed { get; } = new(Path.Combine(AppContext.BaseDirectory, "Mimpli.Voice.exe"), "serve");
+}
 
 /// <summary>
 /// Drives <c>Mimpli.Voice.exe</c>, which owns the microphone and the speech model. It is a process of its
 /// own so that a graphics driver fault ends a dictation, not the terminals.
-/// Everything here runs on the interface thread.
+/// One engine serves every place that dictates, one at a time. Everything here runs on the interface thread.
 /// </summary>
-internal sealed class DictationService(Dispatcher dispatcher) : IDisposable
+internal sealed class DictationService(Dispatcher dispatcher, DictationEngine? program = null) : IDisposable
 {
-    private readonly string executable = Path.Combine(AppContext.BaseDirectory, "Mimpli.Voice.exe");
+    private readonly DictationEngine program = program ?? DictationEngine.Installed;
     private Process? engine;
+    private DictationClient? speaker;
     private bool avoidGpu;
     private bool disposed;
 
-    internal DictationPhase Phase { get; private set; }
-
-    internal event Action? PhaseChanged;
-    /// <summary>Loudness between 0 and 1, several times a second while recording.</summary>
-    internal event Action<double>? LevelChanged;
-    /// <summary>Share of the model already downloaded, between 0 and 1.</summary>
-    internal event Action<double>? DownloadProgressed;
-    internal event Action<string>? Transcribed;
-    /// <summary>A sentence for the user: what went wrong, or that the model just arrived.</summary>
-    internal event Action<string>? Noticed;
+    internal DictationClient NewClient() => new(this);
 
     /// <summary>Starts the engine ahead of time. It holds neither the microphone nor the model yet.</summary>
     internal void Prepare()
@@ -45,34 +41,40 @@ internal sealed class DictationService(Dispatcher dispatcher) : IDisposable
         }
     }
 
-    internal void Start(string prompt)
+    internal void Start(DictationClient client, string prompt)
     {
-        if (disposed || Phase != DictationPhase.Idle)
+        if (disposed || client.Phase != DictationPhase.Idle)
             return;
+        if (speaker is { Phase: not DictationPhase.Idle })
+        {
+            client.Notice("Une autre dictée est en cours dans Termiable.");
+            return;
+        }
+        speaker = client;
         try
         {
             EnsureEngine();
             Send(new VoiceRequest(VoiceRequest.Start, "fr", prompt));
-            MoveTo(DictationPhase.Starting);
+            client.MoveTo(DictationPhase.Starting);
         }
         catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception)
         {
-            Noticed?.Invoke(error is FileNotFoundException ? error.Message : "Le moteur de dictée ne démarre pas.");
+            client.Notice(error is FileNotFoundException ? error.Message : "Le moteur de dictée ne démarre pas.");
         }
     }
 
     /// <summary>Ends the recording and asks for its text.</summary>
-    internal void Finish()
+    internal void Finish(DictationClient client)
     {
-        if (Phase == DictationPhase.Starting)
-            Cancel();
-        else if (Phase == DictationPhase.Recording)
+        if (client.Phase == DictationPhase.Starting)
+            Cancel(client);
+        else if (client.Phase == DictationPhase.Recording)
             TrySend(new VoiceRequest(VoiceRequest.Stop));
     }
 
-    internal void Cancel()
+    internal void Cancel(DictationClient client)
     {
-        if (Phase == DictationPhase.Idle)
+        if (client.Phase == DictationPhase.Idle)
             return;
         TrySend(new VoiceRequest(VoiceRequest.Cancel));
     }
@@ -81,10 +83,10 @@ internal sealed class DictationService(Dispatcher dispatcher) : IDisposable
     {
         if (engine is { HasExited: false })
             return;
-        if (!File.Exists(executable))
+        if (!File.Exists(program.Executable))
             throw new FileNotFoundException("Le moteur de dictée n’est pas installé avec Termiable.");
 
-        var info = new ProcessStartInfo(executable)
+        var info = new ProcessStartInfo(program.Executable)
         {
             CreateNoWindow = true,
             UseShellExecute = false,
@@ -95,7 +97,8 @@ internal sealed class DictationService(Dispatcher dispatcher) : IDisposable
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
-        info.ArgumentList.Add("serve");
+        foreach (var argument in program.Arguments)
+            info.ArgumentList.Add(argument);
         if (avoidGpu)
             info.ArgumentList.Add("--cpu");
 
@@ -115,40 +118,40 @@ internal sealed class DictationService(Dispatcher dispatcher) : IDisposable
 
     private void Receive(Process sender, VoiceEvent message)
     {
-        if (disposed || sender != engine)
+        if (disposed || sender != engine || speaker is not { } client)
             return;
         switch (message.Event)
         {
             case VoiceEvent.Recording:
-                MoveTo(DictationPhase.Recording);
+                client.MoveTo(DictationPhase.Recording);
                 break;
             case VoiceEvent.Level:
-                LevelChanged?.Invoke(message.Value ?? 0);
+                client.Level(message.Value ?? 0);
                 break;
             case VoiceEvent.Transcribing:
-                MoveTo(DictationPhase.Transcribing);
+                client.MoveTo(DictationPhase.Transcribing);
                 break;
             case VoiceEvent.Download:
-                MoveTo(DictationPhase.Downloading);
-                DownloadProgressed?.Invoke(message.Total is > 0 ? (double)(message.Received ?? 0) / message.Total.Value : 0);
+                client.MoveTo(DictationPhase.Downloading);
+                client.Download(message.Total is > 0 ? (double)(message.Received ?? 0) / message.Total.Value : 0);
                 break;
             case VoiceEvent.Transcript:
-                MoveTo(DictationPhase.Idle);
+                client.MoveTo(DictationPhase.Idle);
                 if (string.IsNullOrWhiteSpace(message.Text))
-                    Noticed?.Invoke("Aucune parole n’a été reconnue.");
+                    client.Notice("Aucune parole n’a été reconnue.");
                 else
-                    Transcribed?.Invoke(message.Text);
+                    client.Transcript(message.Text);
                 break;
             case VoiceEvent.ModelReady:
-                MoveTo(DictationPhase.Idle);
-                Noticed?.Invoke("La dictée est prête. Tu peux parler après un clic sur le microphone.");
+                client.MoveTo(DictationPhase.Idle);
+                client.Notice("La dictée est prête. Tu peux parler après un clic sur le microphone.");
                 break;
             case VoiceEvent.Cancelled:
-                MoveTo(DictationPhase.Idle);
+                client.MoveTo(DictationPhase.Idle);
                 break;
             case VoiceEvent.Failed:
-                MoveTo(DictationPhase.Idle);
-                Noticed?.Invoke(message.Message ?? "La dictée a échoué.");
+                client.MoveTo(DictationPhase.Idle);
+                client.Notice(message.Message ?? "La dictée a échoué.");
                 break;
         }
     }
@@ -159,20 +162,12 @@ internal sealed class DictationService(Dispatcher dispatcher) : IDisposable
             return;
         engine = null;
         ended.Dispose();
-        if (disposed || Phase == DictationPhase.Idle)
+        if (disposed || speaker is not { Phase: not DictationPhase.Idle } client)
             return;
         // Whatever broke while the model ran, the next attempt stays off the graphics card.
         avoidGpu = true;
-        MoveTo(DictationPhase.Idle);
-        Noticed?.Invoke("Le moteur de dictée s’est arrêté. Tu peux recommencer.");
-    }
-
-    private void MoveTo(DictationPhase next)
-    {
-        if (Phase == next)
-            return;
-        Phase = next;
-        PhaseChanged?.Invoke();
+        client.MoveTo(DictationPhase.Idle);
+        client.Notice("Le moteur de dictée s’est arrêté. Tu peux recommencer.");
     }
 
     private void Send(VoiceRequest request)
@@ -209,5 +204,48 @@ internal sealed class DictationService(Dispatcher dispatcher) : IDisposable
         {
         }
         engine = null;
+    }
+}
+
+/// <summary>One place that dictates, with its own state: the CTO composer, or the shortcut for all applications.</summary>
+internal sealed class DictationClient(DictationService service) : IDisposable
+{
+    internal DictationPhase Phase { get; private set; }
+
+    internal event Action? PhaseChanged;
+    /// <summary>Loudness between 0 and 1, several times a second while recording.</summary>
+    internal event Action<double>? LevelChanged;
+    /// <summary>Share of the model already downloaded, between 0 and 1.</summary>
+    internal event Action<double>? DownloadProgressed;
+    internal event Action<string>? Transcribed;
+    /// <summary>A sentence for the user: what went wrong, or that the model just arrived.</summary>
+    internal event Action<string>? Noticed;
+
+    internal void Prepare() => service.Prepare();
+    internal void Start(string prompt) => service.Start(this, prompt);
+    internal void Finish() => service.Finish(this);
+    internal void Cancel() => service.Cancel(this);
+
+    internal void MoveTo(DictationPhase next)
+    {
+        if (Phase == next)
+            return;
+        Phase = next;
+        PhaseChanged?.Invoke();
+    }
+
+    internal void Level(double level) => LevelChanged?.Invoke(level);
+    internal void Download(double share) => DownloadProgressed?.Invoke(share);
+    internal void Transcript(string words) => Transcribed?.Invoke(words);
+    internal void Notice(string message) => Noticed?.Invoke(message);
+
+    public void Dispose()
+    {
+        Cancel();
+        PhaseChanged = null;
+        LevelChanged = null;
+        DownloadProgressed = null;
+        Transcribed = null;
+        Noticed = null;
     }
 }

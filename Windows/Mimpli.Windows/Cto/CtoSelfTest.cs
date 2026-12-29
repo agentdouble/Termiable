@@ -8,8 +8,10 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Mimpli.Windows.Markdown;
 using Mimpli.Windows.Terminal;
+using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
+using Termiable.Core.Voice;
 using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows.Cto;
@@ -23,6 +25,10 @@ internal static class CtoSelfTest
     private const string Send = "Envoyer (Entrée)";
     private const string Stop = "Arrêter la réponse";
 
+    // Nobody types this one while the test runs.
+    private const string TestShortcut = "Ctrl+Alt+Shift+F22";
+    private const string Spoken = "Lance les tests du projet.";
+
     internal static int Run()
     {
         Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -33,8 +39,12 @@ internal static class CtoSelfTest
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Ui.InstallApplicationStyles(app);
             var store = new WorkspaceStore(Path.Combine(root.FullName, "Profile"));
-            store.Save(new WorkspaceState { Cto = new CtoState { AgentKind = ChatableAgentKind.Codex } });
-            var window = new MainWindow(store)
+            store.Save(new WorkspaceState
+            {
+                Cto = new CtoState { AgentKind = ChatableAgentKind.Codex },
+                Preferences = new Preferences { GlobalDictation = new GlobalDictationPreferences { Shortcut = TestShortcut } }
+            });
+            var window = new MainWindow(store, StandInVoice.Saying(Spoken))
             {
                 Width = 1280,
                 Height = 800,
@@ -53,6 +63,7 @@ internal static class CtoSelfTest
                 VerifyTypedMessage(window, agent);
                 VerifyDictatedMessage(window, agent);
                 VerifyMessageAfterStop(window, agent);
+                VerifyGlobalDictation(window, store, agent);
             }
             finally
             {
@@ -60,7 +71,7 @@ internal static class CtoSelfTest
                 TerminalSelfTest.PumpWpfRender();
                 app.Shutdown();
             }
-            Console.WriteLine("CTO conversation (typed, dictated, sent again after a stop) passed");
+            Console.WriteLine("CTO conversation (typed, dictated, sent again after a stop, spoken from another application) passed");
             return 0;
         }
         catch (Exception error)
@@ -112,6 +123,76 @@ internal static class CtoSelfTest
         if (Answers(window).Contains("Jamais lue."))
             throw new InvalidOperationException("The stopped turn answered.");
     }
+
+    private static void VerifyGlobalDictation(MainWindow window, WorkspaceStore store, StandInAgent agent)
+    {
+        var global = window.PreviewGlobalDictation;
+        if (global.IsTaken)
+            throw new InvalidOperationException("Windows refused the test shortcut.");
+        var before = Asked(store).Length;
+
+        // From another page: the message leaves although the CTO page is not shown.
+        window.SwitchView(WorkspaceViewKind.Settings);
+        agent.WillAnswer("Quatrième réponse.");
+        Speak(global);
+        Until(() => Asked(store).Length == before + 1, "The dictated message did not reach CTO.");
+        if (Asked(store)[^1] != Spoken)
+            throw new InvalidOperationException($"CTO received « {Asked(store)[^1]} ».");
+
+        // While CTO answers: the next one waits its turn.
+        Speak(global);
+        window.SwitchView(WorkspaceViewKind.Cto);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        if (Asked(store).Length != before + 1)
+            throw new InvalidOperationException("The second message did not wait for the end of the answer.");
+        ExpectAnswer(window, "Quatrième réponse.");
+        Until(() => Asked(store).Length == before + 2, "The waiting message was lost.");
+        Until(() => Answers(window).Count(static answer => answer == "Quatrième réponse.") == 2, "The waiting message got no answer.");
+
+        // Escape gives up without sending anything.
+        global.Hotkeys.SimulatePress(GlobalDictation.ShortcutId);
+        Until(() => global.Phase == DictationPhase.Recording, "The dictation to cancel did not start.");
+        global.Hotkeys.SimulatePress(GlobalDictation.EscapeId);
+        Until(() => global.Phase == DictationPhase.Idle && !global.Overlay.IsVisible, "Escape did not end the dictation.");
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        if (Asked(store).Length != before + 2)
+            throw new InvalidOperationException("A cancelled dictation was sent.");
+
+        // Over SSH there is no desktop, and Windows does not register shortcuts.
+        if (Environment.UserInteractive)
+            VerifyTakenShortcut(global);
+        else
+            Console.WriteLine("Shortcut conflict check skipped: no interactive desktop");
+    }
+
+    private static void VerifyTakenShortcut(GlobalDictation global)
+    {
+        const string shortcut = "Ctrl+Alt+Shift+F23";
+        using var other = new HotkeyWindow();
+        if (!other.Register(1, GlobalShortcut.Parse(shortcut)!.Value, static () => { }))
+            throw new InvalidOperationException("Windows refused the second test shortcut.");
+        global.Apply(new GlobalDictationPreferences { Shortcut = shortcut });
+        if (!global.IsTaken)
+            throw new InvalidOperationException("A shortcut owned by another window was not reported.");
+        global.Apply(new GlobalDictationPreferences { Shortcut = shortcut, Enabled = false });
+        if (global.IsTaken)
+            throw new InvalidOperationException("A disabled shortcut was reported as taken.");
+    }
+
+    private static void Speak(GlobalDictation global)
+    {
+        global.Hotkeys.SimulatePress(GlobalDictation.ShortcutId);
+        Until(() => global.Phase == DictationPhase.Recording && global.Overlay.IsVisible, "The shortcut did not start a dictation.");
+        global.Hotkeys.SimulatePress(GlobalDictation.ShortcutId);
+        Until(() => global.Phase == DictationPhase.Idle, "The second press did not end the dictation.");
+    }
+
+    /// <summary>What CTO was asked, as saved on disk.</summary>
+    private static string[] Asked(WorkspaceStore store) =>
+        new ChatableStore(store.DirectoryPath).LoadTranscript(store.Load().Cto.TabId).Messages
+            .Where(static message => message.Role == ChatableMessageRole.User)
+            .Select(static message => message.Text)
+            .ToArray();
 
     private static void ExpectRunning(MainWindow window)
     {

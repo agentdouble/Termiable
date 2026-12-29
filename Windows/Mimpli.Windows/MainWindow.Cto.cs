@@ -85,7 +85,8 @@ internal sealed partial class MainWindow
             getExtraEnv: BuildCtoExtraEnvironment,
             machineColor: MachineColor,
             queueSave: QueueSave,
-            openLink: OpenCtoProofLink);
+            openLink: OpenCtoProofLink,
+            dictationClient: dictation.NewClient());
     }
 
     private CtoSidebarPanel EnsureCtoSidebarPanel()

@@ -1,10 +1,11 @@
 using System.IO;
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json;
 using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Terminal;
+using Termiable.Core.Voice;
 
 namespace Termiable.Core.Workspace;
 
@@ -232,6 +233,7 @@ public sealed class Preferences
     public int History { get; set; } = 2000;
     public string ProjectsRoot { get; set; } = Path.Combine(ExecutionLocation.Home.Directory, "Projects");
     public Dictionary<string, string> Shortcuts { get; set; } = [];
+    public GlobalDictationPreferences GlobalDictation { get; set; } = new();
     public double SidebarAgentsHeight { get; set; } = 200.0;
     public bool SidebarAgentsSortRecent { get; set; }
     public List<Guid> CollapsedMachineIds { get; set; } = [];

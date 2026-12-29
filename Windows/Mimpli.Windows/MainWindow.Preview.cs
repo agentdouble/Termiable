@@ -2,6 +2,7 @@ using Mimpli.Windows.Voice;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Termiable.Core.Identity;
+using Termiable.Core.Voice;
 using Termiable.Core.Workspace;
 
 namespace Mimpli.Windows;
@@ -46,6 +47,8 @@ internal sealed partial class MainWindow
         EnsureCtoPanel().PreviewDictation(phase, note);
 
     internal void PreviewDictatedText(string words) => EnsureCtoPanel().InsertDictation(words);
+
+    internal GlobalDictation PreviewGlobalDictation => globalDictation!;
 
     /// <summary>Loading a profile cancels its running workers: put one back at work for the picture.</summary>
     internal void PreviewRunningWorker(string name, string activity)

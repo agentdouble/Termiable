@@ -18,6 +18,9 @@ internal static class App
         if (arguments.Length >= 1 && arguments[0] == "--verify-cto-conversation")
             return Cto.CtoSelfTest.Run();
 
+        if (arguments.Length >= 2 && arguments[0] == Voice.StandInVoice.Command)
+            return Voice.StandInVoice.Run(arguments[1]);
+
         if (arguments.Length >= 2 && arguments[0] == "--capture-preview")
             return WindowPreviews.Capture(arguments[1]);
 
