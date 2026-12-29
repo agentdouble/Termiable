@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Workspace;
@@ -22,6 +23,8 @@ internal sealed class CtoSidebarPanel
     private readonly Func<ExecutionLocation, uint> machineColor;
     private readonly Action queueSave;
     private readonly StackPanel list = new() { Margin = new Thickness(6, 8, 6, 12) };
+    private readonly TextBlock noticeLabel = Ui.Label("", size: 11.5, muted: true);
+    private readonly DispatcherTimer noticeTimer = new() { Interval = TimeSpan.FromSeconds(6) };
 
     internal FrameworkElement View { get; }
 
@@ -37,14 +40,35 @@ internal sealed class CtoSidebarPanel
         this.getWslDistributions = getWslDistributions;
         this.machineColor = machineColor;
         this.queueSave = queueSave;
-        View = new ScrollViewer
+
+        noticeLabel.TextWrapping = TextWrapping.Wrap;
+        noticeLabel.Margin = new Thickness(12, 8, 12, 2);
+        noticeLabel.Visibility = Visibility.Collapsed;
+        noticeTimer.Tick += (_, _) => ShowNotice("");
+        scope.Noticed += ShowNotice;
+
+        var scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Focusable = false,
             Content = list
         };
+        var container = new DockPanel();
+        DockPanel.SetDock(noticeLabel, Dock.Top);
+        container.Children.Add(noticeLabel);
+        container.Children.Add(scroll);
+        View = container;
         Refresh();
+    }
+
+    internal void ShowNotice(string message)
+    {
+        noticeTimer.Stop();
+        noticeLabel.Text = message;
+        noticeLabel.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+        if (!string.IsNullOrWhiteSpace(message))
+            noticeTimer.Start();
     }
 
     internal void Refresh()
@@ -101,7 +125,20 @@ internal sealed class CtoSidebarPanel
                 Refresh();
                 queueSave();
             },
-            add: () => scope.AddFolder(machine.ConnectionId, machine.Distribution)));
+            add: plus =>
+            {
+                if (machine.Kind == HostKind.Local)
+                {
+                    Ui.Menu(
+                        plus,
+                        Ui.Item("Ajouter un dossier…", () => scope.AddFolder(), icon: Ui.StrokeIcon(Icons.Plus, 13)),
+                        Ui.Item("Ajouter un dossier de projets…", () => scope.ImportProjectsFolder(), icon: Ui.StrokeIcon(Icons.Folder, 13)));
+                }
+                else
+                {
+                    scope.AddFolder(machine.ConnectionId, machine.Distribution);
+                }
+            }));
 
         if (!collapsed)
         {
@@ -121,11 +158,12 @@ internal sealed class CtoSidebarPanel
         bool? collapsed,
         int hiddenCount,
         Action toggle,
-        Action add)
+        Action<Button> add)
     {
         var row = new DockPanel { Height = 28, Background = Brushes.Transparent };
 
-        var plus = Ui.IconButton(Icons.Plus, add, $"Ajouter un dossier de {title}", iconSize: 13, size: 22);
+        Button plus = null!;
+        plus = Ui.IconButton(Icons.Plus, () => add(plus), $"Ajouter un dossier de {title}", iconSize: 13, size: 22);
         plus.Margin = new Thickness(4, 0, 4, 0);
         DockPanel.SetDock(plus, Dock.Right);
         row.Children.Add(plus);

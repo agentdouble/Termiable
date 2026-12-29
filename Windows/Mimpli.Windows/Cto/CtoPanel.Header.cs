@@ -114,6 +114,7 @@ internal sealed partial class CtoPanel
         if (items.Count > 0)
             items.Add(new Separator());
         items.Add(Ui.Item("Ajouter un dossier…", () => scope.AddFolder(), icon: Ui.StrokeIcon(Icons.Plus, 13)));
+        items.Add(Ui.Item("Ajouter un dossier de projets…", () => scope.ImportProjectsFolder(), icon: Ui.StrokeIcon(Icons.Folder, 13)));
         Ui.Menu(scopePill, [.. items]);
     }
 

@@ -118,6 +118,7 @@ internal sealed partial class CtoPanel : IDisposable
         BuildLayout();
         BuildCommands();
         BuildCompletions();
+        scope.Noticed += OnScopeNoticed;
         workerManager.Catalog.Changed += OnCatalogChanged;
         RefreshCatalog();
         RefreshHeaderControls();
@@ -610,9 +611,16 @@ internal sealed partial class CtoPanel : IDisposable
         ShowTurnRunning(false);
     }
 
+    private void OnScopeNoticed(string message)
+    {
+        if (!disposed && workspace.Preferences.HideSidebar)
+            ShowDictationNote(message);
+    }
+
     public void Dispose()
     {
         disposed = true;
+        scope.Noticed -= OnScopeNoticed;
         workerManager.Catalog.Changed -= OnCatalogChanged;
         streamThrottle.Stop();
         activeTurn?.Cancel();

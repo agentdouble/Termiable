@@ -26,6 +26,7 @@ internal sealed partial class MainWindow
         ctoScope = new CtoScope(this, state);
         ctoScope.Changed += () =>
         {
+            RenderSidebar();
             ctoSidebarPanel?.Refresh();
             ctoPanel?.RefreshScope();
             QueueSave();
