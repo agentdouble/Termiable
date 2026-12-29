@@ -268,7 +268,9 @@ public static class CtoPromptBuilder
         ChatableAgentKind orchestrator,
         IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null)
     {
-        const int reportLimit = 4000;
+        // Claude and AGY get the prompt on their command line, which Windows cuts at 32,767 characters.
+        var reportLimit = Math.Min(4000, 12_000 / Math.Max(1, finished.Count));
+        string Cut(string text, string more) => text.Length <= reportLimit ? text : text[..reportLimit] + more;
         var running = workers.Where(static worker => worker.Status == CtoWorkerStatus.Running).ToArray();
         var sb = new StringBuilder();
         sb.AppendLine($"[Événement CTO — Fin d’exécution d’agent(s) (tab_id={tabId:D})]");
@@ -285,7 +287,7 @@ public static class CtoPromptBuilder
             if (!string.IsNullOrWhiteSpace(worker.WorktreeBranch))
                 sb.AppendLine($"- worktree Git: `{worker.WorktreeBranch}`");
             if (!string.IsNullOrWhiteSpace(worker.LastError))
-                sb.AppendLine($"- erreur: {worker.LastError}");
+                sb.AppendLine($"- erreur: {Cut(worker.LastError.Trim(), "…")}");
             if (worker.TestLinks.Count > 0)
                 sb.AppendLine($"- liens de test : {string.Join(", ", worker.TestLinks.Select(static link => $"[{link.Title}]({link.Target})"))}");
             if (worker.Screenshots.Count > 0)
@@ -293,7 +295,7 @@ public static class CtoPromptBuilder
             var report = worker.LastSummary.Trim();
             sb.AppendLine(report.Length == 0
                 ? "Résultat : (aucune sortie texte)"
-                : $"Résultat :\n{(report.Length > reportLimit ? report[..reportLimit] + "\n… [utilise `cto_worker_read` pour la suite]" : report)}");
+                : $"Résultat :\n{Cut(report, "\n… [utilise `cto_worker_read` pour la suite]")}");
         }
 
         if (BuildWorkerSettingsDirective(workerSettings, orchestrator, snapshots) is { } directive)
