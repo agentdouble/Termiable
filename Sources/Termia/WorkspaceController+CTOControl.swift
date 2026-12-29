@@ -61,6 +61,15 @@ extension WorkspaceController {
             if let workerID = message.workerID {
                 entry["worker_id"] = workerID.uuidString
             }
+            if !message.attachments.isEmpty {
+                entry["attachments"] = message.attachments.map { attachment in
+                    [
+                        "id": attachment.id.uuidString,
+                        "filename": attachment.filename,
+                        "path": attachment.localPath,
+                    ]
+                }
+            }
             if !message.promptChoices.isEmpty {
                 entry["prompt_choices"] = message.promptChoices.map { prompt -> [String: Any] in
                     var dict: [String: Any] = [
@@ -93,7 +102,8 @@ extension WorkspaceController {
             "agent": chatView.state.agent.rawValue,
             "running": chatView.isRunning,
             "detailed_replies": chatView.state.ctoDetailedReplies,
-            "queued_prompts": chatView.queuedPrompts.map(\.text),
+            "queued_prompts": chatView.queuedPrompts.map { $0.text.isEmpty ? $0.previewText : $0.text },
+            "accepts_images": true,
             "enabled_projects_count": enabledCount,
             "active_workers_count": workers.filter { $0.lifecycle == .active }.count,
             "attention_workers_count": workers.filter { $0.lifecycle == .attention }.count,
@@ -116,11 +126,19 @@ extension WorkspaceController {
 
     func controlCTOSend(args: [String: Any]) throws -> [String: Any] {
         let prompt = ((args["prompt"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else {
+        let images = try CTORemoteImages.validatedURLs((args["image_paths"] as? [String]) ?? [])
+        guard !prompt.isEmpty || !images.isEmpty else {
             throw ControlFailure("Le message CTO ne peut pas être vide.")
         }
         let (tabID, chatView) = try resolveRemoteCTOTab(args: args)
-        chatView.submit(prompt: prompt)
+        let attachments: [ChatableImageAttachment]
+        do {
+            attachments = try chatView.storeAttachments(from: images)
+        } catch {
+            throw ControlFailure("Impossible d’enregistrer les images jointes : \(error.localizedDescription)")
+        }
+        // Always explicit: a remote message must not take the images waiting in the Mac composer.
+        chatView.submit(prompt: prompt, attachments: attachments)
         return [
             "tab_id": tabID.uuidString,
             "accepted": true,

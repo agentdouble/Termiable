@@ -44,6 +44,8 @@ final class ControlProtocolTests: XCTestCase {
         XCTAssertThrowsError(try ControlTools.validate("mimpli_cto_state", arguments: ["limit": 0]))
         try ControlTools.validate("mimpli_cto_send", arguments: ["prompt": "Fais le point"])
         XCTAssertThrowsError(try ControlTools.validate("mimpli_cto_send", arguments: [:]))
+        try ControlTools.validate("mimpli_cto_send", arguments: ["prompt": "", "image_paths": ["/tmp/a.jpg"]])
+        XCTAssertThrowsError(try ControlTools.validate("mimpli_cto_send", arguments: ["prompt": "", "image_paths": "/tmp/a.jpg"]))
         try ControlTools.validate("mimpli_cto_stop", arguments: [:])
         try ControlTools.validate("mimpli_cto_project_toggle", arguments: ["target_id": id, "enabled": true])
         XCTAssertThrowsError(try ControlTools.validate("mimpli_cto_project_toggle", arguments: ["target_id": "bad"]))
