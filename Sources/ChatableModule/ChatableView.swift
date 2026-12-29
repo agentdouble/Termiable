@@ -478,6 +478,18 @@ public final class ChatableView: NSView {
         return true
     }
 
+    /// Copies images into this conversation and leaves the composer's own attachments alone.
+    public func storeAttachments(from urls: [URL]) throws -> [ChatableImageAttachment] {
+        var stored: [ChatableImageAttachment] = []
+        do {
+            for url in urls { stored.append(try transcriptStore.copyAttachmentFile(from: url)) }
+            return stored
+        } catch {
+            for attachment in stored { try? FileManager.default.removeItem(atPath: attachment.localPath) }
+            throw error
+        }
+    }
+
     public func removePendingAttachment(id: UUID) {
         if let idx = pendingAttachments.firstIndex(where: { $0.id == id }) {
             let removed = pendingAttachments.remove(at: idx)
