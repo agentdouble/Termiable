@@ -17,7 +17,7 @@ public static partial class ChatableAgentAvailability
     {
         ChatableAgentKind.Claude => ["auth", "status"],
         ChatableAgentKind.Codex => ["login", "status"],
-        _ => ["models"]
+        _ => ChatableAgentConfig.ModelsCommand(agent) ?? []
     };
 
     public static async Task<bool> IsAvailableAsync(
@@ -28,17 +28,21 @@ public static partial class ChatableAgentAvailability
     {
         try
         {
+            var runtime = await ChatableAgentRuntime.ResolveAsync(agent, location, cancellation: cancellation).ConfigureAwait(false);
+            if (runtime.Error is not null) return false;
+            location = runtime.Location;
             ConsoleCommand command;
             if (location.Kind == HostKind.Local)
             {
-                if (Executable.TryFind(agent.ToWireName()) is not { } executable)
+                if (Executable.TryFind(agent.ToWireName()) is not { } found)
                     return false;
-                command = new ConsoleCommand(executable, StatusCommand(agent),
+                var (executable, arguments) = NpmShim.Resolve(found, StatusCommand(agent));
+                command = new ConsoleCommand(executable, arguments,
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
             }
             else
             {
-                var script = ExecutionLocation.RemotePathExport +
+                var script = runtime.PathSetup +
                              $"command -v {agent.ToWireName()} >/dev/null 2>&1 || exit {NotFound}; " +
                              Posix.Command([agent.ToWireName(), .. StatusCommand(agent)]);
                 command = location.Kind == HostKind.Wsl
@@ -63,6 +67,9 @@ public static partial class ChatableAgentAvailability
     {
         ChatableAgentKind.Claude => ClaudeSignedOut().IsMatch(output),
         ChatableAgentKind.Codex => output.Contains("not logged in", StringComparison.OrdinalIgnoreCase),
+        ChatableAgentKind.OpenCode => exitCode != 0 && OpenCodeSignedOut().IsMatch(output),
+        ChatableAgentKind.Pi => output.Contains("no models available", StringComparison.OrdinalIgnoreCase)
+                                || exitCode != 0 && PiSignedOut().IsMatch(output),
         _ => exitCode != 0 && AgySignedOut().IsMatch(output)
     };
 
@@ -73,4 +80,10 @@ public static partial class ChatableAgentAvailability
 
     [GeneratedRegex("log ?in|sign ?in|logged out|unauthenticated", RegexOptions.IgnoreCase)]
     private static partial Regex AgySignedOut();
+
+    [GeneratedRegex("log ?in|sign ?in|logged out|unauthenticated|no providers", RegexOptions.IgnoreCase)]
+    private static partial Regex OpenCodeSignedOut();
+
+    [GeneratedRegex("log ?in|sign ?in|no models|unauthenticated|api key", RegexOptions.IgnoreCase)]
+    private static partial Regex PiSignedOut();
 }

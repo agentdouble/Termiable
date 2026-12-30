@@ -93,6 +93,8 @@ public sealed class CtoWorkerSettings
     public Dictionary<string, CtoWorkerProfileChoice> Grid { get; set; } = [];
     /// <summary>Agent whose default models fill the levels left unchanged (<c>null</c> = the orchestrator's).</summary>
     public ChatableAgentKind? GridAgent { get; set; }
+    /// <summary>WSL distribution whose agents work on the Windows projects (<c>null</c> = Windows, else WSL when it alone has the agent).</summary>
+    public string? Distribution { get; set; }
 
     public string? GetModel(ChatableAgentKind agent) =>
         Models.TryGetValue(agent.ToWireName(), out var m) && !string.IsNullOrWhiteSpace(m) ? m.Trim() : null;
@@ -131,6 +133,10 @@ public sealed class CtoWorkerSettings
         (ChatableAgentKind.Agy, CtoTaskComplexity.Complex) => new(level, agent, "gemini-4-neon-high", "high"),
         (ChatableAgentKind.Codex, CtoTaskComplexity.Simple) => new(level, agent, "gpt-6-luna", "low"),
         (ChatableAgentKind.Codex, CtoTaskComplexity.Standard) => new(level, agent, "gpt-6.2-sol", "medium"),
+        // Their models depend on the providers of the user: the agent's own default one is kept.
+        (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, CtoTaskComplexity.Simple) => new(level, agent, null, "low"),
+        (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, CtoTaskComplexity.Standard) => new(level, agent, null, "medium"),
+        (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, CtoTaskComplexity.Complex) => new(level, agent, null, "high"),
         _ => new(level, agent, "gpt-6.3-astra", "high")
     };
 
@@ -150,7 +156,7 @@ public sealed class CtoWorkerSettings
         var baseAgent = BaseAgent(orchestrator);
         return CtoTaskComplexityExtensions.All.Select(level =>
         {
-            var choice = Grid.TryGetValue(level.ToKey(), out var saved) && !string.IsNullOrWhiteSpace(saved.Model) ? saved : null;
+            var choice = Grid.TryGetValue(level.ToKey(), out var saved) && IsUsable(saved, level) ? saved : null;
             var wanted = choice?.Agent ?? baseAgent;
             if (CtoAgentChoices.IsAvailable(wanted, known))
                 return Profile(level, wanted, choice, known);
@@ -158,6 +164,10 @@ public sealed class CtoWorkerSettings
             return Profile(level, other, null, known) with { UnavailableAgent = wanted };
         }).ToArray();
     }
+
+    /// <summary>A choice names its model, except for the agents that keep their own default one.</summary>
+    private static bool IsUsable(CtoWorkerProfileChoice choice, CtoTaskComplexity level) =>
+        !string.IsNullOrWhiteSpace(choice.Model) || Preferred(choice.Agent, level).Model is null;
 
     private static CtoWorkerProfile Profile(CtoTaskComplexity level, ChatableAgentKind agent, CtoWorkerProfileChoice? choice, Snapshots snapshots)
     {
@@ -178,7 +188,8 @@ public sealed class CtoWorkerSettings
 
         var fallback = snapshot?.Option(standard.Model)?.Id;
         var missing = chosen ?? (fallback is null && snapshot?.HasModelCatalog == true ? standard.Model : null);
-        return With(fallback ?? snapshot?.FallbackModel, standard.Effort, missing);
+        var effort = chosen is null ? CtoAgentChoices.Clean(choice?.Effort) : null;
+        return With(fallback ?? snapshot?.FallbackModel, effort ?? standard.Effort, missing);
     }
 
     /// <summary>What a level becomes when it is given to <paramref name="agent"/>: that agent's own model and effort for it.</summary>
@@ -187,16 +198,17 @@ public sealed class CtoWorkerSettings
 
     /// <summary>Records a level; choosing its default values again leaves nothing recorded.</summary>
     public void SetProfile(
-        CtoTaskComplexity level, ChatableAgentKind agent, string model, string? effort,
+        CtoTaskComplexity level, ChatableAgentKind agent, string? model, string? effort,
         ChatableAgentKind orchestrator, Snapshots snapshots)
     {
+        model = CtoAgentChoices.Clean(model);
         var baseAgent = BaseAgent(orchestrator);
         var compatible = CtoAgentChoices.CompatibleEffort(agent, model, effort, level, snapshots.GetValueOrDefault(agent));
         var standard = Preferred(baseAgent, level);
         if (standard.Agent == agent && standard.Model == model && standard.Effort == compatible)
             Grid.Remove(level.ToKey());
         else
-            Grid[level.ToKey()] = new CtoWorkerProfileChoice { Agent = agent, Model = model, Effort = compatible };
+            Grid[level.ToKey()] = new CtoWorkerProfileChoice { Agent = agent, Model = model ?? "", Effort = compatible };
         GridAgent = baseAgent;
     }
 

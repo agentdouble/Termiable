@@ -309,7 +309,7 @@ internal static class CtoSelfTest
         {
             this.folder = folder;
             reply = Path.Combine(folder, "reply.jsonl");
-            foreach (var kind in new[] { ChatableAgentKind.Agy, ChatableAgentKind.Claude })
+            foreach (var kind in new[] { ChatableAgentKind.Agy, ChatableAgentKind.Claude, ChatableAgentKind.OpenCode, ChatableAgentKind.Pi })
             {
                 File.WriteAllText(Path.Combine(folder, kind.ToWireName() + ".cmd"),
                     $"@echo off\r\n>\"%~dp0{kind.ToWireName()}.args\" echo(%*\r\n", Encoding.ASCII);

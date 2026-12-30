@@ -39,13 +39,13 @@ function global:mimpli {
 
 function global:cta {
     if ($args.Count -gt 0 -and ($args[0] -eq '-h' -or $args[0] -eq '--help')) {
-        Write-Output 'Usage: cta [--split|-s] [--tab|-t] [--cto] [agy|claude|codex] [prompt...]'
+        Write-Output 'Usage: cta [--split|-s] [--tab|-t] [--cto] [agy|claude|codex|opencode|pi] [prompt...]'
         Write-Output ''
         Write-Output 'Open a Chatable or CTO tab in Termiable for the current directory.'
         Write-Output '  --split, -s       Split the Chatable tab beside the current terminal'
         Write-Output '  --tab, -t         Open Chatable as a tab in the current dock group'
         Write-Output '  --cto             Open the CTO orchestrator view'
-        Write-Output '  agy|claude|codex  Select the initial agent (default: AGY)'
+        Write-Output '  agy|claude|codex|opencode|pi  Select the initial agent (default: AGY)'
         return
     }
 
@@ -67,7 +67,7 @@ function global:cta {
         } elseif ($token -eq '--') {
             $index++
             break
-        } elseif (-not $agent -and ($token -eq 'agy' -or $token -eq 'claude' -or $token -eq 'codex')) {
+        } elseif (-not $agent -and (@('agy', 'claude', 'codex', 'opencode', 'pi') -contains $token)) {
             $agent = $token
             $index++
         } else {
@@ -213,21 +213,31 @@ function global:mimpli-pi {
     finally { _mimpli-clear-agent 'pi' }
 }
 
+function global:mimpli-opencode {
+    $target = Get-Command opencode -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $target) { Write-Error 'OpenCode is not on PATH.'; return }
+    try { & $target.Source @args }
+    finally { _mimpli-clear-agent 'opencode' }
+}
+
 foreach ($pair in @(
     @('codex', 'mimpli-codex'),
     @('claude', 'mimpli-claude'),
     @('agy', 'mimpli-agy'),
     @('pi', 'mimpli-pi'),
+    @('opencode', 'mimpli-opencode'),
     @('termia', 'mimpli'),
     @('termish', 'mimpli'),
     @('termia-codex', 'mimpli-codex'),
     @('termia-claude', 'mimpli-claude'),
     @('termia-agy', 'mimpli-agy'),
     @('termia-pi', 'mimpli-pi'),
+    @('termia-opencode', 'mimpli-opencode'),
     @('termish-codex', 'mimpli-codex'),
     @('termish-claude', 'mimpli-claude'),
     @('termish-agy', 'mimpli-agy'),
-    @('termish-pi', 'mimpli-pi')
+    @('termish-pi', 'mimpli-pi'),
+    @('termish-opencode', 'mimpli-opencode')
 )) {
     if (-not (Get-Command $pair[0] -CommandType Alias,Function -ErrorAction SilentlyContinue)) {
         Set-Alias -Scope Global $pair[0] $pair[1]
@@ -252,6 +262,8 @@ if ($resumeId) {
         'claude-code' { mimpli-claude --resume $resumeId }
         'agy' { mimpli-agy --resume $resumeId }
         'antigravity' { mimpli-agy --resume $resumeId }
+        'opencode' { mimpli-opencode --session $resumeId }
+        'pi' { mimpli-pi --session $resumeId }
         default { mimpli-codex resume $resumeId --cd $currentDir }
     }
 }

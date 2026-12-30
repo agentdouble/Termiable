@@ -70,7 +70,7 @@ internal sealed partial class MainWindow
                 isActive: onProjects && state.ActiveConnectionId == connection.Id));
         }
 
-        foreach (var agent in SessionAgentKindExtensions.All)
+        foreach (var agent in SessionAgentKindExtensions.UsageProviders)
         {
             if (!usageMeters.TryGetValue(agent, out var meter))
                 continue;

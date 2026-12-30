@@ -23,6 +23,9 @@ public sealed record ChatableAgentConfigSnapshot(
     /// <summary><c>false</c> once the agent is known to be missing from the machine, or signed out.</summary>
     public bool IsAvailable { get; init; } = true;
 
+    /// <summary>The WSL distribution the agent runs in; <c>null</c> when it runs on the machine itself.</summary>
+    public string? Distribution { get; init; }
+
     public ChatableModelOption? Option(string? model) => model is null
         ? null
         : AvailableModels.FirstOrDefault(option => string.Equals(option.Id, model, StringComparison.OrdinalIgnoreCase));
@@ -43,6 +46,7 @@ public sealed record ChatableAgentConfigSnapshot(
 /// Discovers available models and reasoning effort options (<c>low</c>, <c>medium</c>, <c>high</c>, <c>xhigh</c> / <c>max</c>)
 /// for <c>agy</c> (<c>~/.gemini/antigravity-cli/settings.json</c> + <c>agy models</c>),
 /// <c>claude</c> (<c>~/.claude/settings.json</c> + <c>opus</c>/<c>sonnet</c>/<c>haiku</c>),
+/// <c>opencode</c> and <c>pi</c> (see <see cref="OpenCodePiConfig"/>),
 /// and <c>codex</c> (<c>~/.codex/config.toml</c> <c>model</c> &amp; <c>model_reasoning_effort</c> + <c>~/.codex/models_cache.json</c>)
 /// across Local (Windows &amp; Linux), WSL, and SSH.
 /// </summary>
@@ -68,12 +72,15 @@ public static class ChatableAgentConfig
         ChatableAgentKind.Agy => ["none", "low", "medium", "high", "xhigh", "max"],
         ChatableAgentKind.Claude => ["low", "medium", "high", "xhigh", "max"],
         ChatableAgentKind.Codex => ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+        ChatableAgentKind.OpenCode => ["low", "medium", "high", "xhigh", "max"],
+        ChatableAgentKind.Pi => ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         _ => ["low", "medium", "high", "xhigh"]
     };
 
     public static string FormatEffortLabel(string effort) => effort.Trim().ToLowerInvariant() switch
     {
         "none" => "Aucun",
+        "off" => "Désactivé",
         "minimal" => "Minimal",
         "low" => "Low",
         "medium" => "Medium",
@@ -109,6 +116,10 @@ public static class ChatableAgentConfig
                 var models = BuildClaudeModelsList(model);
                 return new ChatableAgentConfigSnapshot(agent, model, effort, models, DefaultEfforts(agent));
             }
+            case ChatableAgentKind.OpenCode:
+                return OpenCodePiConfig.OpenCodeSnapshot(ReadOpenCodeConfig(home), modelsOutput: null);
+            case ChatableAgentKind.Pi:
+                return PiSnapshot(home, modelsOutput: null);
             case ChatableAgentKind.Codex:
             default:
             {
@@ -126,10 +137,11 @@ public static class ChatableAgentConfig
         bool includeCliDiscovery = true,
         CancellationToken cancellation = default)
     {
-        if (location.Kind == HostKind.Local)
-            return await ResolveLocalAsync(agent, includeCliDiscovery, cancellation).ConfigureAwait(false);
-
-        return await ResolvePosixHostAsync(agent, location, connections, includeCliDiscovery, cancellation).ConfigureAwait(false);
+        var runtime = await ChatableAgentRuntime.ResolveAsync(agent, location, cancellation: cancellation).ConfigureAwait(false);
+        var snapshot = runtime.Location.Kind == HostKind.Local
+            ? await ResolveLocalAsync(agent, includeCliDiscovery, cancellation).ConfigureAwait(false)
+            : await ResolvePosixHostAsync(agent, runtime, connections, includeCliDiscovery, cancellation).ConfigureAwait(false);
+        return snapshot with { Distribution = runtime.Location.Distribution };
     }
 
     private static async Task<ChatableAgentConfigSnapshot> ResolveLocalAsync(
@@ -138,12 +150,35 @@ public static class ChatableAgentConfig
         CancellationToken cancellation)
     {
         var quick = LoadLocalQuick(agent);
-        if (agent != ChatableAgentKind.Agy || !includeCliDiscovery)
+        if (!includeCliDiscovery || ModelsCommand(agent) is not { } command)
             return quick;
 
-        var discovered = await FetchLocalAgyModelsAsync(cancellation).ConfigureAwait(false);
-        return AgySnapshot(quick.ConfiguredModel, quick.ConfiguredEffort, discovered);
+        var output = await ReadLocalModelsAsync(agent, command, cancellation).ConfigureAwait(false);
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return agent switch
+        {
+            ChatableAgentKind.OpenCode => OpenCodePiConfig.OpenCodeSnapshot(ReadOpenCodeConfig(home), output),
+            ChatableAgentKind.Pi => PiSnapshot(home, output),
+            _ => AgySnapshot(quick.ConfiguredModel, quick.ConfiguredEffort, ParseAgyModelsOutput(output))
+        };
     }
+
+    /// <summary>How an agent prints its models; <c>null</c> for those whose list is read elsewhere.</summary>
+    internal static string[]? ModelsCommand(ChatableAgentKind agent) => agent switch
+    {
+        ChatableAgentKind.Agy or ChatableAgentKind.OpenCode => ["models"],
+        ChatableAgentKind.Pi => ["--list-models", "--offline"],
+        _ => null
+    };
+
+    private static string? ReadOpenCodeConfig(string home) => OpenCodePiConfig.OpenCodeFiles
+        .Select(file => TryReadText(Path.Combine(home, file)))
+        .FirstOrDefault(static text => !string.IsNullOrWhiteSpace(text));
+
+    private static ChatableAgentConfigSnapshot PiSnapshot(string home, string? modelsOutput) => OpenCodePiConfig.PiSnapshot(
+        TryReadText(Path.Combine(home, OpenCodePiConfig.PiSettingsFile)),
+        TryReadText(Path.Combine(home, OpenCodePiConfig.PiModelsFile)),
+        modelsOutput);
 
     private static ChatableAgentConfigSnapshot AgySnapshot(string? model, string? effort, IReadOnlyList<ChatableModelOption> discovered) =>
         new(ChatableAgentKind.Agy, model, effort,
@@ -162,10 +197,9 @@ public static class ChatableAgentConfig
             HasModelCatalog = cache.Count > 0
         };
 
-    private static async Task<IReadOnlyList<ChatableModelOption>> FetchLocalAgyModelsAsync(CancellationToken cancellation)
+    private static async Task<string> ReadLocalModelsAsync(ChatableAgentKind agent, string[] command, CancellationToken cancellation)
     {
-        var agyExe = Executable.TryFind("agy");
-        if (agyExe is null) return [];
+        if (Executable.TryFind(agent.ToWireName()) is not { } found) return "";
 
         try
         {
@@ -179,29 +213,48 @@ public static class ChatableAgentConfig
                 env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1";
             }
 
-            var cmd = new ConsoleCommand(agyExe, ["models"], Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), env);
-            var res = await CommandRunner.Execute(cmd, seconds: 6, maxOutputBytes: 512 * 1024, cancellation: cancellation)
+            var (executable, arguments) = NpmShim.Resolve(found, command);
+            var cmd = new ConsoleCommand(executable, arguments, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), env);
+            var res = await CommandRunner.Execute(cmd, seconds: agent == ChatableAgentKind.Agy ? 6 : 10, maxOutputBytes: 512 * 1024, cancellation: cancellation)
                 .ConfigureAwait(false);
-            return res.ExitCode == 0 ? ParseAgyModelsOutput(res.StdoutText) : [];
+            return res.ExitCode == 0 ? res.StdoutText : "";
         }
         catch
         {
-            return [];
+            return "";
         }
     }
 
     private static async Task<ChatableAgentConfigSnapshot> ResolvePosixHostAsync(
         ChatableAgentKind agent,
-        ExecutionLocation location,
+        ChatableAgentRuntime runtime,
         IReadOnlyList<SshConnection> connections,
         bool includeCliDiscovery,
         CancellationToken cancellation)
     {
+        var location = runtime.Location;
         const string probeScript = """
             import json, os, shutil, subprocess, sys
             agent = sys.argv[1]
             discover = sys.argv[2] == "1"
-            out = {"settings_json": None, "codex_toml": None, "codex_models": None, "models_raw": ""}
+            out = {"settings_json": None, "codex_toml": None, "codex_models": None, "models_raw": "", "opencode_config": None, "pi_settings": None, "pi_models": None}
+            def read(key, *paths):
+                for path in paths:
+                    try:
+                        text = open(os.path.expanduser(path), "r", encoding="utf-8").read()
+                    except Exception:
+                        continue
+                    if text.strip():
+                        out[key] = text
+                        return
+            def list_models(*args):
+                exe = shutil.which(agent) if discover else None
+                if not exe: return
+                try:
+                    proc = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8)
+                    if proc.returncode == 0:
+                        out["models_raw"] = proc.stdout
+                except Exception: pass
             if agent == "agy":
                 p = os.path.expanduser("~/.gemini/antigravity-cli/settings.json")
                 if os.path.isfile(p):
@@ -234,6 +287,13 @@ public static class ChatableAgentConfig
                     keys = ("slug", "display_name", "visibility", "supported_reasoning_levels")
                     out["codex_models"] = json.dumps({"models": [{k: m.get(k) for k in keys} for m in cache["models"]]})
                 except Exception: pass
+            elif agent == "opencode":
+                read("opencode_config", "~/.config/opencode/opencode.jsonc", "~/.config/opencode/opencode.json")
+                list_models("models")
+            elif agent == "pi":
+                read("pi_settings", "~/.pi/agent/settings.json")
+                read("pi_models", "~/.pi/agent/models.json")
+                list_models("--list-models", "--offline")
             print(json.dumps(out))
             """;
 
@@ -244,7 +304,7 @@ public static class ChatableAgentConfig
             var discoverArg = includeCliDiscovery ? "1" : "0";
             if (location.Kind == HostKind.Wsl)
             {
-                var shellLine = ExecutionLocation.RemotePathExport +
+                var shellLine = runtime.PathSetup +
                                 Posix.Command(["python3", "-c", probeScript, agent.ToWireName(), discoverArg]);
                 cmd = new ConsoleCommand(ExecutionLocation.WslExe,
                     ["--distribution", location.Distribution!, "--cd", "~", "--exec", "/bin/sh", "-c", shellLine]);
@@ -254,7 +314,7 @@ public static class ChatableAgentConfig
                 cmd = homeLoc.Command(connections, "python3", "-c", probeScript, agent.ToWireName(), discoverArg);
             }
 
-            var raw = await CommandRunner.Run(cmd, seconds: 10, cancellation: cancellation).ConfigureAwait(false);
+            var raw = await CommandRunner.Run(cmd, seconds: 12, cancellation: cancellation).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(raw);
             var root = doc.RootElement;
 
@@ -263,16 +323,18 @@ public static class ChatableAgentConfig
                 : null;
             var settingsBytes = !string.IsNullOrEmpty(settingsRaw) ? Encoding.UTF8.GetBytes(settingsRaw) : null;
 
+            var modelsRaw = root.Raw("models_raw");
             switch (agent)
             {
                 case ChatableAgentKind.Agy:
                 {
                     var (model, effort) = ParseAgySettings(settingsBytes);
-                    var modelsRaw = root.TryGetProperty("models_raw", out var mEl) && mEl.ValueKind == JsonValueKind.String
-                        ? mEl.GetString() ?? ""
-                        : "";
                     return AgySnapshot(model, effort, ParseAgyModelsOutput(modelsRaw));
                 }
+                case ChatableAgentKind.OpenCode:
+                    return OpenCodePiConfig.OpenCodeSnapshot(root.Raw("opencode_config"), modelsRaw);
+                case ChatableAgentKind.Pi:
+                    return OpenCodePiConfig.PiSnapshot(root.Raw("pi_settings"), root.Raw("pi_models"), modelsRaw);
                 case ChatableAgentKind.Claude:
                 {
                     var (model, effort) = ParseClaudeSettings(settingsBytes);

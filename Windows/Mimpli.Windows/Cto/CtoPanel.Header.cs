@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Shell;
@@ -14,8 +15,10 @@ internal sealed partial class CtoPanel
 {
     private readonly TextBlock scopeLabel = new();
     private readonly TextBlock agentLabel = new();
+    private readonly ContentControl agentIcon = new() { Focusable = false };
     private Button scopePill = null!;
-    private Button settingsPill = null!;
+    private Button agentPill = null!;
+    private Button settingsButton = null!;
     private Button closedWorkersButton = null!;
     private Button detailButton = null!;
     private Button moreButton = null!;
@@ -25,16 +28,18 @@ internal sealed partial class CtoPanel
     private Border BuildHeader()
     {
         scopePill = Ui.Pill(Ui.MutedIcon(Icons.Folder, 13), scopeLabel, ShowScopeMenu, "Projets sur lesquels le CTO travaille");
-        settingsPill = Ui.Pill(Ui.MutedIcon(Icons.Sliders, 13), agentLabel, ShowSettingsFlyout, "Orchestrateur, écran et workers");
-        settingsPill.Margin = new Thickness(6, 0, 4, 0);
+        agentPill = Ui.Pill(agentIcon, agentLabel, ShowAgentMenu, "Agent avec lequel tu discutes");
+        agentPill.Margin = new Thickness(6, 0, 4, 0);
+        AutomationProperties.SetName(agentPill, "Agent de CTO");
+        settingsButton = Ui.IconButton(Icons.Sliders, ShowSettingsFlyout, "Orchestrateur, écran et workers");
         closedWorkersButton = Ui.IconButton(Icons.History, ShowClosedWorkersDialog, "Workers terminés", iconSize: 16);
         detailButton = Ui.IconButton(Icons.Lines, ToggleReplyStyle, "Réponses détaillées");
         moreButton = Ui.IconButton(MainWindow.DotsIcon(), ShowMoreMenu, "Autres actions");
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var button in new[] { closedWorkersButton, detailButton, settingsPill, moreButton })
+        foreach (var button in new[] { closedWorkersButton, detailButton, agentPill, settingsButton, moreButton })
             right.Children.Add(button);
-        foreach (var button in new[] { scopePill, closedWorkersButton, detailButton, settingsPill, moreButton })
+        foreach (var button in new[] { scopePill, closedWorkersButton, detailButton, agentPill, settingsButton, moreButton })
             WindowChrome.SetIsHitTestVisibleInChrome(button, true);
 
         var row = new DockPanel { LastChildFill = false };
@@ -58,6 +63,7 @@ internal sealed partial class CtoPanel
     {
         var cto = workspace.Cto;
         agentLabel.Text = cto.AgentKind.DisplayTitle();
+        agentIcon.Content = Ui.AgentIcon(cto.AgentKind.ToWireName(), 13);
         composerHint.Text = $"Confier une tâche à CTO ({cto.AgentKind.DisplayTitle()})…";
         Ui.SetIconButtonOn(detailButton, cto.DetailedReplies);
         detailButton.ToolTip = cto.DetailedReplies ? "Réponses détaillées · activées" : "Réponses détaillées";
@@ -118,6 +124,34 @@ internal sealed partial class CtoPanel
         Ui.Menu(scopePill, [.. items]);
     }
 
+    private void ShowAgentMenu()
+    {
+        RefreshCatalog();
+        Ui.Menu(agentPill, [.. AgentItems()]);
+    }
+
+    /// <summary>The agents found on this PC. The one that answers now keeps its turn; the next message goes to the chosen one.</summary>
+    internal IReadOnlyList<MenuItem> AgentItems()
+    {
+        var current = workspace.Cto.AgentKind;
+        var snapshots = workerManager.Catalog.Snapshots;
+        return CtoAgentChoices.Selectable(snapshots, current)
+            .Select(agent => Ui.Item(
+                CtoAgentChoices.Title(agent, snapshots),
+                () => ChooseAgent(agent),
+                icon: Ui.AgentIcon(agent.ToWireName(), 13),
+                isChecked: agent == current))
+            .ToArray();
+    }
+
+    private void ChooseAgent(ChatableAgentKind agent)
+    {
+        workspace.Cto.AgentKind = agent;
+        RefreshHeaderControls();
+        settingsView?.Refresh();
+        queueSave();
+    }
+
     private void ShowMoreMenu()
     {
         var briefing = Ui.Item("Faire le point", RequestBriefing);
@@ -140,9 +174,9 @@ internal sealed partial class CtoPanel
             RefreshHeaderControls();
             queueSave();
         });
-        settingsFlyout = Ui.Flyout(settingsPill, settingsView.View, CtoSettingsView.Width);
-        // Under the right end of the pill: to its right, the window stops.
-        settingsFlyout.HorizontalOffset = settingsPill.ActualWidth - CtoSettingsView.Width;
+        settingsFlyout = Ui.Flyout(settingsButton, settingsView.View, CtoSettingsView.Width);
+        // Under the right end of the button: to its right, the window stops.
+        settingsFlyout.HorizontalOffset = settingsButton.ActualWidth - CtoSettingsView.Width;
         settingsFlyout.Closed += (_, _) => settingsView = null;
         settingsFlyout.IsOpen = true;
         SettingsOpened++;

@@ -13,7 +13,9 @@ public enum ChatableAgentKind
 {
     Agy,
     Claude,
-    Codex
+    Codex,
+    OpenCode,
+    Pi
 }
 
 public sealed class ChatableAgentKindJsonConverter : JsonConverter<ChatableAgentKind>
@@ -95,6 +97,8 @@ public static class ChatableAgentExtensions
     {
         "claude" or "claude-code" => ChatableAgentKind.Claude,
         "codex" => ChatableAgentKind.Codex,
+        "opencode" => ChatableAgentKind.OpenCode,
+        "pi" or "pi-coding-agent" => ChatableAgentKind.Pi,
         _ => ChatableAgentKind.Agy
     };
 
@@ -103,6 +107,8 @@ public static class ChatableAgentExtensions
         "agy" or "antigravity" => ChatableAgentKind.Agy,
         "claude" or "claude-code" => ChatableAgentKind.Claude,
         "codex" => ChatableAgentKind.Codex,
+        "opencode" => ChatableAgentKind.OpenCode,
+        "pi" or "pi-coding-agent" => ChatableAgentKind.Pi,
         _ => null
     };
 
@@ -110,6 +116,8 @@ public static class ChatableAgentExtensions
     {
         ChatableAgentKind.Claude => "claude",
         ChatableAgentKind.Codex => "codex",
+        ChatableAgentKind.OpenCode => "opencode",
+        ChatableAgentKind.Pi => "pi",
         _ => "agy"
     };
 
@@ -117,6 +125,8 @@ public static class ChatableAgentExtensions
     {
         ChatableAgentKind.Claude => "Claude",
         ChatableAgentKind.Codex => "Codex",
+        ChatableAgentKind.OpenCode => "OpenCode",
+        ChatableAgentKind.Pi => "Pi",
         _ => "AGY"
     };
 
@@ -124,6 +134,8 @@ public static class ChatableAgentExtensions
     {
         ChatableAgentKind.Claude => "claude",
         ChatableAgentKind.Codex => "codex",
+        ChatableAgentKind.OpenCode => "opencode",
+        ChatableAgentKind.Pi => "pi",
         _ => "antigravity"
     };
 }
@@ -625,6 +637,11 @@ public sealed class ChatableArchivedConversation
 
     [JsonPropertyName("conversationIDs")]
     public Dictionary<string, string> ConversationIds { get; set; } = [];
+
+    /// <summary>WSL distribution holding each conversation of CTO, empty for Windows.</summary>
+    [JsonPropertyName("conversationDistributions")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? ConversationDistributions { get; set; }
 
     [JsonPropertyName("messages")]
     public List<ChatableMessage> Messages { get; set; } = [];

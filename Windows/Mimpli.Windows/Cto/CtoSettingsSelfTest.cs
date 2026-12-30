@@ -9,19 +9,37 @@ using static Termiable.Core.Chatable.ChatableAgentKind;
 namespace Mimpli.Windows.Cto;
 
 /// <summary>
-/// Switches AGY → Claude → Codex → AGY in the CTO settings of the real window: the lists, the default model and the
+/// Goes through every agent and back to AGY in the CTO settings of the real window: the lists, the default model and the
 /// effort must follow at once, be saved, and reach the command that starts the agent.
 /// </summary>
 internal static class CtoSettingsSelfTest
 {
-    private static readonly ChatableAgentKind[] Tour = [Agy, Claude, Codex, Agy];
+    private static readonly ChatableAgentKind[] Tour = [Agy, Claude, Codex, OpenCode, Pi, Agy];
 
     internal static void Verify(MainWindow window, WorkspaceStore store, CtoSelfTest.StandInAgent agent)
     {
         var settings = new Settings(window.PreviewCtoSettings());
+        VerifyAgentMenu(window, store);
         VerifyOrchestrator(window, store, agent, settings);
         VerifyFixedWorkers(window, store, agent, settings);
         VerifyLevels(window, store, agent, settings);
+    }
+
+    /// <summary>The menu of the page itself: the same agents, named with the place they run in, and saved at once.</summary>
+    private static void VerifyAgentMenu(MainWindow window, WorkspaceStore store)
+    {
+        var titles = window.PreviewCtoAgentItems().Select(static item => (string)item.Header).ToArray();
+        if (!titles.SequenceEqual(["AGY", "Claude", "Codex", "OpenCode (WSL · Ubuntu)", "Pi"]))
+            throw new InvalidOperationException($"The agent menu offers: {string.Join(", ", titles)}.");
+        foreach (var kind in Tour)
+        {
+            window.PreviewCtoAgentItems()[CtoAgentChoices.Agents.ToList().IndexOf(kind)]
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            if (window.PreviewCtoAgentItems().Single(static item => item.IsChecked).Header is not string shown ||
+                !shown.StartsWith(kind.DisplayTitle(), StringComparison.Ordinal))
+                throw new InvalidOperationException($"{kind} is not checked in the agent menu.");
+            CtoSelfTest.Until(() => store.Load().Cto.AgentKind == kind, $"{kind} was not saved from the agent menu.");
+        }
     }
 
     private static void VerifyOrchestrator(MainWindow window, WorkspaceStore store, CtoSelfTest.StandInAgent agent, Settings settings)
@@ -55,7 +73,9 @@ internal static class CtoSettingsSelfTest
         {
             [Agy] = ("gemini-4-carbon-high", null, ["--model gemini-4-carbon-high"]),
             [Claude] = ("opus", "max", ["--model opus", "--effort max"]),
-            [Codex] = ("gpt-6.3-astra", "xhigh", ["-m gpt-6.3-astra", "model_reasoning_effort=\\\"xhigh\\\""])
+            [Codex] = ("gpt-6.3-astra", "xhigh", ["-m gpt-6.3-astra", "model_reasoning_effort=\\\"xhigh\\\""]),
+            [OpenCode] = ("openai/gpt-6.2-sol", "high", ["run --format json --auto", "--model openai/gpt-6.2-sol#high"]),
+            [Pi] = ("openai/gpt-6-luna", "minimal", ["--mode json -p", "--model openai/gpt-6-luna", "--thinking minimal"])
         };
         var chosen = new HashSet<ChatableAgentKind>();
         foreach (var kind in Tour)
@@ -93,7 +113,13 @@ internal static class CtoSettingsSelfTest
             if (kind != Agy && settings.Box("Effort, niveau Standard").Value != expected.Effort)
                 throw new InvalidOperationException($"The Standard level of {kind} came with another effort.");
             // CTO asks for nothing: the Standard level applies.
-            Expect(Launch(window, store, agent, kind), $"{(kind == Codex ? "-m" : "--model")} {expected.Model}");
+            Expect(Launch(window, store, agent, kind), kind switch
+            {
+                OpenCode => "run --format json --auto",
+                Pi => $"--thinking {expected.Effort}",
+                Codex => $"-m {expected.Model}",
+                _ => $"--model {expected.Model}"
+            });
             CtoSelfTest.Until(() => store.Load().Cto.WorkerSettings is var saved && saved.IsDynamic &&
                                     saved.ResolveProfiles(Codex, CtoSampleCatalog.Snapshots)[1] is var level && level.Agent == kind && level.Model == expected.Model,
                 $"The Standard level of {kind} was not saved.");
@@ -119,6 +145,8 @@ internal static class CtoSettingsSelfTest
         {
             Agy => new[] { "gemini-", "claude-opus-5-5-" },
             Claude => ["opus", "sonnet", "haiku"],
+            OpenCode => ["opencode/", "anthropic/", "openai/"],
+            Pi => ["anthropic/", "openai/"],
             _ => ["gpt-"]
         };
         var offered = model.Choices.Select(static choice => choice.Value).OfType<string>().ToArray();
@@ -162,8 +190,6 @@ internal static class CtoSettingsSelfTest
         }
 
         internal void Pick(ChatableAgentKind agent, bool workers) =>
-            CtoSelfTest.Parts<RadioButton>(view)
-                .Where(segment => Equals(segment.Content, agent.DisplayTitle()))
-                .ElementAt(workers ? 1 : 0).IsChecked = true;
+            Choose(workers ? "Agent des workers" : "Agent de l’orchestrateur", agent.ToWireName());
     }
 }

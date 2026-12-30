@@ -28,7 +28,7 @@ public static partial class WslEnvironment
     /// <c>~/.local/bin</c>, npm global, volta, bun, cargo, nvm, or fnm are always discoverable.
     /// </summary>
     public const string WslPathExport =
-        "export PATH=\"$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH\"; " +
+        "export PATH=\"$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.opencode/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH\"; " +
         "for _d in \"$HOME/.nvm/versions/node\"/*/bin \"$HOME/.local/share/fnm/node-versions\"/*/installation/bin; do " +
         "[ -d \"$_d\" ] && PATH=\"$_d:$PATH\"; done; export PATH; ";
 
@@ -143,6 +143,18 @@ public static partial class WslEnvironment
 /// </summary>
 public static class WslPaths
 {
+    /// <summary>Where WSL shows the Windows drives, unless <c>/etc/wsl.conf</c> moves them.</summary>
+    public const string DefaultMountRoot = "/mnt";
+
+    /// <summary>A folder of another computer (<c>\\server\share</c>), which WSL does not mount.</summary>
+    public static bool IsNetworkPath(string? path)
+    {
+        var normalized = path?.Trim().Replace('/', '\\') ?? "";
+        return normalized.StartsWith(@"\\", StringComparison.Ordinal)
+               && !normalized.StartsWith(@"\\?\", StringComparison.Ordinal)
+               && !TryParseWslUncPath(path, out _, out _);
+    }
+
     public static bool TryParseWslUncPath(string? path, out string distribution, out string linuxPath)
     {
         distribution = "";
@@ -186,6 +198,9 @@ public static class WslPaths
             return false;
 
         var trimmed = path.Trim();
+        // Long paths: \\?\C:\…
+        if (trimmed.StartsWith(@"\\?\", StringComparison.Ordinal))
+            trimmed = trimmed[4..];
         if (trimmed.Length < 2 || !char.IsAsciiLetter(trimmed[0]) || trimmed[1] != ':')
             return false;
 
@@ -208,7 +223,8 @@ public static class WslPaths
     /// Converts a Windows drive path (<c>C:\foo\bar</c>), WSL UNC path (<c>\\wsl.localhost\Ubuntu\home\u</c>),
     /// or POSIX path (<c>/home/u</c>, <c>~/proj</c>) into a clean WSL Linux path.
     /// </summary>
-    public static string ToWslPath(string? path)
+    /// <param name="mountRoot">The folder holding the drives; empty when they are at the root (<c>/c</c>).</param>
+    public static string ToWslPath(string? path, string mountRoot = DefaultMountRoot)
     {
         if (string.IsNullOrWhiteSpace(path))
             return "~";
@@ -226,7 +242,7 @@ public static class WslPaths
             return uncLinux;
 
         if (TryParseDrivePath(trimmed, out var drive, out var driveRest))
-            return driveRest.Length == 0 ? $"/mnt/{drive}" : $"/mnt/{drive}/{driveRest}";
+            return driveRest.Length == 0 ? $"{mountRoot}/{drive}" : $"{mountRoot}/{drive}/{driveRest}";
 
         var posix = trimmed.Replace('\\', '/');
         if (posix.Length > 1)

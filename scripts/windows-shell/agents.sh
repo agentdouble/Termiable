@@ -32,12 +32,12 @@ mimpli() {
 cta() {
     if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
         cat <<'EOF'
-Usage: cta [--split|-s] [--tab|-t] [agy|claude|codex] [prompt...]
+Usage: cta [--split|-s] [--tab|-t] [agy|claude|codex|opencode|pi] [prompt...]
 
 Open a Chatable agent chat tab in Termiable for the current directory.
   --split, -s       Split the Chatable tab beside the current terminal
   --tab, -t         Open Chatable as a tab in the current dock group
-  agy|claude|codex  Select the initial agent (default: AGY)
+  agy|claude|codex|opencode|pi  Select the initial agent (default: AGY)
 EOF
         return 0
     fi
@@ -49,7 +49,7 @@ EOF
             --split|-s) _cta_split=1; shift ;;
             --tab|-t) _cta_split=0; shift ;;
             --) shift; break ;;
-            agy|claude|codex)
+            agy|claude|codex|opencode|pi)
                 if [ -z "$_cta_agent" ]; then
                     _cta_agent="$1"
                     shift
@@ -265,6 +265,13 @@ _mimpli_run_pi() {
     return "$_mpi_res"
 }
 
+_mimpli_run_opencode() {
+    command opencode "$@"
+    _mopencode_res=$?
+    _mimpli_clear_agent opencode
+    return "$_mopencode_res"
+}
+
 _mimpli_supports_hyphen_funcs=0
 if [ -n "${ZSH_VERSION:-}" ]; then
     _mimpli_supports_hyphen_funcs=1
@@ -278,28 +285,34 @@ if [ "$_mimpli_supports_hyphen_funcs" -eq 1 ]; then
     mimpli-claude() { _mimpli_run_claude "$@"; }
     mimpli-agy() { _mimpli_run_agy "$@"; }
     mimpli-pi() { _mimpli_run_pi "$@"; }
+    mimpli-opencode() { _mimpli_run_opencode "$@"; }
     termia-codex() { _mimpli_run_codex "$@"; }
     termia-claude() { _mimpli_run_claude "$@"; }
     termia-agy() { _mimpli_run_agy "$@"; }
     termia-pi() { _mimpli_run_pi "$@"; }
+    termia-opencode() { _mimpli_run_opencode "$@"; }
     termish-codex() { _mimpli_run_codex "$@"; }
     termish-claude() { _mimpli_run_claude "$@"; }
     termish-agy() { _mimpli_run_agy "$@"; }
     termish-pi() { _mimpli_run_pi "$@"; }
+    termish-opencode() { _mimpli_run_opencode "$@"; }
     '
 else
     alias mimpli-codex='_mimpli_run_codex'
     alias mimpli-claude='_mimpli_run_claude'
     alias mimpli-agy='_mimpli_run_agy'
     alias mimpli-pi='_mimpli_run_pi'
+    alias mimpli-opencode='_mimpli_run_opencode'
     alias termia-codex='_mimpli_run_codex'
     alias termia-claude='_mimpli_run_claude'
     alias termia-agy='_mimpli_run_agy'
     alias termia-pi='_mimpli_run_pi'
+    alias termia-opencode='_mimpli_run_opencode'
     alias termish-codex='_mimpli_run_codex'
     alias termish-claude='_mimpli_run_claude'
     alias termish-agy='_mimpli_run_agy'
     alias termish-pi='_mimpli_run_pi'
+    alias termish-opencode='_mimpli_run_opencode'
 fi
 unset _mimpli_supports_hyphen_funcs
 
@@ -320,4 +333,7 @@ if ! alias agy >/dev/null 2>&1 && ! typeset -f agy >/dev/null 2>&1; then
 fi
 if ! alias pi >/dev/null 2>&1 && ! typeset -f pi >/dev/null 2>&1; then
     pi() { _mimpli_run_pi "$@"; }
+fi
+if ! alias opencode >/dev/null 2>&1 && ! typeset -f opencode >/dev/null 2>&1; then
+    opencode() { _mimpli_run_opencode "$@"; }
 fi

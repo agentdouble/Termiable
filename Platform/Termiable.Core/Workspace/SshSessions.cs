@@ -206,7 +206,7 @@ public static class SshSessions
             }
         }
 
-        foreach (var agent in new[] { "codex", "claude", "agy" })
+        foreach (var agent in new[] { "codex", "claude", "agy", "opencode", "pi" })
         {
             if (files.TryGetValue($"bin/{agent}", out var payload))
             {

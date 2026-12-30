@@ -88,7 +88,10 @@ public sealed class CtoWorkerManager : IDisposable
         }
 
         await Catalog.EnsureLoadedAsync(cto.OrchestratorLocation, workspace.Connections, cancellation).ConfigureAwait(false);
-        var snapshots = Catalog.For(baseLocation);
+        var runtimeDistribution = baseLocation.Kind == HostKind.Local ? CtoAgentChoices.Clean(cto.WorkerSettings.Distribution) : null;
+        var snapshots = Catalog.For(runtimeDistribution is null
+            ? baseLocation
+            : new ExecutionLocation(HostKind.Wsl, baseLocation.Directory, runtimeDistribution));
         var launch = options.ComputerUse
             ? cto.ComputerUseSettings.Resolve(
                 cto.AgentKind,
@@ -114,6 +117,12 @@ public sealed class CtoWorkerManager : IDisposable
             var (wtPath, wtBranch) = await CreateWorktreeAsync(baseLocation, cto.TabId, workerId, displayName, cancellation)
                 .ConfigureAwait(false);
             worktreePath = wtPath;
+            if (baseLocation.UsesWindowsPaths)
+            {
+                var runtime = await ChatableAgentRuntime.ResolveAsync(launch.Agent, baseLocation, runtimeDistribution, cancellation: cancellation)
+                    .ConfigureAwait(false);
+                if (runtime.Location.Kind == HostKind.Wsl) GitWorktreeLink.MakeRelative(wtPath);
+            }
             worktreeBranch = wtBranch;
         }
 
@@ -133,6 +142,7 @@ public sealed class CtoWorkerManager : IDisposable
             TargetId = chosenTarget?.Id,
             ConnectionId = baseLocation.ConnectionId,
             MachineName = machineName,
+            RuntimeDistribution = runtimeDistribution,
             WorktreePath = worktreePath,
             WorktreeBranch = worktreeBranch,
             Status = CtoWorkerStatus.Running,
@@ -283,7 +293,10 @@ public sealed class CtoWorkerManager : IDisposable
             TabId: workspace.Cto.TabId,
             Model: worker.Model,
             Effort: worker.Effort,
-            ExtraEnvironment: extraEnv);
+            ExtraEnvironment: extraEnv)
+        {
+            RuntimeDistribution = worker.RuntimeDistribution
+        };
 
         var buffer = new StringBuilder();
         var handle = agentClient.StartTurn(
@@ -296,6 +309,13 @@ public sealed class CtoWorkerManager : IDisposable
                     case ChatableStreamUpdate.ConversationId cid:
                         worker.ConversationId = cid.Id;
                         shouldPersist = true;
+                        break;
+                    case ChatableStreamUpdate.RuntimeResolved runtime when worker.HostKind == HostKind.Local:
+                        worker.RuntimeDistribution = runtime.Distribution;
+                        shouldPersist = true;
+                        break;
+                    case ChatableStreamUpdate.Model model:
+                        worker.UsedModel = model.Id;
                         break;
                     case ChatableStreamUpdate.TextDelta delta:
                         buffer.Append(delta.Delta);

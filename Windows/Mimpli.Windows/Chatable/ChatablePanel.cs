@@ -12,6 +12,7 @@ using Microsoft.Win32;
 using Mimpli.Windows.Markdown;
 using Termiable.Core.Agents;
 using Termiable.Core.Chatable;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Workspace;
 
@@ -30,7 +31,9 @@ internal sealed class ChatablePanel : IDisposable
     private readonly Action<string, string, ExecutionLocation> resumeInTerminal;
     private readonly Action<string> openLink;
 
-    private readonly ContentControl agentSlot = new() { Focusable = false };
+    private readonly ChoiceBox agentBox = new("Agent") { Width = 112 };
+    /// <summary>For a Windows folder, the WSL distribution each agent runs in; none for Windows.</summary>
+    private readonly Dictionary<ChatableAgentKind, string?> runtimeDistributions = [];
     private readonly ComboBox modelCombo = new() { MinWidth = 130, MaxWidth = 210, Margin = new Thickness(8, 0, 6, 0) };
     private readonly ComboBox effortCombo = new() { MinWidth = 92, MaxWidth = 130, Margin = new Thickness(0, 0, 6, 0) };
     private readonly Button historyBtn;
@@ -212,7 +215,8 @@ internal sealed class ChatablePanel : IDisposable
         toolbarRow.Children.Add(rightActions);
 
         var leftControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        leftControls.Children.Add(agentSlot);
+        agentBox.Chosen += value => SwitchAgent(ChatableAgentExtensions.ParseAgent(value));
+        leftControls.Children.Add(agentBox);
 
         modelCombo.SelectionChanged += (_, _) =>
         {
@@ -318,10 +322,7 @@ internal sealed class ChatablePanel : IDisposable
     private void SyncAgentButtonSelection()
     {
         var current = tabState.GetAgentKind();
-        agentSlot.Content = Ui.Segmented(
-            [.. new[] { ChatableAgentKind.Agy, ChatableAgentKind.Claude, ChatableAgentKind.Codex }.Select(static kind => (kind.DisplayTitle(), kind))],
-            current,
-            kind => _ = View.Dispatcher.InvokeAsync(() => SwitchAgent(kind)));
+        agentBox.Show([.. CtoAgentChoices.Agents.Select(static kind => new ChoiceBox.Choice(kind.DisplayTitle(), kind.ToWireName()))], current.ToWireName());
         composerHint.Text = $"Écrire à {current.DisplayTitle()}…";
     }
 
@@ -367,6 +368,7 @@ internal sealed class ChatablePanel : IDisposable
     {
         suppressPickers = true;
         var agent = config.Agent;
+        if (config.Distribution is not null) runtimeDistributions.TryAdd(agent, config.Distribution);
 
         // Models
         var modelOverride = tabState.GetModelOverride(agent);
@@ -493,7 +495,11 @@ internal sealed class ChatablePanel : IDisposable
     {
         var agent = tabState.GetAgentKind();
         var convId = tabState.GetConversationId(agent) ?? "";
-        resumeInTerminal(agent.ToWireName(), convId, EffectiveLocation);
+        var location = EffectiveLocation;
+        // The conversation is where the agent answered from.
+        if (location.Kind == HostKind.Local && runtimeDistributions.GetValueOrDefault(agent) is { } distribution)
+            location = new ExecutionLocation(HostKind.Wsl, location.Directory, distribution);
+        resumeInTerminal(agent.ToWireName(), convId, location);
     }
 
     // -------------------------------------------------------------------------
@@ -1051,6 +1057,10 @@ internal sealed class ChatablePanel : IDisposable
 
         switch (update)
         {
+            case ChatableStreamUpdate.RuntimeResolved runtime:
+                runtimeDistributions[agent] = runtime.Distribution;
+                break;
+
             case ChatableStreamUpdate.ConversationId cid:
                 tabState.SetConversationId(agent, cid.Id);
                 queueSave();

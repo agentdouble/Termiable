@@ -27,6 +27,9 @@ public sealed record ChatableTurnRequest(
     IReadOnlyDictionary<string, string?>? ExtraEnvironment = null,
     IReadOnlyList<string>? AdditionalDirectories = null)
 {
+    /// <summary>For a Windows folder, the WSL distribution whose agent must be used; <c>null</c> = Windows, else WSL.</summary>
+    public string? RuntimeDistribution { get; init; }
+
     /// <summary>
     /// Creates a re-attach request from a persisted <see cref="ChatableRemoteRunRef"/> after an app restart or tab reload.
     /// </summary>
@@ -74,6 +77,10 @@ public abstract record ChatableStreamUpdate
     public sealed record ActivityLog(string Entry) : ChatableStreamUpdate;
     public sealed record Usage(ChatableUsageSummary Summary) : ChatableStreamUpdate;
     public sealed record QuestionPrompts(IReadOnlyList<ChatableQuestionPrompt> Prompts) : ChatableStreamUpdate;
+    /// <summary>Said first: where the agent runs, <c>null</c> being the machine of the folder itself.</summary>
+    public sealed record RuntimeResolved(string? Distribution) : ChatableStreamUpdate;
+    /// <summary>The model that really answers, for the agents that tell it.</summary>
+    public sealed record Model(string Id) : ChatableStreamUpdate;
     public sealed record RemoteRunStarted(string RunId) : ChatableStreamUpdate;
     public sealed record RemoteRunProgress(string RunId, long StdoutOffset) : ChatableStreamUpdate;
 }
@@ -103,7 +110,7 @@ public interface IChatableTurnHandle
 }
 
 /// <summary>
-/// Executes streaming NDJSON turns for <c>agy</c>, <c>claude</c>, and <c>codex</c> across
+/// Executes streaming NDJSON turns for <c>agy</c>, <c>claude</c>, <c>codex</c>, <c>opencode</c>, and <c>pi</c> across
 /// Local (Windows &amp; Linux), WSL, and SSH (with detached <c>os.setsid()</c> remote runner &amp; auto-reconnect).
 /// </summary>
 public sealed partial class ChatableAgentClient
@@ -195,7 +202,10 @@ public sealed partial class ChatableAgentClient
         string agent,
         string conversationId,
         ExecutionLocation location) =>
-        BuildResumeTerminalCommand(agent, conversationId, location.Directory, usesPowerShell: location.UsesWindowsPaths);
+        BuildResumeTerminalCommand(
+            agent, conversationId,
+            location.Kind == HostKind.Wsl ? WslPaths.ToWslPath(location.Directory) : location.Directory,
+            usesPowerShell: location.UsesWindowsPaths);
 
     public static string BuildResumeTerminalCommand(
         string agent,
@@ -219,6 +229,7 @@ public sealed partial class ChatableAgentClient
                         : $"codex resume {PowerShellQuote(cleanId)}",
                 (ChatableAgentKind.Claude, true) => $"claude --resume {PowerShellQuote(cleanId)}",
                 (ChatableAgentKind.Agy, true) => $"agy --resume {PowerShellQuote(cleanId)}",
+                (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, true) => $"{kind.ToWireName()} --session {PowerShellQuote(cleanId)}",
                 _ => kind.ToWireName()
             };
             return cdPart + agentCmd;
@@ -234,6 +245,7 @@ public sealed partial class ChatableAgentClient
                         : $"codex resume {Posix.Quote(cleanId)}",
                 (ChatableAgentKind.Claude, true) => $"claude --resume {Posix.Quote(cleanId)}",
                 (ChatableAgentKind.Agy, true) => $"agy --resume {Posix.Quote(cleanId)}",
+                (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, true) => $"{kind.ToWireName()} --session {Posix.Quote(cleanId)}",
                 _ => kind.ToWireName()
             };
             return cdPart + agentCmd;
@@ -249,7 +261,7 @@ public sealed partial class ChatableAgentClient
          path.StartsWith(@"\\", StringComparison.Ordinal));
 
     // -------------------------------------------------------------------------
-    // CLI Argument Construction (agy, claude, codex)
+    // CLI Argument Construction
     // -------------------------------------------------------------------------
 
     public static string BuildPromptWithImageContext(
@@ -263,7 +275,8 @@ public sealed partial class ChatableAgentClient
 
         var trimmed = prompt.Trim();
         var effectivePrompt = trimmed.Length == 0 ? "Analyze the attached image." : trimmed;
-        if (agent == ChatableAgentKind.Codex)
+        // These take the images as arguments.
+        if (agent is ChatableAgentKind.Codex or ChatableAgentKind.OpenCode or ChatableAgentKind.Pi)
             return effectivePrompt;
 
         var list = string.Join('\n', valid.Select(p => $"- {p}"));
@@ -332,6 +345,33 @@ public sealed partial class ChatableAgentClient
                 return (args, null);
             }
 
+            case ChatableAgentKind.OpenCode:
+            {
+                var args = new List<string> { "run", "--format", "json", "--auto" };
+                if (cid is not null) args.AddRange(["--session", cid]);
+                if (validModel is not null)
+                {
+                    // OpenCode writes the effort after the model.
+                    var modelSpec = validEffort is not null && !validModel.Contains('#') ? $"{validModel}#{validEffort}" : validModel;
+                    args.AddRange(["--model", modelSpec]);
+                }
+                foreach (var img in validImages)
+                    args.AddRange(["--file", img]);
+                // As an argument, OpenCode would put a message holding spaces between quotes, and escape its own.
+                return (args, finalPrompt);
+            }
+
+            case ChatableAgentKind.Pi:
+            {
+                var args = new List<string> { "--mode", "json", "-p" };
+                if (cid is not null) args.AddRange(["--session", cid]);
+                if (validModel is not null) args.AddRange(["--model", validModel]);
+                if (validEffort is not null) args.AddRange(["--thinking", validEffort]);
+                args.AddRange(validImages.Select(static img => "@" + img));
+                // As an argument, Pi would take a message starting with « @ » for a file.
+                return (args, finalPrompt);
+            }
+
             case ChatableAgentKind.Codex:
             default:
             {
@@ -388,10 +428,16 @@ public sealed partial class ChatableAgentClient
             request.InitialResponseText,
             onUpdate);
 
-        return request.Location.Kind switch
+        var runtime = await ChatableAgentRuntime.ResolveAsync(
+            request.Agent, request.Location, request.RuntimeDistribution, cancellation: handle.ProcessToken).ConfigureAwait(false);
+        if (runtime.Error is not null)
+            return new ChatableTurnOutcome.Failed(runtime.Error);
+        onUpdate(new ChatableStreamUpdate.RuntimeResolved(runtime.Location.Distribution));
+
+        return runtime.Location.Kind switch
         {
             HostKind.Ssh => await RunRemoteSshTurnAsync(request, handle, accumulator, onUpdate).ConfigureAwait(false),
-            HostKind.Wsl => await RunWslTurnAsync(request, handle, accumulator).ConfigureAwait(false),
+            HostKind.Wsl => await RunWslTurnAsync(request, runtime, handle, accumulator).ConfigureAwait(false),
             _ => await RunLocalTurnAsync(request, handle, accumulator).ConfigureAwait(false)
         };
     }
@@ -421,7 +467,7 @@ public sealed partial class ChatableAgentClient
             posixPaths: !OperatingSystem.IsWindows(),
             additionalDirectories: request.AdditionalDirectories);
 
-        var (resolvedExe, finalArgs) = ResolveWindowsCmdShimIfPossible(rawExe, cliArgs);
+        var (resolvedExe, finalArgs) = NpmShim.Resolve(rawExe, cliArgs);
 
         var env = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
@@ -452,121 +498,6 @@ public sealed partial class ChatableAgentClient
 
         return accumulator.Finish(exitCode, stderrText);
     }
-
-    private static async Task<ChatableTurnOutcome> RunWslTurnAsync(
-        ChatableTurnRequest request,
-        TurnHandle handle,
-        StreamAccumulator accumulator)
-    {
-        if (string.IsNullOrWhiteSpace(request.Location.Distribution))
-            return new ChatableTurnOutcome.Failed("Select a WSL distribution.");
-
-        var mappedImages = (request.ImagePaths ?? [])
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Select(WslPaths.ToWslPath)
-            .ToArray();
-
-        var mappedExtraDirs = (request.AdditionalDirectories ?? [])
-            .Where(d => !string.IsNullOrWhiteSpace(d))
-            .Select(WslPaths.ToWslPath)
-            .ToArray();
-
-        // Translate Windows drive/UNC paths and expand `~` inside WSL before invoking codex -C or cd.
-        var wslDir = WslPaths.ResolveWslDirectory(request.Location.Directory);
-        var (cliArgs, stdinPrompt) = BuildCliInvocation(
-            request.Agent,
-            request.Prompt,
-            wslDir,
-            request.ConversationId,
-            mappedImages,
-            request.Model,
-            request.Effort,
-            posixPaths: true,
-            additionalDirectories: mappedExtraDirs);
-
-        var agentExe = request.Agent.ToWireName();
-        var extraEnvExports = new StringBuilder();
-        if (request.ExtraEnvironment is not null)
-        {
-            foreach (var (key, val) in request.ExtraEnvironment)
-            {
-                if (!string.IsNullOrWhiteSpace(key) && val is not null &&
-                    key.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
-                {
-                    var mappedVal = key is "MIMPLI_CONTROL_EXE" or "MIMPLI_SHELL_ROOT"
-                        ? WslPaths.ToWslPath(val)
-                        : val;
-                    extraEnvExports.Append($"export {key}={Posix.Quote(mappedVal)}; ");
-                }
-            }
-        }
-        var envSetup = WslEnvironment.WslPathExport +
-                       "export AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=\"${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-1}\"; " +
-                       extraEnvExports;
-        var shellCommand = envSetup +
-                           $"cd {Posix.Path(wslDir)} && exec {Posix.Command([agentExe, .. cliArgs])}";
-
-        var wslCmd = new ConsoleCommand(
-            ExecutionLocation.WslExe,
-            ["--distribution", request.Location.Distribution, "--exec", "/bin/sh", "-c", shellCommand]);
-
-        var stdinBytes = stdinPrompt is not null ? Encoding.UTF8.GetBytes(stdinPrompt) : null;
-        var (exitCode, stderrText, stopped) = await StreamProcessLinesAsync(
-            wslCmd,
-            stdinBytes,
-            handle,
-            lineBytes => accumulator.HandleLine(lineBytes)).ConfigureAwait(false);
-
-        if (stopped || handle.IsStopped)
-            return new ChatableTurnOutcome.Cancelled();
-
-        return accumulator.Finish(exitCode, stderrText);
-    }
-
-    /// <summary>
-    /// On Windows, npm installs global CLIs (<c>claude</c>, <c>codex</c>) as <c>.cmd</c> batch wrappers around <c>node.exe</c>.
-    /// Resolving the underlying <c>node.exe</c> + JS entrypoint passes multiline prompts directly through Win32 argv
-    /// without <c>cmd.exe</c> batch parser mangling <c>\n</c>, <c>&amp;</c>, <c>|</c>, <c>%</c>, or <c>^</c>.
-    /// </summary>
-    private static (string Executable, IReadOnlyList<string> Arguments) ResolveWindowsCmdShimIfPossible(
-        string executablePath,
-        IReadOnlyList<string> arguments)
-    {
-        if (!OperatingSystem.IsWindows() ||
-            (!executablePath.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) &&
-             !executablePath.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
-        {
-            return (executablePath, arguments);
-        }
-
-        try
-        {
-            var shimDir = Path.GetDirectoryName(executablePath) ?? "";
-            var content = File.ReadAllText(executablePath, Encoding.UTF8);
-            var match = NpmCmdJsTargetRegex().Match(content);
-            if (match.Success)
-            {
-                var relScript = match.Groups[1].Value.Replace('/', '\\');
-                var fullScript = Path.GetFullPath(Path.Combine(shimDir, relScript));
-                if (File.Exists(fullScript))
-                {
-                    var localNode = Path.Combine(shimDir, "node.exe");
-                    var nodeExe = File.Exists(localNode) ? localNode : Executable.TryFind("node.exe");
-                    if (nodeExe is not null)
-                        return (nodeExe, [fullScript, .. arguments]);
-                }
-            }
-        }
-        catch
-        {
-            // Fall back to cmd.exe /c execution below.
-        }
-
-        return (executablePath, arguments);
-    }
-
-    [GeneratedRegex(@"%~dp0\\([^\""\r\n]+?\.m?js)\""", RegexOptions.IgnoreCase)]
-    private static partial Regex NpmCmdJsTargetRegex();
 
     // -------------------------------------------------------------------------
     // Detached Remote SSH Runner (~/.local/state/termish/chatable-runs/<runId>/)
@@ -738,6 +669,25 @@ public sealed partial class ChatableAgentClient
             for img in images:
                 argv += ["-i", img]
             argv.append("-")
+            use_stdin = True
+        elif agent == "opencode":
+            argv = [exe, "run", "--format", "json", "--auto"]
+            if cid:
+                argv += ["--session", cid]
+            if model:
+                argv += ["--model", f"{model}#{effort}" if effort and "#" not in model else model]
+            for img in images:
+                argv += ["--file", img]
+            use_stdin = True
+        elif agent == "pi":
+            argv = [exe, "--mode", "json", "-p"]
+            if cid:
+                argv += ["--session", cid]
+            if model:
+                argv += ["--model", model]
+            if effort:
+                argv += ["--thinking", effort]
+            argv += ["@" + img for img in images]
             use_stdin = True
         else:
             raise SystemExit(2)
@@ -1481,11 +1431,12 @@ public sealed partial class ChatableAgentClient
         private string? finalResultError;
         private ChatableUsageSummary? capturedUsage;
         private IReadOnlyList<ChatableQuestionPrompt> capturedPrompts = [];
-        private bool claudeStreamedAnyDelta;
+        private bool streamedAnyDelta;
         private bool sawToolSinceLastText;
         /// <summary>Where the text written after the last tool starts.</summary>
         private int lastMessageStart;
         private string? lastLoggedActivity;
+        private string? reportedModel;
 
         private void UpdateConversationId(string? cid)
         {
@@ -1546,6 +1497,82 @@ public sealed partial class ChatableAgentClient
                 case ChatableAgentKind.Codex:
                     HandleCodexLine(lineBytes);
                     break;
+                case ChatableAgentKind.OpenCode:
+                    HandleEvents(OpenCodeStreamParser.Parse(lineBytes));
+                    break;
+                case ChatableAgentKind.Pi:
+                    HandleEvents(PiStreamParser.Parse(lineBytes));
+                    break;
+            }
+        }
+
+        /// <summary>A message the agent sends in one piece, unless it already streamed it.</summary>
+        private void AppendWholeMessage(string? text)
+        {
+            if (streamedAnyDelta || string.IsNullOrEmpty(text)) return;
+            if (accumulatedText.Length > 0 && accumulatedText[^1] != '\n')
+            {
+                accumulatedText.Append("\n\n");
+                onUpdate(new ChatableStreamUpdate.TextDelta("\n\n"));
+            }
+            if (sawToolSinceLastText)
+                lastMessageStart = accumulatedText.Length;
+            sawToolSinceLastText = false;
+            accumulatedText.Append(text);
+            onUpdate(new ChatableStreamUpdate.TextDelta(text));
+        }
+
+        private void HandleEvents(IReadOnlyList<ChatableAgentEvent> events)
+        {
+            foreach (var ev in events)
+            {
+                switch (ev)
+                {
+                    case ChatableAgentEvent.Session session:
+                        UpdateConversationId(session.Id);
+                        break;
+                    case ChatableAgentEvent.Model model when model.Id != reportedModel:
+                        reportedModel = model.Id;
+                        onUpdate(new ChatableStreamUpdate.Model(model.Id));
+                        break;
+                    case ChatableAgentEvent.Text text:
+                        streamedAnyDelta = true;
+                        AppendStreamedDelta(text.Delta);
+                        break;
+                    case ChatableAgentEvent.WholeMessage message:
+                        AppendWholeMessage(message.Content);
+                        break;
+                    case ChatableAgentEvent.Activity activity:
+                        if (activity.IsTool && accumulatedText.Length > 0) sawToolSinceLastText = true;
+                        onUpdate(new ChatableStreamUpdate.Activity(activity.Label));
+                        RecordActivityLog(activity.Log);
+                        break;
+                    case ChatableAgentEvent.ToolOutput output:
+                        if (accumulatedText.Length > 0) sawToolSinceLastText = true;
+                        onUpdate(new ChatableStreamUpdate.LiveOutput(output.Preview));
+                        break;
+                    case ChatableAgentEvent.Questions questions:
+                        capturedPrompts = questions.Prompts;
+                        onUpdate(new ChatableStreamUpdate.QuestionPrompts(questions.Prompts));
+                        break;
+                    case ChatableAgentEvent.Usage usage:
+                        RecordUsage(usage.Summary);
+                        break;
+                    case ChatableAgentEvent.Retry retry:
+                        // The failure being retried is not the outcome of the turn.
+                        finalResultSuccess = null;
+                        finalResultError = null;
+                        onUpdate(new ChatableStreamUpdate.Activity(retry.Label));
+                        break;
+                    case ChatableAgentEvent.Completed completed:
+                        if (completed.IsFinal) finalResultSuccess = true;
+                        else finalResultSuccess ??= true;
+                        break;
+                    case ChatableAgentEvent.Error error:
+                        finalResultSuccess = false;
+                        finalResultError = error.Message;
+                        break;
+                }
             }
         }
 
@@ -1610,7 +1637,7 @@ public sealed partial class ChatableAgentClient
                     case ClaudeEventKind.Session:
                         break;
                     case ClaudeEventKind.TextDelta:
-                        claudeStreamedAnyDelta = true;
+                        streamedAnyDelta = true;
                         AppendStreamedDelta(ev.Text ?? "");
                         break;
                     case ClaudeEventKind.ToolActivity:
@@ -1632,19 +1659,7 @@ public sealed partial class ChatableAgentClient
                         break;
                     case ClaudeEventKind.AssistantText:
                         RecordUsage(ev.Usage);
-                        if (!claudeStreamedAnyDelta && !string.IsNullOrEmpty(ev.Text))
-                        {
-                            if (accumulatedText.Length > 0 && accumulatedText[^1] != '\n')
-                            {
-                                accumulatedText.Append("\n\n");
-                                onUpdate(new ChatableStreamUpdate.TextDelta("\n\n"));
-                            }
-                            if (sawToolSinceLastText)
-                                lastMessageStart = accumulatedText.Length;
-                            sawToolSinceLastText = false;
-                            accumulatedText.Append(ev.Text);
-                            onUpdate(new ChatableStreamUpdate.TextDelta(ev.Text));
-                        }
+                        AppendWholeMessage(ev.Text);
                         break;
                     case ClaudeEventKind.Result:
                         RecordUsage(ev.Usage);
@@ -1743,7 +1758,7 @@ public sealed partial class ChatableAgentClient
             if (!string.IsNullOrWhiteSpace(finalResultError))
                 return new ChatableTurnOutcome.Failed(finalResultError);
 
-            var cleanErr = stderrText.Trim();
+            var cleanErr = AgentJson.WithoutEscapeCodes(stderrText).Trim();
             if (cleanErr.Length > 0)
             {
                 if (agent == ChatableAgentKind.Agy &&

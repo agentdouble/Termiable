@@ -53,6 +53,8 @@ internal sealed partial class MainWindow
 
     internal FrameworkElement PreviewCtoSettings() => EnsureCtoPanel().PreviewSettings();
 
+    internal IReadOnlyList<System.Windows.Controls.MenuItem> PreviewCtoAgentItems() => EnsureCtoPanel().AgentItems();
+
     internal int PreviewCtoSettingsOpened => EnsureCtoPanel().SettingsOpened;
 
     internal IReadOnlyList<System.Windows.Controls.MenuItem> PreviewCtoHistory() => EnsureCtoPanel().HistoryItems();

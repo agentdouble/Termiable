@@ -884,16 +884,13 @@ internal static partial class Ui
         };
     }
 
-    internal static Viewbox AgentIcon(SessionAgentKind agent, double size = 14, Brush? fill = null)
-    {
-        var rule = agent == SessionAgentKind.Claude ? FillRule.Nonzero : FillRule.EvenOdd;
-        return VectorIcon(AgentVectorIcons.PathFor(agent.ToSlug()), size, fill, rule);
-    }
+    internal static Viewbox AgentIcon(SessionAgentKind agent, double size = 14, Brush? fill = null) =>
+        AgentIcon(agent.ToSlug(), size, fill);
 
     internal static Viewbox AgentIcon(string? agent, double size = 14, Brush? fill = null)
     {
-        var isClaude = agent?.ToLowerInvariant() is "claude" or "claude-code";
-        return VectorIcon(AgentVectorIcons.PathFor(agent), size, fill, isClaude ? FillRule.Nonzero : FillRule.EvenOdd);
+        var rule = AgentVectorIcons.UsesNonzeroFill(agent) ? FillRule.Nonzero : FillRule.EvenOdd;
+        return VectorIcon(AgentVectorIcons.PathFor(agent), size, fill, rule);
     }
 
     internal static MenuItem Item(string text, Action click, string? gesture = null, UIElement? icon = null, bool? isChecked = null)

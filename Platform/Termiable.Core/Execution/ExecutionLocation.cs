@@ -109,7 +109,7 @@ public sealed record ExecutionLocation(
     string? Distribution = null,
     Guid? ConnectionId = null)
 {
-    public const string RemotePathExport = "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; ";
+    public const string RemotePathExport = "export PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; ";
 
     public static ExecutionLocation Home =>
         new(HostKind.Local, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
@@ -287,6 +287,7 @@ public static class Executable
         {
             searchDirs.Add(Path.Combine(home, ".local", "bin"));
             searchDirs.Add(Path.Combine(home, ".cargo", "bin"));
+            searchDirs.Add(Path.Combine(home, ".opencode", "bin"));
             if (OperatingSystem.IsWindows())
                 searchDirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"));
             else

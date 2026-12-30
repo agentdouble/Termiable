@@ -246,17 +246,32 @@ public static class AgentVectorIcons
     public const string AgyPath =
         "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z";
 
+    /// <summary>Nested frames; the inner block of <c>opencode.svg</c> is drawn in the same tone.</summary>
+    public const string OpenCodePath =
+        "M3 2h18v20H3V2zm4 4v12h10V6H7zM9 12h6v6H9z";
+
+    /// <summary>Outline of <c>pi.svg</c>: a bar, a left leg, and a right leg curved at its foot. Overlaps need the nonzero rule.</summary>
+    public const string PiPath =
+        "M4.7 4h14.6a1.2 1.2 0 0 1 1.2 1.2v.4a1.2 1.2 0 0 1-1.2 1.2H4.7a1.2 1.2 0 0 1-1.2-1.2v-.4A1.2 1.2 0 0 1 4.7 4z" +
+        "M7.2 5.5H10v13.3a1.2 1.2 0 0 1-1.2 1.2h-.4a1.2 1.2 0 0 1-1.2-1.2z" +
+        "M13.8 5.5h2.8v11.3c0 .5.2.7 1.3.4a1.4 1.4 0 0 1 .6 2.75c-2.9.75-4.7-.35-4.7-3.15z";
+
+    public static bool UsesNonzeroFill(string? agent) =>
+        agent?.ToLowerInvariant() is "claude" or "claude-code" or "pi" or "pi-coding-agent";
+
     public static string PathFor(string? agent) => agent?.ToLowerInvariant() switch
     {
         "claude" or "claude-code" => ClaudePath,
         "agy" or "antigravity" => AgyPath,
+        "opencode" => OpenCodePath,
+        "pi" or "pi-coding-agent" => PiPath,
         _ => CodexPath
     };
 
     public static string SvgFor(string? agent, uint colorRgb, int size = 16)
     {
         var path = PathFor(agent);
-        var rule = agent?.ToLowerInvariant() is "claude" or "claude-code" ? "nonzero" : "evenodd";
+        var rule = UsesNonzeroFill(agent) ? "nonzero" : "evenodd";
         return $"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 24 24\"><path fill=\"{WorkspaceTheme.Hex(colorRgb)}\" fill-rule=\"{rule}\" clip-rule=\"{rule}\" d=\"{path}\"/></svg>";
     }
 }

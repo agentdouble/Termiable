@@ -429,7 +429,9 @@
           "enum": [
             "agy",
             "claude",
-            "codex"
+            "codex",
+            "opencode",
+            "pi"
           ],
           "type": "string"
         },
@@ -475,7 +477,9 @@
           "enum": [
             "agy",
             "claude",
-            "codex"
+            "codex",
+            "opencode",
+            "pi"
           ],
           "type": "string"
         },

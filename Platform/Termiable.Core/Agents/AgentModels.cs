@@ -8,7 +8,9 @@ public enum SessionAgentKind
 {
     Codex,
     Claude,
-    Agy
+    Agy,
+    OpenCode,
+    Pi
 }
 
 public sealed class SessionAgentKindJsonConverter : JsonConverter<SessionAgentKind>
@@ -28,6 +30,16 @@ public sealed class SessionAgentKindJsonConverter : JsonConverter<SessionAgentKi
 public static class SessionAgentKindExtensions
 {
     public static IReadOnlyList<SessionAgentKind> All { get; } =
+    [
+        SessionAgentKind.Codex,
+        SessionAgentKind.Claude,
+        SessionAgentKind.Agy,
+        SessionAgentKind.OpenCode,
+        SessionAgentKind.Pi
+    ];
+
+    /// <summary>The agents whose account reports a quota.</summary>
+    public static IReadOnlyList<SessionAgentKind> UsageProviders { get; } =
     [
         SessionAgentKind.Codex,
         SessionAgentKind.Claude,
@@ -51,6 +63,13 @@ public static class SessionAgentKindExtensions
             case "antigravity-cli":
                 kind = SessionAgentKind.Agy;
                 return true;
+            case "opencode":
+                kind = SessionAgentKind.OpenCode;
+                return true;
+            case "pi":
+            case "pi-coding-agent":
+                kind = SessionAgentKind.Pi;
+                return true;
             default:
                 kind = default;
                 return false;
@@ -68,6 +87,8 @@ public static class SessionAgentKindExtensions
         SessionAgentKind.Codex => "codex",
         SessionAgentKind.Claude => "claude",
         SessionAgentKind.Agy => "agy",
+        SessionAgentKind.OpenCode => "opencode",
+        SessionAgentKind.Pi => "pi",
         _ => "codex"
     };
 
@@ -76,6 +97,8 @@ public static class SessionAgentKindExtensions
         SessionAgentKind.Codex => "codex",
         SessionAgentKind.Claude => "claude",
         SessionAgentKind.Agy => "antigravity",
+        SessionAgentKind.OpenCode => "opencode",
+        SessionAgentKind.Pi => "pi",
         _ => "codex"
     };
 
@@ -84,6 +107,8 @@ public static class SessionAgentKindExtensions
         SessionAgentKind.Codex => "Codex",
         SessionAgentKind.Claude => "Claude",
         SessionAgentKind.Agy => "AGY",
+        SessionAgentKind.OpenCode => "OpenCode",
+        SessionAgentKind.Pi => "Pi",
         _ => "Codex"
     };
 }

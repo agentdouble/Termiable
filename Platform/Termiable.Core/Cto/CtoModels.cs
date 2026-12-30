@@ -226,6 +226,8 @@ public sealed class CtoWorkerRecord
     public Guid? TargetId { get; set; }
     public Guid? ConnectionId { get; set; }
     public string? MachineName { get; set; }
+    /// <summary>For a Windows folder, the WSL distribution whose agent works on it (<c>null</c> = Windows).</summary>
+    public string? RuntimeDistribution { get; set; }
     public string? WorktreePath { get; set; }
     public string? WorktreeBranch { get; set; }
     public string? ConversationId { get; set; }
@@ -249,6 +251,12 @@ public sealed class CtoWorkerRecord
 
     [JsonIgnore]
     public ExecutionLocation EffectiveLocation => new(HostKind, EffectiveDirectory, Distribution, ConnectionId);
+
+    /// <summary>Where the agent runs, and where its conversation can be taken back.</summary>
+    [JsonIgnore]
+    public ExecutionLocation AgentLocation => HostKind == HostKind.Local && !string.IsNullOrWhiteSpace(RuntimeDistribution)
+        ? new(HostKind.Wsl, EffectiveDirectory, RuntimeDistribution)
+        : EffectiveLocation;
 
     [JsonIgnore]
     public bool IsResumable => !string.IsNullOrWhiteSpace(ConversationId);
@@ -328,6 +336,7 @@ public sealed class CtoWorkerRecord
         if (TargetId.HasValue) dict["target_id"] = TargetId.Value.ToString("D");
         if (ConnectionId.HasValue) dict["connection_id"] = ConnectionId.Value.ToString("D");
         if (!string.IsNullOrWhiteSpace(Distribution)) dict["distribution"] = Distribution;
+        if (!string.IsNullOrWhiteSpace(RuntimeDistribution)) dict["runtime_distribution"] = RuntimeDistribution;
         if (!string.IsNullOrWhiteSpace(MachineName)) dict["machine"] = MachineName;
         if (!string.IsNullOrWhiteSpace(WorktreePath)) dict["worktree_path"] = WorktreePath;
         if (!string.IsNullOrWhiteSpace(WorktreeBranch)) dict["worktree_branch"] = WorktreeBranch;
@@ -365,10 +374,13 @@ public sealed class CtoState
     public Guid TabId { get; set; } = Guid.NewGuid();
     public string Agent { get; set; } = "agy";
     /// <summary>
-    /// Optional WSL distribution in which to run the CTO orchestrator CLI (<c>null</c> = Windows local).
+    /// Optional WSL distribution in which to run the CTO orchestrator CLI
+    /// (<c>null</c> = Windows, else WSL when it alone has the agent).
     /// </summary>
     public string? OrchestratorDistribution { get; set; }
     public Dictionary<string, string> ConversationIds { get; set; } = [];
+    /// <summary>WSL distribution holding each of <see cref="ConversationIds"/>, empty for Windows; missing in older files.</summary>
+    public Dictionary<string, string> ConversationDistributions { get; set; } = [];
     public Dictionary<string, string> ModelOverrides { get; set; } = [];
     public Dictionary<string, string> EffortOverrides { get; set; } = [];
     public bool DetailedReplies { get; set; }
@@ -405,6 +417,25 @@ public sealed class CtoState
             ConversationIds[key] = id.Trim();
         else
             ConversationIds.Remove(key);
+    }
+
+    /// <summary>Records where the conversation of an agent takes place.</summary>
+    public void SetConversationDistribution(ChatableAgentKind agent, string? distribution) =>
+        ConversationDistributions[agent.ToWireName()] = distribution ?? "";
+
+    /// <summary>
+    /// Where the next message goes, and the conversation it continues: an agent only finds the ones it held on the
+    /// same side. <paramref name="snapshot"/> tells where the agent is; until it is known, the conversation stays where it was.
+    /// </summary>
+    public (string? Distribution, string? ConversationId) NextTurn(ChatableAgentKind agent, ChatableAgentConfigSnapshot? snapshot)
+    {
+        var conversation = GetConversationId(agent);
+        var held = conversation is null ? null : ConversationDistributions.GetValueOrDefault(agent.ToWireName());
+        var chosen = CtoAgentChoices.Clean(OrchestratorDistribution);
+        var distribution = chosen ?? (snapshot is null ? CtoAgentChoices.Clean(held) : snapshot.Distribution);
+        return held is null || CtoAgentChoices.Same(held, distribution ?? "")
+            ? (distribution, conversation)
+            : (distribution, null);
     }
 
     public string? GetModelOverride(ChatableAgentKind agent) =>

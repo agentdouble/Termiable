@@ -456,15 +456,14 @@ internal sealed partial class CtoPanel : IDisposable
 
         ShowTurnRunning(true);
 
-        var convId = cto.GetConversationId(agent);
+        var (distribution, convId) = cto.NextTurn(agent, workerManager.Catalog.Snapshots.GetValueOrDefault(agent));
 
-        var useWslOrchestrator = !string.IsNullOrWhiteSpace(cto.OrchestratorDistribution);
-
-        var extraDirs = useWslOrchestrator
+        // Translated for WSL when the turn starts.
+        var extraDirs = distribution is not null
             ? targets
                 .Where(t => t.HostKind == HostKind.Local ||
-                            (t.HostKind == HostKind.Wsl && string.Equals(t.Distribution, cto.OrchestratorDistribution, StringComparison.OrdinalIgnoreCase)))
-                .Select(t => WslPaths.ToWslPath(t.Directory))
+                            (t.HostKind == HostKind.Wsl && string.Equals(t.Distribution, distribution, StringComparison.OrdinalIgnoreCase)))
+                .Select(static t => t.Directory)
                 .ToArray()
             : targets
                 .Where(static t => t.HostKind == HostKind.Local && Directory.Exists(t.Directory))
@@ -481,7 +480,10 @@ internal sealed partial class CtoPanel : IDisposable
             Model: launch.Model,
             Effort: launch.Effort,
             ExtraEnvironment: getExtraEnv(),
-            AdditionalDirectories: extraDirs);
+            AdditionalDirectories: extraDirs)
+        {
+            RuntimeDistribution = distribution
+        };
 
         var buf = new StringBuilder();
         activeTurn = agentClient.StartTurn(
@@ -493,6 +495,9 @@ internal sealed partial class CtoPanel : IDisposable
                     if (disposed || streamingMessage != assistantMsg) return;
                     switch (update)
                     {
+                        case ChatableStreamUpdate.RuntimeResolved runtime:
+                            cto.SetConversationDistribution(agent, runtime.Distribution);
+                            break;
                         case ChatableStreamUpdate.ConversationId cid:
                             cto.SetConversationId(agent, cid.Id);
                             queueSave();

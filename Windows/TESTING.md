@@ -70,13 +70,28 @@ Réglages, **Dictée à CTO** : choisir la combinaison, le mode, puis essayer de
 
 ### Agents, modèles et efforts
 
-La même commande ouvre ensuite les réglages du CTO et passe de AGY à Claude, à Codex, puis de nouveau à AGY, pour l’orchestrateur, les workers fixes et la grille dynamique. À chaque bascule, elle contrôle la liste des modèles, le modèle et l’effort retenus, le fichier enregistré et la commande réellement lancée vers trois faux agents. Les listes y sont fixes (`CtoSampleCatalog`) ; les règles sont couvertes par `CtoAgentChoicesTests`.
+La même commande ouvre ensuite le menu de la pastille d’agent, puis les réglages du CTO, et passe par AGY, Claude, Codex, OpenCode, Pi, puis de nouveau AGY, pour l’orchestrateur, les workers fixes et la grille dynamique. À chaque bascule, elle contrôle la liste des modèles, le modèle et l’effort retenus, le fichier enregistré et la commande réellement lancée vers cinq faux agents. Les listes y sont fixes (`CtoSampleCatalog`) ; les règles sont couvertes par `CtoAgentChoicesTests` et `CtoAgentSelectionTests`.
 
-Dans l’application, les listes viennent du PC : `agy models`, les alias de Claude et `~/.codex/models_cache.json`. À vérifier à la main après un changement de découverte :
+Dans l’application, les listes viennent du PC : `agy models`, les alias de Claude, `~/.codex/models_cache.json`, `opencode models` et `pi --list-models --offline`. À vérifier à la main après un changement de découverte :
 
-- ouvrir la pastille de l’agent en haut à droite du CTO : les modèles des trois agents correspondent à ceux des CLI ;
+- la pastille en haut à droite du CTO propose les agents installés et connectés, et retient le choix après un redémarrage ;
+- dans les réglages, à côté d’elle, les modèles de chaque agent correspondent à ceux des CLI ;
 - un modèle AGY porte son effort dans son nom, le menu Effort disparaît donc ;
 - un agent absent ou déconnecté est signalé, et la grille le remplace.
+
+### Agents installés dans WSL
+
+Un dossier Windows garde l’agent installé sous Windows. S’il n’y est pas, ou si une distribution est choisie dans « Exécution », l’agent de WSL travaille sur le même dossier (`/mnt/<lettre>/…`, ou le point de montage de `wsl.conf`). `WslAgentTests` couvre la recherche, son cache, le choix, les chemins et le script de lancement sans WSL. Lancer aussi cette suite sous Linux : l’arrêt d’un tour y est vérifié sur de vrais processus.
+
+`wsl.exe` lui-même demande un PC où WSL est installé. À vérifier à la main :
+
+- installer `opencode` ou `pi` seulement dans WSL : la pastille du CTO le propose avec « WSL · distribution », sans figer la fenêtre pendant la recherche ;
+- lui confier une tâche dans un projet Windows : il répond, lit et écrit dans le bon dossier ;
+- arrêter la réponse : `wsl --exec ps aux` ne montre plus l’agent ;
+- `/terminal` reprend la conversation dans la distribution ;
+- un worker isolé lancé dans WSL sur un dépôt Windows peut exécuter `git status` dans son worktree.
+
+La distribution par défaut est interrogée même arrêtée, ce qui la démarre ; les autres seulement si elles tournent déjà ou sont choisies.
 
 ### `@projet` et commandes `/`
 
@@ -102,7 +117,7 @@ Le parcours `-DesktopSmoke` démarre une instance isolée (`--data`) et valide d
 - Les **24 outils de contrôle `mimpli_*`** via Named Pipe (`space_create`, `project_create`, `project_attach`, `session_create`, `terminal_split`, `terminal_read`, `terminal_send`, `chatable_open`, `cto_worker_spawn/send/list/read/stop/remove`, `cto_peekaboo`, `view`, `select`, `tab_move`, `remove`).
 - Deux vrais panneaux **ConPTY** divisés héritant du répertoire courant et exécutant PowerShell (`pwsh`, `powershell`, `cmd.exe`) + WSL 2 (avec traduction bidirectionnelle des chemins Windows ↔ WSL).
 - La vue **CTO** (barre latérale multi-machines repliable Windows/WSL/SSH, sélecteur d'exécution CTO Windows/WSL, réponses Courtes/Détaillées, grille dynamique de workers, cartes teintées par machine, Computer Use `peekaboo-win`, preuves cliquables liens/captures) et sa persistance dans `workspace.json`.
-- L’ouverture d’un onglet **Chatable** multi-agent (`AGY`, `Claude`, `Codex`) en vue divisée et sa persistance dans `workspace.json`.
+- L’ouverture d’un onglet **Chatable** multi-agent (`AGY`, `Claude`, `Codex`, `OpenCode`, `Pi`) en vue divisée et sa persistance dans `workspace.json`.
 - La navigation entre les vues principales (`Projects`, `CTO`, `Settings`).
 - Le navigateur **WebView2** intégré (`mimpli_browser` MCP) : ouverture d’onglet en arrière-plan sans voler le focus clavier du terminal, isolation stricte par panneau propriétaire, interception des dialogues JavaScript, capture PNG et restauration chiffrée DPAPI des cookies de session après redémarrage.
 

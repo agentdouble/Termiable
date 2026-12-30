@@ -159,7 +159,10 @@ internal sealed partial class CtoPanel
                 break;
             case ChatableSlashActionKind.OpenTerminal:
                 var agent = workspace.Cto.AgentKind;
-                resumeInTerminal(agent, workspace.Cto.GetConversationId(agent) ?? "", workspace.Cto.OrchestratorLocation);
+                var (distribution, conversation) = workspace.Cto.NextTurn(agent, workerManager.Catalog.Snapshots.GetValueOrDefault(agent));
+                resumeInTerminal(agent, conversation ?? "", distribution is null
+                    ? workspace.Cto.OrchestratorLocation
+                    : new ExecutionLocation(HostKind.Wsl, workspace.Cto.OrchestratorLocation.Directory, distribution));
                 break;
             case ChatableSlashActionKind.Help:
                 ShowHelp();

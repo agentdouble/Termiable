@@ -103,7 +103,7 @@ public sealed class AgentUsageService
         CancellationToken cancellation = default)
     {
         var target = location ?? ExecutionLocation.Home;
-        var tasks = SessionAgentKindExtensions.All
+        var tasks = SessionAgentKindExtensions.UsageProviders
             .Select(agent => QueryAgentAsync(agent, target, skipDirectory, cancellation))
             .ToArray();
         return await Task.WhenAll(tasks).ConfigureAwait(false);

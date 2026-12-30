@@ -19,6 +19,7 @@ public sealed class CtoConversations(ChatableStore store, CtoState cto)
     {
         PutAway(current);
         cto.ConversationIds = [];
+        cto.ConversationDistributions = [];
         return Show(new ChatableTranscriptDocument());
     }
 
@@ -28,6 +29,7 @@ public sealed class CtoConversations(ChatableStore store, CtoState cto)
         PutAway(current);
         cto.AgentKind = earlier.Agent;
         cto.ConversationIds = new Dictionary<string, string>(earlier.ConversationIds, StringComparer.Ordinal);
+        cto.ConversationDistributions = new Dictionary<string, string>(earlier.ConversationDistributions ?? [], StringComparer.Ordinal);
         return Show(new ChatableTranscriptDocument { ThreadId = earlier.Id, Messages = [.. earlier.Messages] });
     }
 
@@ -49,6 +51,7 @@ public sealed class CtoConversations(ChatableStore store, CtoState cto)
             Title = title.Length > TitleLength ? title[..(TitleLength - 1)] + "…" : title,
             Agent = cto.AgentKind,
             ConversationIds = new Dictionary<string, string>(cto.ConversationIds, StringComparer.Ordinal),
+            ConversationDistributions = new Dictionary<string, string>(cto.ConversationDistributions, StringComparer.Ordinal),
             // An answer interrupted before its first word says nothing.
             Messages = [.. transcript.Messages.Where(static message => message.Text.Length > 0 || !string.IsNullOrEmpty(message.Error))],
             UpdatedAt = DateTimeOffset.UtcNow

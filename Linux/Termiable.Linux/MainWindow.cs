@@ -192,7 +192,7 @@ internal sealed partial class MainWindow : IDisposable
         LinuxNative.tl_gtk_box_append(railInner, railSpacer);
 
         // 4. Bottom Stack: 3 Cairo Circular Progress Rings (Codex, Claude, AGY)
-        foreach (var agent in SessionAgentKindExtensions.All)
+        foreach (var agent in SessionAgentKindExtensions.UsageProviders)
         {
             var ring = new UsageRingWidget(agent, CurrentThemePalette, kind => _ = RefreshAgentUsageAsync(kind));
             usageRings[agent] = ring;

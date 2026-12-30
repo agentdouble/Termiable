@@ -53,6 +53,12 @@ _mimpli_resume_once() {
         agy|AGY|antigravity|ANTIGRAVITY)
             _mimpli_run_agy --resume "$_mimpli_id"
             ;;
+        opencode)
+            _mimpli_run_opencode --session "$_mimpli_id"
+            ;;
+        pi)
+            _mimpli_run_pi --session "$_mimpli_id"
+            ;;
         *)
             _mimpli_run_codex resume "$_mimpli_id" --cd "$PWD"
             ;;

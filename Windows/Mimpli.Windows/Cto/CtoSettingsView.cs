@@ -24,11 +24,13 @@ internal sealed class CtoSettingsView
     private readonly Action<bool> changed;
     private readonly StackPanel panel = new();
 
+    private readonly ChoiceBox agentBox = new("Agent de l’orchestrateur");
     private readonly ChoiceBox model = new("Modèle de l’orchestrateur");
     private readonly ChoiceBox effort = new("Effort de l’orchestrateur");
     private readonly FrameworkElement effortRow;
     private readonly TextBlock agentNotice = Notice();
 
+    private readonly ChoiceBox workerAgent = new("Agent des workers");
     private readonly FrameworkElement workerAgentRow;
     private readonly ChoiceBox workerModel = new("Modèle des workers");
     private readonly ChoiceBox workerEffort = new("Effort des workers");
@@ -55,11 +57,13 @@ internal sealed class CtoSettingsView
         this.changed = changed;
 
         Title("Orchestrateur");
-        Row("Agent", Ui.Segmented(Agents(), cto.AgentKind, kind => Commit(() => cto.AgentKind = kind)));
+        Row("Agent", agentBox);
         Row("Modèle", model);
         effortRow = Row("Effort", effort);
         panel.Children.Add(agentNotice);
-        AddRuntime();
+        AddRuntime("Exécution de l’orchestrateur", cto.OrchestratorDistribution,
+            value => Commit(() => cto.OrchestratorDistribution = value, elsewhere: true));
+        agentBox.Chosen += value => Commit(() => cto.AgentKind = ChatableAgentExtensions.ParseAgent(value));
         model.Chosen += value => Commit(() => cto.ChooseModel(cto.AgentKind, value, Snapshot(cto.AgentKind)));
         effort.Chosen += value => Commit(() => cto.SetEffortOverride(cto.AgentKind, value));
 
@@ -71,10 +75,8 @@ internal sealed class CtoSettingsView
         dynamic.Checked += (_, _) => Commit(() => workers.SetDynamic(true));
         dynamic.Unchecked += (_, _) => Commit(() => workers.SetDynamic(false));
         Row("Mode dynamique", dynamic);
-        workerAgentRow = Row("Agent", Ui.Segmented<ChatableAgentKind?>(
-            [("Au choix de CTO", null), .. Agents().Select(static agent => (agent.Label, (ChatableAgentKind?)agent.Value))],
-            workers.Agent,
-            kind => Commit(() => workers.Agent = kind)));
+        workerAgentRow = Row("Agent", workerAgent);
+        workerAgent.Chosen += value => Commit(() => workers.Agent = ChatableAgentExtensions.TryParseAgent(value));
         workerModelRow = Row("Modèle", workerModel);
         workerEffortRow = Row("Effort", workerEffort);
         panel.Children.Add(workerNotice);
@@ -98,6 +100,7 @@ internal sealed class CtoSettingsView
         resetLevels.HorizontalAlignment = HorizontalAlignment.Right;
         resetLevels.Margin = new Thickness(0, 8, 0, 0);
         panel.Children.Add(resetLevels);
+        AddRuntime("Exécution des workers", workers.Distribution, value => Commit(() => workers.Distribution = value));
 
         Title("Écran");
         Row("Accès", Ui.Segmented(
@@ -142,6 +145,7 @@ internal sealed class CtoSettingsView
     {
         var agent = cto.AgentKind;
         var snapshot = Snapshot(agent);
+        agentBox.Show([.. CtoChoices.Agents(catalog.Snapshots, agent)], agent.ToWireName());
         var usable = CtoAgentChoices.Validate(agent, cto.GetModelOverride(agent), cto.GetEffortOverride(agent), catalog.Snapshots);
         ShowModelAndEffort(model, effort, effortRow, agent, snapshot, usable);
         Tell(agentNotice, Unavailable(agent) ?? usable.Notice);
@@ -152,6 +156,8 @@ internal sealed class CtoSettingsView
         var workers = cto.WorkerSettings;
         var agent = workers.IsDynamic ? null : workers.Agent;
         Show(workerAgentRow, !workers.IsDynamic);
+        workerAgent.Show(
+            [new Choice("Au choix de CTO", null), .. CtoChoices.Agents(catalog.Snapshots, workers.Agent)], workers.Agent?.ToWireName());
         Show(workerModelRow, agent is not null);
         Show(workerEffortRow, agent is not null);
         Tell(workerNotice, null);
@@ -181,7 +187,7 @@ internal sealed class CtoSettingsView
         Show(screenModelRow, custom is not null);
         Show(screenEffortRow, false);
         screenAgent.Show(
-            [new Choice("Auto (rapide)", FastScreen), new Choice("Même que CTO", SameScreen), .. CtoAgentChoices.Agents.Select(CtoChoices.Agent)],
+            [new Choice("Auto (rapide)", FastScreen), new Choice("Même que CTO", SameScreen), .. CtoChoices.Agents(catalog.Snapshots, custom)],
             settings.Strategy switch
             {
                 CtoComputerUseStrategy.SameAsCto => SameScreen,
@@ -216,7 +222,7 @@ internal sealed class CtoSettingsView
         var profile = CtoWorkerSettings.DefaultProfile(agent, level, catalog.Snapshots);
         var standard = CtoWorkerSettings.Preferred(agent, level);
         cto.WorkerSettings.SetProfile(
-            level, agent, profile.Model ?? standard.Model!, profile.Effort ?? standard.Effort, cto.AgentKind, catalog.Snapshots);
+            level, agent, profile.Model ?? standard.Model, profile.Effort ?? standard.Effort, cto.AgentKind, catalog.Snapshots);
     }
 
     private void ChooseScreenAgent(string? value)
@@ -230,12 +236,12 @@ internal sealed class CtoSettingsView
         };
     }
 
-    private void AddRuntime()
+    private void AddRuntime(string name, string? selected, Action<string?> chosen)
     {
-        if (distributions.Count == 0) return;
-        var runtime = new ChoiceBox("Exécution de l’orchestrateur");
-        runtime.Show([new Choice("Windows", null), .. distributions.Select(static name => new Choice(name, name))], cto.OrchestratorDistribution);
-        runtime.Chosen += value => Commit(() => cto.OrchestratorDistribution = value, elsewhere: true);
+        if (distributions.Count == 0 && selected is null) return;
+        var runtime = new ChoiceBox(name) { ToolTip = "Automatique : Windows, ou WSL quand l’agent n’est installé que là" };
+        runtime.Show(CtoChoices.Runtimes(distributions, selected), selected);
+        runtime.Chosen += chosen;
         Row("Exécution", runtime);
     }
 
@@ -250,9 +256,6 @@ internal sealed class CtoSettingsView
 
     private string? Unavailable(ChatableAgentKind agent) =>
         CtoAgentChoices.IsAvailable(agent, catalog.Snapshots) ? null : $"{agent.DisplayTitle()} n’est pas installé ou pas connecté.";
-
-    private static (string Label, ChatableAgentKind Value)[] Agents() =>
-        [.. CtoAgentChoices.Agents.Select(static agent => (agent.DisplayTitle(), agent))];
 
     private void Title(string text)
     {
@@ -317,22 +320,22 @@ internal sealed class CtoSettingsView
         private CtoWorkerProfile? shown;
 
         internal event Action<ChatableAgentKind>? AgentChosen;
-        internal event Action<ChatableAgentKind, string, string?>? Chosen;
+        internal event Action<ChatableAgentKind, string?, string?>? Chosen;
 
         internal LevelRow(CtoTaskComplexity level)
         {
             Level = level;
-            agent = new ChoiceBox($"Agent, niveau {level.ToTitle()}") { Width = 82 };
+            agent = new ChoiceBox($"Agent, niveau {level.ToTitle()}") { Width = 94 };
             model = new ChoiceBox($"Modèle, niveau {level.ToTitle()}") { Margin = new Thickness(6, 0, 0, 0) };
             effort = new ChoiceBox($"Effort, niveau {level.ToTitle()}") { Width = 86, Margin = new Thickness(6, 0, 0, 0) };
             agent.Chosen += value => AgentChosen?.Invoke(ChatableAgentExtensions.ParseAgent(value));
             model.Chosen += value =>
             {
-                if (shown is not null && value is not null) Chosen?.Invoke(shown.Agent, value, shown.Effort);
+                if (shown is not null) Chosen?.Invoke(shown.Agent, value, shown.Effort);
             };
             effort.Chosen += value =>
             {
-                if (shown?.Model is { } chosen) Chosen?.Invoke(shown.Agent, chosen, value);
+                if (shown is not null) Chosen?.Invoke(shown.Agent, shown.Model, value);
             };
 
             var controls = new DockPanel();
@@ -352,13 +355,13 @@ internal sealed class CtoSettingsView
             shown = profile;
             var snapshot = snapshots.GetValueOrDefault(profile.Agent);
             agent.Show(
-                [.. CtoAgentChoices.Agents.Where(kind => kind == profile.Agent || CtoAgentChoices.IsAvailable(kind, snapshots)).Select(CtoChoices.Agent)],
+                [.. CtoAgentChoices.Selectable(snapshots, profile.Agent).Select(CtoChoices.Agent)],
                 profile.Agent.ToWireName());
-            model.Show(CtoChoices.LevelModels(snapshot, profile.Model), profile.Model);
+            model.Show(CtoChoices.LevelModels(profile.Agent, snapshot, profile.Model), profile.Model);
             var efforts = CtoChoices.LevelEfforts(profile, snapshot);
             CtoSettingsView.Show(effort, efforts.Count > 1);
-            // An effort is recorded with a model: the agent's default model has none to record.
-            effort.IsEnabled = profile.Model is not null;
+            // An effort is recorded with a model, unless the agent always keeps its default one.
+            effort.IsEnabled = profile.Model is not null || CtoWorkerSettings.Preferred(profile.Agent, Level).Model is null;
             effort.Show(efforts, profile.Effort);
             Tell(notice, profile.Notice);
         }

@@ -12,7 +12,7 @@ public static class CtoAgentChoices
 {
     /// <summary>Same agents and order in every selector.</summary>
     public static IReadOnlyList<ChatableAgentKind> Agents { get; } =
-        [ChatableAgentKind.Agy, ChatableAgentKind.Claude, ChatableAgentKind.Codex];
+        [ChatableAgentKind.Agy, ChatableAgentKind.Claude, ChatableAgentKind.Codex, ChatableAgentKind.OpenCode, ChatableAgentKind.Pi];
 
     public static Snapshots Unknown { get; } = new Dictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>();
 
@@ -22,6 +22,19 @@ public static class CtoAgentChoices
 
     public static bool IsAvailable(ChatableAgentKind agent, Snapshots snapshots) =>
         snapshots.GetValueOrDefault(agent)?.IsAvailable != false;
+
+    /// <summary>
+    /// The agents a selector offers: those not known to be missing or signed out, and <paramref name="current"/>,
+    /// which stays visible with its warning.
+    /// </summary>
+    public static IReadOnlyList<ChatableAgentKind> Selectable(Snapshots snapshots, ChatableAgentKind? current = null) =>
+        Agents.Where(agent => agent == current || IsAvailable(agent, snapshots)).ToArray();
+
+    /// <summary>The agent's name, with the WSL distribution that has it when Windows does not.</summary>
+    public static string Title(ChatableAgentKind agent, Snapshots snapshots) =>
+        snapshots.GetValueOrDefault(agent) is { IsAvailable: true, Distribution: { } distribution }
+            ? $"{agent.DisplayTitle()} (WSL · {distribution})"
+            : agent.DisplayTitle();
 
     /// <summary>The first usable agent, <paramref name="preferred"/> ones first; <paramref name="agent"/> itself when none is.</summary>
     internal static ChatableAgentKind Replacement(ChatableAgentKind agent, Snapshots snapshots, params ChatableAgentKind[] preferred) =>

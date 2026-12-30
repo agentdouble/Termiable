@@ -24,12 +24,12 @@ end
 
 function cta
     if test (count $argv) -gt 0; and contains -- $argv[1] -h --help
-        echo "Usage: cta [--split|-s] [--tab|-t] [agy|claude|codex] [prompt...]"
+        echo "Usage: cta [--split|-s] [--tab|-t] [agy|claude|codex|opencode|pi] [prompt...]"
         echo ""
         echo "Open a Chatable agent chat tab in Termiable for the current directory."
         echo "  --split, -s       Split the Chatable tab beside the current terminal"
         echo "  --tab, -t         Open Chatable as a tab in the current dock group"
-        echo "  agy|claude|codex  Select the initial agent (default: AGY)"
+        echo "  agy|claude|codex|opencode|pi  Select the initial agent (default: AGY)"
         return 0
     end
 
@@ -49,7 +49,7 @@ function cta
             case --
                 set idx (math $idx + 1)
                 break
-            case agy claude codex
+            case agy claude codex opencode pi
                 if test -z "$agent"
                     set agent "$tok"
                     set idx (math $idx + 1)
@@ -230,9 +230,18 @@ function mimpli-pi
     return $result
 end
 
+function mimpli-opencode
+    command opencode $argv
+    set -l result $status
+    if isatty stdin; and isatty stdout
+        printf '\033]7501;state=clear:app=opencode\007\033]0;Termiable\007'
+    end
+    return $result
+end
+
 functions -q termia; or functions -c mimpli termia
 functions -q termish; or functions -c mimpli termish
-for name in codex claude agy pi
+for name in codex claude agy pi opencode
     functions -q $name; or functions -c mimpli-$name $name
     functions -q termia-$name; or functions -c mimpli-$name termia-$name
     functions -q termish-$name; or functions -c mimpli-$name termish-$name
@@ -254,6 +263,10 @@ if test -n "$resume_id"
             mimpli-claude --resume "$resume_id"
         case agy antigravity
             mimpli-agy --resume "$resume_id"
+        case opencode
+            mimpli-opencode --session "$resume_id"
+        case pi
+            mimpli-pi --session "$resume_id"
         case '*'
             mimpli-codex resume "$resume_id" --cd "$PWD"
     end

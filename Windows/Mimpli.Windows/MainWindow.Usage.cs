@@ -32,7 +32,7 @@ internal sealed partial class MainWindow
     private void BuildUsageMeters()
     {
         usageMeters.Clear();
-        foreach (var agent in SessionAgentKindExtensions.All)
+        foreach (var agent in SessionAgentKindExtensions.UsageProviders)
         {
             var name = new TextBlock
             {

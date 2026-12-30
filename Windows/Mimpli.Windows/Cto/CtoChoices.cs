@@ -9,6 +9,20 @@ internal static class CtoChoices
 {
     internal static Choice Agent(ChatableAgentKind agent) => new(agent.DisplayTitle(), agent.ToWireName());
 
+    /// <summary>The agents found on this PC, each with the place it runs in when that is not Windows.</summary>
+    internal static IEnumerable<Choice> Agents(
+        IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot> snapshots, ChatableAgentKind? current) =>
+        CtoAgentChoices.Selectable(snapshots, current)
+            .Select(agent => new Choice(CtoAgentChoices.Title(agent, snapshots), agent.ToWireName()));
+
+    /// <summary>Where an agent runs: by itself, it is on Windows when it is installed there, and in WSL otherwise.</summary>
+    internal static List<Choice> Runtimes(IReadOnlyList<string> distributions, string? selected) =>
+    [
+        new Choice("Automatique", null),
+        .. distributions.Select(static name => new Choice($"WSL · {name}", name)),
+        .. selected is null || distributions.Contains(selected, StringComparer.OrdinalIgnoreCase) ? [] : new[] { new Choice($"WSL · {selected}", selected) }
+    ];
+
     /// <summary>The agent's own default first, then what it offers, then a saved model it does not list.</summary>
     internal static List<Choice> Models(ChatableAgentConfigSnapshot? snapshot, string? selected)
     {
@@ -33,10 +47,13 @@ internal static class CtoChoices
         ];
     }
 
-    /// <summary>A level of the grid always names its model; the default one only shows while nothing better is known.</summary>
-    internal static List<Choice> LevelModels(ChatableAgentConfigSnapshot? snapshot, string? selected) =>
+    /// <summary>A level of the grid names its model, except for the agents that keep their own default one.</summary>
+    internal static List<Choice> LevelModels(ChatableAgentKind agent, ChatableAgentConfigSnapshot? snapshot, string? selected) =>
     [
-        .. selected is null ? [new Choice("Modèle par défaut", null)] : Unlisted(snapshot, selected),
+        .. selected is null || CtoWorkerSettings.Preferred(agent, CtoTaskComplexity.Standard).Model is null
+            ? [new Choice("Modèle par défaut", null)]
+            : Array.Empty<Choice>(),
+        .. Unlisted(snapshot, selected),
         .. Offered(snapshot)
     ];
 

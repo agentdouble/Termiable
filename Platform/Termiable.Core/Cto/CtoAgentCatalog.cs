@@ -6,7 +6,7 @@ namespace Termiable.Core.Cto;
 using Snapshots = IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>;
 
 /// <summary>
-/// Models and efforts the three agents offer on the machine that runs CTO, discovered in the background.
+/// Models and efforts the agents offer on the machine that runs CTO, discovered in the background.
 /// </summary>
 public sealed class CtoAgentCatalog
 {
@@ -93,7 +93,8 @@ public sealed class CtoAgentCatalog
         {
             if (request != version) return;
             // A reading that failed does not erase the list already known.
-            if (!fresh.HasModelCatalog && snapshots.GetValueOrDefault(fresh.Agent) is { HasModelCatalog: true } known)
+            if (!fresh.HasModelCatalog && snapshots.GetValueOrDefault(fresh.Agent) is { HasModelCatalog: true } known
+                && CtoAgentChoices.Same(known.Distribution, fresh.Distribution))
                 fresh = fresh with { AvailableModels = known.AvailableModels, HasModelCatalog = true };
             snapshots = new Dictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>(snapshots) { [fresh.Agent] = fresh };
         }
@@ -104,8 +105,8 @@ public sealed class CtoAgentCatalog
         ChatableAgentKind agent, ExecutionLocation location, IReadOnlyList<SshConnection> connections)
     {
         var snapshot = await ChatableAgentConfig.ResolveAsync(agent, location, connections).ConfigureAwait(false);
-        // AGY just listed its models: it is installed and signed in.
-        if (agent == ChatableAgentKind.Agy && snapshot.HasModelCatalog)
+        // It just listed its models itself: it is installed and signed in.
+        if (ChatableAgentConfig.ModelsCommand(agent) is not null && snapshot.HasModelCatalog)
             return snapshot;
         return snapshot with
         {
