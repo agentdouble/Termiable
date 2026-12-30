@@ -1,6 +1,7 @@
 import AgentsCore
 import AppKit
 import AppUI
+import RemoteSSH
 
 /// How a worker reads on screen, shared by the active bar, the closed list, the inspector and the chat cards.
 extension CTOWorkerRecord {
@@ -34,7 +35,7 @@ extension CTOWorkerRecord {
     /// Project folder, unless the worker's name already says it.
     var projectName: String? {
         let path = relativePath == "." ? directory : relativePath
-        let project = URL(fileURLWithPath: path).lastPathComponent
+        let project = RemotePath.lastComponent(of: path)
         return project.isEmpty || name.localizedCaseInsensitiveContains(project) ? nil : project
     }
 

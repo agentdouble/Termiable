@@ -89,6 +89,14 @@ final class WindowsRemoteSSHTests: XCTestCase {
         XCTAssertEqual(RemotePath.lastComponent(of: "C:\\"), "C:\\")
         XCTAssertEqual(RemotePath.lastComponent(of: "\\\\server\\share\\Repo"), "Repo")
         XCTAssertEqual(RemotePath.lastComponent(of: "/home/user/MyApp"), "MyApp")
+        XCTAssertEqual(RemotePath.lastComponent(of: "/home/user/MyApp//"), "MyApp")
+        XCTAssertEqual(RemotePath.lastComponent(of: "/"), "/")
+        XCTAssertEqual(RemotePath.lastComponent(of: "MyApp"), "MyApp")
+
+        // macOS takes milliseconds to look `/home/…` up: naming remote projects must not touch the disk.
+        let start = ProcessInfo.processInfo.systemUptime
+        for index in 0..<500 { _ = RemotePath.lastComponent(of: "/home/user/projet-\(index)") }
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 0.5)
 
         XCTAssertTrue(RemotePath.contains(parent: "C:\\Users\\rekta\\Projects\\Jeu1", child: "C:\\Users\\rekta\\Projects\\Jeu1"))
         XCTAssertTrue(RemotePath.contains(parent: "C:\\Users\\rekta\\Projects\\Jeu1", child: "c:\\users\\rekta\\projects\\jeu1\\Assets"))

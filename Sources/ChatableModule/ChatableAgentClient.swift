@@ -261,7 +261,7 @@ public enum ChatableAgyStreamEvent: Equatable, Sendable {
             ?? (parameters?["TargetFile"] as? String)
             ?? (parameters?["DirectoryPath"] as? String)
             ?? (parameters?["SearchPath"] as? String)
-        let basename = pathParam.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
+        let basename = pathParam.map { RemotePath.lastComponent(of: $0) }.flatMap { $0.isEmpty ? nil : $0 }
 
         switch lower {
         case "read_file", "view_file":
@@ -477,7 +477,7 @@ public enum ClaudeStreamEvent: Equatable, Sendable {
         let pathParam = (input?["file_path"] as? String)
             ?? (input?["path"] as? String)
             ?? (input?["notebook_path"] as? String)
-        let basename = pathParam.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
+        let basename = pathParam.map { RemotePath.lastComponent(of: $0) }.flatMap { $0.isEmpty ? nil : $0 }
 
         switch lower {
         case "read":
@@ -578,7 +578,7 @@ public enum CodexStreamEvent: Equatable, Sendable {
             case "file_change":
                 let changes = item["changes"] as? [[String: Any]]
                 let firstPath = changes?.first?["path"] as? String
-                let basename = firstPath.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
+                let basename = firstPath.map { RemotePath.lastComponent(of: $0) }.flatMap { $0.isEmpty ? nil : $0 }
                 let label = basename.map { "Modification de \($0)" } ?? "Modification de fichiers"
                 return .toolActivity(isCompleted ? nil : "\(label)…", log: isCompleted ? label : nil)
 

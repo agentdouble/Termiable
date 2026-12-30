@@ -154,6 +154,12 @@ final class CTOWorkerCardRowView: NSView {
         super.layout()
     }
 
+    /// Skips the Markdown of the summary, the proofs on disk and a layout pass when nothing changed.
+    func updateIfChanged(worker: CTOWorkerRecord, machineColor: NSColor) {
+        guard worker != self.worker || machineColor != machineAccentColor else { return }
+        update(worker: worker, machineColor: machineColor)
+    }
+
     func update(worker: CTOWorkerRecord, machineColor: NSColor? = nil) {
         self.worker = worker
         if let machineColor {

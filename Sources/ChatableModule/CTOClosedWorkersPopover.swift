@@ -87,23 +87,31 @@ final class CTOClosedWorkersController: NSViewController {
     }
 
     private func render() {
-        rows.forEach { $0.removeFromSuperview() }
-        rows = workers.map { worker in
+        // One worker comes or goes at a time: the other rows stay.
+        var known = Dictionary(rows.map { ($0.worker.id, $0) }, uniquingKeysWith: { first, _ in first })
+        rows = workers.enumerated().map { index, worker in
             let color = machineColor?(worker) ?? WorkspaceMachineAccent.color(
                 forConnectionID: worker.connectionID,
                 name: worker.connectionName,
                 in: []
             )
+            if let row = known[worker.id], row.worker == worker, row.machineAccentColor == color {
+                known[worker.id] = nil
+                row.refreshAge()
+                return row
+            }
             let row = CTOClosedWorkerRow(worker: worker, machineColor: color)
             row.onPress = { [weak self] in self?.onSelect?(worker) }
             row.onRelaunch = { [weak self] in self?.onRelaunch?(worker.id) }
             row.onRemove = { [weak self] in self?.onRemove?(worker.id) }
-            list.addArrangedSubview(row)
+            list.insertArrangedSubview(row, at: min(index, list.arrangedSubviews.count))
             row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
             return row
         }
+        known.values.forEach { $0.removeFromSuperview() }
         setConfirmingClear(false)
-        listHeight?.constant = min(Self.maxListHeight, list.fittingSize.height)
+        let height = CGFloat(rows.count) * CTOClosedWorkerRow.height + CGFloat(max(0, rows.count - 1)) * list.spacing
+        listHeight?.constant = min(Self.maxListHeight, height)
         view.layoutSubtreeIfNeeded()
         preferredContentSize = view.fittingSize
     }
@@ -122,12 +130,17 @@ final class CTOClosedWorkerRow: CTOWorkerSurface {
     var onRelaunch: (() -> Void)?
     var onRemove: (() -> Void)?
 
-    private let machineAccentColor: NSColor
+    static let height: CGFloat = 44
+
+    let worker: CTOWorkerRecord
+    let machineAccentColor: NSColor
+    private let dateLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let machineAccentBar = NSView()
     let relaunchButton = WorkspaceButton(symbol: "arrow.clockwise", help: "Relancer", symbolSize: 11)
     let removeButton = WorkspaceButton(symbol: "trash", help: "Supprimer définitivement", symbolSize: 11)
 
     init(worker: CTOWorkerRecord, machineColor: NSColor? = nil) {
+        self.worker = worker
         self.machineAccentColor = machineColor ?? WorkspaceMachineAccent.color(
             forConnectionID: worker.connectionID,
             name: worker.connectionName,
@@ -157,14 +170,8 @@ final class CTOClosedWorkerRow: CTOWorkerSurface {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "fr_FR")
-        formatter.unitsStyle = .abbreviated
-        formatter.dateTimeStyle = .named
-        let closedAt = worker.closedAt ?? worker.updatedAt
-        let age = closedAt.timeIntervalSinceNow > -60 ? "à l’instant" : formatter.localizedString(for: closedAt, relativeTo: Date())
-        let date = WorkspaceTheme.label(age, size: 11, color: WorkspaceTheme.muted)
-        date.setContentCompressionResistancePriority(.required, for: .horizontal)
+        refreshAge()
+        dateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         relaunchButton.target = self
         relaunchButton.action = #selector(relaunchTapped)
@@ -175,17 +182,17 @@ final class CTOClosedWorkerRow: CTOWorkerSurface {
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 1
-        let row = NSStackView(views: [icon, text, NSView(), date, relaunchButton, removeButton])
+        let row = NSStackView(views: [icon, text, NSView(), dateLabel, relaunchButton, removeButton])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 2
         row.setCustomSpacing(9, after: icon)
         row.setCustomSpacing(8, after: text)
-        row.setCustomSpacing(6, after: date)
+        row.setCustomSpacing(6, after: dateLabel)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 44),
+            heightAnchor.constraint(equalToConstant: Self.height),
             machineAccentBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
             machineAccentBar.topAnchor.constraint(equalTo: topAnchor, constant: 9),
             machineAccentBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
@@ -201,6 +208,20 @@ final class CTOClosedWorkerRow: CTOWorkerSurface {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private static let ageFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "fr_FR")
+        formatter.unitsStyle = .abbreviated
+        formatter.dateTimeStyle = .named
+        return formatter
+    }()
+
+    func refreshAge() {
+        let closedAt = worker.closedAt ?? worker.updatedAt
+        dateLabel.stringValue = closedAt.timeIntervalSinceNow > -60
+            ? "à l’instant" : Self.ageFormatter.localizedString(for: closedAt, relativeTo: Date())
+    }
 
     override func hoverChanged() {
         WorkspaceTheme.fill(

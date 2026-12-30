@@ -461,13 +461,7 @@ final class ChatableAttachmentThumbView: NSView {
 
         let imageView = NSImageView()
         imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.imageScaling = .scaleProportionallyUpOrDown
-        if let image = NSImage(contentsOfFile: attachment.localPath) {
-            imageView.image = image
-        } else {
-            imageView.image = WorkspaceTheme.symbol("photo", size: 18, weight: .regular, color: WorkspaceTheme.muted)
-            imageView.imageScaling = .scaleProportionallyDown
-        }
+        ChatThumbnail.load(attachment.localPath, size: size, symbolSize: 18, into: imageView)
         addSubview(imageView)
 
         let click = NSClickGestureRecognizer(target: self, action: #selector(openTapped))

@@ -107,7 +107,7 @@ public struct CTOScopeTarget: Codable, Equatable, Identifiable, Sendable {
         if let cleanedLabel, !cleanedLabel.isEmpty {
             self.label = cleanedLabel
         } else {
-            let base = URL(fileURLWithPath: trimmedDir).lastPathComponent
+            let base = RemotePath.lastComponent(of: trimmedDir)
             let folder = base.isEmpty || base == "/" ? trimmedDir : base
             if let connName = connectionName, !connName.isEmpty {
                 self.label = "\(connName):\(folder)"

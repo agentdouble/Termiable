@@ -115,6 +115,12 @@ public final class ChatableView: NSView {
 
     let transcriptView = ChatTranscriptView()
     private var renderedRows: [UUID: RenderedRow] = [:]
+    /// Only the end of a long conversation has views: every row takes part in the same Auto Layout engine, whose
+    /// cost grows much faster than their number. Earlier messages come back when scrolling up to them.
+    static let transcriptPageSize = 60
+    private static let transcriptPageSlack = 20
+    private var firstRenderedMessageID: UUID?
+    private var earlierRowsRequested = false
     public let scrollToBottomButton = WorkspaceButton(symbol: "arrow.down", help: "Revenir en bas", symbolSize: 12)
     private let emptyStateView = NSStackView()
     private let emptyTitle = WorkspaceTheme.label("Chatable", size: 18, color: WorkspaceTheme.text, weight: .medium)
@@ -895,7 +901,10 @@ public final class ChatableView: NSView {
         rightStack.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(rightStack)
 
-        transcriptView.onPositionChanged = { [weak self] in self?.updateScrollToBottomButtonVisibility() }
+        transcriptView.onPositionChanged = { [weak self] in
+            self?.updateScrollToBottomButtonVisibility()
+            self?.requestEarlierRowsIfNeeded()
+        }
         addSubview(transcriptView)
 
         scrollToBottomButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1392,7 +1401,7 @@ public final class ChatableView: NSView {
     }
 
     private func saveTranscript() {
-        try? transcriptStore.save(transcript)
+        transcriptStore.saveLater(transcript)
         onTranscriptSaved?(transcript)
     }
 
@@ -1411,7 +1420,7 @@ public final class ChatableView: NSView {
             usage: transcript.usage(for: state.agent),
             updatedAt: Date()
         )
-        transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).upsert(snapshot)
+        transcriptStore.conversationArchive(for: state.directory, connectionID: connection?.id).upsertLater(snapshot)
     }
 
     /// What a row shows: it is kept as is until one of these changes.
@@ -1429,7 +1438,53 @@ public final class ChatableView: NSView {
         let view: NSView
     }
 
-    private func rebuildTranscript() {
+    var renderedMessageCount: Int { renderedRows.count }
+
+    private var firstRenderedIndex: Int {
+        let messages = transcript.messages
+        return firstRenderedMessageID.flatMap { id in messages.lastIndex { $0.id == id } }
+            ?? max(0, messages.count - Self.transcriptPageSize)
+    }
+
+    /// While the reader is away from the end, the first row stays: removing it would move the text.
+    private func trimEarlierRows() {
+        let messages = transcript.messages
+        var first = firstRenderedIndex
+        if transcriptView.followsEnd, transcriptView.fillsSeveralScreens,
+           messages.count - first > Self.transcriptPageSize + Self.transcriptPageSlack {
+            first = messages.count - Self.transcriptPageSize
+        }
+        firstRenderedMessageID = messages.indices.contains(first) ? messages[first].id : nil
+    }
+
+    private func requestEarlierRowsIfNeeded() {
+        guard !earlierRowsRequested, transcriptView.isNearBeginning, firstRenderedIndex > 0 else { return }
+        earlierRowsRequested = true
+        // Never from inside a layout pass, whose sizes may not be final.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            earlierRowsRequested = false
+            guard transcriptView.isNearBeginning else { return }
+            renderRows(from: firstRenderedIndex - Self.transcriptPageSize)
+        }
+    }
+
+    private func renderRows(from index: Int) {
+        guard firstRenderedIndex > 0, !transcript.messages.isEmpty else { return }
+        firstRenderedMessageID = transcript.messages[max(0, index)].id
+        rebuildTranscript(trimming: false)
+    }
+
+    /// Makes sure that the last card of a worker has a view, however old it is.
+    func renderWorkerCard(id: UUID) {
+        guard let index = transcript.messages.lastIndex(where: { $0.role == .workerCard && $0.workerID == id }),
+              index < firstRenderedIndex else { return }
+        renderRows(from: index - Self.transcriptPageSize / 4)
+    }
+
+    private func rebuildTranscript(trimming: Bool = true) {
+        if trimming { trimEarlierRows() }
+        let firstRendered = firstRenderedIndex
         activeStreamRow = nil
         activeWorkerCardRows.removeAll()
         let messages = transcript.messages
@@ -1437,6 +1492,10 @@ public final class ChatableView: NSView {
         var rows: [ChatTranscriptView.Row] = []
         var previousAgent: SessionAgent?
         for (index, message) in messages.enumerated() {
+            guard index >= firstRendered else {
+                if message.role == .assistant { previousAgent = message.agent ?? previousAgent }
+                continue
+            }
             let worker = message.role == .workerCard ? message.workerID.flatMap { ctoManager?.worker(id: $0) } : nil
             var content = RowContent(message: message, isWorkerCard: worker != nil)
             if message.role == .assistant {
@@ -1463,7 +1522,7 @@ public final class ChatableView: NSView {
                 view = makeMessageRow(content)
             }
             if let worker, let card = view as? CTOWorkerCardRowView {
-                card.update(worker: worker, machineColor: machineAccentColor(for: worker))
+                card.updateIfChanged(worker: worker, machineColor: machineAccentColor(for: worker))
                 activeWorkerCardRows[worker.id, default: []].append(card)
             }
             if content.isStreaming, let row = view as? ChatableMessageRowView {
@@ -1575,6 +1634,9 @@ public final class ChatableView: NSView {
         return true
     }
 
+    /// Time taken by the last rendering of the reply being streamed.
+    private var streamRenderCost: TimeInterval = 0
+
     private func handleStreamUpdate(_ update: ChatableStreamUpdate, messageID: UUID, agent: SessionAgent) {
         guard activeAssistantMessageID == messageID else { return }
         switch update {
@@ -1636,7 +1698,9 @@ public final class ChatableView: NSView {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.streamRenderWork = nil
+            let start = ProcessInfo.processInfo.systemUptime
             self.activeStreamRow?.updateStreaming(text: self.streamingBuffer)
+            self.streamRenderCost = ProcessInfo.processInfo.systemUptime - start
             self.updateLiveStatus()
             if self.state.mode == .cto, self.isVoiceModeActive {
                 self.voiceOverlay?.updateAssistantResponse(self.streamingBuffer, isStreaming: true)
@@ -1644,7 +1708,8 @@ public final class ChatableView: NSView {
             }
         }
         streamRenderWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+        // The whole reply is rendered again each time: the longer it takes, the less often it happens.
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(0.25, max(0.05, streamRenderCost * 8)), execute: work)
     }
 
     private func handleTurnOutcome(_ outcome: ChatableTurnOutcome, messageID: UUID, agent: SessionAgent) {
@@ -2431,12 +2496,10 @@ public final class ChatableView: NSView {
             saveTranscript()
         }
         syncWorkerViews(workers)
+        // Several updates arrive per second while a single worker is running: the others keep their card.
         for worker in workers {
-            if let cards = activeWorkerCardRows[worker.id] {
-                let color = machineAccentColor(for: worker)
-                for card in cards {
-                    card.update(worker: worker, machineColor: color)
-                }
+            for card in activeWorkerCardRows[worker.id] ?? [] where card.worker != worker {
+                card.update(worker: worker, machineColor: machineAccentColor(for: worker))
             }
         }
         resetButton.isEnabled = !transcript.messages.isEmpty || isRunning

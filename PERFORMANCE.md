@@ -246,3 +246,31 @@ de RAM avec un navigateur actif n'est déduite de l'audit du terminal seul. Les
 connexions du précédent profil Chrome séparé sont conservées dans ce profil ;
 elles ne sont pas importées dans CEF. Les mises à jour du moteur passent par le
 manifeste épinglé et une nouvelle compilation vérifiée des deux architectures.
+
+
+## Fluidité du CTO sur une longue conversation — 30 décembre 2026
+
+Échantillonnage de l'app et reproduction sur une copie du transcript réel (847 messages, 110 workers,
+2,4 Mio), en Release, fenêtre 1100×800 :
+
+| Thread principal | Avant | Après |
+| --- | ---: | ---: |
+| Ouverture de la conversation | 2 916 ms | 51 ms |
+| Lancement d'un worker | 3 671 ms | 21 ms |
+| Envoi d'un message | 2 906 ms | 18 ms |
+| Fin d'une réponse, blocage le plus long | 2 842 ms | 11 ms |
+| Un worker en streaming, occupation | 65 % | 1 % |
+| Nom de 12 projets sous `/home/…` | 124 ms | < 1 ms |
+
+- Seule la fin de la conversation a des vues (60 messages, puis par pages en remontant) : toutes les lignes
+  partagent un même moteur Auto Layout, dont le coût croît bien plus vite que leur nombre.
+- Une carte de worker n'est refaite que si son worker change. Chaque activité d'un seul worker refaisait le
+  Markdown du résumé de tous les autres.
+- `StateFileWriter` encode et écrit transcripts, `cto.json` et historique hors du thread principal, dans l'ordre,
+  en sautant les instantanés déjà remplacés. La fermeture de l'app attend la dernière écriture.
+- Le nom d'un dossier distant ne passe plus par `URL(fileURLWithPath:)`, qui interroge l'automonteur de macOS
+  pour `/home/…` (environ 6 ms par appel).
+- Les vignettes sont décodées à leur taille d'affichage, en arrière-plan.
+
+La réponse en streaming est rendue en entier à chaque passage ; l'intervalle s'allonge avec son coût.
+Reproduire : voir « Intégrations facultatives » dans `skills/test-app/SKILL.md`.

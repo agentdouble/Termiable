@@ -201,13 +201,7 @@ final class CTOWorkerScreenshotThumbView: NSView {
         setAccessibilityLabel(screenshot.displayTitle)
 
         imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.imageScaling = .scaleProportionallyUpOrDown
-        if let image = NSImage(contentsOfFile: screenshot.fileURL.path) {
-            imageView.image = image
-        } else {
-            imageView.image = WorkspaceTheme.symbol("photo", size: 16, weight: .regular, color: WorkspaceTheme.muted)
-            imageView.imageScaling = .scaleProportionallyDown
-        }
+        ChatThumbnail.load(screenshot.fileURL.path, size: size, symbolSize: 16, into: imageView)
         addSubview(imageView)
 
         NSLayoutConstraint.activate([

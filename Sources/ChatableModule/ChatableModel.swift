@@ -702,7 +702,7 @@ public struct ChatableArchivedConversation: Codable, Equatable, Identifiable, Se
 }
 
 /// Per-directory conversation archive persisted under `<ChatableDir>/History/<hash>.json`.
-public struct ChatableConversationArchive {
+public struct ChatableConversationArchive: Sendable {
     public let url: URL
     private let maxEntries = 30
 
@@ -733,6 +733,11 @@ public struct ChatableConversationArchive {
     }
 
     public func load() -> [ChatableArchivedConversation] {
+        StateFileWriter.shared.flush(url)
+        return read()
+    }
+
+    private func read() -> [ChatableArchivedConversation] {
         guard let data = try? Data(contentsOf: url) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -743,8 +748,18 @@ public struct ChatableConversationArchive {
     }
 
     public func upsert(_ conversation: ChatableArchivedConversation) {
+        StateFileWriter.shared.flush(url)
+        insert(conversation)
+    }
+
+    /// Same as `upsert`, without making the main thread wait for the disk.
+    public func upsertLater(_ conversation: ChatableArchivedConversation) {
+        StateFileWriter.shared.schedule(url, entry: conversation.id.uuidString) { insert(conversation) }
+    }
+
+    private func insert(_ conversation: ChatableArchivedConversation) {
         guard !conversation.messages.isEmpty else { return }
-        var entries = load()
+        var entries = read()
         entries.removeAll { $0.id == conversation.id }
         entries.insert(conversation, at: 0)
         if entries.count > maxEntries {
@@ -760,7 +775,7 @@ public struct ChatableConversationArchive {
     }
 
     public func clear() {
-        try? FileManager.default.removeItem(at: url)
+        StateFileWriter.shared.perform(replacing: url) { try? FileManager.default.removeItem(at: url) }
     }
 
     private func save(_ entries: [ChatableArchivedConversation]) {
@@ -820,7 +835,7 @@ public struct ChatableCommandPayload: Codable, Equatable, Sendable {
 }
 
 /// Atomic per-tab transcript persistence under `<appSupport>/<bundleID>/Chatable/<tab-id>.json`.
-public struct ChatableTranscriptStore {
+public struct ChatableTranscriptStore: Sendable {
     public let url: URL
 
     public init(url: URL) {
@@ -838,7 +853,13 @@ public struct ChatableTranscriptStore {
             .appendingPathComponent("\(tabID.uuidString.lowercased()).json")
     }
 
+    public var exists: Bool {
+        StateFileWriter.shared.flush(url)
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
     public func load() -> ChatableTranscriptDocument {
+        StateFileWriter.shared.flush(url)
         guard let data = try? Data(contentsOf: url) else {
             return ChatableTranscriptDocument()
         }
@@ -854,6 +875,15 @@ public struct ChatableTranscriptStore {
     }
 
     public func save(_ document: ChatableTranscriptDocument) throws {
+        try StateFileWriter.shared.perform(replacing: url) { try write(document) }
+    }
+
+    /// Same as `save`, without making the main thread wait for the encoding or the disk.
+    public func saveLater(_ document: ChatableTranscriptDocument) {
+        StateFileWriter.shared.schedule(url) { try write(document) }
+    }
+
+    private func write(_ document: ChatableTranscriptDocument) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -900,7 +930,7 @@ public struct ChatableTranscriptStore {
     }
 
     public func remove(preservingAttachmentsIn archive: ChatableConversationArchive? = nil) {
-        try? FileManager.default.removeItem(at: url)
+        StateFileWriter.shared.perform(replacing: url) { try? FileManager.default.removeItem(at: url) }
         guard FileManager.default.fileExists(atPath: attachmentsDirectoryURL.path) else { return }
         if let archive {
             let referenced = Set(

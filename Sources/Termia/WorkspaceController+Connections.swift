@@ -20,8 +20,9 @@ extension WorkspaceController {
         }
         for tabID in allCTOTabIDs() where !checkedTabIDs.contains(tabID) {
             let transcriptURL = ChatableTranscriptStore.url(for: tabID, workspaceStore: store)
-            guard FileManager.default.fileExists(atPath: transcriptURL.path) else { continue }
-            let transcript = ChatableTranscriptStore(url: transcriptURL).load()
+            let transcriptStore = ChatableTranscriptStore(url: transcriptURL)
+            guard transcriptStore.exists else { continue }
+            let transcript = transcriptStore.load()
             runningWorkers += (transcript.ctoWorkers ?? []).filter {
                 $0.connectionID == id && $0.status == .running && $0.remoteRunID != nil
             }.count
@@ -287,8 +288,8 @@ extension WorkspaceController {
     private func cleanPersistedCTOWorkers(forConnectionID connectionID: UUID, skippingTabIDs: Set<UUID>) {
         for tabID in allCTOTabIDs() where !skippingTabIDs.contains(tabID) {
             let url = ChatableTranscriptStore.url(for: tabID, workspaceStore: store)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
             let transcriptStore = ChatableTranscriptStore(url: url)
+            guard transcriptStore.exists else { continue }
             var transcript = transcriptStore.load()
             guard var workers = transcript.ctoWorkers,
                   workers.contains(where: { $0.connectionID == connectionID }) else { continue }

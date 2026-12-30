@@ -1,4 +1,5 @@
 import Foundation
+import RemoteSSH
 
 // MARK: - OpenCode NDJSON Parser
 
@@ -127,7 +128,7 @@ public enum OpenCodeStreamEvent: Equatable, Sendable {
             ?? (input?["file_path"] as? String)
             ?? (input?["path"] as? String)
             ?? (input?["target"] as? String)
-        let basename = pathParam.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
+        let basename = pathParam.map { RemotePath.lastComponent(of: $0) }.flatMap { $0.isEmpty ? nil : $0 }
 
         switch lower {
         case "read", "view":
@@ -387,7 +388,7 @@ public enum PiStreamEvent: Equatable, Sendable {
         let pathParam = (args?["path"] as? String)
             ?? (args?["file_path"] as? String)
             ?? (args?["filePath"] as? String)
-        let basename = pathParam.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
+        let basename = pathParam.map { RemotePath.lastComponent(of: $0) }.flatMap { $0.isEmpty ? nil : $0 }
 
         switch lower {
         case "read":

@@ -225,7 +225,9 @@ public enum RemotePath {
             return trimmed
         }
 
-        return URL(fileURLWithPath: path).lastPathComponent
+        // Not `URL(fileURLWithPath:)`: it looks the path up on this Mac, which takes several milliseconds for
+        // `/home/…`, where macOS asks its automounter.
+        return (path as NSString).lastPathComponent
     }
 
     /// Returns true when `child` equals `parent` or resides inside `parent` on POSIX or Windows.

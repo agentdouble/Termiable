@@ -44,6 +44,18 @@ final class ChatTranscriptView: NSScrollView {
 
     var hasOverflow: Bool { content.frame.height > contentView.bounds.height + Self.endMargin }
 
+    /// Rows can be dropped at the beginning without leaving the end of the conversation short.
+    var fillsSeveralScreens: Bool {
+        contentView.bounds.height > 0 && content.frame.height > contentView.bounds.height * 3
+    }
+
+    /// Less than a screen is left above what is being read, or there is not even enough to scroll.
+    var isNearBeginning: Bool {
+        let viewport = contentView.bounds
+        guard bounds.width > 1, viewport.height > 0, content.frame.height > 0 else { return false }
+        return !hasOverflow || (!followsEnd && viewport.minY < viewport.height)
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         drawsBackground = false

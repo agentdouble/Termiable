@@ -84,12 +84,13 @@ extension WorkspaceController {
         } else if let liveView = chatableViews[cto.conversation.id] {
             resolvedTranscript = liveView.transcript
         } else {
-            let url = ChatableTranscriptStore.url(for: cto.conversation.id, workspaceStore: store)
-            resolvedTranscript = FileManager.default.fileExists(atPath: url.path)
-                ? ChatableTranscriptStore(url: url).load()
-                : nil
+            let transcriptStore = ChatableTranscriptStore(
+                url: ChatableTranscriptStore.url(for: cto.conversation.id, workspaceStore: store)
+            )
+            resolvedTranscript = transcriptStore.exists ? transcriptStore.load() : nil
         }
-        try? ctoStore.save(CTOPersistedState(workspace: cto, transcript: resolvedTranscript))
+        // Written in the background; `stopAll` waits for it before the app quits.
+        ctoStore.saveLater(CTOPersistedState(workspace: cto, transcript: resolvedTranscript))
     }
 
     /// Synchronizes live CTO state & normalized workers before quitting Termiable.
@@ -111,7 +112,7 @@ extension WorkspaceController {
     ) -> ChatableTranscriptDocument? {
         let url = ChatableTranscriptStore.url(for: tabID, workspaceStore: store)
         let transcriptStore = ChatableTranscriptStore(url: url)
-        let diskExists = FileManager.default.fileExists(atPath: url.path)
+        let diskExists = transcriptStore.exists
         let diskTranscript = diskExists ? transcriptStore.load() : nil
 
         let chosen: ChatableTranscriptDocument?

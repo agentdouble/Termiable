@@ -40,7 +40,7 @@ public struct CTOPersistedState: Codable, Equatable {
 }
 
 /// Atomic persistence store for the single CTO per machine/channel under `<appSupport>/<bundleID>/cto.json`.
-public struct CTOStateStore {
+public struct CTOStateStore: Sendable {
     public let url: URL
 
     public init(url: URL) {
@@ -58,11 +58,13 @@ public struct CTOStateStore {
     }
 
     public var exists: Bool {
-        FileManager.default.fileExists(atPath: url.path)
+        StateFileWriter.shared.flush(url)
+        return FileManager.default.fileExists(atPath: url.path)
     }
 
     /// Loads the persisted CTO state, or returns `nil` if `cto.json` does not exist yet.
     public func load() throws -> CTOPersistedState? {
+        StateFileWriter.shared.flush(url)
         let data: Data
         do {
             data = try Data(contentsOf: url)
@@ -79,6 +81,15 @@ public struct CTOStateStore {
 
     /// Writes the full CTO state atomically so a crash or kill never leaves a partial JSON file.
     public func save(_ state: CTOPersistedState) throws {
+        try StateFileWriter.shared.perform(replacing: url) { try write(state) }
+    }
+
+    /// Same as `save`, without making the main thread wait for the encoding or the disk.
+    public func saveLater(_ state: CTOPersistedState) {
+        StateFileWriter.shared.schedule(url) { try write(state) }
+    }
+
+    private func write(_ state: CTOPersistedState) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -88,6 +99,6 @@ public struct CTOStateStore {
     }
 
     public func remove() {
-        try? FileManager.default.removeItem(at: url)
+        StateFileWriter.shared.perform(replacing: url) { try? FileManager.default.removeItem(at: url) }
     }
 }

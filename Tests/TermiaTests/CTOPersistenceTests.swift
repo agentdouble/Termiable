@@ -211,6 +211,12 @@ final class CTOPersistenceTests: XCTestCase {
         let originalTabID = chat.state.id
         XCTAssertTrue(ctoStore.exists, "cto.json must be saved automatically before quit")
         first.stopAll()
+        // Nothing may still be waiting in the background: the process ends right after.
+        for url in [ctoStore.url, ChatableTranscriptStore.url(for: originalTabID, workspaceStore: workspaceStore)] {
+            let onQuit = try String(contentsOf: url, encoding: .utf8)
+            XCTAssertTrue(onQuit.contains("Quota temporairement atteint"), url.lastPathComponent)
+            XCTAssertTrue(onQuit.contains("Je coordonne les deux chantiers."), url.lastPathComponent)
+        }
 
         // Relaunch Termiable cleanly from disk.
         let second = try makeController()

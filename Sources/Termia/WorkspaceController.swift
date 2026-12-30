@@ -334,6 +334,8 @@ final class WorkspaceController: NSSplitViewController {
             _ = run.saveLocalState()
         }
         if canSave { try? store.save(document) }
+        // Last chance for the CTO and Chatable transcripts still being written.
+        StateFileWriter.shared.flush()
         for run in runs.values {
             for pane in run.panes.values {
                 pane.cancelIdentityProbe()

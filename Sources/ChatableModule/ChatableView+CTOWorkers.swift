@@ -138,6 +138,7 @@ extension ChatableView {
     public func focusWorkerCard(id: UUID) -> Bool {
         guard let worker = ctoManager?.worker(id: id) else { return false }
         focusedWorkerID = id
+        renderWorkerCard(id: id)
         layoutSubtreeIfNeeded()
         let activeCard = activeWorkersBar.cards.first(where: { $0.worker.id == id })
         if let activeCard {
