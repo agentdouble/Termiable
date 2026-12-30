@@ -32,7 +32,7 @@ internal static class CtoSampleCatalog
             },
             ChatableAgentKind.Pi => OpenCodePiConfig.PiSnapshot(
                 """{"defaultProvider":"anthropic","defaultModel":"claude-sonnet-5-6","defaultThinkingLevel":"medium"}""", null,
-                "anthropic claude-sonnet-5-6 1M 64K yes yes\nopenai gpt-6-luna 400K 128K yes yes"),
+                "anthropic claude-sonnet-5-6 1M 64K yes yes\nopenai gpt-6.2-sol 400K 128K yes yes\nopenai gpt-6-luna 400K 128K yes yes"),
             _ => new(agent, "gpt-6.2-sol", "high",
                 [new("gpt-6.3-astra", "GPT-6.3-Astra", Efforts), new("gpt-6.2-sol", "GPT-6.2-Sol", Efforts), new("gpt-6.1-terra", "GPT-6.1 Terra", Efforts), new("gpt-6-luna", "GPT-6-Luna", Efforts[..5])], efforts)
         };

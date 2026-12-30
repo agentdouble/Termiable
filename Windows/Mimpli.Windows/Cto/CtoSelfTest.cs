@@ -81,7 +81,7 @@ internal static class CtoSelfTest
             Console.WriteLine("CTO conversation (typed, dictated, sent again after a stop, spoken from another application) passed");
             Console.WriteLine("CTO commands (@project, /new, /clear, /history, /plan, /goal, /model, /effort, /terminal, /help) passed");
             Console.WriteLine("CTO reports of finished workers (conclusion, waiting, grouped, failed) passed");
-            Console.WriteLine("CTO settings (AGY, Claude, Codex and back: lists, default model, effort, saved, launched) passed");
+            Console.WriteLine("CTO settings (AGY, Claude, Codex, OpenCode, Pi and back: lists, default model, effort, saved, launched) passed");
             return 0;
         }
         catch (Exception error)
