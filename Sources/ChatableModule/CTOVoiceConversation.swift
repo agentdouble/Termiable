@@ -125,6 +125,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     private var daemonRestarts = 0
 
     private var audioCaptureSession: CTOVoiceAudioCaptureSession?
+    private var requestedVoiceProcessingMode = false
     private var configurationObserver: NSObjectProtocol?
     private var appleSpeechAuthorized = false
     private var smoothedLevel: Float = 0
@@ -132,6 +133,13 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     /// Whether macOS Voice Processing (AEC + voice isolation) is active on the current microphone capture.
     public var isVoiceProcessingActive: Bool {
         lock.withLock { audioCaptureSession?.isVoiceProcessingActive ?? false }
+    }
+    /// VoiceProcessingIO (`AUVoiceIO`) ducks other macOS apps for as long as it runs.
+    /// Keep standard capture (zero ducking) at rest, and only enable VPIO while the user is
+    /// actively dictating or CTO is speaking aloud.
+    var shouldUseVoiceProcessing: Bool {
+        guard phase.isActive, !isMuted else { return false }
+        return lock.withLock { recording != nil || isRoomVoiceAudible }
     }
     /// Injectable factory for audio capture backends in unit tests.
     var audioCaptureBackendFactory: () -> CTOAudioCaptureBackend = { AVAudioEngineCaptureBackend() }
@@ -362,6 +370,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         } else {
             phase = .listening
         }
+        syncAudioCaptureModeIfNeeded()
     }
 
     private func reportActivity() {
@@ -481,6 +490,7 @@ public final class CTOVoiceEngine: @unchecked Sendable {
             return false
         }
         if !isRecording { daemon.resetVAD() }
+        syncAudioCaptureModeIfNeeded()
     }
 
     // MARK: - Push-to-Talk
@@ -924,16 +934,67 @@ public final class CTOVoiceEngine: @unchecked Sendable {
     }
 
     func startAudioCapture() {
-        stopAudioCapture()
-        let result = CTOVoiceAudioCaptureSession.start(
-            preferVoiceProcessing: true,
-            backendFactory: audioCaptureBackendFactory
-        ) { [weak self] buffer in
-            self?.processIncomingAudio(buffer)
+        startAudioCapture(preferVoiceProcessing: shouldUseVoiceProcessing)
+    }
+
+    private func syncAudioCaptureModeIfNeeded() {
+        guard phase.isActive else { return }
+        let desired = shouldUseVoiceProcessing
+        let shouldRestart: Bool = lock.withLock {
+            guard let current = audioCaptureSession else { return false }
+            guard requestedVoiceProcessingMode != desired else { return false }
+            if !desired && !current.isVoiceProcessingActive {
+                // Already running standard capture (e.g. VPIO fell back on this device); no restart needed.
+                requestedVoiceProcessingMode = false
+                return false
+            }
+            return true
         }
+        if shouldRestart {
+            startAudioCapture(preferVoiceProcessing: desired)
+        }
+    }
+
+    private func startAudioCapture(preferVoiceProcessing: Bool) {
+        let previousSession = lock.withLock { audioCaptureSession }
+        let captureID = UUID()
+        let onBuffer: @Sendable (AVAudioPCMBuffer) -> Void = { [weak self, captureID] buffer in
+            self?.processIncomingAudio(buffer, fromSessionID: captureID)
+        }
+
+        var result = CTOVoiceAudioCaptureSession.start(
+            id: captureID,
+            preferVoiceProcessing: preferVoiceProcessing,
+            backendFactory: audioCaptureBackendFactory,
+            onBuffer: onBuffer
+        )
+
+        // If a device refuses simultaneous open while swapping engines, stop the previous one and retry once.
+        if case .failure = result, previousSession != nil {
+            stopAudioCapture()
+            result = CTOVoiceAudioCaptureSession.start(
+                id: captureID,
+                preferVoiceProcessing: preferVoiceProcessing,
+                backendFactory: audioCaptureBackendFactory,
+                onBuffer: onBuffer
+            )
+        }
+
         switch result {
         case .success(let captureSession):
-            lock.withLock { audioCaptureSession = captureSession }
+            // Remove the previous observer before stopping the previous session so teardown cannot trigger a restart.
+            if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+            configurationObserver = nil
+
+            lock.withLock {
+                audioCaptureSession = captureSession
+                requestedVoiceProcessingMode = preferVoiceProcessing
+            }
+            // Stop the previous session only after the new one is active so the start of an utterance is never clipped.
+            if let previousSession, previousSession !== captureSession {
+                previousSession.stop()
+            }
+
             // Register AFTER voice processing setup and engine start so configuration changes
             // emitted by `setVoiceProcessingEnabled(true)` do not trigger a restart loop.
             if let observedEngine = captureSession.backend.configurationNotificationObject {
@@ -964,20 +1025,21 @@ public final class CTOVoiceEngine: @unchecked Sendable {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
         configurationObserver = nil
         let sessionToStop = lock.withLock { () -> CTOVoiceAudioCaptureSession? in
+            requestedVoiceProcessingMode = false
             defer { audioCaptureSession = nil }
             return audioCaptureSession
         }
         sessionToStop?.stop()
     }
 
-    private func processIncomingAudio(_ buffer: AVAudioPCMBuffer) {
+    private func processIncomingAudio(_ buffer: AVAudioPCMBuffer, fromSessionID sessionID: UUID) {
+        guard let activeSession = lock.withLock({ audioCaptureSession }), activeSession.id == sessionID else { return }
         let rms = CTOVoiceAudioCaptureSession.rms(of: buffer)
         smoothedLevel = smoothedLevel * 0.65 + min(1, rms * 8) * 0.35
         let level = smoothedLevel
         DispatchQueue.main.async { [weak self] in self?.onAudioLevelChanged?(level) }
 
-        let activeSession = lock.withLock { audioCaptureSession }
-        guard let samples = activeSession?.convertToPCM16(buffer), !samples.isEmpty else { return }
+        guard let samples = activeSession.convertToPCM16(buffer), !samples.isEmpty else { return }
         lock.withLock {
             microphoneLevel = rms
             if let recording {

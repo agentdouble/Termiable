@@ -8,6 +8,7 @@ private final class FakeAudioCaptureBackend: CTOAudioCaptureBackend {
     enum Step: Equatable {
         case setVoiceProcessing(Bool)
         case setVoiceProcessingBypassed(Bool)
+        case configureMinimalOtherAudioDucking
         case inputOutputFormat
         case installInputTap(sampleRate: Double, channels: AVAudioChannelCount)
         case removeInputTap
@@ -55,6 +56,10 @@ private final class FakeAudioCaptureBackend: CTOAudioCaptureBackend {
         if postConfigChangeDuringSetVoiceProcessing {
             NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: self)
         }
+    }
+
+    func configureMinimalOtherAudioDucking() {
+        steps.append(.configureMinimalOtherAudioDucking)
     }
 
     func inputOutputFormat() -> AVAudioFormat {
@@ -132,8 +137,30 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
         XCTAssertEqual(backend.steps, [
             .setVoiceProcessing(true),
             .setVoiceProcessingBypassed(false),
+            .configureMinimalOtherAudioDucking,
             .inputOutputFormat,
             .installInputTap(sampleRate: 48_000, channels: 1),
+            .prepare,
+            .start,
+        ])
+    }
+
+    func testStandardCaptureDoesNotEnableVoiceProcessingOrDucking() throws {
+        let backend = FakeAudioCaptureBackend(
+            preVPIOFormat: AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
+        )
+        let session = try CTOVoiceAudioCaptureSession.start(
+            preferVoiceProcessing: false,
+            backendFactory: { backend },
+            onBuffer: { _ in }
+        ).get()
+        defer { session.stop() }
+
+        XCTAssertFalse(session.isVoiceProcessingActive)
+        XCTAssertFalse(backend.isVoiceProcessingEnabled)
+        XCTAssertEqual(backend.steps, [
+            .inputOutputFormat,
+            .installInputTap(sampleRate: 44_100, channels: 2),
             .prepare,
             .start,
         ])
@@ -325,6 +352,7 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
         let router = CTODictationRouter()
         let prefs = CTOVoicePreferences(reviewMode: .immediate)
         let tab = FakeVoiceTab(prefs, floor: floor, router: router)
+        tab.visibility = .visible
         defer { tab.engine.stop() }
 
         var backends: [FakeAudioCaptureBackend] = []
@@ -335,18 +363,128 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
             return backend
         }
 
+        // Idle startup uses standard capture without VPIO (zero system ducking).
         tab.engine.startAudioCapture()
         settle()
-        XCTAssertEqual(backends.count, 1, "Config change posted during setVoiceProcessingEnabled must not cause a restart loop")
+        XCTAssertEqual(backends.count, 1)
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive)
+
+        // Starting dictation enables VPIO; config change posted during setVoiceProcessingEnabled must not loop.
+        tab.press()
+        settle()
+        XCTAssertEqual(backends.count, 2, "Config change posted during setVoiceProcessingEnabled must not cause a restart loop")
+        XCTAssertFalse(backends[0].isRunning)
+        XCTAssertTrue(backends[1].isRunning)
         XCTAssertTrue(tab.engine.isVoiceProcessingActive)
 
-        // Later hardware route change (e.g. AirPods connected) cleanly restarts capture.
-        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backends[0])
+        // Later hardware route change (e.g. AirPods connected) cleanly restarts capture with VPIO still active.
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backends[1])
         settle()
+        XCTAssertEqual(backends.count, 3)
+        XCTAssertFalse(backends[1].isRunning)
+        XCTAssertTrue(backends[2].isRunning)
+        XCTAssertTrue(tab.engine.isVoiceProcessingActive)
+    }
+
+    func testIdleVoiceModeUsesStandardCaptureAndSwitchesToVPIOOnlyDuringSpeech() {
+        let floor = CTOSpeechFloor()
+        let router = CTODictationRouter()
+        let prefs = CTOVoicePreferences(reviewMode: .immediate)
+        let tab = FakeVoiceTab(prefs, floor: floor, router: router)
+        tab.visibility = .visible
+        defer { tab.engine.stop() }
+
+        var backends: [FakeAudioCaptureBackend] = []
+        tab.engine.audioCaptureBackendFactory = {
+            let backend = FakeAudioCaptureBackend()
+            backends.append(backend)
+            return backend
+        }
+
+        // 1. Idle: standard capture, no VPIO, no system ducking.
+        tab.engine.startAudioCapture()
+        XCTAssertEqual(backends.count, 1)
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive)
+        XCTAssertFalse(backends[0].isVoiceProcessingEnabled)
+
+        // 2. User dictates: switches to VPIO with minimal ducking and stops previous backend.
+        tab.press()
         XCTAssertEqual(backends.count, 2)
         XCTAssertFalse(backends[0].isRunning)
         XCTAssertTrue(backends[1].isRunning)
         XCTAssertTrue(tab.engine.isVoiceProcessingActive)
+        XCTAssertTrue(backends[1].steps.contains(.configureMinimalOtherAudioDucking))
+
+        // 3. Dictation ends -> transcribing / idle: returns to standard capture (zero ducking).
+        tab.release()
+        settle(0.35)
+        XCTAssertEqual(backends.count, 3)
+        XCTAssertFalse(backends[1].isRunning)
+        XCTAssertTrue(backends[2].isRunning)
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive)
+        tab.transcriptions.first?("Bonjour")
+        settle()
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive)
+
+        // 4. CTO speaks aloud: enables VPIO to cancel echo for barge-in.
+        tab.reply("Réponse du CTO.")
+        settle()
+        tab.voice.startSound()
+        XCTAssertEqual(backends.count, 4)
+        XCTAssertFalse(backends[2].isRunning)
+        XCTAssertTrue(backends[3].isRunning)
+        XCTAssertTrue(tab.engine.isVoiceProcessingActive)
+
+        // 5. CTO finishes speaking: immediately returns to standard capture (zero ducking).
+        tab.voice.finish()
+        settle()
+        XCTAssertEqual(backends.count, 5)
+        XCTAssertFalse(backends[3].isRunning)
+        XCTAssertTrue(backends[4].isRunning)
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive)
+
+        // 6. Muting while CTO speaks drops VPIO immediately.
+        tab.reply("Deuxième réponse.")
+        settle()
+        tab.voice.startSound()
+        XCTAssertTrue(tab.engine.isVoiceProcessingActive)
+        tab.engine.toggleMute()
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive)
+        XCTAssertTrue(backends.last?.isRunning == true)
+    }
+
+    func testDeviceWithoutVPIODoesNotRestartInALoopDuringSpeechLifecycle() {
+        let floor = CTOSpeechFloor()
+        let router = CTODictationRouter()
+        let prefs = CTOVoicePreferences(reviewMode: .immediate)
+        let tab = FakeVoiceTab(prefs, floor: floor, router: router)
+        tab.visibility = .visible
+        defer { tab.engine.stop() }
+
+        var backends: [FakeAudioCaptureBackend] = []
+        tab.engine.audioCaptureBackendFactory = {
+            let backend = FakeAudioCaptureBackend()
+            backend.voiceProcessingError = FakeAudioCaptureBackend.Failure(message: "Unsupported device")
+            backends.append(backend)
+            return backend
+        }
+
+        tab.engine.startAudioCapture()
+        XCTAssertEqual(backends.count, 1)
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive)
+
+        // Starting dictation tries VPIO once (fails) + falls back to standard capture (+2 backends).
+        tab.press()
+        let countAfterPress = backends.count
+        XCTAssertEqual(countAfterPress, 3)
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive)
+        XCTAssertTrue(backends.last?.isRunning == true)
+
+        // Releasing dictation sees capture is already standard: no extra engine restart needed.
+        tab.release()
+        settle(0.35)
+        XCTAssertEqual(backends.count, countAfterPress, "Returning to idle from a VPIO fallback must not unnecessarily restart standard capture")
+        XCTAssertTrue(backends.last?.isRunning == true)
     }
 
     // MARK: - Recording & TTS Lifecycle
@@ -359,20 +497,21 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
         tab.visibility = .visible
         defer { tab.engine.stop() }
 
-        let backend = FakeAudioCaptureBackend()
-        tab.engine.audioCaptureBackendFactory = { backend }
+        tab.engine.audioCaptureBackendFactory = { FakeAudioCaptureBackend() }
         tab.engine.startAudioCapture()
-        XCTAssertTrue(tab.engine.isVoiceProcessingActive)
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive, "Idle mode must not engage VPIO ducking")
 
-        // CTO starts speaking TTS.
+        // CTO starts speaking TTS -> VPIO engages.
         tab.reply("Première réponse du CTO.")
         settle()
         tab.voice.startSound()
         XCTAssertTrue(tab.voice.isPlaying)
+        XCTAssertTrue(tab.engine.isVoiceProcessingActive)
 
         // User starts Push-to-Talk: TTS must stop synchronously before recording captures voice.
         tab.press()
         XCTAssertFalse(tab.voice.isPlaying, "TTS must stop immediately when Push-to-Talk recording starts")
+        XCTAssertTrue(tab.engine.isVoiceProcessingActive)
 
         // New replies arriving during recording must wait and not play into the microphone.
         tab.reply("Réponse pendant la dictée.")
@@ -384,6 +523,7 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
         settle(0.35)
         XCTAssertEqual(tab.transcriptions.count, 1)
         XCTAssertEqual(tab.voice.asked, ["Première réponse du CTO."], "TTS remains suspended during transcription")
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive, "VPIO turns off as soon as recording ends")
 
         tab.transcriptions[0]("Nouvelle consigne")
         settle()
@@ -399,21 +539,27 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
         tab.visibility = .visible
         defer { tab.engine.stop() }
 
-        let backend = FakeAudioCaptureBackend()
-        tab.engine.audioCaptureBackendFactory = { backend }
+        var activeBackend: FakeAudioCaptureBackend?
+        tab.engine.audioCaptureBackendFactory = {
+            let backend = FakeAudioCaptureBackend()
+            activeBackend = backend
+            return backend
+        }
         tab.engine.startAudioCapture()
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive, "Hands-free idle must not duck other apps")
 
-        // CTO is speaking aloud.
+        // CTO is speaking aloud -> VPIO activates for echo cancellation.
         tab.reply("Lecture vocale en cours.")
         settle()
         tab.voice.startSound()
         XCTAssertTrue(tab.voice.isPlaying)
+        XCTAssertTrue(tab.engine.isVoiceProcessingActive)
 
         // Feed a quiet echo baseline past `CTOBargeInDetector.settlingDuration` (0.6 s),
         // then loud user speech to trigger hands-free barge-in.
         let quietBuffer = makeFloatBuffer(sampleRate: 48_000, channels: 1, frames: 960, amplitude: 0.005)
         for _ in 0..<14 {
-            backend.tapHandler?(quietBuffer)
+            activeBackend?.tapHandler?(quietBuffer)
             tab.engine.handleVADProbability(0.1)
             settle(0.05)
         }
@@ -421,7 +567,7 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
 
         let userSpeechBuffer = makeFloatBuffer(sampleRate: 48_000, channels: 1, frames: 960, amplitude: 0.25)
         for _ in 0..<12 {
-            backend.tapHandler?(userSpeechBuffer)
+            activeBackend?.tapHandler?(userSpeechBuffer)
             tab.engine.handleVADProbability(0.95)
             settle(0.05)
             if !tab.voice.isPlaying { break }
@@ -429,6 +575,7 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
 
         XCTAssertFalse(tab.voice.isPlaying, "Hands-free speech start must cut CTO TTS immediately")
         XCTAssertEqual(tab.engine.phase, .userSpeaking)
+        XCTAssertTrue(tab.engine.isVoiceProcessingActive)
 
         // Additional replies while the user is speaking must stay queued.
         tab.reply("Réponse en attente.")
@@ -442,6 +589,7 @@ final class CTOVoiceAudioCaptureTests: XCTestCase {
         tab.engine.handleVADProbability(0.05)
         settle()
         XCTAssertEqual(tab.transcriptions.count, 1)
+        XCTAssertFalse(tab.engine.isVoiceProcessingActive, "VPIO turns off once hands-free utterance ends")
         tab.transcriptions.first?("Stoppe le serveur")
         settle()
         XCTAssertEqual(tab.sent, ["Stoppe le serveur"])

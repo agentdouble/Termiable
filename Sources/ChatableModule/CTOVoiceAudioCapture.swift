@@ -11,6 +11,7 @@ protocol CTOAudioCaptureBackend: AnyObject {
     var configurationNotificationObject: AnyObject? { get }
 
     func setVoiceProcessingEnabled(_ enabled: Bool) throws
+    func configureMinimalOtherAudioDucking()
     func inputOutputFormat() -> AVAudioFormat
     func installInputTap(
         bufferSize: AVAudioFrameCount,
@@ -39,6 +40,16 @@ final class AVAudioEngineCaptureBackend: CTOAudioCaptureBackend {
 
     func setVoiceProcessingEnabled(_ enabled: Bool) throws {
         try engine.inputNode.setVoiceProcessingEnabled(enabled)
+    }
+
+    func configureMinimalOtherAudioDucking() {
+        if #available(macOS 14.0, *) {
+            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                    enableAdvancedDucking: false,
+                    duckingLevel: .min
+                )
+        }
     }
 
     func inputOutputFormat() -> AVAudioFormat {
@@ -97,6 +108,7 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
 
     static let tapBufferSize: AVAudioFrameCount = 1024
 
+    let id: UUID
     let backend: CTOAudioCaptureBackend
     let tapFormat: AVAudioFormat
     let isVoiceProcessingActive: Bool
@@ -105,26 +117,31 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
     private var converter: AVAudioConverter
 
     private init(
+        id: UUID,
         backend: CTOAudioCaptureBackend,
         tapFormat: AVAudioFormat,
         converter: AVAudioConverter,
         isVoiceProcessingActive: Bool
     ) {
+        self.id = id
         self.backend = backend
         self.tapFormat = tapFormat
         self.converter = converter
         self.isVoiceProcessingActive = isVoiceProcessingActive
     }
 
-    /// Starts capture with macOS voice processing enabled first; if the device rejects VPIO,
-    /// produces an invalid format, or fails to start, retries cleanly on a fresh backend without VPIO.
+    /// Starts capture with optional macOS voice processing; when `preferVoiceProcessing` is true
+    /// and the device rejects VPIO, produces an invalid format, or fails to start, retries cleanly
+    /// on a fresh backend without VPIO.
     static func start(
+        id: UUID = UUID(),
         preferVoiceProcessing: Bool = true,
         backendFactory: () -> CTOAudioCaptureBackend = { AVAudioEngineCaptureBackend() },
         onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void
     ) -> Result<CTOVoiceAudioCaptureSession, StartError> {
         if preferVoiceProcessing {
             switch startSingleAttempt(
+                id: id,
                 enableVoiceProcessing: true,
                 backendFactory: backendFactory,
                 onBuffer: onBuffer
@@ -138,6 +155,7 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
             }
         }
         return startSingleAttempt(
+            id: id,
             enableVoiceProcessing: false,
             backendFactory: backendFactory,
             onBuffer: onBuffer
@@ -145,6 +163,7 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
     }
 
     private static func startSingleAttempt(
+        id: UUID,
         enableVoiceProcessing: Bool,
         backendFactory: () -> CTOAudioCaptureBackend,
         onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void
@@ -159,6 +178,7 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
                 return .failure(.engineStartFailed(error.localizedDescription))
             }
             backend.isVoiceProcessingBypassed = false
+            backend.configureMinimalOtherAudioDucking()
         }
 
         // Query the bus format AFTER voice processing is enabled: VPIO changes the input node's
@@ -185,6 +205,7 @@ final class CTOVoiceAudioCaptureSession: @unchecked Sendable {
         }
 
         return .success(CTOVoiceAudioCaptureSession(
+            id: id,
             backend: backend,
             tapFormat: tapFormat,
             converter: converter,
