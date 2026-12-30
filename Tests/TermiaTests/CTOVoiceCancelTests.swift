@@ -308,12 +308,14 @@ final class CTOVoiceCancelTests: XCTestCase {
         let onlyMarkerRow = ChatableMessageRowView(message: ChatableMessage(role: .assistant, text: "<!-- GOAL_COMPLETE -->"))
         XCTAssertTrue(onlyMarkerRow.isHidden)
 
-        // Voice overlay strips internal comments from assistant responses
+        // Voice overlay stays compact and never renders agent responses alongside the icon
         let overlay = CTOVoiceOverlayController()
         defer { overlay.hide() }
         overlay.update(phase: .assistantSpeaking, isMuted: false)
         overlay.updateAssistantResponse("Mission terminée.\n<!-- GOAL_COMPLETE -->", isStreaming: false)
-        XCTAssertEqual(overlay.content, .response("Mission terminée."))
+        XCTAssertEqual(overlay.content, .none)
+        XCTAssertTrue(overlay.textArea.isHidden)
+        XCTAssertTrue(overlay.textArea.text.isEmpty)
 
         // TTS cleaner & speech feed never speak internal HTML comments
         let spokenComplete = CTOSpeechTextCleaner.sentences(from: "Tests verts et commit prêt.\n<!-- GOAL_COMPLETE -->")
@@ -616,6 +618,40 @@ final class CTOVoiceCancelTests: XCTestCase {
         settle(0.05)
         XCTAssertFalse(overlay.isVisible)
         XCTAssertFalse(overlay.panel.isVisible)
+    }
+
+    @MainActor func testFloatingOverlayNeverDisplaysAgentResponseOrParasiticTextAcrossAllPhases() {
+        _ = NSApplication.shared
+        let overlay = CTOVoiceOverlayController()
+        defer { overlay.hide() }
+        overlay.show()
+
+        let phases: [CTOVoicePhase] = [
+            .starting("Préparation du micro…"),
+            .listening,
+            .readyToHold("Option droite (⌥)"),
+            .readyToToggle("Option droite (⌥)"),
+            .userSpeaking,
+            .dictationLocked,
+            .transcribing,
+            .thinking,
+            .assistantSpeaking,
+            .muted,
+        ]
+
+        for phase in phases {
+            overlay.update(phase: phase, isMuted: phase == .muted)
+            overlay.updateLiveTranscript("Transcription en cours qui ne doit pas s’afficher")
+            overlay.updateAssistantResponse("Réponse détaillée de l’agent CTO qui ne doit jamais apparaître à côté de l’icône.", isStreaming: true)
+            overlay.updateAssistantResponse("Réponse finale de l’agent CTO.", isStreaming: false)
+            overlay.updateActiveWorkersCount(3)
+
+            XCTAssertEqual(overlay.content, .none, "Phase \(phase) must never render text content")
+            XCTAssertTrue(overlay.textArea.isHidden, "Text area must stay hidden during phase \(phase)")
+            XCTAssertTrue(overlay.textArea.text.isEmpty, "Text area must stay empty during phase \(phase)")
+            XCTAssertLessThanOrEqual(overlay.panel.frame.width, 64, "Overlay must stay ultra-compact during phase \(phase)")
+            XCTAssertLessThanOrEqual(overlay.panel.frame.height, 30, "Overlay height must stay compact during phase \(phase)")
+        }
     }
 
     // MARK: - 8. Visual snapshots of the compact orange recording pill, grace cancel, and Settings selector

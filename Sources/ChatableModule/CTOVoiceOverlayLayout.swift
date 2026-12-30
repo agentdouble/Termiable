@@ -1,33 +1,23 @@
 import Foundation
 
-/// The single text shown by the voice overlay, from the most to the least urgent.
+/// The optional text shown by the voice overlay.
+/// Kept strictly to editable user drafts and microphone errors so the floating pill
+/// never displays agent replies, live transcripts, or routine status sentences.
 enum CTOVoiceOverlayContent: Equatable {
     case none
     case draft
-    case transcript(String)
     case status(String)
-    case response(String)
 
     static func resolve(phase: CTOVoicePhase, hasDraft: Bool, transcript: String, response: String) -> Self {
         if hasDraft { return .draft }
         if case .error(let message) = phase { return .status(message) }
-        // Keep the floating indicator ultra-compact (animated orange bars only) while recording or transcribing.
-        switch phase {
-        case .userSpeaking, .dictationLocked, .transcribing:
-            return .none
-        case .starting(let detail):
-            return .status(detail)
-        default:
-            if !transcript.isEmpty { return .transcript(transcript) }
-            return response.isEmpty ? .none : .response(response)
-        }
+        return .none
     }
 
     var maximumLines: Int {
         switch self {
         case .none: return 0
-        case .transcript, .status: return 4
-        case .response: return 5
+        case .status: return 4
         case .draft: return 6
         }
     }

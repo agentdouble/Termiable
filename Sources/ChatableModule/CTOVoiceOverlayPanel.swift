@@ -1,8 +1,8 @@
 import AppKit
 import AppUI
 
-/// Discreet always-on-top overlay of the voice mode, on every Space and above every application:
-/// one state icon, and the text being dictated, reviewed or answered.
+/// Discreet always-on-top compact indicator of the voice mode, on every Space and above every application:
+/// one state icon / audio animation, optional cancel/close control, and editable user draft when reviewing.
 public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     public var onSendDraft: ((String) -> Void)?
     public var onCancelDraft: (() -> Void)?
@@ -42,7 +42,6 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private let countdownTrack = NSView()
     private let countdownLine = NSView()
 
-    private let workersLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted)
     private let interruptButton = WorkspaceButton(symbol: "speaker.slash", help: "Couper la voix de CTO", symbolSize: 11)
     private let openCTOButton = WorkspaceButton(symbol: "arrow.up.forward.square", help: "Ouvrir l’onglet CTO", symbolSize: 11)
     private let hideButton = WorkspaceButton(symbol: "xmark", help: "Masquer l’overlay flottant", symbolSize: 10)
@@ -55,8 +54,6 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     private var phase: CTOVoicePhase = .off
     public private(set) var dictationIntent: CTOVoiceDictationIntent = .standard
     private var pendingDraftIntent: CTOVoiceDictationIntent = .standard
-    private var transcript = ""
-    private var response = ""
     private var isHovered = false
 
     private let defaults: UserDefaults
@@ -158,11 +155,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     public func updateSpeechLevel(_ level: Float) { icon.updateSpeechLevel(level) }
 
     public func updateLiveTranscript(_ text: String) {
-        guard !hasPendingDraft else { return }
-        transcript = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A new request makes the previous reply obsolete.
-        if !transcript.isEmpty { response = "" }
-        relayout()
+        // The floating pill stays compact (icon/bars only) without live transcript text.
     }
 
     public func presentEditableDraft(
@@ -179,7 +172,6 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         hasPendingDraft = true
         isUserEditingDraft = false
         onDraftEditingChanged?(false)
-        transcript = ""
         textArea.text = text
 
         if mode == .autoGrace {
@@ -197,14 +189,11 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
     }
 
     public func updateAssistantResponse(_ text: String, isStreaming: Bool) {
-        response = KanbanMarkdownRenderer.strippingInternalGoalComments(from: text)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        relayout()
+        // The floating indicator never displays agent reply sentences alongside the icon.
     }
 
     public func updateActiveWorkersCount(_ count: Int) {
-        workersLabel.stringValue = count > 0 ? (count == 1 ? "1 agent" : "\(count) agents") : ""
-        relayout()
+        // Kept as a no-op so the floating pill stays compact without extra status text.
     }
 
     public func confirmCurrentDraft() {
@@ -325,31 +314,23 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
             button.action = action
             backdrop.addSubview(button)
         }
-        backdrop.addSubview(workersLabel)
         refreshThemeColors()
     }
 
     // MARK: - Layout
 
     private func relayout() {
-        let previous = content
-        content = .resolve(phase: phase, hasDraft: hasPendingDraft, transcript: transcript, response: response)
+        content = .resolve(phase: phase, hasDraft: hasPendingDraft, transcript: "", response: "")
         icon.update(phase: phase, isReviewing: hasPendingDraft)
 
         var followsEnd = true
         switch content {
         case .none: textArea.text = ""
         case .draft: followsEnd = false
-        case .transcript(let text), .status(let text): textArea.text = text
-        case .response(let text):
-            // Leave the reader where they scrolled in a long reply.
-            if case .response = previous { followsEnd = textArea.isAtEnd }
-            textArea.text = text
+        case .status(let text): textArea.text = text
         }
-        let isResponse: Bool
-        if case .response = content { isResponse = true } else { isResponse = false }
         textArea.textView.isEditable = hasPendingDraft
-        textArea.textView.isSelectable = hasPendingDraft || isResponse
+        textArea.textView.isSelectable = hasPendingDraft
         textArea.isHidden = content == .none
 
         adoptDraggedPosition()
@@ -398,15 +379,13 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         if hasPendingDraft {
             shown = [cancelDraftButton, sendDraftButton]
         } else if isRecordingPhase {
-            shown = (isHovered && !workersLabel.stringValue.isEmpty ? [workersLabel] : [])
-                + (isHovered ? [openCTOButton] : [])
+            shown = (isHovered ? [openCTOButton] : [])
                 + [cancelRecordingButton]
         } else {
-            shown = (isHovered && !workersLabel.stringValue.isEmpty ? [workersLabel] : [])
-                + (phase == .assistantSpeaking ? [interruptButton] : [])
+            shown = (phase == .assistantSpeaking ? [interruptButton] : [])
                 + (isHovered ? [openCTOButton, hideButton] : [])
         }
-        for view in [workersLabel, interruptButton, openCTOButton, hideButton, cancelRecordingButton, cancelDraftButton, sendDraftButton] {
+        for view in [interruptButton, openCTOButton, hideButton, cancelRecordingButton, cancelDraftButton, sendDraftButton] {
             view.isHidden = !shown.contains(view)
         }
         guard !shown.isEmpty else { return 0 }
@@ -414,9 +393,7 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         var x = start
         for view in shown {
             let size: NSSize
-            if view === workersLabel {
-                size = view.fittingSize
-            } else if view === cancelDraftButton {
+            if view === cancelDraftButton {
                 size = NSSize(width: ceil(cancelDraftButton.intrinsicContentSize.width) + 2, height: 22)
             } else if view === cancelRecordingButton {
                 size = NSSize(width: 18, height: 18)
@@ -526,7 +503,6 @@ public final class CTOVoiceOverlayController: NSObject, NSTextViewDelegate {
         hasPendingDraft = false
         pendingDraftIntent = .standard
         isUserEditingDraft = false
-        transcript = ""
         onDraftEditingChanged?(false)
         if panel.firstResponder === textArea.textView { panel.makeFirstResponder(nil) }
         relayout()

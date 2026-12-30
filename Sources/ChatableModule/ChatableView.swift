@@ -1703,7 +1703,6 @@ public final class ChatableView: NSView {
             self.streamRenderCost = ProcessInfo.processInfo.systemUptime - start
             self.updateLiveStatus()
             if self.state.mode == .cto, self.isVoiceModeActive {
-                self.voiceOverlay?.updateAssistantResponse(self.streamingBuffer, isStreaming: true)
                 self.voiceEngine?.speakAssistantReply(self.streamingBuffer, isComplete: false)
             }
         }
@@ -1794,7 +1793,6 @@ public final class ChatableView: NSView {
 
         voiceEngine?.setCTOThinking(false)
         if state.mode == .cto, isVoiceModeActive, let text = completedResponseText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            voiceOverlay?.updateAssistantResponse(text, isStreaming: false)
             voiceEngine?.speakAssistantReply(text, isComplete: true)
         }
 

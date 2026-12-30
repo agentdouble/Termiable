@@ -1176,14 +1176,18 @@ final class ChatableCTOTests: XCTestCase {
         func resolve(_ phase: CTOVoicePhase, draft: Bool = false, _ transcript: String = "", _ response: String = "") -> CTOVoiceOverlayContent {
             .resolve(phase: phase, hasDraft: draft, transcript: transcript, response: response)
         }
+        XCTAssertEqual(resolve(.starting("Préparation du micro…")), .none)
         XCTAssertEqual(resolve(.listening), .none)
         XCTAssertEqual(resolve(.readyToHold("⌥")), .none)
+        XCTAssertEqual(resolve(.readyToToggle("⌥")), .none)
+        XCTAssertEqual(resolve(.thinking, "", "Réponse en cours"), .none)
         XCTAssertEqual(resolve(.userSpeaking, "", "Ancienne réponse"), .none)
         XCTAssertEqual(resolve(.dictationLocked, "", "Ancienne réponse"), .none)
         XCTAssertEqual(resolve(.userSpeaking, "Bonjour", "Ancienne réponse"), .none)
         XCTAssertEqual(resolve(.transcribing, "Bonjour"), .none)
         XCTAssertEqual(resolve(.listening, draft: true, "", "Réponse"), .draft)
-        XCTAssertEqual(resolve(.assistantSpeaking, "", "Réponse"), .response("Réponse"))
+        XCTAssertEqual(resolve(.assistantSpeaking, "", "Réponse"), .none)
+        XCTAssertEqual(resolve(.muted, "Bonjour", "Réponse"), .none)
         XCTAssertEqual(resolve(.error("Micro absent"), "Bonjour"), .status("Micro absent"))
     }
 
@@ -1252,7 +1256,16 @@ final class ChatableCTOTests: XCTestCase {
         XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 34, height: 28))
 
         overlay.updateAssistantResponse("C’est lancé.", isStreaming: true)
-        XCTAssertEqual(overlay.content, .response("C’est lancé."))
+        XCTAssertEqual(overlay.content, .none)
+        XCTAssertTrue(overlay.textArea.isHidden)
+        XCTAssertEqual(overlay.panel.frame.size, NSSize(width: 34, height: 28))
+
+        overlay.update(phase: .assistantSpeaking, isMuted: false)
+        overlay.updateAssistantResponse("Voici une réponse longue de CTO qui ne doit jamais apparaître à côté de l’icône.", isStreaming: false)
+        XCTAssertEqual(overlay.content, .none)
+        XCTAssertTrue(overlay.textArea.isHidden)
+        XCTAssertLessThanOrEqual(overlay.panel.frame.width, 64)
+
         overlay.update(phase: .userSpeaking, isMuted: false)
         XCTAssertEqual(overlay.content, .none)
     }
