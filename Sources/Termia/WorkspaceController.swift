@@ -78,6 +78,10 @@ final class WorkspaceController: NSSplitViewController {
     var ctoPeekabooRunner: @Sendable ([String], CTOScreenAccessMode, String) throws -> CTOPeekabooExecution = { args, mode, directory in
         try CTOPeekabooBridge.run(args: args, mode: mode, workingDirectory: directory)
     }
+    /// Remote TTS synthesizer used by `mimpli_cto_tts` (overridable in unit tests).
+    var ctoRemoteTTSSynthesizer: @Sendable (String, CTOVoicePreferences) async throws -> CTOSynthesizedAudio = { text, preferences in
+        try await CTORemoteTTSService.shared.synthesize(text: text, preferences: preferences)
+    }
     /// Test hooks for `mimpli_cto_project_*` search, GitHub clone, and remote SSH folder helpers.
     var ctoProjectSearchRootsProvider: (() -> [String])?
     var ctoGitHubSearchRunner: (@Sendable (_ query: String, _ limit: Int) throws -> [CTOGitHubRepoCandidate])?

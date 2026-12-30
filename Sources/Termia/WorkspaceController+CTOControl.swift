@@ -1,4 +1,5 @@
 import AppKit
+import AppUI
 import ChatableModule
 import Foundation
 import MimpliControlCore
@@ -42,7 +43,10 @@ extension WorkspaceController {
         let messages: [[String: Any]] = slice.map { message in
             let isStreaming = (streamingID == message.id)
             let rawText = isStreaming && !streamingText.isEmpty ? streamingText : message.text
-            let text = Self.truncatedRemoteText(rawText, limit: 24_000)
+            let cleanedText = message.role == .user
+                ? rawText
+                : KanbanMarkdownRenderer.strippingInternalGoalComments(from: rawText)
+            let text = Self.truncatedRemoteText(cleanedText, limit: 24_000)
             let activities = isStreaming && !streamingActivities.isEmpty ? streamingActivities : message.activities
             var entry: [String: Any] = [
                 "id": message.id.uuidString,
@@ -104,6 +108,7 @@ extension WorkspaceController {
             "detailed_replies": chatView.state.ctoDetailedReplies,
             "queued_prompts": chatView.queuedPrompts.map { $0.text.isEmpty ? $0.previewText : $0.text },
             "accepts_images": true,
+            "supports_tts": true,
             "enabled_projects_count": enabledCount,
             "active_workers_count": workers.filter { $0.lifecycle == .active }.count,
             "attention_workers_count": workers.filter { $0.lifecycle == .attention }.count,
@@ -153,6 +158,24 @@ extension WorkspaceController {
         return [
             "tab_id": tabID.uuidString,
             "running": chatView.isRunning,
+        ]
+    }
+
+    @MainActor func controlCTOTTS(args: [String: Any]) async throws -> [String: Any] {
+        let rawText = (args["text"] as? String) ?? ""
+        let (tabID, chatView) = try resolveRemoteCTOTab(args: args)
+        let preferences = chatView.voiceEngine?.preferences ?? settings.ctoVoicePreferences
+        let synthesizer = ctoRemoteTTSSynthesizer
+        let synthesized = try await synthesizer(rawText, preferences)
+        return [
+            "tab_id": tabID.uuidString,
+            "format": synthesized.format,
+            "mime_type": synthesized.mimeType,
+            "engine": synthesized.engine,
+            "voice": synthesized.voice,
+            "playback_rate": synthesized.playbackRate,
+            "empty": synthesized.isEmpty,
+            "data": synthesized.data.base64EncodedString(),
         ]
     }
 

@@ -58,6 +58,8 @@ public enum ControlTools {
              ["tab_id": string(), "prompt": string(), "image_paths": stringArray], ["prompt"]),
         tool("mimpli_cto_stop", "Stop the active turn of the dedicated CTO orchestrator (or a specific CTO tab_id).",
              ["tab_id": string()]),
+        tool("mimpli_cto_tts", "Synthesize spoken audio for a CTO response using this Mac's configured CTO voice (Qwen3-TTS natural voice, Kokoro 82M, or Apple system voice), returning lightweight M4A/AAC audio encoded in base64.",
+             ["tab_id": string(), "text": string()], ["text"], read: true),
         tool("mimpli_cto_project_list", "List all projects known to Termiable (enabled, disabled, archived, extra CTO folders, local and SSH) with target_id, name, path, machine, enabled and archived.",
              ["tab_id": string()], read: true),
         tool("mimpli_cto_project_search", "Search existing local project folders (default projects folders or parent_path) and/or GitHub repositories via gh to find projects to add to Termiable and CTO.",

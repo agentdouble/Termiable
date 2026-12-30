@@ -61,7 +61,9 @@ public final class ChatableView: NSView {
     public var isRemoteTab: Bool { connection != nil }
     public var isVoiceModeActive: Bool { voiceEngine?.phase.isActive == true }
     public var liveStreamingMessageID: UUID? { isRunning ? activeAssistantMessageID : nil }
-    public var liveStreamingText: String { isRunning ? streamingBuffer : "" }
+    public var liveStreamingText: String {
+        isRunning ? KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffer) : ""
+    }
     public var liveStreamingActivity: String? { isRunning ? streamingActivity : nil }
     public var liveStreamingActivities: [String] { isRunning ? streamingActivities : [] }
 
@@ -266,10 +268,11 @@ public final class ChatableView: NSView {
         transcript.activeRemoteRun = nil
         if wasRunning, let stoppedID,
            let index = transcript.messages.firstIndex(where: { $0.id == stoppedID }) {
-            if streamingBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let cleaned = KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffer)
+            if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 transcript.messages.remove(at: index)
             } else {
-                transcript.messages[index].text = streamingBuffer
+                transcript.messages[index].text = cleaned
                 transcript.messages[index].activities = streamingActivities
             }
             saveTranscript()
@@ -322,7 +325,7 @@ public final class ChatableView: NSView {
         activeHandle = nil
         if let activeID = activeAssistantMessageID,
            let index = transcript.messages.firstIndex(where: { $0.id == activeID }) {
-            transcript.messages[index].text = streamingBuffer
+            transcript.messages[index].text = KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffer)
             transcript.messages[index].activities = streamingActivities
             saveTranscript()
             archiveCurrentConversation()
@@ -1660,6 +1663,7 @@ public final class ChatableView: NSView {
         }
 
         var shouldDequeueNext = false
+        var completedRawResponseText: String?
         var completedResponseText: String?
         switch outcome {
         case .success(let result):
@@ -1673,8 +1677,10 @@ public final class ChatableView: NSView {
                     refreshUsageIndicator()
                 }
             }
-            completedResponseText = result.responseText
-            transcript.messages[index].text = result.responseText
+            let cleanedText = KanbanMarkdownRenderer.strippingInternalGoalComments(from: result.responseText)
+            completedRawResponseText = result.responseText
+            completedResponseText = cleanedText
+            transcript.messages[index].text = cleanedText
             transcript.messages[index].activities = streamingActivities
             transcript.messages[index].promptChoices = !result.promptChoices.isEmpty ? result.promptChoices : streamingPromptChoices
             transcript.messages[index].error = nil
@@ -1685,7 +1691,7 @@ public final class ChatableView: NSView {
             shouldDequeueNext = true
 
         case .failure(let errorMessage):
-            transcript.messages[index].text = streamingBuffer
+            transcript.messages[index].text = KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffer)
             transcript.messages[index].activities = streamingActivities
             transcript.messages[index].error = errorMessage
             saveTranscript()
@@ -1694,10 +1700,11 @@ public final class ChatableView: NSView {
 
         case .cancelled:
             voiceEngine?.cancelCurrentReply()
-            if streamingBuffer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let cleaned = KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffer)
+            if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 transcript.messages.remove(at: index)
             } else {
-                transcript.messages[index].text = streamingBuffer
+                transcript.messages[index].text = cleaned
                 transcript.messages[index].activities = streamingActivities
             }
             saveTranscript()
@@ -1713,9 +1720,11 @@ public final class ChatableView: NSView {
         rebuildTranscript()
         updateComposerControls()
 
-        if state.mode == .cto, let text = completedResponseText {
-            executeCTOActionDirectives(in: text)
-            onCTOAssistantMessageFinished?(messageID, text)
+        if state.mode == .cto, let rawText = completedRawResponseText {
+            executeCTOActionDirectives(in: rawText)
+            if let text = completedResponseText {
+                onCTOAssistantMessageFinished?(messageID, text)
+            }
         }
 
         voiceEngine?.setCTOThinking(false)

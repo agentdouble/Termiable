@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import XCTest
 import MimpliControlCore
 @testable import Termia
@@ -249,6 +250,165 @@ final class CTORemoteControlTests: XCTestCase {
                 } catch {}
             }
             XCTAssertEqual(stub.count, 0)
+        }
+    }
+
+    @MainActor func testGoalMarkersAreStrippedBeforeStorageAndRemoteDiffusion() async throws {
+        try await withCTO { controller, ctoView, stub, _ in
+            _ = try await controller.performControl("mimpli_cto_send", arguments: [
+                "prompt": "/goal Vérifie la livraison",
+            ])
+            XCTAssertEqual(stub.count, 1)
+
+            // Live streaming partial/multiline marker is never exposed to remote iOS state
+            stub.emit(index: 0, .textDelta("Validation terminée.\n\n<!--\n  GOAL_COMPLETE"))
+            try await Task.sleep(for: .milliseconds(60))
+            let streamingState = try await controller.performControl("mimpli_cto_state", arguments: [:])
+            let streamingMessages = try XCTUnwrap(streamingState["messages"] as? [[String: Any]])
+            XCTAssertEqual(streamingMessages.last?["text"] as? String, "Validation terminée.")
+
+            // Completed message strips both GOAL_COMPLETE and GOAL_CANCELLED outside code fences before storage
+            let finalMarkdown = """
+            Tous les tests sont verts.
+            ```html
+            <!-- GOAL_COMPLETE -->
+            ```
+            <!--
+              GOAL_COMPLETE
+            -->
+            """
+            stub.complete(index: 0, .success(ChatableTurnResult(
+                conversationID: "conv-goal-1",
+                responseText: finalMarkdown,
+                usage: nil
+            )))
+            try await Task.sleep(for: .milliseconds(60))
+
+            let storedText = try XCTUnwrap(ctoView.transcript.messages.last?.text)
+            XCTAssertTrue(storedText.contains("Tous les tests sont verts."))
+            XCTAssertTrue(storedText.contains("```html\n<!-- GOAL_COMPLETE -->\n```"))
+            XCTAssertEqual(storedText.components(separatedBy: "GOAL_COMPLETE").count - 1, 1)
+
+            let finalState = try await controller.performControl("mimpli_cto_state", arguments: [:])
+            XCTAssertEqual(finalState["supports_tts"] as? Bool, true)
+            let remoteMessages = try XCTUnwrap(finalState["messages"] as? [[String: Any]])
+            let remoteAssistantText = try XCTUnwrap(remoteMessages.last?["text"] as? String)
+            XCTAssertEqual(remoteAssistantText.components(separatedBy: "GOAL_COMPLETE").count - 1, 1)
+
+            // Notification excerpt strips internal markers and HTML tags cleanly
+            let excerpt = CTONotificationContentBuilder.cleanExcerpt(
+                from: "Livraison <b>prête</b>.\n<!--   GOAL_CANCELLED  -->"
+            )
+            XCTAssertEqual(excerpt, "Livraison prête.")
+            XCTAssertEqual(CTONotificationContentBuilder.cleanExcerpt(from: "<!-- GOAL_COMPLETE -->"), "")
+        }
+    }
+
+    private final class StubVoiceDaemon: CTORemoteVoiceDaemon, @unchecked Sendable {
+        var capabilities: CTOVoiceCapabilities
+        var isStarting = false
+        var onCapabilitiesChanged: ((CTOVoiceCapabilities) -> Void)?
+        private(set) var requests: [(text: String, engine: String, voice: String, lang: String, speed: Double)] = []
+
+        init(capabilities: CTOVoiceCapabilities) {
+            self.capabilities = capabilities
+        }
+
+        func start() -> Bool { true }
+        func stop() {}
+
+        func synthesize(
+            text: String,
+            engine: String,
+            voice: String,
+            lang: String,
+            speed: Double,
+            onChunk: @escaping @Sendable (Data, Double) -> Void,
+            completion: @escaping @Sendable (Result<Void, Error>) -> Void
+        ) {
+            requests.append((text, engine, voice, lang, speed))
+            var samples = [Int16](repeating: 0, count: 2400)
+            for idx in samples.indices {
+                samples[idx] = Int16(sin(Double(idx) * 0.12) * 6000)
+            }
+            let pcm = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+            onChunk(pcm, 24_000)
+            completion(.success(()))
+        }
+    }
+
+    @MainActor func testRemoteCTOTTSEndpointUsesMacVoiceAndEncodesPlayableM4A() async throws {
+        try await withCTO { controller, _, _, _ in
+            // Configure the Mac's CTO voice preferences (Natural voice "claire", 1.15x)
+            var prefs = controller.settings.ctoVoicePreferences
+            prefs.ttsMode = .natural
+            prefs.naturalVoice = "claire"
+            prefs.speechSpeed = 1.15
+            prefs.localeIdentifier = "fr-FR"
+            controller.settings.ctoVoicePreferences = prefs
+
+            let stubDaemon = StubVoiceDaemon(capabilities: CTOVoiceCapabilities(
+                daemonConnected: true,
+                kokoro: true,
+                kokoroVoices: ["ff_siwis"],
+                naturalVoice: true,
+                naturalVoices: ["claire", "hugo"]
+            ))
+            let service = CTORemoteTTSService(
+                makeDaemon: { stubDaemon },
+                synthesizeAppleM4A: { _, _, _ in
+                    XCTFail("Apple fallback must not run when Mac natural voice is available")
+                    return (Data(), "Thomas")
+                }
+            )
+            controller.ctoRemoteTTSSynthesizer = { text, voicePrefs in
+                try await service.synthesize(text: text, preferences: voicePrefs)
+            }
+
+            // 1. Marker-only input produces empty payload without invoking TTS
+            let markerOnly = try await controller.performControl("mimpli_cto_tts", arguments: [
+                "text": "<!--\n  GOAL_COMPLETE \n-->",
+            ])
+            XCTAssertEqual(markerOnly["empty"] as? Bool, true)
+            XCTAssertEqual(markerOnly["data"] as? String, "")
+            XCTAssertEqual(stubDaemon.requests.count, 0)
+
+            // 2. Markdown reply strips GOAL_CANCELLED & code blocks, synthesizes with Mac's natural voice, and encodes valid M4A
+            let response = try await controller.performControl("mimpli_cto_tts", arguments: [
+                "text": "**Build** validé sur `dev`.\n```bash\nswift test\n```\n<!-- GOAL_CANCELLED -->",
+            ])
+            XCTAssertEqual(response["format"] as? String, "m4a")
+            XCTAssertEqual(response["mime_type"] as? String, "audio/mp4")
+            XCTAssertEqual(response["engine"] as? String, "natural")
+            XCTAssertEqual(response["voice"] as? String, "claire")
+            XCTAssertEqual(response["empty"] as? Bool, false)
+            XCTAssertEqual(try XCTUnwrap(response["playback_rate"] as? Double), 1.15, accuracy: 0.001)
+
+            XCTAssertEqual(stubDaemon.requests.count, 1)
+            XCTAssertEqual(stubDaemon.requests[0].text, "Build validé sur dev.")
+            XCTAssertEqual(stubDaemon.requests[0].engine, "natural")
+            XCTAssertEqual(stubDaemon.requests[0].voice, "claire")
+            XCTAssertEqual(stubDaemon.requests[0].lang, "fr-fr")
+
+            let b64 = try XCTUnwrap(response["data"] as? String)
+            let m4aData = try XCTUnwrap(Data(base64Encoded: b64))
+            XCTAssertGreaterThan(m4aData.count, 100)
+            let player = try AVAudioPlayer(data: m4aData, fileTypeHint: AVFileType.m4a.rawValue)
+            XCTAssertGreaterThan(player.duration, 0.05)
+
+            // 3. Kokoro fallback when naturalVoice is unavailable on the Mac
+            let kokoroDaemon = StubVoiceDaemon(capabilities: CTOVoiceCapabilities(
+                daemonConnected: true,
+                kokoro: true,
+                kokoroVoices: ["ff_siwis"],
+                naturalVoice: false
+            ))
+            let kokoroService = CTORemoteTTSService(makeDaemon: { kokoroDaemon })
+            let kokoroAudio = try await kokoroService.synthesize(text: "Bonjour depuis le Mac.", preferences: prefs)
+            XCTAssertEqual(kokoroAudio.engine, "kokoro")
+            XCTAssertEqual(kokoroAudio.voice, "ff_siwis")
+            XCTAssertEqual(kokoroAudio.playbackRate, 1.0, accuracy: 0.001)
+            XCTAssertFalse(kokoroAudio.isEmpty)
         }
     }
 }

@@ -13,6 +13,10 @@ extension WorkspaceController {
         if tool == "mimpli_cto_state" {
             return try controlCTOState(args: args)
         }
+        if tool == "mimpli_cto_tts" {
+            guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
+            return try await controlCTOTTS(args: args)
+        }
         if tool == "mimpli_cto_project_list" {
             return try controlCTOProjectList(args: args)
         }

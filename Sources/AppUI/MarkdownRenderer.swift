@@ -32,14 +32,14 @@ public enum KanbanMarkdownRenderer {
     }
 
     private static let internalGoalCommentRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"<!--\s*GOAL_(?:COMPLETE|CANCELLED)\b[\s\S]*?-->"#,
+        pattern: #"<!--\s*GOAL_(?:COMPLETE|CANCELLED)\b[\s\S]*?(?:-->|$)"#,
         options: [.caseInsensitive]
     )
 
     /// Removes internal Goal control HTML comments (such as `<!-- GOAL_COMPLETE -->` and `<!-- GOAL_CANCELLED -->`)
     /// outside fenced code blocks so they are never displayed to the user.
     public static func strippingInternalGoalComments(from raw: String) -> String {
-        guard raw.contains("<!--") else { return raw }
+        guard raw.contains("<!--"), raw.range(of: "GOAL_", options: .caseInsensitive) != nil else { return raw }
         let normalized = raw
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")

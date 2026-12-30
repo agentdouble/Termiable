@@ -351,7 +351,8 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         if let conversationID { dict["conversation_id"] = conversationID }
         if let liveActivity, status == .running { dict["live_activity"] = liveActivity }
         if let lastError, !lastError.isEmpty { dict["error"] = lastError }
-        let summaryPreview = Self.truncated(lastSummary, limit: includeTranscript ? maxChars : 600)
+        let cleanedLastSummary = KanbanMarkdownRenderer.strippingInternalGoalComments(from: lastSummary)
+        let summaryPreview = Self.truncated(cleanedLastSummary, limit: includeTranscript ? maxChars : 600)
         if !summaryPreview.isEmpty {
             dict["last_summary"] = summaryPreview
         }
@@ -364,9 +365,10 @@ public struct CTOWorkerRecord: Codable, Equatable, Identifiable, Sendable {
         if includeTranscript {
             let clampedLimit = max(500, min(60_000, maxChars))
             let formattedTurns: [[String: Any]] = turns.map { turn in
+                let cleanedResponse = KanbanMarkdownRenderer.strippingInternalGoalComments(from: turn.response)
                 var entry: [String: Any] = [
                     "prompt": Self.truncated(turn.prompt, limit: 2000),
-                    "response": Self.truncated(turn.response, limit: clampedLimit),
+                    "response": Self.truncated(cleanedResponse, limit: clampedLimit),
                     "activities": Array(turn.activities.suffix(30)),
                 ]
                 if let error = turn.error, !error.isEmpty {
@@ -1449,7 +1451,8 @@ public enum CTOSpeechTextCleaner {
         var text = markdown
         // 1. Strip fenced code blocks (including ```cto-action```)
         text = replacingRegex(text, pattern: #"```[\s\S]*?```"#, with: " ")
-        // 1b. Strip HTML comments (including internal markers like <!-- GOAL_COMPLETE --> / <!-- GOAL_CANCELLED -->)
+        // 1b. Strip HTML comments (including internal markers like <!-- GOAL_COMPLETE --> / <!-- GOAL_CANCELLED -->, even unclosed)
+        text = replacingRegex(text, pattern: #"(?i)<!--\s*GOAL_(?:COMPLETE|CANCELLED)\b[\s\S]*?(?:-->|$)"#, with: " ")
         text = replacingRegex(text, pattern: #"<!--[\s\S]*?-->"#, with: " ")
         // 2. Replace Markdown links [label](url) with just label
         text = replacingRegex(text, pattern: #"\[([^\]]+)\]\([^\)]+\)"#, with: "$1")

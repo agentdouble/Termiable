@@ -328,7 +328,7 @@ final class CTOSpeechPlayer: NSObject, CTOSpeechOutput, AVSpeechSynthesizerDeleg
         appleSynthesizer.speak(utterance)
     }
 
-    private static func bestAppleVoice(french: Bool) -> AVSpeechSynthesisVoice? {
+    public static func bestAppleVoice(french: Bool) -> AVSpeechSynthesisVoice? {
         let region = french ? "fr-FR" : "en-US"
         return AVSpeechSynthesisVoice.speechVoices()
             .filter { $0.language.hasPrefix(french ? "fr" : "en") && !$0.identifier.contains("eloquence") }

@@ -1,4 +1,5 @@
 import AppKit
+import AppUI
 import ChatableModule
 import Foundation
 import UserNotifications
@@ -113,7 +114,8 @@ enum CTONotificationContentBuilder {
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
 
-        // 1. Always strip internal ```cto-action ... ``` blocks completely.
+        // 1. Always strip internal Goal markers and ```cto-action ... ``` blocks completely.
+        text = KanbanMarkdownRenderer.strippingInternalGoalComments(from: text)
         text = replacingRegex(text, pattern: #"```cto-action[\s\S]*?```"#, with: " ")
 
         // 2. Replace fenced code blocks with a space if prose exists outside; otherwise keep their inner text.
@@ -123,6 +125,11 @@ enum CTONotificationContentBuilder {
         } else {
             text = withoutFences
         }
+
+        // 2b. Strip HTML comments and HTML/XML tags.
+        text = replacingRegex(text, pattern: #"<!--[\s\S]*?(?:-->|$)"#, with: " ")
+        text = replacingRegex(text, pattern: #"(?i)</?(?:br|p|div|li|tr|td|th|h[1-6])\b[^<>]*>"#, with: " ")
+        text = replacingRegex(text, pattern: #"</?[A-Za-z][A-Za-z0-9:_-]*(?:\s[^<>]*)?>"#, with: "")
 
         // 3. Replace Markdown images ![alt](url) -> alt, and links [label](url) -> label.
         text = replacingRegex(text, pattern: #"!\[([^\]]*)\]\([^\)]+\)"#, with: "$1")

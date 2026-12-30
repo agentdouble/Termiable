@@ -1,4 +1,5 @@
 import AgentsCore
+import AppUI
 import Foundation
 import RemoteSSH
 
@@ -625,10 +626,11 @@ public final class CTOWorkerManager: @unchecked Sendable {
             }
         case .textDelta(let delta):
             streamingBuffers[workerID, default: ""].append(delta)
+            let cleanedBuffer = KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffers[workerID] ?? "")
             if let turnIdx = workers[index].turns.lastIndex(where: { $0.id == turnID }) {
-                workers[index].turns[turnIdx].response = streamingBuffers[workerID] ?? ""
+                workers[index].turns[turnIdx].response = cleanedBuffer
             }
-            workers[index].lastSummary = streamingBuffers[workerID] ?? ""
+            workers[index].lastSummary = cleanedBuffer
             workers[index].updatedAt = Date()
             scheduleThrottledNotify()
         case .activity(let label):
@@ -688,9 +690,10 @@ public final class CTOWorkerManager: @unchecked Sendable {
             if let usage = result.usage {
                 workers[index].usage = workers[index].usage?.merged(with: usage) ?? usage
             }
-            let finalText = result.responseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let rawFinalText = result.responseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? bufferedText
                 : result.responseText
+            let finalText = KanbanMarkdownRenderer.strippingInternalGoalComments(from: rawFinalText)
             workers[index].status = .done
             workers[index].closedAt = now
             workers[index].lastSummary = finalText
@@ -709,18 +712,19 @@ public final class CTOWorkerManager: @unchecked Sendable {
             shouldNotifyCompletion = true
 
         case .failure(let message):
+            let cleanedBuffered = KanbanMarkdownRenderer.strippingInternalGoalComments(from: bufferedText)
             workers[index].status = .error
-            workers[index].lastSummary = bufferedText
+            workers[index].lastSummary = cleanedBuffered
             workers[index].lastError = message
-            if !bufferedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !cleanedBuffered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let extracted = CTOWorkerArtifactsExtractor.extract(
-                    from: bufferedText,
+                    from: cleanedBuffered,
                     workingDirectory: workers[index].connectionID == nil ? workers[index].effectiveDirectory : nil
                 )
                 workers[index].mergeTestArtifacts(extracted)
             }
             if let turnIdx = workers[index].turns.lastIndex(where: { $0.id == turnID }) {
-                workers[index].turns[turnIdx].response = bufferedText
+                workers[index].turns[turnIdx].response = cleanedBuffered
                 workers[index].turns[turnIdx].activities = bufferedActivities
                 workers[index].turns[turnIdx].error = message
                 workers[index].turns[turnIdx].finishedAt = now
@@ -728,12 +732,13 @@ public final class CTOWorkerManager: @unchecked Sendable {
             shouldNotifyCompletion = true
 
         case .cancelled:
+            let cleanedBuffered = KanbanMarkdownRenderer.strippingInternalGoalComments(from: bufferedText)
             workers[index].status = .cancelled
-            if !bufferedText.isEmpty {
-                workers[index].lastSummary = bufferedText
+            if !cleanedBuffered.isEmpty {
+                workers[index].lastSummary = cleanedBuffered
             }
             if let turnIdx = workers[index].turns.lastIndex(where: { $0.id == turnID }) {
-                workers[index].turns[turnIdx].response = bufferedText
+                workers[index].turns[turnIdx].response = cleanedBuffered
                 workers[index].turns[turnIdx].activities = bufferedActivities
                 workers[index].turns[turnIdx].finishedAt = now
             }
@@ -764,11 +769,12 @@ public final class CTOWorkerManager: @unchecked Sendable {
             if interruptedByShutdown {
                 workers[index].lastError = workers[index].lastError ?? "Interrompu lors de la fermeture précédente."
             }
-            if !buffered.isEmpty {
-                workers[index].lastSummary = buffered
+            let cleanedBuffered = KanbanMarkdownRenderer.strippingInternalGoalComments(from: buffered)
+            if !cleanedBuffered.isEmpty {
+                workers[index].lastSummary = cleanedBuffered
             }
             if let activeTurn, let turnIdx = workers[index].turns.lastIndex(where: { $0.id == activeTurn }) {
-                workers[index].turns[turnIdx].response = buffered
+                workers[index].turns[turnIdx].response = cleanedBuffered
                 workers[index].turns[turnIdx].activities = logs
                 workers[index].turns[turnIdx].finishedAt = now
                 if interruptedByShutdown, workers[index].turns[turnIdx].error == nil {
