@@ -324,7 +324,10 @@ public sealed record ChatableUsageSummary
         {
             return 200_000;
         }
-        if (lower.Contains("gpt-5", StringComparison.Ordinal) ||
+        if (lower.Contains("gpt-6.1-terra", StringComparison.Ordinal))
+            return 500_000;
+        if (lower.Contains("gpt-6", StringComparison.Ordinal) ||
+            lower.Contains("gpt-5", StringComparison.Ordinal) ||
             lower.Contains("codex", StringComparison.Ordinal) ||
             lower.Contains("o3", StringComparison.Ordinal) ||
             lower.Contains("o4", StringComparison.Ordinal))

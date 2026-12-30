@@ -66,7 +66,9 @@ public sealed class CtoAgentChoicesTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "config.toml"), "model = \"gpt-6.2-sol\"\nmodel_reasoning_effort = \"high\"\n");
         var before = ChatableAgentConfig.LoadLocalQuick(Codex, home);
         Assert.False(before.HasModelCatalog);
-        Assert.Equal("gpt-6.2-sol", Assert.Single(before.AvailableModels).Id);
+        Assert.Contains(before.AvailableModels, static m => m.Id == "gpt-6.2-sol");
+        Assert.Contains(before.AvailableModels, static m => m.Id == "gpt-6.1-terra" && m.Label == "GPT-6.1 Terra");
+        Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], before.Option("gpt-6.1-terra")!.Efforts);
 
         File.WriteAllText(Path.Combine(folder, "models_cache.json"), CodexCache);
         var after = ChatableAgentConfig.LoadLocalQuick(Codex, home);
@@ -285,6 +287,17 @@ public sealed class CtoAgentChoicesTests : IDisposable
         Assert.Null(settings.GetEffort(Codex));
         settings.Strategy = CtoComputerUseStrategy.SameAsCto;
         Assert.Equal(new CtoWorkerLaunch(Claude, "opus", "max"), settings.Resolve(Claude, "opus", "max", machine));
+
+        var withTerra = new Dictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>(machine)
+        {
+            [Codex] = new(Codex, "gpt-6.1-terra", "low", ChatableAgentConfig.BuiltInCodexModels, ChatableAgentConfig.DefaultEfforts(Codex))
+        };
+        var terraAuto = new CtoComputerUseSettings();
+        Assert.Equal(new CtoWorkerLaunch(Codex, "gpt-6.1-terra", "low"), terraAuto.Resolve(Codex, snapshots: withTerra));
+        var terraCustom = new CtoComputerUseSettings { Strategy = CtoComputerUseStrategy.Custom, Agent = Codex };
+        terraCustom.SetModel(Codex, "gpt-6.1-terra", withTerra[Codex]);
+        terraCustom.SetEffort(Codex, "ultra");
+        Assert.Equal(new CtoWorkerLaunch(Codex, "gpt-6.1-terra", "ultra"), terraCustom.Resolve(Agy, snapshots: withTerra));
     }
 
     // MARK: Discovery

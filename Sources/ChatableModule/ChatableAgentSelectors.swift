@@ -16,8 +16,9 @@ enum ChatableAgentSelectors {
 
     static func populateModels(_ popup: NSPopUpButton, snapshot: ChatableAgentConfigSnapshot?, selected: String?) {
         let configured = snapshot?.configuredModel
+        let configuredOption = configured.flatMap { snapshot?.option($0) }
         popup.removeAllItems()
-        add(configured ?? "Modèle par défaut", value: "", to: popup)
+        add(configuredOption?.label ?? configured ?? "Modèle par défaut", value: "", to: popup)
         var addedIDs = Set<String>()
         for option in snapshot?.availableModels ?? [] {
             if let configured, matches(option.id, configured) || matches(option.label, configured) { continue }
@@ -33,13 +34,19 @@ enum ChatableAgentSelectors {
     static func populateEfforts(
         _ popup: NSPopUpButton,
         agent: SessionAgent,
+        model: String? = nil,
         snapshot: ChatableAgentConfigSnapshot?,
         selected: String?
     ) {
+        let effectiveModel = model ?? snapshot?.configuredModel
+        let modelEfforts = CTOWorkerProfile.efforts(of: effectiveModel, agent: agent, snapshot: snapshot)
+        let allowed = modelEfforts.isEmpty
+            ? (snapshot?.availableEfforts ?? ChatableAgentConfigResolver.defaultEfforts(for: agent))
+            : modelEfforts
         let configured = snapshot?.configuredEffort
         popup.removeAllItems()
         add(configured.map(displayEffort) ?? "Effort défaut", value: "", to: popup)
-        for level in snapshot?.availableEfforts ?? ChatableAgentConfigResolver.defaultEfforts(for: agent) {
+        for level in allowed {
             if let configured, matches(configured, level) { continue }
             add(displayEffort(level), value: level, to: popup)
         }

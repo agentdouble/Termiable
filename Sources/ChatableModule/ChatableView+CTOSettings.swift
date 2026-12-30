@@ -44,7 +44,8 @@ extension ChatableView {
     public func setCTOComputerUseSettings(_ settings: CTOComputerUseSettings) {
         guard state.mode == .cto, state.ctoComputerUseSettings != settings else { return }
         applyCTOComputerUseSettings(settings)
-        loadCTOWorkerConfigs()
+        let shouldReloadFastLocal = connection == nil && (settings.agent == .codex || settings.agent == .claude)
+        loadCTOWorkerConfigs(reloading: shouldReloadFastLocal)
         updateSettingsPill()
     }
 
@@ -59,10 +60,7 @@ extension ChatableView {
         }
         let needsComputerUseCatalog = !isRemoteTab && state.screenAccessMode != .off
         if needsComputerUseCatalog {
-            agentsToRefresh.insert(state.agent)
-            if let cuAgent = state.ctoComputerUseSettings.agent {
-                agentsToRefresh.insert(cuAgent)
-            }
+            agentsToRefresh.formUnion(CTOWorkerSettings.selectableAgents)
         }
         agentsToRefresh.forEach { refreshAgentConfig(for: $0, reloading: reloading) }
         if settings.isDynamic || settings.agent != nil || needsComputerUseCatalog {
@@ -255,7 +253,7 @@ extension ChatableView {
     public func setCTOScreenAccessMode(_ mode: CTOScreenAccessMode) {
         guard state.mode == .cto, state.screenAccessMode != mode else { return }
         applyCTOScreenAccessMode(mode)
-        if mode != .off { loadCTOWorkerConfigs() }
+        if mode != .off { loadCTOWorkerConfigs(reloading: true) }
         updateSettingsPill()
     }
 

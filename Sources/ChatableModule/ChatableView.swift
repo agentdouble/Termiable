@@ -399,7 +399,7 @@ public final class ChatableView: NSView {
         }
         onStateChanged?(state)
         syncHeader()
-        refreshAgentConfig(for: agent)
+        refreshAgentConfig(for: agent, reloading: connection == nil && (agent == .codex || agent == .claude))
         refreshUsageIndicator()
         if wasRunning {
             rebuildTranscript()
@@ -1253,6 +1253,7 @@ public final class ChatableView: NSView {
         ChatableAgentSelectors.populateEfforts(
             effortSelector,
             agent: state.agent,
+            model: modelOverride,
             snapshot: snapshot,
             selected: state.effortOverride(for: state.agent)
         )
@@ -2256,6 +2257,15 @@ public final class ChatableView: NSView {
               let raw = modelSelector.selectedItem?.representedObject as? String else { return }
         let value = raw.isEmpty ? nil : raw
         state.setModelOverride(value, for: state.agent)
+        if let existingEffort = state.effortOverride(for: state.agent) {
+            let snapshot = configSnapshots[state.agent]
+            let allowed = CTOWorkerProfile.efforts(of: value ?? snapshot?.configuredModel, agent: state.agent, snapshot: snapshot)
+            if !allowed.isEmpty,
+               !allowed.contains(where: { $0.caseInsensitiveCompare(existingEffort) == .orderedSame }) {
+                state.setEffortOverride(nil, for: state.agent)
+            }
+        }
+        syncModelAndEffortSelectors()
         onStateChanged?(state)
     }
 

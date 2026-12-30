@@ -244,7 +244,10 @@ public struct ChatableUsageSummary: Codable, Equatable, Sendable {
         if lower.contains("claude") || lower.contains("sonnet") || lower.contains("opus") || lower.contains("haiku") {
             return 200_000
         }
-        if lower.contains("gpt-5") || lower.contains("codex") || lower.contains("o3") || lower.contains("o4") {
+        if lower.contains("gpt-6.1-terra") {
+            return 500_000
+        }
+        if lower.contains("gpt-6") || lower.contains("gpt-5") || lower.contains("codex") || lower.contains("o3") || lower.contains("o4") {
             return 200_000
         }
         switch agent {

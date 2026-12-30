@@ -55,11 +55,19 @@ public static class ChatableAgentConfig
         new("haiku", "Haiku")
     ];
 
+    public static IReadOnlyList<ChatableModelOption> BuiltInCodexModels { get; } =
+    [
+        new("gpt-6.3-astra", "GPT-6.3-Astra", ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]),
+        new("gpt-6.2-sol", "GPT-6.2-Sol", ["low", "medium", "high", "xhigh", "max", "ultra"]),
+        new("gpt-6.1-terra", "GPT-6.1 Terra", ["low", "medium", "high", "xhigh", "max", "ultra"]),
+        new("gpt-6-luna", "GPT-6-Luna", ["low", "medium", "high", "xhigh", "max"])
+    ];
+
     public static IReadOnlyList<string> DefaultEfforts(ChatableAgentKind agent) => agent switch
     {
         ChatableAgentKind.Agy => ["none", "low", "medium", "high", "xhigh", "max"],
         ChatableAgentKind.Claude => ["low", "medium", "high", "xhigh", "max"],
-        ChatableAgentKind.Codex => ["minimal", "low", "medium", "high", "xhigh"],
+        ChatableAgentKind.Codex => ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
         _ => ["low", "medium", "high", "xhigh"]
     };
 
@@ -145,10 +153,10 @@ public static class ChatableAgentConfig
             HasModelCatalog = discovered.Count > 0
         };
 
-    /// <summary>The configured model stands in for an unknown list; a known one decides alone what can be chosen.</summary>
+    /// <summary>Known Codex models stand in while the live cache is absent; a cached catalog decides alone what can be chosen.</summary>
     private static ChatableAgentConfigSnapshot CodexSnapshot(string? model, string? effort, IReadOnlyList<ChatableModelOption> cache) =>
         new(ChatableAgentKind.Codex, model, effort,
-            cache.Count > 0 || model is null ? cache : [new(model, model)],
+            cache.Count > 0 ? cache : BuildCodexFallbackModelsList(model),
             DefaultEfforts(ChatableAgentKind.Codex))
         {
             HasModelCatalog = cache.Count > 0
@@ -286,7 +294,12 @@ public static class ChatableAgentConfig
         }
         catch
         {
-            var fallbackModels = agent == ChatableAgentKind.Claude ? BuiltInClaudeModels : [];
+            IReadOnlyList<ChatableModelOption> fallbackModels = agent switch
+            {
+                ChatableAgentKind.Claude => BuiltInClaudeModels,
+                ChatableAgentKind.Codex => BuiltInCodexModels,
+                _ => []
+            };
             return new ChatableAgentConfigSnapshot(
                 Agent: agent,
                 ConfiguredModel: null,
@@ -492,6 +505,17 @@ public static class ChatableAgentConfig
     private static List<ChatableModelOption> BuildClaudeModelsList(string? configuredModel)
     {
         var list = new List<ChatableModelOption>(BuiltInClaudeModels);
+        if (!string.IsNullOrEmpty(configuredModel) &&
+            !list.Any(m => string.Equals(m.Id, configuredModel, StringComparison.OrdinalIgnoreCase)))
+        {
+            list.Insert(0, new ChatableModelOption(configuredModel, configuredModel));
+        }
+        return list;
+    }
+
+    private static List<ChatableModelOption> BuildCodexFallbackModelsList(string? configuredModel)
+    {
+        var list = new List<ChatableModelOption>(BuiltInCodexModels);
         if (!string.IsNullOrEmpty(configuredModel) &&
             !list.Any(m => string.Equals(m.Id, configuredModel, StringComparison.OrdinalIgnoreCase)))
         {

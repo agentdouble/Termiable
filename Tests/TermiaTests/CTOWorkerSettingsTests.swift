@@ -173,7 +173,14 @@ final class CTOWorkerSettingsTests: XCTestCase {
         try "model = \"gpt-c\"\n".write(to: home.appendingPathComponent(".codex/config.toml"), atomically: true, encoding: .utf8)
         XCTAssertEqual(ChatableAgentConfigResolver.loadLocal(for: .codex, home: home).availableModels.map(\.id), ["gpt-a"], "A configured model the account no longer offers cannot be chosen")
         try FileManager.default.removeItem(at: home.appendingPathComponent(".codex/models_cache.json"))
-        XCTAssertEqual(ChatableAgentConfigResolver.loadLocal(for: .codex, home: home).availableModels.map(\.id), ["gpt-c"])
+        let fallbackSnapshot = ChatableAgentConfigResolver.loadLocal(for: .codex, home: home)
+        XCTAssertFalse(fallbackSnapshot.hasModelCatalog)
+        XCTAssertEqual(fallbackSnapshot.availableModels.first?.id, "gpt-c")
+        XCTAssertTrue(fallbackSnapshot.availableModels.contains { $0.id == "gpt-6.1-terra" && $0.label == "GPT-6.1 Terra" })
+        XCTAssertEqual(
+            fallbackSnapshot.option("gpt-6.1-terra")?.efforts,
+            ["low", "medium", "high", "xhigh", "max", "ultra"]
+        )
     }
 
     // MARK: Orchestrator prompt

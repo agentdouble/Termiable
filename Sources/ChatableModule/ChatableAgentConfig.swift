@@ -49,11 +49,34 @@ public struct ChatableAgentConfigSnapshot: Equatable, Sendable {
 
 /// Discovers each agent's real configured model, reasoning effort, and selectable options (locally or over SSH).
 public enum ChatableAgentConfigResolver {
+    public static let builtInCodexModels: [ChatableModelOption] = [
+        ChatableModelOption(
+            id: "gpt-6.3-astra",
+            label: "GPT-6.3-Astra",
+            efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+        ),
+        ChatableModelOption(
+            id: "gpt-6.2-sol",
+            label: "GPT-6.2-Sol",
+            efforts: ["low", "medium", "high", "xhigh", "max", "ultra"]
+        ),
+        ChatableModelOption(
+            id: "gpt-6.1-terra",
+            label: "GPT-6.1 Terra",
+            efforts: ["low", "medium", "high", "xhigh", "max", "ultra"]
+        ),
+        ChatableModelOption(
+            id: "gpt-6-luna",
+            label: "GPT-6-Luna",
+            efforts: ["low", "medium", "high", "xhigh", "max"]
+        ),
+    ]
+
     public static func defaultEfforts(for agent: SessionAgent) -> [String] {
         switch agent {
         case .agy: return ["none", "low", "medium", "high", "xhigh", "max"]
         case .claude: return ["low", "medium", "high", "xhigh", "max"]
-        case .codex: return ["minimal", "low", "medium", "high", "xhigh"]
+        case .codex: return ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
         case .opencode: return ["low", "medium", "high", "xhigh", "max"]
         case .pi: return ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
         }
@@ -265,13 +288,16 @@ public enum ChatableAgentConfigResolver {
         guard let raw,
               let dict = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
             let fallbackModels: [ChatableModelOption]
-            if agent == .claude {
+            switch agent {
+            case .claude:
                 fallbackModels = [
                     ChatableModelOption(id: "opus", label: "Opus"),
                     ChatableModelOption(id: "sonnet", label: "Sonnet"),
                     ChatableModelOption(id: "haiku", label: "Haiku"),
                 ]
-            } else {
+            case .codex:
+                fallbackModels = builtInCodexModels
+            default:
                 fallbackModels = []
             }
             return ChatableAgentConfigSnapshot(
@@ -663,10 +689,15 @@ public enum ChatableAgentConfigResolver {
         return nil
     }
 
-    /// The configured model stands in for an unknown list; a known one decides alone what can be chosen.
+    /// Known Codex models stand in while the live cache is absent; a cached catalog decides alone what can be chosen.
     private static func codexModels(configured: String?, cache: [ChatableModelOption]) -> [ChatableModelOption] {
-        guard cache.isEmpty, let configured else { return cache }
-        return [ChatableModelOption(id: configured, label: configured)]
+        guard cache.isEmpty else { return cache }
+        var models = builtInCodexModels
+        if let configured,
+           !models.contains(where: { $0.id.caseInsensitiveCompare(configured) == .orderedSame }) {
+            models.insert(ChatableModelOption(id: configured, label: configured), at: 0)
+        }
+        return models
     }
 
     private static func fetchLocalAgyModels() -> [ChatableModelOption] {

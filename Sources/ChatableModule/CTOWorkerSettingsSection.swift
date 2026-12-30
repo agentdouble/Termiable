@@ -87,8 +87,9 @@ final class CTOWorkerSettingsController: NSViewController {
         effortRow.isHidden = fixedAgent == nil
         if let fixedAgent {
             let snapshot = snapshots[fixedAgent]
-            ChatableAgentSelectors.populateModels(modelPopup, snapshot: snapshot, selected: settings.model(for: fixedAgent))
-            ChatableAgentSelectors.populateEfforts(effortPopup, agent: fixedAgent, snapshot: snapshot, selected: settings.effort(for: fixedAgent))
+            let selectedModel = settings.model(for: fixedAgent)
+            ChatableAgentSelectors.populateModels(modelPopup, snapshot: snapshot, selected: selectedModel)
+            ChatableAgentSelectors.populateEfforts(effortPopup, agent: fixedAgent, model: selectedModel, snapshot: snapshot, selected: settings.effort(for: fixedAgent))
         }
 
         profileGrid.isHidden = !settings.isDynamic

@@ -19,7 +19,7 @@ public enum CtoComputerUseStrategy
 /// </summary>
 public sealed class CtoComputerUseSettings
 {
-    private static readonly string[] FastHints = ["flash-lite", "flash_lite", "haiku", "flash", "nano", "mini", "luna", "-low"];
+    private static readonly string[] FastHints = ["terra", "flash-lite", "flash_lite", "haiku", "flash", "nano", "mini", "luna", "-low"];
 
     public CtoComputerUseStrategy Strategy { get; set; } = CtoComputerUseStrategy.FastDefault;
     public ChatableAgentKind? Agent { get; set; }
@@ -52,6 +52,8 @@ public sealed class CtoComputerUseSettings
         // Claude's « haiku » alias is always built in; other agents wait for their discovered list.
         if (snapshot?.HasModelCatalog != true)
             return agent == ChatableAgentKind.Claude ? preferred : null;
+        if (agent == ChatableAgentKind.Codex && snapshot.Option("gpt-6.1-terra") is { } terra)
+            return terra.Id;
         return snapshot.Option(preferred)?.Id
                ?? FastHints
                    .Select(hint => snapshot.AvailableModels.FirstOrDefault(option =>

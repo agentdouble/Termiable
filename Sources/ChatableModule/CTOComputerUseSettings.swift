@@ -82,10 +82,13 @@ public struct CTOComputerUseSettings: Codable, Equatable, Sendable {
     ) -> String? {
         let preferred = CTOWorkerProfile.preferred(for: agent, .simple).model
         if let snapshot, snapshot.hasModelCatalog {
+            if agent == .codex, let terra = snapshot.option("gpt-6.1-terra") {
+                return terra.id
+            }
             if let preferred, let match = snapshot.option(preferred) {
                 return match.id
             }
-            let fastHints = ["flash-lite", "flash_lite", "haiku", "flash", "nano", "mini", "luna", "-low"]
+            let fastHints = ["terra", "flash-lite", "flash_lite", "haiku", "flash", "nano", "mini", "luna", "-low"]
             for hint in fastHints {
                 if let match = snapshot.availableModels.first(where: {
                     $0.id.lowercased().contains(hint) || $0.label.lowercased().contains(hint)

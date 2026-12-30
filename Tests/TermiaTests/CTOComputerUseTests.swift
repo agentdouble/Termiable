@@ -297,6 +297,68 @@ final class CTOComputerUseTests: XCTestCase {
         XCTAssertEqual(changes.last?.strategy, .sameAsCTO)
     }
 
+    @MainActor func testGPT61TerraIsSelectableInCodexComputerUseAndStandardSelectors() throws {
+        _ = NSApplication.shared
+        // 1. Built-in Codex fallback catalog contains GPT-6.1 Terra with its exact verified efforts.
+        let terraOption = try XCTUnwrap(ChatableAgentConfigResolver.builtInCodexModels.first { $0.id == "gpt-6.1-terra" })
+        XCTAssertEqual(terraOption.label, "GPT-6.1 Terra")
+        XCTAssertEqual(terraOption.efforts, ["low", "medium", "high", "xhigh", "max", "ultra"])
+
+        // 2. When Codex catalog includes GPT-6.1 Terra (e.g. from ~/.codex/models_cache.json),
+        // Computer Use resolves GPT-6.1 Terra (low) as Codex's fast default and offers it in the picker.
+        var catalogWithTerra = mixedCatalog
+        catalogWithTerra[.codex] = snapshot(.codex, ChatableAgentConfigResolver.builtInCodexModels)
+
+        let autoCodexLaunch = CTOComputerUseSettings().resolve(orchestrator: .codex, snapshots: catalogWithTerra)
+        XCTAssertEqual(autoCodexLaunch, CTOWorkerLaunch(agent: .codex, model: "gpt-6.1-terra", effort: "low"))
+
+        let okStatus = CTOPeekabooStatus(executablePath: "/opt/homebrew/bin/peekaboo", screenRecordingGranted: true, accessibilityGranted: true)
+        let screenController = CTOScreenAccessController(
+            mode: .control,
+            status: okStatus,
+            computerUseSettings: CTOComputerUseSettings(),
+            orchestrator: .claude,
+            snapshots: catalogWithTerra
+        )
+        var changes: [CTOComputerUseSettings] = []
+        screenController.onChangeComputerUse = { changes.append($0) }
+        _ = screenController.view
+
+        try choose("codex", in: screenController.computerUseAgentPopup)
+        XCTAssertEqual(screenController.computerUseModelPopup.selectedItem?.title, "Rapide (GPT-6.1 Terra)")
+        XCTAssertTrue(screenController.computerUseModelPopup.itemArray.contains {
+            ($0.representedObject as? String) == "gpt-6.1-terra" && $0.title == "GPT-6.1 Terra"
+        })
+        try choose("gpt-6.1-terra", in: screenController.computerUseModelPopup)
+        XCTAssertEqual(
+            screenController.computerUseEffortPopup.itemArray.compactMap { $0.representedObject as? String },
+            ["", "low", "medium", "high", "xhigh", "max", "ultra"]
+        )
+        try choose("max", in: screenController.computerUseEffortPopup)
+        XCTAssertEqual(changes.last?.agent, .codex)
+        XCTAssertEqual(changes.last?.model(for: .codex), "gpt-6.1-terra")
+        XCTAssertEqual(changes.last?.effort(for: .codex), "max")
+
+        // 3. Standard Codex model & effort selectors list GPT-6.1 Terra and its exact effort levels.
+        let modelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let effortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        ChatableAgentSelectors.populateModels(modelPopup, snapshot: catalogWithTerra[.codex], selected: "gpt-6.1-terra")
+        XCTAssertEqual(modelPopup.selectedItem?.representedObject as? String, "gpt-6.1-terra")
+        XCTAssertEqual(modelPopup.selectedItem?.title, "GPT-6.1 Terra")
+        ChatableAgentSelectors.populateEfforts(
+            effortPopup,
+            agent: .codex,
+            model: "gpt-6.1-terra",
+            snapshot: catalogWithTerra[.codex],
+            selected: "ultra"
+        )
+        XCTAssertEqual(
+            effortPopup.itemArray.compactMap { $0.representedObject as? String },
+            ["", "low", "medium", "high", "xhigh", "max", "ultra"]
+        )
+        XCTAssertEqual(effortPopup.selectedItem?.representedObject as? String, "ultra")
+    }
+
     // MARK: - CTO Prompt
 
     func testScreenAccessDirectiveMentionsFastComputerUseDelegation() throws {
