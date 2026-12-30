@@ -11,7 +11,16 @@ public sealed class WslAgentTests : IDisposable
 {
     private readonly string home = Directory.CreateTempSubdirectory("termiable-wsl-").FullName;
 
-    public void Dispose() => Directory.Delete(home, recursive: true);
+    public void Dispose()
+    {
+        // Git makes its objects read-only, and Windows then refuses to delete them.
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var file in Directory.EnumerateFiles(home, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, FileAttributes.Normal);
+        }
+        Directory.Delete(home, recursive: true);
+    }
 
     private sealed class Clock : TimeProvider
     {
