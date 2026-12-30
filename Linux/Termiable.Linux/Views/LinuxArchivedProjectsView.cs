@@ -45,12 +45,7 @@ internal sealed class LinuxArchivedProjectsView
 
         if (archived.Length == 0)
         {
-            var empty = GtkUi.Box(vertical: true, spacing: 6, cssClass: "tl-card");
-            LinuxNative.tl_gtk_box_append(empty, GtkUi.Label("No archived projects", cssClass: "tl-h2"));
-            LinuxNative.tl_gtk_box_append(empty, GtkUi.Label(
-                "Archive inactive projects from their sidebar context menu to keep your workspace focused while preserving their folders and worktrees.",
-                cssClass: "tl-muted", wrap: true));
-            LinuxNative.tl_gtk_box_append(listBox, empty);
+            LinuxNative.tl_gtk_box_append(listBox, GtkUi.Label("Aucun projet archivé", cssClass: "tl-muted"));
             return;
         }
 

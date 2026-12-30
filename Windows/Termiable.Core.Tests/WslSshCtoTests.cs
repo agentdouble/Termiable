@@ -180,7 +180,7 @@ public sealed class WslSshCtoTests
         CtoPeekabooBridge.Validate(["windows", "list"], CtoScreenAccessMode.ViewOnly);
         CtoPeekabooBridge.Validate(["mouse", "click", "--x", "1", "--y", "1"], CtoScreenAccessMode.Control);
 
-        Assert.Equal(24, ToolSchemas.Control.GetArrayLength());
+        Assert.Equal(35, ToolSchemas.Control.GetArrayLength());
 
         var tempDir = Path.Combine(Path.GetTempPath(), "termiable-core-tests-" + Guid.NewGuid().ToString("N"));
         try

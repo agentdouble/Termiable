@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Termiable.Core.Cto;
 
 namespace Termiable.Core.Markdown;
 
@@ -84,7 +85,11 @@ public static partial class MarkdownParser
         if (string.IsNullOrWhiteSpace(markdown))
             return new MarkdownDocument([]);
 
-        var normalized = NormalizeNewlines(markdown);
+        var cleaned = CtoGoalMarkerFilter.StripInternalGoalComments(markdown);
+        if (string.IsNullOrWhiteSpace(cleaned))
+            return new MarkdownDocument([]);
+
+        var normalized = NormalizeNewlines(cleaned);
         var lines = normalized.Split('\n');
         var blocks = ParseBlocks(lines, 0, lines.Length);
         return new MarkdownDocument(blocks);

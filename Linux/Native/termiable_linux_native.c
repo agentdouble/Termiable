@@ -1001,6 +1001,25 @@ void tl_gtk_textview_insert_at_cursor(void *textview, const char *text) {
     gtk_text_buffer_insert_at_cursor(buf, text, -1);
 }
 
+int tl_gtk_textview_get_cursor_offset(void *textview) {
+    if (!textview) return 0;
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(textview));
+    GtkTextIter iter;
+    gtk_text_buffer_get_iter_at_mark(buf, &iter, gtk_text_buffer_get_insert(buf));
+    return gtk_text_iter_get_offset(&iter);
+}
+
+void tl_gtk_textview_set_cursor_offset(void *textview, int char_offset) {
+    if (!textview) return;
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(textview));
+    int total = gtk_text_buffer_get_char_count(buf);
+    if (char_offset < 0) char_offset = 0;
+    if (char_offset > total) char_offset = total;
+    GtkTextIter iter;
+    gtk_text_buffer_get_iter_at_offset(buf, &iter, char_offset);
+    gtk_text_buffer_place_cursor(buf, &iter);
+}
+
 static GdkRGBA rgba_from_rgb(uint32_t rgb, double alpha) {
     GdkRGBA c;
     c.red = ((rgb >> 16) & 0xFF) / 255.0f;

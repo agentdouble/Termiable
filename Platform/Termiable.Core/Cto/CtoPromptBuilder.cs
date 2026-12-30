@@ -214,8 +214,12 @@ public static class CtoPromptBuilder
         IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
         bool goalMode = false)
     {
+        var platformLabel = OperatingSystem.IsWindows()
+            ? "Windows / WSL / SSH"
+            : OperatingSystem.IsLinux() ? "Linux / SSH" : "macOS / SSH";
+        var localScopeLabel = OperatingSystem.IsWindows() ? "locaux Windows, WSL ou SSH" : "locaux ou SSH";
         var sb = new StringBuilder();
-        sb.AppendLine("Tu es le CTO orchestrateur de Termiable (Windows / WSL / SSH).");
+        sb.AppendLine($"Tu es le CTO orchestrateur de Termiable ({platformLabel}).");
         sb.AppendLine(detailedReplies ? DetailedReplyDirective : ShortReplyDirective);
         sb.AppendLine();
         if (goalMode)
@@ -226,11 +230,12 @@ public static class CtoPromptBuilder
         sb.AppendLine(WorkerDisclosureRule);
         sb.AppendLine(WorkerVerificationProofRule);
         sb.AppendLine();
-        sb.AppendLine("Périmètre strict autorisé : uniquement les projets activés dans la barre latérale de CTO ci-dessous (locaux Windows, WSL ou SSH). Ne lis, ne modifies et ne lances rien en dehors de ces dossiers.");
+        sb.AppendLine($"Périmètre strict autorisé : uniquement les projets activés dans la barre latérale de CTO ci-dessous ({localScopeLabel}). Ne lis, ne modifies et ne lances rien en dehors de ces dossiers.");
         sb.AppendLine();
         sb.AppendLine(FormatTargetsSection(targets));
         sb.AppendLine();
-        sb.AppendLine($"[Outils de pilotage des workers CTO (tab_id={tabId:D})]");
+        sb.AppendLine($"[Outils de pilotage des projets et workers CTO (tab_id={tabId:D})]");
+        sb.AppendLine($"- Projets CTO : `mimpli call cto_project_list`, `cto_project_search`, `cto_project_create`, `cto_project_add`, `cto_project_set_enabled`, `cto_project_toggle`, `cto_project_archive`, `cto_project_remove` avec `tab_id=\"{tabId:D}\"`.");
         sb.AppendLine($"- Lancer un worker : `mimpli call cto_worker_spawn '{{\"tab_id\":\"{tabId:D}\",\"target_id\":\"<UUID>\",\"name\":\"...\",\"prompt\":\"...\",\"isolated\":false}}'`");
         sb.AppendLine($"- Reprendre un worker : `mimpli call cto_worker_send '{{\"tab_id\":\"{tabId:D}\",\"worker_id\":\"<UUID>\",\"prompt\":\"...\"}}'`");
         sb.AppendLine($"- Lister / lire / arrêter : `mimpli call cto_worker_list`, `cto_worker_read`, `cto_worker_stop` avec `tab_id=\"{tabId:D}\"`.");
@@ -362,14 +367,15 @@ public static class CtoPromptBuilder
             return null;
 
         var toolName = OperatingSystem.IsWindows() ? "peekaboo-win" : "peekaboo";
+        var osTitle = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : "macOS";
         var modeDesc = mode == CtoScreenAccessMode.ViewOnly
             ? "lecture seule (observation : `windows list`, `screens list`, `screen capture`, `window capture`, `see`, `ui find` — toute action clavier/souris est bloquée)"
-            : "contrôle complet (observation + clics/saisie/raccourcis via `peekaboo-win`)";
+            : $"contrôle complet (observation + clics/saisie/raccourcis via `{toolName}`)";
         var diag = status?.DiagnosticMessage(mode);
         var diagLine = string.IsNullOrWhiteSpace(diag) ? "" : $"\nDiagnostic : {diag}";
 
         return $$"""
-            [Accès écran Windows ({{toolName}}) : {{mode.ToDisplayTitle()}}]
+            [Accès écran {{osTitle}} ({{toolName}}) : {{mode.ToDisplayTitle()}}]
             Mode actif : {{modeDesc}}.
             Passe toujours par le relais Termiable : `mimpli call cto_peekaboo '{"tab_id":"{{tabId:D}}","args":["windows","list"]}'`
             Pour déléguer une action visuelle rapide, tu peux lancer un worker avec `"computer_use": true` (sans `target_id` requis).{{diagLine}}
@@ -403,9 +409,10 @@ public static class CtoPromptBuilder
                 """;
         }
 
+        var localHostTag = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : "Local";
         var lines = targets.Select(t =>
         {
-            var hostTag = t.IsRemote ? $"SSH:{t.MachineName ?? "distant"}" : t.IsWsl ? $"WSL:{t.Distribution}" : "Windows";
+            var hostTag = t.IsRemote ? $"SSH:{t.MachineName ?? "distant"}" : t.IsWsl ? $"WSL:{t.Distribution}" : localHostTag;
             return $"- `{t.EffectiveLabel}` (`target_id`: `{t.Id:D}`, `{hostTag}`, dossier : `{t.Directory}`)";
         });
         return "[Projets activés — seuls dossiers autorisés]\n" + string.Join('\n', lines);

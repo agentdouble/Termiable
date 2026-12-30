@@ -13,7 +13,11 @@ internal sealed partial class MainWindow
     private nint sidebarVerticalPaned;
     private nint sidebarMachineBadge;
     private nint sidebarNewBtn;
+    private nint sidebarTopSlot;
+    private nint sidebarTopKeeper;
+    private nint projectsTreeScroll;
     private nint sidebarTreeBox;
+    private readonly HashSet<nint> retainedSidebarWidgets = [];
 
     // Persistent Bottom Running Agents Panel
     private nint agentsPanelRoot;
@@ -39,17 +43,26 @@ internal sealed partial class MainWindow
         sidebarMachineBadge = GtkUi.Label("LOCAL", cssClass: "tl-machine-badge", ellipsize: true);
         LinuxNative.tl_gtk_widget_set_expand(sidebarMachineBadge, 1, 0);
 
-        sidebarNewBtn = GtkUi.Button("+ New", () => ShowSidebarCreateMenu(sidebarNewBtn), "Create Space, Project, Folder, or Terminal", "tl-btn-primary tl-small");
+        sidebarNewBtn = GtkUi.Button("+ Nouveau", () => ShowSidebarCreateMenu(sidebarNewBtn), "Créer un espace, un projet, un dossier ou un terminal", "tl-btn-primary tl-small");
 
         LinuxNative.tl_gtk_box_append(headerBar, toggleBtn);
         LinuxNative.tl_gtk_box_append(headerBar, sidebarMachineBadge);
         LinuxNative.tl_gtk_box_append(headerBar, sidebarNewBtn);
         LinuxNative.tl_gtk_box_append(sidebarColumnRoot, headerBar);
 
-        // 2. Scoped Project Tree (Spaces, Non-Archived Projects, Sessions)
+        // 2. Top Slot: switches cleanly between Scoped Project Tree and CTO Sidebar
+        sidebarTopKeeper = GtkUi.Box(vertical: true, spacing: 0);
+        LinuxNative.tl_gtk_widget_set_visible(sidebarTopKeeper, 0);
+        LinuxNative.tl_gtk_box_append(sidebarColumnRoot, sidebarTopKeeper);
+
         sidebarTreeBox = GtkUi.Box(vertical: true, spacing: 4);
         LinuxNative.tl_gtk_widget_set_margins(sidebarTreeBox, 8, 10, 8, 8);
-        var treeScroll = GtkUi.Scrolled(sidebarTreeBox, hPolicy: 1, vPolicy: 0, hexpand: true, vexpand: true);
+        projectsTreeScroll = GtkUi.Scrolled(sidebarTreeBox, hPolicy: 1, vPolicy: 0, hexpand: true, vexpand: true);
+        RetainSidebarWidget(projectsTreeScroll);
+
+        sidebarTopSlot = GtkUi.Box(vertical: true, spacing: 0);
+        LinuxNative.tl_gtk_widget_set_expand(sidebarTopSlot, 1, 1);
+        LinuxNative.tl_gtk_box_append(sidebarTopSlot, projectsTreeScroll);
 
         // 3. Persistent Bottom Running Agents Panel
         agentsPanelRoot = GtkUi.Box(vertical: true, spacing: 0, cssClass: "tl-agents-panel");
@@ -88,7 +101,7 @@ internal sealed partial class MainWindow
         LinuxNative.tl_gtk_widget_set_expand(sidebarVerticalPaned, 1, 1);
         LinuxNative.tl_gtk_paned_set_children(
             sidebarVerticalPaned,
-            treeScroll,
+            sidebarTopSlot,
             agentsPanelRoot,
             resizeStart: 1,
             shrinkStart: 0,
@@ -124,7 +137,7 @@ internal sealed partial class MainWindow
     }
 
     private string AgentsSortButtonLabel() =>
-        state.Preferences.SidebarAgentsSortRecent ? "⏱ Recent" : "▤ By State";
+        state.Preferences.SidebarAgentsSortRecent ? "⏱ Récent" : "▤ Par état";
 
     public string ActiveMachineDisplayName()
     {
@@ -136,13 +149,65 @@ internal sealed partial class MainWindow
         return "Local";
     }
 
+    private void RetainSidebarWidget(nint widget)
+    {
+        if (widget == 0) return;
+        if (retainedSidebarWidgets.Add(widget))
+            LinuxNative.tl_gtk_widget_retain(widget);
+    }
+
+    private void MountActiveSidebarContent()
+    {
+        if (disposed || sidebarTopSlot == 0)
+            return;
+
+        LinuxNative.tl_gtk_widget_detach(projectsTreeScroll);
+        LinuxNative.tl_gtk_box_append(sidebarTopKeeper, projectsTreeScroll);
+        if (ctoSidebar is not null)
+        {
+            LinuxNative.tl_gtk_widget_detach(ctoSidebar.RootWidget);
+            LinuxNative.tl_gtk_box_append(sidebarTopKeeper, ctoSidebar.RootWidget);
+        }
+        LinuxNative.tl_gtk_box_clear(sidebarTopSlot);
+
+        if (activeView == WorkspaceViewKind.Cto)
+        {
+            var sb = EnsureCtoSidebar();
+            sb.Refresh();
+            LinuxNative.tl_gtk_widget_detach(sb.RootWidget);
+            LinuxNative.tl_gtk_box_append(sidebarTopSlot, sb.RootWidget);
+            for (var i = 0; i < WorkspaceTheme.MachineAccents.Length; i++)
+                LinuxNative.tl_gtk_widget_remove_css_class(sidebarMachineBadge, $"tl-machine-accent-{i}");
+            LinuxNative.tl_gtk_label_set_text(sidebarMachineBadge, "CTO");
+        }
+        else
+        {
+            LinuxNative.tl_gtk_widget_detach(projectsTreeScroll);
+            LinuxNative.tl_gtk_box_append(sidebarTopSlot, projectsTreeScroll);
+            RebuildSidebarHeaderAndTree();
+        }
+    }
+
     private void ShowSidebarCreateMenu(nint anchor)
     {
+        if (activeView == WorkspaceViewKind.Cto)
+        {
+            var ctoItems = new List<(string Label, Action? Handler, bool Enabled)>
+            {
+                ("Nouveau projet vierge…", () => _ = EnsureCtoScope().CreateBlankProjectAsync(), true),
+                ("Ajouter un dossier existant…", () => _ = EnsureCtoScope().AddExistingFolderAsync(), true),
+                ("Importer un dossier de projets…", () => _ = EnsureCtoScope().ImportProjectsFolderAsync(), true)
+            };
+            GtkUi.ShowMenu(anchor, ctoItems);
+            return;
+        }
+
         var items = new List<(string Label, Action? Handler, bool Enabled)>
         {
-            ("Space…", () => _ = PromptCreateSpaceAsync(), true),
-            ("New Project…", () => _ = PromptCreateProjectAsync(null), true),
-            ("Existing Folder…", () => _ = PromptAttachFolderAsync(null), true),
+            ("Nouvel espace…", () => _ = PromptCreateSpaceAsync(), true),
+            ("Nouveau projet vierge…", () => _ = PromptCreateProjectAsync(null), true),
+            ("Dossier existant…", () => _ = PromptAttachFolderAsync(null), true),
+            ("Importer un dossier de projets…", () => _ = EnsureCtoScope().ImportProjectsFolderAsync(), state.ActiveConnectionId is null),
             ("---", null, false),
             ("Terminal", () => _ = CreateAndSelectSessionInteractiveAsync(null, null, false), true)
         };
@@ -189,10 +254,9 @@ internal sealed partial class MainWindow
 
         if (scopedSpaces.Length == 0 && scopedProjects.Length == 0 && scopedLooseSessions.Length == 0)
         {
-            var hint = GtkUi.Box(vertical: true, spacing: 6, cssClass: "tl-card");
-            LinuxNative.tl_gtk_box_append(hint, GtkUi.Label($"No projects on {ActiveMachineDisplayName()}", cssClass: "tl-bold tl-small"));
-            LinuxNative.tl_gtk_box_append(hint, GtkUi.Label("Use + New to create a space, project, attach an existing folder, or open a terminal.", cssClass: "tl-muted tl-small", wrap: true));
-            LinuxNative.tl_gtk_box_append(sidebarTreeBox, hint);
+            var emptyLbl = GtkUi.Label("Aucun projet", cssClass: "tl-muted tl-small");
+            LinuxNative.tl_gtk_widget_set_margins(emptyLbl, 10, 6, 8, 8);
+            LinuxNative.tl_gtk_box_append(sidebarTreeBox, emptyLbl);
             return;
         }
 
@@ -484,7 +548,11 @@ internal sealed partial class MainWindow
         foreach (var dock in sessionDocks.Values)
             dock.CollectLiveAgents(livePaneMap, liveChatMap);
 
-        var allEntries = SidebarAgentsAggregator.BuildEntries(state, livePaneMap, liveChatMap);
+        var allEntries = SidebarAgentsAggregator.BuildEntries(
+            state,
+            livePaneMap,
+            liveChatMap,
+            ctoWorkers: BuildCtoWorkerAgentEntries());
         currentAgentShortcutEntries = SidebarAgentsAggregator.OrderedForShortcuts(
             allEntries,
             sortByRecentActivity: state.Preferences.SidebarAgentsSortRecent,
@@ -644,6 +712,13 @@ internal sealed partial class MainWindow
 
     public void JumpToLiveAgent(LiveAgentEntry entry)
     {
+        if (entry.IsCtoWorker && entry.CtoWorkerId is Guid workerId)
+        {
+            SwitchView(WorkspaceViewKind.Cto);
+            EnsureCtoView().InspectWorker(workerId);
+            return;
+        }
+
         if (state.ActiveConnectionId != entry.ConnectionId)
             state.ActiveConnectionId = entry.ConnectionId;
 

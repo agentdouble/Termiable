@@ -63,7 +63,8 @@ internal sealed partial class MainWindow
             if (request.Tool == "mimpli_state")
                 return ControlResponse.Success(ControlSnapshot());
 
-            if (request.Tool is "mimpli_cto_worker_list" or "mimpli_cto_worker_read")
+            if (request.Tool is "mimpli_cto_worker_list" or "mimpli_cto_worker_read"
+                or "mimpli_cto_state" or "mimpli_cto_project_list" or "mimpli_cto_project_search")
                 return ControlResponse.Success(await ControlCtoActionAsync(request.Tool, request.Arguments, cancellation));
 
             if (request.Tool == "mimpli_terminal_read")
@@ -300,6 +301,17 @@ internal sealed partial class MainWindow
             case "mimpli_chatable_open":
                 return ControlChatableOpen(args);
 
+            case "mimpli_cto_state":
+            case "mimpli_cto_send":
+            case "mimpli_cto_stop":
+            case "mimpli_cto_project_list":
+            case "mimpli_cto_project_search":
+            case "mimpli_cto_project_create":
+            case "mimpli_cto_project_add":
+            case "mimpli_cto_project_toggle":
+            case "mimpli_cto_project_set_enabled":
+            case "mimpli_cto_project_archive":
+            case "mimpli_cto_project_remove":
             case "mimpli_cto_worker_spawn":
             case "mimpli_cto_worker_send":
             case "mimpli_cto_worker_stop":

@@ -223,6 +223,179 @@ internal sealed partial class MainWindow
 
         switch (tool)
         {
+            case "mimpli_cto_state":
+            {
+                var panel = EnsureCtoPanel();
+                var limit = Math.Clamp(Number(args, "limit", 80), 1, 200);
+                var slice = panel.TranscriptMessages.TakeLast(limit).Select(m => new
+                {
+                    id = m.Id.ToString("D"),
+                    role = m.Role.ToString().ToLowerInvariant(),
+                    text = m.Role == ChatableMessageRole.User
+                        ? m.Text
+                        : CtoGoalMarkerFilter.StripInternalGoalComments(m.Text),
+                    agent = m.Agent?.ToWireName(),
+                    error = string.IsNullOrWhiteSpace(m.Error) ? null : m.Error,
+                    created_at = m.CreatedAt.ToUniversalTime().ToString("O")
+                }).ToArray();
+                var workers = manager.Workers;
+                return new
+                {
+                    tab_id = state.Cto.TabId.ToString("D"),
+                    title = "CTO",
+                    agent = state.Cto.AgentKind.ToWireName(),
+                    model = state.Cto.GetModelOverride(state.Cto.AgentKind),
+                    effort = state.Cto.GetEffortOverride(state.Cto.AgentKind),
+                    running = panel.IsRunning,
+                    streaming_activity = panel.LiveStreamingActivity,
+                    detailed_replies = state.Cto.DetailedReplies,
+                    queued_prompts = panel.QueuedPromptsSnapshot,
+                    enabled_projects_count = CtoProjectControl.CountEnabledTargets(state),
+                    active_workers_count = workers.Count(static w => w.Lifecycle == CtoWorkerLifecycle.Active),
+                    attention_workers_count = workers.Count(static w => w.Lifecycle == CtoWorkerLifecycle.Attention),
+                    closed_workers_count = workers.Count(static w => w.Lifecycle == CtoWorkerLifecycle.Closed),
+                    messages = slice,
+                    workers = workers.Select(static w => w.ToControlDictionary(includeTranscript: false)).ToArray(),
+                    project_sections = CtoProjectControl.BuildProjectSectionsPayload(state, GetKnownWslDistributions())
+                };
+            }
+
+            case "mimpli_cto_send":
+            {
+                var prompt = (String(args, "prompt") ?? "").Trim();
+                if (prompt.Length == 0)
+                    throw new InvalidOperationException("Le message CTO ne peut pas être vide.");
+                var panel = EnsureCtoPanel();
+                panel.SendOrQueue(prompt);
+                return new
+                {
+                    tab_id = state.Cto.TabId.ToString("D"),
+                    accepted = true,
+                    running = panel.IsRunning,
+                    queued_count = panel.QueuedPromptsSnapshot.Count
+                };
+            }
+
+            case "mimpli_cto_stop":
+            {
+                var panel = EnsureCtoPanel();
+                panel.StopCurrentTurn();
+                return new
+                {
+                    tab_id = state.Cto.TabId.ToString("D"),
+                    running = panel.IsRunning
+                };
+            }
+
+            case "mimpli_cto_project_list":
+                return CtoProjectControl.BuildProjectListPayload(state, GetKnownWslDistributions());
+
+            case "mimpli_cto_project_search":
+                return await CtoProjectControl.SearchAsync(
+                    state,
+                    String(args, "query"),
+                    String(args, "source"),
+                    String(args, "parent_path"),
+                    Number(args, "limit", 25),
+                    cancellation);
+
+            case "mimpli_cto_project_create":
+            {
+                var enabled = !args.TryGetProperty("enabled", out var en) || en.GetBoolean();
+                var (_, payload) = await CtoProjectControl.CreateProjectAsync(
+                    state, String(args, "name") ?? "", String(args, "parent_path"), Id(args, "connection_id"), enabled, cancellation);
+                RenderSidebar();
+                ctoSidebarPanel?.Refresh();
+                ctoPanel?.RefreshScope();
+                return payload;
+            }
+
+            case "mimpli_cto_project_add":
+            {
+                bool? explicitEnabled = args.TryGetProperty("enabled", out var en) && en.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? en.GetBoolean()
+                    : null;
+                var (_, payload) = await CtoProjectControl.AddProjectAsync(
+                    state, String(args, "path"), String(args, "github"), String(args, "parent_path"), Id(args, "connection_id"), explicitEnabled, cancellation);
+                RenderSidebar();
+                ctoSidebarPanel?.Refresh();
+                ctoPanel?.RefreshScope();
+                return payload;
+            }
+
+            case "mimpli_cto_project_toggle":
+            case "mimpli_cto_project_set_enabled":
+            {
+                bool? desired = args.TryGetProperty("enabled", out var en) && en.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? en.GetBoolean()
+                    : null;
+                var payload = CtoProjectControl.ToggleOrSetEnabled(
+                    state, Id(args, "target_id"), String(args, "path"), Id(args, "connection_id"), desired, GetKnownWslDistributions());
+                RenderSidebar();
+                ctoSidebarPanel?.Refresh();
+                ctoPanel?.RefreshScope();
+                return payload;
+            }
+
+            case "mimpli_cto_project_archive":
+            {
+                var targetId = Id(args, "target_id")!.Value;
+                var archived = Flag(args, "archived");
+                var project = CtoProjectControl.ArchiveOrRestore(state, targetId, archived);
+                RenderSidebar();
+                ctoSidebarPanel?.Refresh();
+                ctoPanel?.RefreshScope();
+                return CtoProjectControl.BuildProjectResponse(state, project);
+            }
+
+            case "mimpli_cto_project_remove":
+            {
+                var targetId = Id(args, "target_id")!.Value;
+                if (state.Cto.ExtraTargets.FirstOrDefault(t => t.Id == targetId) is { } extra)
+                {
+                    state.Cto.ExtraTargets.Remove(extra);
+                    ctoSidebarPanel?.Refresh();
+                    ctoPanel?.RefreshScope();
+                    return new
+                    {
+                        tab_id = state.Cto.TabId.ToString("D"),
+                        target_id = extra.Id.ToString("D"),
+                        name = extra.FolderName,
+                        label = extra.EffectiveLabel,
+                        path = extra.Directory,
+                        machine = CtoProjectControl.MachineLabelFor(state, extra.Location),
+                        connection_id = extra.ConnectionId?.ToString("D"),
+                        is_local = extra.HostKind == HostKind.Local,
+                        is_project = false,
+                        removed = true,
+                        files_retained = true,
+                        enabled_projects_count = CtoProjectControl.CountEnabledTargets(state)
+                    };
+                }
+                var project = state.Projects.FirstOrDefault(p => p.Id == targetId) ?? throw Missing("CTO project");
+                var label = CtoProjectControl.ProjectLabelFor(state, project);
+                var machine = CtoProjectControl.MachineLabelFor(state, project.Location);
+                await ControlRemove("project", project.Id);
+                state.Cto.EnabledProjectIds.Remove(project.Id);
+                ctoSidebarPanel?.Refresh();
+                ctoPanel?.RefreshScope();
+                return new
+                {
+                    tab_id = state.Cto.TabId.ToString("D"),
+                    target_id = project.Id.ToString("D"),
+                    name = project.Name,
+                    label,
+                    path = project.Location.Directory,
+                    machine,
+                    connection_id = project.Location.ConnectionId?.ToString("D"),
+                    is_local = project.Location.Kind == HostKind.Local,
+                    is_project = true,
+                    removed = true,
+                    files_retained = true,
+                    enabled_projects_count = CtoProjectControl.CountEnabledTargets(state)
+                };
+            }
+
             case "mimpli_cto_worker_spawn":
             {
                 var record = await manager.SpawnWorkerAsync(new CtoWorkerSpawnOptions(

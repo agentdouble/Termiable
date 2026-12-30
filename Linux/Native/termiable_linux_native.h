@@ -112,6 +112,8 @@ void  tl_gtk_textview_set_text(void *textview, const char *text);
 char *tl_gtk_textview_get_text_alloc(void *textview);
 void  tl_gtk_free(void *ptr);
 void  tl_gtk_textview_insert_at_cursor(void *textview, const char *text);
+int   tl_gtk_textview_get_cursor_offset(void *textview);
+void  tl_gtk_textview_set_cursor_offset(void *textview, int char_offset);
 void  tl_gtk_textview_apply_spans(void *textview, const int *start_chars, const int *end_chars,
                                   const uint32_t *fg_rgbs, const uint32_t *bg_rgbs,
                                   const uint32_t *style_flags, int count);

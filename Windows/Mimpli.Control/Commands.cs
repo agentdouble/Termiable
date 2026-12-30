@@ -175,7 +175,8 @@ internal sealed class Commands(string configuration)
                     "active_connection_id",
                     "selection",
                     "projects_root",
-                    "connections");
+                    "connections",
+                    "cto");
 
                 summary.TryAdd("view", "projects");
                 summary.TryAdd("active_connection_id", null);

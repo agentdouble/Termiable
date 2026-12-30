@@ -486,7 +486,7 @@ static async Task TestAgentsSkillsAndControl()
         });
         var address = JsonSerializer.Deserialize<ControlAddress>(await File.ReadAllBytesAsync(server.Registration), ControlWire.Json)!;
 
-        Check(ToolSchemas.Control.GetArrayLength() == 24, $"Expected 24 control tools, found {ToolSchemas.Control.GetArrayLength()}.");
+        Check(ToolSchemas.Control.GetArrayLength() == 35, $"Expected 35 control tools, found {ToolSchemas.Control.GetArrayLength()}.");
         var viewArgs = JsonSerializer.SerializeToElement(new { view = "settings" });
         var result = await ControlWire.Call(address, new(address.Token, "mimpli_view", viewArgs));
         Check(result.GetProperty("running").GetBoolean(), "Control payload missing.");
@@ -505,7 +505,7 @@ static async Task TestAgentsSkillsAndControl()
     {
         dir.Delete(recursive: true);
     }
-    Console.WriteLine("Agent process identity (Codex/Claude/AGY), BrowserAgentLaunch and 24-tool Control protocol passed");
+    Console.WriteLine("Agent process identity (Codex/Claude/AGY/OpenCode/Pi), BrowserAgentLaunch and 35-tool Control protocol passed");
 }
 
 static async Task TestWslSshAndCto()

@@ -122,12 +122,83 @@ internal static class LinuxDesktopJourney
                         return page.GetProperty("url").GetString() == site.Address + "/keep";
                     }, "WebKitGTK browser did not finish navigating to /keep.");
 
-                    // 4. Main Views (Settings, Projects)
-                    foreach (var viewName in new[] { "settings", "projects" })
+                    // 4. Full CTO Mode & RPC Controls (view:cto, cto_state, cto_project_*, cto_worker_list)
+                    var ctoState = await DesktopJourney.Call(access, "cto_state", new { limit = 20 });
+                    var ctoTabId = ctoState.GetProperty("tab_id").GetGuid();
+
+                    var ctoCreated = await DesktopJourney.Call(access, "cto_project_create", new
+                    {
+                        tab_id = ctoTabId,
+                        name = "cto-blank-smoke",
+                        parent_path = root.FullName,
+                        enabled = true
+                    });
+                    var ctoProjId = ctoCreated.GetProperty("target_id").GetGuid();
+                    if (!ctoCreated.GetProperty("enabled").GetBoolean())
+                        throw new InvalidOperationException("cto_project_create did not enable project in CTO.");
+
+                    var ctoSearch = await DesktopJourney.Call(access, "cto_project_search", new
+                    {
+                        tab_id = ctoTabId,
+                        query = "cto-blank-smoke",
+                        source = "local",
+                        parent_path = root.FullName,
+                        limit = 10
+                    });
+                    if (ctoSearch.GetProperty("local").GetArrayLength() < 1)
+                        throw new InvalidOperationException("cto_project_search did not discover newly created local project.");
+
+                    var ctoToggled = await DesktopJourney.Call(access, "cto_project_set_enabled", new
+                    {
+                        tab_id = ctoTabId,
+                        target_id = ctoProjId,
+                        enabled = false
+                    });
+                    if (ctoToggled.GetProperty("enabled").GetBoolean())
+                        throw new InvalidOperationException("cto_project_set_enabled(false) did not disable project.");
+
+                    var ctoArchived = await DesktopJourney.Call(access, "cto_project_archive", new
+                    {
+                        tab_id = ctoTabId,
+                        target_id = ctoProjId,
+                        archived = true
+                    });
+                    if (!ctoArchived.GetProperty("archived").GetBoolean())
+                        throw new InvalidOperationException("cto_project_archive(true) did not archive project.");
+
+                    await DesktopJourney.Call(access, "cto_project_archive", new
+                    {
+                        tab_id = ctoTabId,
+                        target_id = ctoProjId,
+                        archived = false
+                    });
+                    await DesktopJourney.Call(access, "cto_project_set_enabled", new
+                    {
+                        tab_id = ctoTabId,
+                        target_id = ctoProjId,
+                        enabled = true
+                    });
+
+                    var ctoList = await DesktopJourney.Call(access, "cto_project_list", new { tab_id = ctoTabId });
+                    if (ctoList.GetProperty("enabled_projects_count").GetInt32() < 1)
+                        throw new InvalidOperationException("cto_project_list did not report enabled project.");
+
+                    var ctoWorkers = await DesktopJourney.Call(access, "cto_worker_list", new { tab_id = ctoTabId });
+                    if (ctoWorkers.GetProperty("tab_id").GetGuid() != ctoTabId)
+                        throw new InvalidOperationException("cto_worker_list returned mismatched tab_id.");
+
+                    // 5. Main Views (CTO, Settings, Projects) with automatic PNG screenshots when configured
+                    foreach (var viewName in new[] { "cto", "settings", "projects" })
                     {
                         await DesktopJourney.Call(access, "view", new { view = viewName });
-                        await Task.Delay(350);
+                        await Task.Delay(400);
                     }
+
+                    await DesktopJourney.Call(access, "cto_project_remove", new
+                    {
+                        tab_id = ctoTabId,
+                        target_id = ctoProjId
+                    });
 
                     // Isolate isolated Git worktree creation & archival
                     var wt = await DesktopJourney.Call(access, "session_create", new { project_id = project, isolated = true });

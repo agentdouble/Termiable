@@ -296,6 +296,12 @@ internal static unsafe class LinuxNative
     public static extern void tl_gtk_textview_insert_at_cursor(nint textview, [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int tl_gtk_textview_get_cursor_offset(nint textview);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void tl_gtk_textview_set_cursor_offset(nint textview, int charOffset);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern void tl_gtk_textview_apply_spans(nint textview, int* startChars, int* endChars,
         uint* fgRgbs, uint* bgRgbs, uint* styleFlags, int count);
 

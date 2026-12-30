@@ -1,38 +1,44 @@
 using System.Diagnostics;
 using System.Globalization;
 using Termiable.Core.Agents;
+using Termiable.Core.Chatable;
 using Termiable.Core.Control;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Terminal;
 using Termiable.Core.Workspace;
+using Termiable.Linux.Cto;
 using Termiable.Linux.Native;
 using Termiable.Linux.Ui;
+using Termiable.Linux.Voice;
 
 namespace Termiable.Linux.Views;
 
 /// <summary>
-/// 4-Tab Settings Hub:
-/// 1. Shortcuts
-/// 2. Personalization (System/Day/Night, Terminal appearance live Cairo preview + 6 themes + custom hex colors, Projects folder, Archived worktrees)
-/// 3. Connections (Add/Edit/Test/Remove SSH)
-/// 4. Agents (Agent Browser MCP toggle + Password for Agents + installed skills status)
+/// Searchable 2-column Settings Hub aligned with macOS and Windows:
+/// Apparence et terminal, CTO, Notifications, Serveurs MCP, Voix et dictée,
+/// Connexions SSH, Raccourcis, Agents et skills.
 /// </summary>
 internal sealed class LinuxSettingsView
 {
     public static readonly (string Key, string Label, string DefaultBinding)[] DefaultShortcuts =
     [
-        ("toggle_sidebar", "Toggle Project Sidebar", "Ctrl+B"),
-        ("new_terminal_tab", "New Terminal Tab", "Ctrl+T"),
-        ("new_chatable_tab", "New Chatable Tab", "Ctrl+Shift+T"),
-        ("standalone_terminal", "New Standalone Terminal Window", "Ctrl+Alt+N"),
-        ("split_right", "Split Terminal Right", "Ctrl+Shift+D"),
-        ("split_down", "Split Terminal Down", "Ctrl+Shift+E"),
-        ("open_settings", "Open Settings", "Ctrl+,"),
-        ("jump_agent_1_9", "Jump to Running Agent 1..9", "Ctrl+1..9"),
-        ("explorer_save", "Save File in Explorer", "Ctrl+S"),
-        ("explorer_find", "Find in File / Git Diff", "Ctrl+F")
+        ("open_cto", "Ouvrir CTO", "Ctrl+Shift+C"),
+        ("cto_dictation", "Dictée vocale CTO", "Ctrl+Shift+M"),
+        ("toggle_sidebar", "Afficher / masquer la barre latérale", "Ctrl+B"),
+        ("new_terminal_tab", "Nouvel onglet Terminal", "Ctrl+T"),
+        ("new_chatable_tab", "Nouvel onglet Chatable", "Ctrl+Shift+T"),
+        ("standalone_terminal", "Fenêtre terminal autonome", "Ctrl+Alt+N"),
+        ("split_right", "Diviser le terminal à droite", "Ctrl+Shift+D"),
+        ("split_down", "Diviser le terminal en bas", "Ctrl+Shift+E"),
+        ("open_settings", "Ouvrir les réglages", "Ctrl+,"),
+        ("jump_agent_1_9", "Aller à l’agent actif 1..9", "Ctrl+1..9"),
+        ("explorer_save", "Enregistrer dans l’explorateur", "Ctrl+S"),
+        ("explorer_find", "Rechercher dans le fichier / diff", "Ctrl+F")
     ];
+
+    private sealed record SettingsSection(string Id, string Title, string Keywords, Action Render);
 
     private readonly WorkspaceState state;
     private readonly WorkspaceStore store;
@@ -40,22 +46,23 @@ internal sealed class LinuxSettingsView
     private readonly SkillInstaller skillInstaller;
     private readonly nint parentWindow;
     private readonly Func<TerminalPalette> terminalPaletteProvider;
+    private readonly Func<CtoAgentCatalog> ctoCatalogProvider;
+    private readonly Func<LinuxCtoNotificationService> notificationServiceProvider;
     private readonly Action onAppearanceChanged;
     private readonly Action onConnectionsChanged;
+    private readonly Action onCtoSettingsChanged;
     private readonly Action onWorkspaceDirty;
 
-    private readonly nint[] tabButtons = new nint[4];
-    private readonly nint[] tabPages = new nint[4];
-
-    private readonly nint shortcutsBox;
-    private readonly nint personalizationBox;
-    private readonly nint connectionsBox;
-    private readonly nint agentsBox;
+    private readonly SettingsSection[] sections;
+    private readonly nint navListBox;
+    private readonly nint searchEntry;
+    private readonly nint detailContentBox;
 
     private LinuxNative.DrawCb? termPreviewDrawCb;
     private nint termPreviewCanvas;
     private IReadOnlyList<SkillInstallResult> cachedSkills = [];
-    private int activeTab;
+    private LinuxVoiceProbeResult? cachedVoiceProbe;
+    private string activeSectionId = "appearance";
 
     public nint RootWidget { get; }
 
@@ -65,8 +72,11 @@ internal sealed class LinuxSettingsView
         SkillInstaller skillInstaller,
         nint parentWindow,
         Func<TerminalPalette> terminalPaletteProvider,
+        Func<CtoAgentCatalog> ctoCatalogProvider,
+        Func<LinuxCtoNotificationService> notificationServiceProvider,
         Action onAppearanceChanged,
         Action onConnectionsChanged,
+        Action onCtoSettingsChanged,
         Action onWorkspaceDirty)
     {
         this.state = state;
@@ -74,162 +84,139 @@ internal sealed class LinuxSettingsView
         this.skillInstaller = skillInstaller;
         this.parentWindow = parentWindow;
         this.terminalPaletteProvider = terminalPaletteProvider;
+        this.ctoCatalogProvider = ctoCatalogProvider;
+        this.notificationServiceProvider = notificationServiceProvider;
         this.onAppearanceChanged = onAppearanceChanged;
         this.onConnectionsChanged = onConnectionsChanged;
+        this.onCtoSettingsChanged = onCtoSettingsChanged;
         this.onWorkspaceDirty = onWorkspaceDirty;
         worktrees = new Worktrees(state, store);
+
+        sections =
+        [
+            new("appearance", "Apparence et terminal", "apparence theme jour nuit systeme palette police scrollback projets worktrees", RenderAppearanceSection),
+            new("cto", "CTO", "cto orchestrateur workers dynamique modele effort agy claude codex opencode pi terra ecran peekaboo", RenderCtoSection),
+            new("notifications", "Notifications", "notifications cto alerte son arriere-plan worker erreur notify-send", RenderNotificationsSection),
+            new("mcp", "Serveurs MCP", "mcp serveurs cto workers agy claude codex opencode pi stdio http sse", RenderMcpSection),
+            new("voice", "Voix et dictée", "voix dictee micro microphone whisper faster-whisper pipewire pw-record arecord", RenderVoiceSection),
+            new("connections", "Connexions SSH", "ssh machines serveur distant cle hote port", RenderConnectionsSection),
+            new("shortcuts", "Raccourcis", "raccourcis clavier ctrl shortcut", RenderShortcutsSection),
+            new("agents", "Agents et skills", "agent browser mcp password skills codex claude agy opencode pi", () => _ = RefreshAndRenderAgentsSectionAsync(force: false))
+        ];
 
         RootWidget = GtkUi.Box(vertical: true, spacing: 0, cssClass: "tl-canvas");
         LinuxNative.tl_gtk_widget_set_expand(RootWidget, 1, 1);
 
-        var header = GtkUi.Box(vertical: false, spacing: 6, cssClass: "tl-toolbar");
-        LinuxNative.tl_gtk_box_append(header, GtkUi.Label("SETTINGS", cssClass: "tl-section-title"));
-        string[] names = ["Shortcuts", "Personalization", "Connections", "Agents"];
-        for (var i = 0; i < 4; i++)
-        {
-            var idx = i;
-            tabButtons[i] = GtkUi.Button(names[i], () => SelectTab(idx), cssClass: "tl-tab");
-            LinuxNative.tl_gtk_box_append(header, tabButtons[i]);
-        }
-        LinuxNative.tl_gtk_box_append(RootWidget, header);
+        var topBar = GtkUi.Box(vertical: false, spacing: 8, cssClass: "tl-toolbar");
+        LinuxNative.tl_gtk_box_append(topBar, GtkUi.Label("RÉGLAGES", cssClass: "tl-section-title"));
+        LinuxNative.tl_gtk_box_append(RootWidget, topBar);
 
-        var pagesHost = GtkUi.Box(vertical: true, spacing: 0);
-        LinuxNative.tl_gtk_widget_set_expand(pagesHost, 1, 1);
+        var bodyRow = GtkUi.Box(vertical: false, spacing: 0);
+        LinuxNative.tl_gtk_widget_set_expand(bodyRow, 1, 1);
 
-        shortcutsBox = GtkUi.Box(vertical: true, spacing: 8);
-        LinuxNative.tl_gtk_widget_set_margins(shortcutsBox, 16, 16, 20, 20);
-        tabPages[0] = GtkUi.Scrolled(shortcutsBox);
+        // Left navigation rail with live search filter
+        var navCol = GtkUi.Box(vertical: true, spacing: 8, cssClass: "tl-settings-nav");
+        LinuxNative.tl_gtk_widget_set_size_request(navCol, 210, -1);
+        LinuxNative.tl_gtk_widget_set_expand(navCol, 0, 1);
 
-        personalizationBox = GtkUi.Box(vertical: true, spacing: 12);
-        LinuxNative.tl_gtk_widget_set_margins(personalizationBox, 16, 16, 20, 20);
-        tabPages[1] = GtkUi.Scrolled(personalizationBox);
+        searchEntry = GtkUi.Entry("", "Rechercher…", onChanged: _ => RenderNavList());
+        LinuxNative.tl_gtk_box_append(navCol, searchEntry);
 
-        connectionsBox = GtkUi.Box(vertical: true, spacing: 10);
-        LinuxNative.tl_gtk_widget_set_margins(connectionsBox, 16, 16, 20, 20);
-        tabPages[2] = GtkUi.Scrolled(connectionsBox);
+        navListBox = GtkUi.Box(vertical: true, spacing: 3);
+        LinuxNative.tl_gtk_box_append(navCol, GtkUi.Scrolled(navListBox, hPolicy: 1, vPolicy: 0, hexpand: true, vexpand: true));
+        LinuxNative.tl_gtk_box_append(bodyRow, navCol);
 
-        agentsBox = GtkUi.Box(vertical: true, spacing: 10);
-        LinuxNative.tl_gtk_widget_set_margins(agentsBox, 16, 16, 20, 20);
-        tabPages[3] = GtkUi.Scrolled(agentsBox);
+        // Right detail pane
+        detailContentBox = GtkUi.Box(vertical: true, spacing: 12);
+        LinuxNative.tl_gtk_widget_set_margins(detailContentBox, 18, 24, 24, 24);
+        var detailScroll = GtkUi.Scrolled(detailContentBox);
+        LinuxNative.tl_gtk_box_append(bodyRow, detailScroll);
 
-        for (var i = 0; i < 4; i++)
-            LinuxNative.tl_gtk_box_append(pagesHost, tabPages[i]);
-        LinuxNative.tl_gtk_box_append(RootWidget, pagesHost);
+        LinuxNative.tl_gtk_box_append(RootWidget, bodyRow);
 
-        SelectTab(1); // Default to Personalization or keep 0/1
+        SelectSection("appearance");
     }
 
-    public void SelectTab(int index)
-    {
-        activeTab = Math.Clamp(index, 0, 3);
-        for (var i = 0; i < 4; i++)
-        {
-            LinuxNative.tl_gtk_widget_set_visible(tabPages[i], i == activeTab ? 1 : 0);
-            if (i == activeTab)
-                LinuxNative.tl_gtk_widget_add_css_class(tabButtons[i], "tl-tab-active");
-            else
-                LinuxNative.tl_gtk_widget_remove_css_class(tabButtons[i], "tl-tab-active");
-        }
+    public void SelectConnectionsTab() => SelectSection("connections");
+    public void SelectCtoTab() => SelectSection("cto");
 
-        switch (activeTab)
-        {
-            case 0: RenderShortcutsTab(); break;
-            case 1: RenderPersonalizationTab(); break;
-            case 2: RenderConnectionsTab(); break;
-            case 3: _ = RefreshAndRenderAgentsTabAsync(force: false); break;
-        }
+    public void SelectSection(string id)
+    {
+        if (sections.All(s => s.Id != id))
+            id = "appearance";
+        activeSectionId = id;
+        RenderNavList();
+        RenderActiveSection();
     }
 
-    public void RefreshCurrentTab() => SelectTab(activeTab);
+    public void RefreshCurrentTab() => RenderActiveSection();
 
-    // =========================================================================
-    // TAB 1: SHORTCUTS
-    // =========================================================================
-
-    private void RenderShortcutsTab()
+    private void RenderNavList()
     {
-        LinuxNative.tl_gtk_box_clear(shortcutsBox);
-        var hdr = GtkUi.Box(vertical: false, spacing: 8);
-        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Label("KEYBOARD SHORTCUTS", cssClass: "tl-section-title"));
-        var sp = GtkUi.Box(false);
-        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
-        LinuxNative.tl_gtk_box_append(hdr, sp);
-        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Button("Reset Defaults", () =>
-        {
-            state.Preferences.Shortcuts.Clear();
-            onWorkspaceDirty();
-            RenderShortcutsTab();
-        }, cssClass: "tl-btn-flat tl-small"));
-        LinuxNative.tl_gtk_box_append(shortcutsBox, hdr);
+        LinuxNative.tl_gtk_box_clear(navListBox);
+        var query = GtkUi.GetEntryText(searchEntry).Trim();
 
-        foreach (var (key, label, defBinding) in DefaultShortcuts)
-        {
-            var capturedKey = key;
-            var capturedLabel = label;
-            var current = state.Preferences.Shortcuts.TryGetValue(key, out var custom) && !string.IsNullOrWhiteSpace(custom)
-                ? custom
-                : defBinding;
+        var visible = sections
+            .Where(s => query.Length == 0 ||
+                        s.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                        s.Keywords.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
 
-            var row = GtkUi.Box(vertical: false, spacing: 10, cssClass: "tl-card");
-            var lbl = GtkUi.Label(label);
-            LinuxNative.tl_gtk_widget_set_expand(lbl, 1, 0);
-            LinuxNative.tl_gtk_box_append(row, lbl);
-            LinuxNative.tl_gtk_box_append(row, GtkUi.Label(current, cssClass: "tl-pill tl-mono"));
-            LinuxNative.tl_gtk_box_append(row, GtkUi.Button("Edit…", () =>
-            {
-                _ = Task.Run(async () =>
-                {
-                    var edited = await GtkUi.InvokeAsync(() =>
-                        GtkDialogs.PromptTextAsync(parentWindow, "Edit Shortcut",
-                            $"Binding for {capturedLabel}:", current, defBinding, "Save")).Unwrap();
-                    if (edited is not null)
-                    {
-                        GtkUi.Dispatch(() =>
-                        {
-                            if (string.IsNullOrWhiteSpace(edited) || edited.Trim() == defBinding)
-                                state.Preferences.Shortcuts.Remove(capturedKey);
-                            else
-                                state.Preferences.Shortcuts[capturedKey] = edited.Trim();
-                            onWorkspaceDirty();
-                            RenderShortcutsTab();
-                        });
-                    }
-                });
-            }, cssClass: "tl-btn-flat tl-small"));
-            LinuxNative.tl_gtk_box_append(shortcutsBox, row);
+        if (visible.Length > 0 && visible.All(s => s.Id != activeSectionId))
+        {
+            activeSectionId = visible[0].Id;
+            RenderActiveSection();
+        }
+
+        foreach (var sec in visible)
+        {
+            var captured = sec;
+            var css = sec.Id == activeSectionId
+                ? "tl-settings-nav-btn tl-settings-nav-active"
+                : "tl-settings-nav-btn";
+            var btn = GtkUi.LeftButton(sec.Title, () => SelectSection(captured.Id), cssClass: css);
+            LinuxNative.tl_gtk_box_append(navListBox, btn);
         }
     }
 
+    private void RenderActiveSection()
+    {
+        var current = sections.FirstOrDefault(s => s.Id == activeSectionId) ?? sections[0];
+        current.Render();
+    }
+
     // =========================================================================
-    // TAB 2: PERSONALIZATION
+    // 1. APPARENCE ET TERMINAL
     // =========================================================================
 
-    private void RenderPersonalizationTab()
+    private void RenderAppearanceSection()
     {
-        LinuxNative.tl_gtk_box_clear(personalizationBox);
+        LinuxNative.tl_gtk_box_clear(detailContentBox);
         var prefs = state.Preferences;
 
-        // 1. Interface Appearance (System / Day / Night)
-        LinuxNative.tl_gtk_box_append(personalizationBox, GtkUi.Label("INTERFACE APPEARANCE", cssClass: "tl-section-title"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label("APPARENCE", cssClass: "tl-section-title"));
         var modeRow = GtkUi.Box(vertical: false, spacing: 8, cssClass: "tl-card");
-        LinuxNative.tl_gtk_box_append(modeRow, GtkUi.Label("Theme mode :", cssClass: "tl-bold"));
-        foreach (var mode in new[] { InterfaceAppearanceMode.System, InterfaceAppearanceMode.Day, InterfaceAppearanceMode.Night })
+        LinuxNative.tl_gtk_box_append(modeRow, GtkUi.Label("Thème :", cssClass: "tl-bold"));
+        foreach (var (label, mode) in new[]
+        {
+            ("Système", InterfaceAppearanceMode.System),
+            ("Jour", InterfaceAppearanceMode.Day),
+            ("Nuit", InterfaceAppearanceMode.Night)
+        })
         {
             var captured = mode;
             var active = prefs.AppearanceMode == mode;
-            var btn = GtkUi.Button(mode.ToString(), () =>
+            LinuxNative.tl_gtk_box_append(modeRow, GtkUi.Button(label, () =>
             {
                 prefs.AppearanceMode = captured;
                 onWorkspaceDirty();
                 onAppearanceChanged();
-                RenderPersonalizationTab();
-            }, cssClass: active ? "tl-btn-selected" : "");
-            LinuxNative.tl_gtk_box_append(modeRow, btn);
+                RenderAppearanceSection();
+            }, cssClass: active ? "tl-btn-selected" : ""));
         }
-        LinuxNative.tl_gtk_box_append(personalizationBox, modeRow);
+        LinuxNative.tl_gtk_box_append(detailContentBox, modeRow);
 
-        // 2. Terminal Appearance Live Preview + 6 Themes + Custom Hex Colors + Font Size & Scrollback
-        LinuxNative.tl_gtk_box_append(personalizationBox, GtkUi.Label("TERMINAL APPEARANCE", cssClass: "tl-section-title"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label("TERMINAL", cssClass: "tl-section-title"));
         var termCard = GtkUi.Box(vertical: true, spacing: 10, cssClass: "tl-card");
 
         termPreviewDrawCb ??= GtkUi.Pin<LinuxNative.DrawCb>(DrawTerminalPreview);
@@ -251,7 +238,7 @@ internal sealed class LinuxSettingsView
                     prefs.CustomColors = new TerminalColors(0x101013, 0xFAFAF4, 0x3A2416);
                 onWorkspaceDirty();
                 onAppearanceChanged();
-                RenderPersonalizationTab();
+                RenderAppearanceSection();
             }, cssClass: isSel ? "tl-btn-selected" : ""));
         }
         LinuxNative.tl_gtk_box_append(termCard, themesRow);
@@ -267,13 +254,13 @@ internal sealed class LinuxSettingsView
             LinuxNative.tl_gtk_widget_set_size_request(fgEntry, 95, -1);
             LinuxNative.tl_gtk_widget_set_size_request(selEntry, 95, -1);
 
-            LinuxNative.tl_gtk_box_append(hexRow, GtkUi.Label("Background:", cssClass: "tl-small tl-muted"));
+            LinuxNative.tl_gtk_box_append(hexRow, GtkUi.Label("Fond :", cssClass: "tl-small tl-muted"));
             LinuxNative.tl_gtk_box_append(hexRow, bgEntry);
-            LinuxNative.tl_gtk_box_append(hexRow, GtkUi.Label("Text:", cssClass: "tl-small tl-muted"));
+            LinuxNative.tl_gtk_box_append(hexRow, GtkUi.Label("Texte :", cssClass: "tl-small tl-muted"));
             LinuxNative.tl_gtk_box_append(hexRow, fgEntry);
-            LinuxNative.tl_gtk_box_append(hexRow, GtkUi.Label("Selection:", cssClass: "tl-small tl-muted"));
+            LinuxNative.tl_gtk_box_append(hexRow, GtkUi.Label("Sélection :", cssClass: "tl-small tl-muted"));
             LinuxNative.tl_gtk_box_append(hexRow, selEntry);
-            LinuxNative.tl_gtk_box_append(hexRow, GtkUi.Button("Apply Hex", () =>
+            LinuxNative.tl_gtk_box_append(hexRow, GtkUi.Button("Appliquer", () =>
             {
                 var bg = TryParseHexRgb(GtkUi.GetEntryText(bgEntry)) ?? custom.Background;
                 var fg = TryParseHexRgb(GtkUi.GetEntryText(fgEntry)) ?? custom.Text;
@@ -286,10 +273,9 @@ internal sealed class LinuxSettingsView
             LinuxNative.tl_gtk_box_append(termCard, hexRow);
         }
 
-        // Font size & scrollback history
         var metricsRow = GtkUi.Box(vertical: false, spacing: 10);
         var fontLbl = GtkUi.Label($"{prefs.FontSize:F1} pt", cssClass: "tl-pill tl-mono");
-        LinuxNative.tl_gtk_box_append(metricsRow, GtkUi.Label("Font size :", cssClass: "tl-small tl-muted"));
+        LinuxNative.tl_gtk_box_append(metricsRow, GtkUi.Label("Police :", cssClass: "tl-small tl-muted"));
         LinuxNative.tl_gtk_box_append(metricsRow, GtkUi.Button("−", () =>
         {
             prefs.FontSize = Math.Clamp(prefs.FontSize - 0.5, 9.0, 32.0);
@@ -308,11 +294,11 @@ internal sealed class LinuxSettingsView
             LinuxNative.tl_gtk_widget_queue_draw(termPreviewCanvas);
         }, cssClass: "tl-btn-flat"));
 
-        var histEntry = GtkUi.Entry(prefs.History.ToString(CultureInfo.InvariantCulture), "2000", onActivate: () => { });
+        var histEntry = GtkUi.Entry(prefs.History.ToString(CultureInfo.InvariantCulture), "2000");
         LinuxNative.tl_gtk_widget_set_size_request(histEntry, 90, -1);
-        LinuxNative.tl_gtk_box_append(metricsRow, GtkUi.Label("Scrollback lines :", cssClass: "tl-small tl-muted"));
+        LinuxNative.tl_gtk_box_append(metricsRow, GtkUi.Label("Historique :", cssClass: "tl-small tl-muted"));
         LinuxNative.tl_gtk_box_append(metricsRow, histEntry);
-        LinuxNative.tl_gtk_box_append(metricsRow, GtkUi.Button("Save", () =>
+        LinuxNative.tl_gtk_box_append(metricsRow, GtkUi.Button("Enregistrer", () =>
         {
             if (int.TryParse(GtkUi.GetEntryText(histEntry), out var h))
             {
@@ -321,20 +307,19 @@ internal sealed class LinuxSettingsView
             }
         }, cssClass: "tl-btn-flat tl-small"));
         LinuxNative.tl_gtk_box_append(termCard, metricsRow);
-        LinuxNative.tl_gtk_box_append(personalizationBox, termCard);
+        LinuxNative.tl_gtk_box_append(detailContentBox, termCard);
 
-        // 3. Default Projects Folder
-        LinuxNative.tl_gtk_box_append(personalizationBox, GtkUi.Label("DEFAULT PROJECTS FOLDER", cssClass: "tl-section-title"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label("DOSSIER PROJETS PAR DÉFAUT", cssClass: "tl-section-title"));
         var projDirCard = GtkUi.Box(vertical: false, spacing: 8, cssClass: "tl-card");
         var projEntry = GtkUi.Entry(prefs.ProjectsRoot, "~/Projects");
         LinuxNative.tl_gtk_widget_set_expand(projEntry, 1, 0);
         LinuxNative.tl_gtk_box_append(projDirCard, projEntry);
-        LinuxNative.tl_gtk_box_append(projDirCard, GtkUi.Button("Browse…", () =>
+        LinuxNative.tl_gtk_box_append(projDirCard, GtkUi.Button("Parcourir…", () =>
         {
             _ = Task.Run(async () =>
             {
                 var chosen = await GtkUi.InvokeAsync(() =>
-                    GtkDialogs.PickFolderAsync(parentWindow, "Select Projects Folder",
+                    GtkDialogs.PickFolderAsync(parentWindow, "Dossier projets par défaut",
                         new ExecutionLocation(HostKind.Local, prefs.ProjectsRoot), state.Connections)).Unwrap();
                 if (!string.IsNullOrWhiteSpace(chosen))
                 {
@@ -347,7 +332,7 @@ internal sealed class LinuxSettingsView
                 }
             });
         }));
-        LinuxNative.tl_gtk_box_append(projDirCard, GtkUi.Button("Save", () =>
+        LinuxNative.tl_gtk_box_append(projDirCard, GtkUi.Button("Enregistrer", () =>
         {
             var raw = GtkUi.GetEntryText(projEntry).Trim();
             if (!string.IsNullOrEmpty(raw))
@@ -356,17 +341,11 @@ internal sealed class LinuxSettingsView
                 onWorkspaceDirty();
             }
         }, cssClass: "tl-btn-primary"));
-        LinuxNative.tl_gtk_box_append(personalizationBox, projDirCard);
+        LinuxNative.tl_gtk_box_append(detailContentBox, projDirCard);
 
-        // 4. Archived Git Worktrees
-        LinuxNative.tl_gtk_box_append(personalizationBox, GtkUi.Label($"ARCHIVED GIT WORKTREES ({state.Archives.Count})", cssClass: "tl-section-title"));
-        if (state.Archives.Count == 0)
+        if (state.Archives.Count > 0)
         {
-            LinuxNative.tl_gtk_box_append(personalizationBox,
-                GtkUi.Label("Closed isolated worktree sessions are safely archived here until you delete them.", cssClass: "tl-muted tl-small"));
-        }
-        else
-        {
+            LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label($"WORKTREES ARCHIVÉS ({state.Archives.Count})", cssClass: "tl-section-title"));
             foreach (var arch in state.Archives.ToArray())
             {
                 var captured = arch;
@@ -375,31 +354,430 @@ internal sealed class LinuxSettingsView
                 var infoCol = GtkUi.Box(vertical: true, spacing: 2);
                 LinuxNative.tl_gtk_widget_set_expand(infoCol, 1, 0);
                 LinuxNative.tl_gtk_box_append(infoCol, GtkUi.Label($"{arch.ProjectName} · {arch.Worktree.Branch}", cssClass: "tl-bold"));
-                var metaLbl = GtkUi.Label(loc.Directory, cssClass: "tl-mono tl-small tl-muted", ellipsize: true);
-                LinuxNative.tl_gtk_box_append(infoCol, metaLbl);
+                LinuxNative.tl_gtk_box_append(infoCol, GtkUi.Label(loc.Directory, cssClass: "tl-mono tl-small tl-muted", ellipsize: true));
                 LinuxNative.tl_gtk_box_append(aCard, infoCol);
 
-                var statusBadge = GtkUi.Label("Checking…", cssClass: "tl-pill tl-mono tl-small");
+                var statusBadge = GtkUi.Label("…", cssClass: "tl-pill tl-mono tl-small");
                 LinuxNative.tl_gtk_box_append(aCard, statusBadge);
-
                 _ = Task.Run(async () =>
                 {
                     var dirty = await worktrees.IsDirty(captured);
                     var bytes = await worktrees.Size(captured);
-                    var mb = $"{bytes / (1024.0 * 1024.0):F1} MB";
+                    var mb = $"{bytes / (1024.0 * 1024.0):F1} Mo";
                     GtkUi.Dispatch(() =>
-                        LinuxNative.tl_gtk_label_set_text(statusBadge, dirty ? $"{mb} · Dirty" : $"{mb} · Clean"));
+                        LinuxNative.tl_gtk_label_set_text(statusBadge, dirty ? $"{mb} · Modifié" : $"{mb} · Propre"));
                 });
 
                 if (loc.Kind == HostKind.Local)
-                {
-                    LinuxNative.tl_gtk_box_append(aCard, GtkUi.Button("Open", () => GtkUi.OpenInFileManager(loc.Directory), cssClass: "tl-btn-flat tl-small"));
-                }
-                LinuxNative.tl_gtk_box_append(aCard, GtkUi.Button("Delete", () => _ = DeleteArchivedWorktreeAsync(captured), cssClass: "tl-btn-danger tl-small"));
-                LinuxNative.tl_gtk_box_append(personalizationBox, aCard);
+                    LinuxNative.tl_gtk_box_append(aCard, GtkUi.Button("Ouvrir", () => GtkUi.OpenInFileManager(loc.Directory), cssClass: "tl-btn-flat tl-small"));
+                LinuxNative.tl_gtk_box_append(aCard, GtkUi.Button("Supprimer", () => _ = DeleteArchivedWorktreeAsync(captured), cssClass: "tl-btn-danger tl-small"));
+                LinuxNative.tl_gtk_box_append(detailContentBox, aCard);
             }
         }
     }
+
+    // =========================================================================
+    // 2. CTO (Orchestrateur, Mode dynamique workers 3 niveaux, Écran)
+    // =========================================================================
+
+    private void RenderCtoSection()
+    {
+        LinuxNative.tl_gtk_box_clear(detailContentBox);
+        var catalog = ctoCatalogProvider();
+        _ = catalog.RefreshAsync(state.Cto.OrchestratorLocation, state.Connections);
+
+        var hdr = GtkUi.Box(vertical: false, spacing: 8);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Label("CONFIGURATION CTO", cssClass: "tl-section-title"));
+        var sp = GtkUi.Box(false);
+        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
+        LinuxNative.tl_gtk_box_append(hdr, sp);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Button("↻ Actualiser les modèles", () =>
+        {
+            _ = catalog.RefreshAsync(state.Cto.OrchestratorLocation, state.Connections)
+                .ContinueWith(_ => GtkUi.Dispatch(() => { if (activeSectionId == "cto") RenderCtoSection(); }));
+        }, cssClass: "tl-btn-flat tl-small"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, hdr);
+
+        var card = GtkUi.Box(vertical: true, spacing: 8, cssClass: "tl-card");
+        var ctoSettings = new LinuxCtoSettingsView(state.Cto, catalog, () =>
+        {
+            onCtoSettingsChanged();
+            onWorkspaceDirty();
+        });
+        LinuxNative.tl_gtk_box_append(card, ctoSettings.RootWidget);
+        LinuxNative.tl_gtk_box_append(detailContentBox, card);
+    }
+
+    // =========================================================================
+    // 3. NOTIFICATIONS CTO CONFIGURABLES
+    // =========================================================================
+
+    private void RenderNotificationsSection()
+    {
+        LinuxNative.tl_gtk_box_clear(detailContentBox);
+        var prefs = state.Cto.Notifications;
+
+        var hdr = GtkUi.Box(vertical: false, spacing: 8);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Label("NOTIFICATIONS CTO", cssClass: "tl-section-title"));
+        var sp = GtkUi.Box(false);
+        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
+        LinuxNative.tl_gtk_box_append(hdr, sp);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Button("Tester", () =>
+        {
+            if (!notificationServiceProvider().SendTestNotification(prefs.PlaySound))
+                GtkDialogs.ShowInfo(parentWindow, "Notifications Linux", "`notify-send` est introuvable (paquet `libnotify-bin` ou `libnotify`).");
+        }, cssClass: "tl-btn-flat tl-small"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, hdr);
+
+        var primaryCard = GtkUi.Box(vertical: true, spacing: 8, cssClass: "tl-card");
+        LinuxNative.tl_gtk_box_append(primaryCard, GtkUi.Check("Activer les notifications CTO", prefs.IsEnabled, val =>
+        {
+            prefs.IsEnabled = val;
+            onWorkspaceDirty();
+            RenderNotificationsSection();
+        }));
+        if (!LinuxCtoNotificationService.IsNotifySendAvailable)
+        {
+            LinuxNative.tl_gtk_box_append(primaryCard, GtkUi.Label(
+                "`notify-send` non détecté (installer `libnotify-bin`).",
+                cssClass: "tl-attention tl-small"));
+        }
+        LinuxNative.tl_gtk_box_append(detailContentBox, primaryCard);
+
+        LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label("ÉVÉNEMENTS", cssClass: "tl-section-title"));
+        var eventsCard = GtkUi.Box(vertical: true, spacing: 6, cssClass: "tl-card");
+        var msgChk = GtkUi.Check("Nouveau message CTO", prefs.NotifyOnCtoMessage, v => { prefs.NotifyOnCtoMessage = v; onWorkspaceDirty(); });
+        var okChk = GtkUi.Check("Fin d’un agent worker", prefs.NotifyOnWorkerSuccess, v => { prefs.NotifyOnWorkerSuccess = v; onWorkspaceDirty(); });
+        var errChk = GtkUi.Check("Erreur d’un agent worker", prefs.NotifyOnWorkerError, v => { prefs.NotifyOnWorkerError = v; onWorkspaceDirty(); });
+        LinuxNative.tl_gtk_widget_set_sensitive(msgChk, prefs.IsEnabled ? 1 : 0);
+        LinuxNative.tl_gtk_widget_set_sensitive(okChk, prefs.IsEnabled ? 1 : 0);
+        LinuxNative.tl_gtk_widget_set_sensitive(errChk, prefs.IsEnabled ? 1 : 0);
+        LinuxNative.tl_gtk_box_append(eventsCard, msgChk);
+        LinuxNative.tl_gtk_box_append(eventsCard, okChk);
+        LinuxNative.tl_gtk_box_append(eventsCard, errChk);
+        LinuxNative.tl_gtk_box_append(detailContentBox, eventsCard);
+
+        LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label("COMPORTEMENT", cssClass: "tl-section-title"));
+        var behavCard = GtkUi.Box(vertical: true, spacing: 6, cssClass: "tl-card");
+        var soundChk = GtkUi.Check("Son de notification", prefs.PlaySound, v => { prefs.PlaySound = v; onWorkspaceDirty(); });
+        var bgChk = GtkUi.Check("Uniquement quand Termiable est en arrière-plan", prefs.OnlyWhenInBackground, v => { prefs.OnlyWhenInBackground = v; onWorkspaceDirty(); });
+        LinuxNative.tl_gtk_widget_set_sensitive(soundChk, prefs.IsEnabled ? 1 : 0);
+        LinuxNative.tl_gtk_widget_set_sensitive(bgChk, prefs.IsEnabled ? 1 : 0);
+        LinuxNative.tl_gtk_box_append(behavCard, soundChk);
+        LinuxNative.tl_gtk_box_append(behavCard, bgChk);
+        LinuxNative.tl_gtk_box_append(detailContentBox, behavCard);
+    }
+
+    // =========================================================================
+    // 4. SERVEURS MCP (Branchés au CTO et aux Workers — lecture seule sans secrets)
+    // =========================================================================
+
+    private void RenderMcpSection()
+    {
+        LinuxNative.tl_gtk_box_clear(detailContentBox);
+
+        var ctx = McpInspectionContext.FromCtoState(state.Cto.AgentKind, state.Cto.WorkerSettings);
+        var snap = McpServerInspector.Inspect(context: ctx);
+
+        var ctoHdr = GtkUi.Box(vertical: false, spacing: 8);
+        LinuxNative.tl_gtk_box_append(ctoHdr, GtkUi.Label($"CTO · {ctx.CtoRuntime.DisplayTitle().ToUpperInvariant()}", cssClass: "tl-section-title"));
+        var sp = GtkUi.Box(false);
+        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
+        LinuxNative.tl_gtk_box_append(ctoHdr, sp);
+        LinuxNative.tl_gtk_box_append(ctoHdr, GtkUi.Button("↻ Actualiser", RenderMcpSection, cssClass: "tl-btn-flat tl-small"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, ctoHdr);
+
+        AppendMcpGroupCard(snap.CtoServers, showRuntime: false, emptyLabel: $"Aucun serveur MCP pour {ctx.CtoRuntime.DisplayTitle()}");
+
+        LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label($"WORKERS · {ctx.WorkersMode.Summary.ToUpperInvariant()}", cssClass: "tl-section-title"));
+        AppendMcpGroupCard(snap.WorkerServers, showRuntime: ctx.WorkerRuntimes.Count > 1, emptyLabel: "Aucun serveur MCP pour les Workers");
+    }
+
+    private void AppendMcpGroupCard(IReadOnlyList<McpServerEntry> entries, bool showRuntime, string emptyLabel)
+    {
+        var card = GtkUi.Box(vertical: true, spacing: 8, cssClass: "tl-card");
+        if (entries.Count == 0)
+        {
+            LinuxNative.tl_gtk_box_append(card, GtkUi.Label(emptyLabel, cssClass: "tl-muted tl-small"));
+            LinuxNative.tl_gtk_box_append(detailContentBox, card);
+            return;
+        }
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (i > 0) LinuxNative.tl_gtk_box_append(card, GtkUi.Divider());
+            var entry = entries[i];
+            var row = GtkUi.Box(vertical: false, spacing: 10);
+
+            var left = GtkUi.Box(vertical: true, spacing: 2);
+            LinuxNative.tl_gtk_widget_set_expand(left, 1, 0);
+
+            var titleRow = GtkUi.Box(vertical: false, spacing: 6);
+            LinuxNative.tl_gtk_box_append(titleRow, GtkUi.Label(entry.Name, cssClass: "tl-bold"));
+            if (showRuntime)
+                LinuxNative.tl_gtk_box_append(titleRow, GtkUi.Label(entry.Runtime.DisplayTitle(), cssClass: "tl-pill tl-mono"));
+            LinuxNative.tl_gtk_box_append(titleRow, GtkUi.Label(entry.Transport.ToLabel(), cssClass: "tl-pill tl-mono"));
+            LinuxNative.tl_gtk_box_append(left, titleRow);
+
+            LinuxNative.tl_gtk_box_append(left, GtkUi.Label($"{entry.TargetSummary} · {entry.SourcePath}", cssClass: "tl-mono tl-small tl-muted", ellipsize: true));
+            LinuxNative.tl_gtk_box_append(row, left);
+
+            var statusLbl = GtkUi.Label(entry.IsEnabled ? "● Actif" : "○ Désactivé",
+                cssClass: entry.IsEnabled ? "tl-mcp-dot-on tl-small" : "tl-mcp-dot-off tl-small");
+            LinuxNative.tl_gtk_box_append(row, statusLbl);
+            LinuxNative.tl_gtk_box_append(card, row);
+        }
+
+        LinuxNative.tl_gtk_box_append(detailContentBox, card);
+    }
+
+    // =========================================================================
+    // 5. VOIX ET DICTÉE LINUX
+    // =========================================================================
+
+    private void RenderVoiceSection()
+    {
+        LinuxNative.tl_gtk_box_clear(detailContentBox);
+
+        var hdr = GtkUi.Box(vertical: false, spacing: 8);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Label("DICTÉE VOCALE LINUX", cssClass: "tl-section-title"));
+        var sp = GtkUi.Box(false);
+        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
+        LinuxNative.tl_gtk_box_append(hdr, sp);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Button("↻ Vérifier", () =>
+        {
+            cachedVoiceProbe = null;
+            RenderVoiceSection();
+        }, cssClass: "tl-btn-flat tl-small"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, hdr);
+
+        var card = GtkUi.Box(vertical: true, spacing: 8, cssClass: "tl-card");
+        if (cachedVoiceProbe is null)
+        {
+            LinuxNative.tl_gtk_box_append(card, GtkUi.Label("Vérification des outils audio et STT…", cssClass: "tl-muted tl-small"));
+            LinuxNative.tl_gtk_box_append(detailContentBox, card);
+            _ = Task.Run(async () =>
+            {
+                var probe = await LinuxDictationService.ProbeAsync().ConfigureAwait(false);
+                GtkUi.Dispatch(() =>
+                {
+                    cachedVoiceProbe = probe;
+                    if (activeSectionId == "voice")
+                        RenderVoiceSection();
+                });
+            });
+            return;
+        }
+
+        var p = cachedVoiceProbe;
+        LinuxNative.tl_gtk_box_append(card, GtkUi.Label(
+            p.Ready ? "● Prêt" : "○ Configuration requise",
+            cssClass: p.Ready ? "tl-add tl-bold" : "tl-attention tl-bold"));
+        LinuxNative.tl_gtk_box_append(card, GtkUi.Label(p.Summary, cssClass: "tl-small", wrap: true));
+
+        void MetaRow(string k, string? v)
+        {
+            var r = GtkUi.Box(vertical: false, spacing: 8);
+            var kl = GtkUi.Label(k, cssClass: "tl-small tl-muted");
+            LinuxNative.tl_gtk_widget_set_size_request(kl, 120, -1);
+            LinuxNative.tl_gtk_box_append(r, kl);
+            LinuxNative.tl_gtk_box_append(r, GtkUi.Label(string.IsNullOrWhiteSpace(v) ? "Non détecté" : v, cssClass: "tl-mono tl-small", selectable: true));
+            LinuxNative.tl_gtk_box_append(card, r);
+        }
+
+        MetaRow("Capture audio", p.RecorderTool);
+        MetaRow("Moteur STT", p.SttBackend);
+        MetaRow("Modèle", p.ModelName);
+        MetaRow("Raccourci CTO", "Ctrl+Shift+M");
+
+        if (!p.Ready && LinuxDictationService.ResolveSetupScript() is { } setupScript)
+        {
+            LinuxNative.tl_gtk_box_append(card, GtkUi.Divider());
+            var cmd = $"bash \"{setupScript}\"";
+            var cmdRow = GtkUi.Box(vertical: false, spacing: 8);
+            var cmdLbl = GtkUi.Label(cmd, cssClass: "tl-mono tl-small tl-muted", selectable: true, ellipsize: true);
+            LinuxNative.tl_gtk_widget_set_expand(cmdLbl, 1, 0);
+            LinuxNative.tl_gtk_box_append(cmdRow, cmdLbl);
+            LinuxNative.tl_gtk_box_append(cmdRow, GtkUi.Button("Copier", () => LinuxNative.tl_gtk_clipboard_set_text(cmd), cssClass: "tl-btn-flat tl-small"));
+            LinuxNative.tl_gtk_box_append(card, cmdRow);
+        }
+
+        LinuxNative.tl_gtk_box_append(detailContentBox, card);
+    }
+
+    // =========================================================================
+    // 6. CONNEXIONS SSH
+    // =========================================================================
+
+    private void RenderConnectionsSection()
+    {
+        LinuxNative.tl_gtk_box_clear(detailContentBox);
+
+        var hdr = GtkUi.Box(vertical: false, spacing: 8);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Label($"MACHINES SSH ({state.Connections.Count})", cssClass: "tl-section-title"));
+        var sp = GtkUi.Box(false);
+        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
+        LinuxNative.tl_gtk_box_append(hdr, sp);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Button("+ Ajouter SSH", () => ShowConnectionEditorModal(null), cssClass: "tl-btn-primary tl-small"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, hdr);
+
+        if (state.Connections.Count == 0)
+        {
+            LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label("Aucune machine SSH configurée.", cssClass: "tl-muted tl-small"));
+            return;
+        }
+
+        for (var i = 0; i < state.Connections.Count; i++)
+        {
+            var conn = state.Connections[i];
+            var captured = conn;
+            var card = GtkUi.Box(vertical: false, spacing: 10, cssClass: "tl-card");
+
+            LinuxNative.tl_gtk_box_append(card, GtkUi.Label($"[{WorkspaceTheme.Monogram(conn.Name)}]",
+                cssClass: $"tl-mono tl-machine-accent-{i % WorkspaceTheme.MachineAccents.Length}"));
+
+            var info = GtkUi.Box(vertical: true, spacing: 2);
+            LinuxNative.tl_gtk_widget_set_expand(info, 1, 0);
+            var targetSpec = string.IsNullOrEmpty(conn.User) ? $"{conn.Host}:{conn.Port}" : $"{conn.User}@{conn.Host}:{conn.Port}";
+            LinuxNative.tl_gtk_box_append(info, GtkUi.Label($"{conn.Name} · {targetSpec}", cssClass: "tl-bold"));
+            var sub = conn.ProjectsRoot + (string.IsNullOrEmpty(conn.IdentityFile) ? "" : $" · {conn.IdentityFile}");
+            LinuxNative.tl_gtk_box_append(info, GtkUi.Label(sub, cssClass: "tl-mono tl-small tl-muted", ellipsize: true));
+            LinuxNative.tl_gtk_box_append(card, info);
+
+            LinuxNative.tl_gtk_box_append(card, GtkUi.Button("Tester", () => _ = TestSshConnectionAsync(captured), cssClass: "tl-btn-flat tl-small"));
+            LinuxNative.tl_gtk_box_append(card, GtkUi.Button("Modifier…", () => ShowConnectionEditorModal(captured), cssClass: "tl-btn-flat tl-small"));
+            LinuxNative.tl_gtk_box_append(card, GtkUi.Button("Retirer…", () => _ = RemoveConnectionInteractiveAsync(captured), cssClass: "tl-btn-danger tl-small"));
+            LinuxNative.tl_gtk_box_append(detailContentBox, card);
+        }
+    }
+
+    // =========================================================================
+    // 7. RACCOURCIS CLAVIER
+    // =========================================================================
+
+    private void RenderShortcutsSection()
+    {
+        LinuxNative.tl_gtk_box_clear(detailContentBox);
+
+        var hdr = GtkUi.Box(vertical: false, spacing: 8);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Label("RACCOURCIS CLAVIER", cssClass: "tl-section-title"));
+        var sp = GtkUi.Box(false);
+        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
+        LinuxNative.tl_gtk_box_append(hdr, sp);
+        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Button("Réinitialiser", () =>
+        {
+            state.Preferences.Shortcuts.Clear();
+            onWorkspaceDirty();
+            RenderShortcutsSection();
+        }, cssClass: "tl-btn-flat tl-small"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, hdr);
+
+        var card = GtkUi.Box(vertical: true, spacing: 6, cssClass: "tl-card");
+        for (var i = 0; i < DefaultShortcuts.Length; i++)
+        {
+            if (i > 0) LinuxNative.tl_gtk_box_append(card, GtkUi.Divider());
+            var (key, label, defBinding) = DefaultShortcuts[i];
+            var capturedKey = key;
+            var capturedLabel = label;
+            var current = state.Preferences.Shortcuts.TryGetValue(key, out var custom) && !string.IsNullOrWhiteSpace(custom)
+                ? custom
+                : defBinding;
+
+            var row = GtkUi.Box(vertical: false, spacing: 10);
+            var lbl = GtkUi.Label(label);
+            LinuxNative.tl_gtk_widget_set_expand(lbl, 1, 0);
+            LinuxNative.tl_gtk_box_append(row, lbl);
+            LinuxNative.tl_gtk_box_append(row, GtkUi.Label(current, cssClass: "tl-pill tl-mono"));
+            LinuxNative.tl_gtk_box_append(row, GtkUi.Button("Modifier…", () =>
+            {
+                _ = Task.Run(async () =>
+                {
+                    var edited = await GtkUi.InvokeAsync(() =>
+                        GtkDialogs.PromptTextAsync(parentWindow, "Modifier le raccourci",
+                            $"Combinaison pour {capturedLabel} :", current, defBinding, "Enregistrer")).Unwrap();
+                    if (edited is not null)
+                    {
+                        GtkUi.Dispatch(() =>
+                        {
+                            if (string.IsNullOrWhiteSpace(edited) || edited.Trim() == defBinding)
+                                state.Preferences.Shortcuts.Remove(capturedKey);
+                            else
+                                state.Preferences.Shortcuts[capturedKey] = edited.Trim();
+                            onWorkspaceDirty();
+                            RenderShortcutsSection();
+                        });
+                    }
+                });
+            }, cssClass: "tl-btn-flat tl-small"));
+            LinuxNative.tl_gtk_box_append(card, row);
+        }
+        LinuxNative.tl_gtk_box_append(detailContentBox, card);
+    }
+
+    // =========================================================================
+    // 8. AGENTS ET SKILLS
+    // =========================================================================
+
+    private async Task RefreshAndRenderAgentsSectionAsync(bool force)
+    {
+        var results = await skillInstaller.EnrollAsync(ExecutionLocation.Home, force: force);
+        GtkUi.Dispatch(() =>
+        {
+            cachedSkills = results;
+            if (activeSectionId == "agents")
+                RenderAgentsSection();
+        });
+    }
+
+    private void RenderAgentsSection()
+    {
+        LinuxNative.tl_gtk_box_clear(detailContentBox);
+
+        LinuxNative.tl_gtk_box_append(detailContentBox, GtkUi.Label("NAVIGATEUR AGENT (MCP)", cssClass: "tl-section-title"));
+        var browserCard = GtkUi.Box(vertical: true, spacing: 6, cssClass: "tl-card");
+        LinuxNative.tl_gtk_box_append(browserCard, GtkUi.Check(
+            "Activer mimpli_browser MCP pour les terminaux locaux",
+            state.Preferences.AgentBrowser,
+            enabled =>
+            {
+                state.Preferences.AgentBrowser = enabled;
+                onWorkspaceDirty();
+            }));
+
+        var pfaActive = PasswordBrokerClient.IsAvailable();
+        LinuxNative.tl_gtk_box_append(browserCard, GtkUi.Label(
+            pfaActive ? "🔑 Password for Agents : connecté" : "🔑 Password for Agents : non détecté",
+            cssClass: pfaActive ? "tl-add tl-small" : "tl-muted tl-small"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, browserCard);
+
+        var skillsHdr = GtkUi.Box(vertical: false, spacing: 8);
+        LinuxNative.tl_gtk_box_append(skillsHdr, GtkUi.Label("SKILLS INSTALLÉS", cssClass: "tl-section-title"));
+        var sp = GtkUi.Box(false);
+        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
+        LinuxNative.tl_gtk_box_append(skillsHdr, sp);
+        LinuxNative.tl_gtk_box_append(skillsHdr, GtkUi.Button("↻ Réinstaller",
+            () => _ = RefreshAndRenderAgentsSectionAsync(force: true), cssClass: "tl-btn-flat tl-small"));
+        LinuxNative.tl_gtk_box_append(detailContentBox, skillsHdr);
+
+        var skillsCard = GtkUi.Box(vertical: true, spacing: 6, cssClass: "tl-card");
+        for (var i = 0; i < cachedSkills.Count; i++)
+        {
+            if (i > 0) LinuxNative.tl_gtk_box_append(skillsCard, GtkUi.Divider());
+            var item = cachedSkills[i];
+            var row = GtkUi.Box(vertical: false, spacing: 8);
+            LinuxNative.tl_gtk_box_append(row, GtkUi.Label(item.Agent.ToUpperInvariant(), cssClass: "tl-bold"));
+            LinuxNative.tl_gtk_box_append(row, GtkUi.Label(item.State, cssClass: "tl-pill tl-mono tl-small"));
+            var pathLbl = GtkUi.Label(item.Path, cssClass: "tl-mono tl-small tl-muted", ellipsize: true);
+            LinuxNative.tl_gtk_widget_set_expand(pathLbl, 1, 0);
+            LinuxNative.tl_gtk_box_append(row, pathLbl);
+            LinuxNative.tl_gtk_box_append(skillsCard, row);
+        }
+        LinuxNative.tl_gtk_box_append(detailContentBox, skillsCard);
+    }
+
+    // =========================================================================
+    // SHARED HELPERS & SSH EDITOR MODAL
+    // =========================================================================
 
     private void DrawTerminalPreview(nint userData, nint cr, int width, int height)
     {
@@ -430,9 +808,9 @@ internal sealed class LinuxSettingsView
     {
         var ok = await GtkDialogs.ConfirmAsync(
             parentWindow,
-            "Delete Archived Worktree",
-            $"Permanently remove worktree '{archive.Worktree.Branch}' for {archive.ProjectName}?",
-            confirmLabel: "Delete Worktree",
+            "Supprimer le worktree archivé",
+            $"Supprimer définitivement le worktree « {archive.Worktree.Branch} » ({archive.ProjectName}) ?",
+            confirmLabel: "Supprimer",
             destructive: true);
         if (!ok) return;
 
@@ -442,59 +820,11 @@ internal sealed class LinuxSettingsView
             await worktrees.Remove(moved);
             state.Archives.RemoveAll(a => a.Id == archive.Id);
             onWorkspaceDirty();
-            GtkUi.Dispatch(RenderPersonalizationTab);
+            GtkUi.Dispatch(RenderAppearanceSection);
         }
         catch (Exception ex)
         {
-            GtkDialogs.ShowInfo(parentWindow, "Worktree Removal Failed", ex.Message);
-        }
-    }
-
-    // =========================================================================
-    // TAB 3: CONNECTIONS (SSH Add / Edit / Test / Remove)
-    // =========================================================================
-
-    private void RenderConnectionsTab()
-    {
-        LinuxNative.tl_gtk_box_clear(connectionsBox);
-
-        var hdr = GtkUi.Box(vertical: false, spacing: 8);
-        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Label($"SSH MACHINES ({state.Connections.Count})", cssClass: "tl-section-title"));
-        var sp = GtkUi.Box(false);
-        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
-        LinuxNative.tl_gtk_box_append(hdr, sp);
-        LinuxNative.tl_gtk_box_append(hdr, GtkUi.Button("+ Add SSH Connection", () => ShowConnectionEditorModal(null), cssClass: "tl-btn-primary"));
-        LinuxNative.tl_gtk_box_append(connectionsBox, hdr);
-
-        if (state.Connections.Count == 0)
-        {
-            LinuxNative.tl_gtk_box_append(connectionsBox, GtkUi.Label(
-                "Add remote Linux or macOS servers over SSH to get persistent tmux terminals, remote File Explorer, Git Diff, and Chatable in the left machine rail.",
-                cssClass: "tl-muted", wrap: true));
-            return;
-        }
-
-        for (var i = 0; i < state.Connections.Count; i++)
-        {
-            var conn = state.Connections[i];
-            var captured = conn;
-            var card = GtkUi.Box(vertical: false, spacing: 10, cssClass: "tl-card");
-
-            var mono = GtkUi.Label($"[{WorkspaceTheme.Monogram(conn.Name)}]", cssClass: $"tl-mono tl-machine-accent-{i % WorkspaceTheme.MachineAccents.Length}");
-            LinuxNative.tl_gtk_box_append(card, mono);
-
-            var info = GtkUi.Box(vertical: true, spacing: 2);
-            LinuxNative.tl_gtk_widget_set_expand(info, 1, 0);
-            var targetSpec = string.IsNullOrEmpty(conn.User) ? $"{conn.Host}:{conn.Port}" : $"{conn.User}@{conn.Host}:{conn.Port}";
-            LinuxNative.tl_gtk_box_append(info, GtkUi.Label($"{conn.Name}  ·  {targetSpec}", cssClass: "tl-bold"));
-            var sub = $"Projects: {conn.ProjectsRoot}" + (string.IsNullOrEmpty(conn.IdentityFile) ? "" : $"  ·  Key: {conn.IdentityFile}");
-            LinuxNative.tl_gtk_box_append(info, GtkUi.Label(sub, cssClass: "tl-mono tl-small tl-muted", ellipsize: true));
-            LinuxNative.tl_gtk_box_append(card, info);
-
-            LinuxNative.tl_gtk_box_append(card, GtkUi.Button("Test", () => _ = TestSshConnectionAsync(captured), cssClass: "tl-btn-flat tl-small"));
-            LinuxNative.tl_gtk_box_append(card, GtkUi.Button("Edit…", () => ShowConnectionEditorModal(captured), cssClass: "tl-btn-flat tl-small"));
-            LinuxNative.tl_gtk_box_append(card, GtkUi.Button("Remove…", () => _ = RemoveConnectionInteractiveAsync(captured), cssClass: "tl-btn-danger tl-small"));
-            LinuxNative.tl_gtk_box_append(connectionsBox, card);
+            GtkDialogs.ShowInfo(parentWindow, "Suppression impossible", ex.Message);
         }
     }
 
@@ -502,17 +832,17 @@ internal sealed class LinuxSettingsView
     {
         nint dlg = 0;
         var onClose = GtkUi.Pin<LinuxNative.BoolCb>(_ => { if (dlg != 0) LinuxNative.tl_gtk_window_destroy(dlg); dlg = 0; return 1; });
-        dlg = LinuxNative.tl_gtk_dialog_new(parentWindow, existing is null ? "Add SSH Connection" : $"Edit {existing.Name}", 480, 390, 1, onClose, 0);
+        dlg = LinuxNative.tl_gtk_dialog_new(parentWindow, existing is null ? "Ajouter une connexion SSH" : $"Modifier {existing.Name}", 480, 390, 1, onClose, 0);
 
         var box = GtkUi.Box(vertical: true, spacing: 8, cssClass: "tl-window");
         LinuxNative.tl_gtk_widget_set_margins(box, 16, 16, 16, 16);
 
-        var nameEntry = GtkUi.Entry(existing?.Name ?? "", "ovh3");
+        var nameEntry = GtkUi.Entry(existing?.Name ?? "", "agentia");
         var hostEntry = GtkUi.Entry(existing?.Host ?? "", "server.example.com");
         var userEntry = GtkUi.Entry(existing?.User ?? "ubuntu", "ubuntu");
         var portEntry = GtkUi.Entry((existing?.Port ?? 22).ToString(CultureInfo.InvariantCulture), "22");
-        var keyEntry = GtkUi.Entry(existing?.IdentityFile ?? "", "~/.ssh/id_ed25519 (optional)");
-        var rootEntry = GtkUi.Entry(existing?.ProjectsRoot ?? "~/projets", "~/projets");
+        var keyEntry = GtkUi.Entry(existing?.IdentityFile ?? "", "~/.ssh/id_ed25519 (optionnel)");
+        var rootEntry = GtkUi.Entry(existing?.ProjectsRoot ?? "~/Projects", "~/Projects");
         var errLbl = GtkUi.Label("", cssClass: "tl-attention tl-small", wrap: true);
 
         void Row(string lbl, nint entry)
@@ -526,20 +856,20 @@ internal sealed class LinuxSettingsView
             LinuxNative.tl_gtk_box_append(box, r);
         }
 
-        Row("Display Name :", nameEntry);
-        Row("Host / IP :", hostEntry);
-        Row("User :", userEntry);
+        Row("Nom :", nameEntry);
+        Row("Hôte / IP :", hostEntry);
+        Row("Utilisateur :", userEntry);
         Row("Port :", portEntry);
-        Row("SSH Key Path :", keyEntry);
-        Row("Projects Root :", rootEntry);
+        Row("Clé SSH :", keyEntry);
+        Row("Dossier projets :", rootEntry);
         LinuxNative.tl_gtk_box_append(box, errLbl);
 
         var btns = GtkUi.Box(vertical: false, spacing: 8);
         var sp = GtkUi.Box(false);
         LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
         LinuxNative.tl_gtk_box_append(btns, sp);
-        LinuxNative.tl_gtk_box_append(btns, GtkUi.Button("Cancel", () => { LinuxNative.tl_gtk_window_destroy(dlg); dlg = 0; }));
-        LinuxNative.tl_gtk_box_append(btns, GtkUi.Button("Save Connection", () =>
+        LinuxNative.tl_gtk_box_append(btns, GtkUi.Button("Annuler", () => { LinuxNative.tl_gtk_window_destroy(dlg); dlg = 0; }));
+        LinuxNative.tl_gtk_box_append(btns, GtkUi.Button("Enregistrer", () =>
         {
             var name = GtkUi.GetEntryText(nameEntry).Trim();
             var host = GtkUi.GetEntryText(hostEntry).Trim();
@@ -551,15 +881,8 @@ internal sealed class LinuxSettingsView
             if (string.IsNullOrEmpty(root)) root = "~/Projects";
 
             var candidate = new SshConnection(existing?.Id ?? Guid.NewGuid(), name, host, user, port, key, root);
-            try
-            {
-                _ = candidate.Arguments(interactive: false);
-            }
-            catch (Exception ex)
-            {
-                LinuxNative.tl_gtk_label_set_text(errLbl, ex.Message);
-                return;
-            }
+            try { _ = candidate.Arguments(interactive: false); }
+            catch (Exception ex) { LinuxNative.tl_gtk_label_set_text(errLbl, ex.Message); return; }
 
             if (existing is null)
             {
@@ -576,7 +899,7 @@ internal sealed class LinuxSettingsView
             dlg = 0;
             onWorkspaceDirty();
             onConnectionsChanged();
-            RenderConnectionsTab();
+            RenderConnectionsSection();
         }, cssClass: "tl-btn-primary"));
         LinuxNative.tl_gtk_box_append(box, btns);
 
@@ -595,24 +918,22 @@ internal sealed class LinuxSettingsView
             var outBytes = await CommandRunner.Run(cmd, seconds: 12);
             sw.Stop();
             var info = CommandRunner.Decode(outBytes).Trim();
-            GtkDialogs.ShowInfo(parentWindow, $"SSH OK · {conn.Name}",
-                $"Connected in {sw.ElapsedMilliseconds} ms:\n{info}");
+            GtkDialogs.ShowInfo(parentWindow, $"SSH OK · {conn.Name}", $"Connecté en {sw.ElapsedMilliseconds} ms :\n{info}");
         }
         catch (Exception ex)
         {
-            GtkDialogs.ShowInfo(parentWindow, $"SSH Failed · {conn.Name}", ex.Message);
+            GtkDialogs.ShowInfo(parentWindow, $"SSH échec · {conn.Name}", ex.Message);
         }
     }
 
     private async Task RemoveConnectionInteractiveAsync(SshConnection conn)
     {
-        var hasItems = state.Projects.Any(p => p.Location.ConnectionId == conn.Id) ||
-                       state.Sessions.Any(s => s.Location.ConnectionId == conn.Id);
-        var msg = hasItems
-            ? $"Remove SSH connection '{conn.Name}' and detach its saved remote projects/sessions from Termiable?"
-            : $"Remove SSH connection '{conn.Name}'?";
-
-        var ok = await GtkDialogs.ConfirmAsync(parentWindow, "Remove SSH Connection", msg, "Remove", destructive: true);
+        var ok = await GtkDialogs.ConfirmAsync(
+            parentWindow,
+            "Retirer la machine SSH",
+            $"Retirer « {conn.Name} » de Termiable ? Les fichiers distants ne sont pas modifiés.",
+            "Retirer",
+            destructive: true);
         if (!ok) return;
 
         state.Projects.RemoveAll(p => p.Location.ConnectionId == conn.Id);
@@ -623,71 +944,6 @@ internal sealed class LinuxSettingsView
 
         onWorkspaceDirty();
         onConnectionsChanged();
-        RenderConnectionsTab();
-    }
-
-    // =========================================================================
-    // TAB 4: AGENTS (Agent Browser MCP + Password for Agents + Skills Status)
-    // =========================================================================
-
-    private async Task RefreshAndRenderAgentsTabAsync(bool force)
-    {
-        var results = await skillInstaller.EnrollAsync(ExecutionLocation.Home, force: force);
-        GtkUi.Dispatch(() =>
-        {
-            cachedSkills = results;
-            RenderAgentsTab();
-        });
-    }
-
-    private void RenderAgentsTab()
-    {
-        LinuxNative.tl_gtk_box_clear(agentsBox);
-
-        // Agent Browser MCP
-        LinuxNative.tl_gtk_box_append(agentsBox, GtkUi.Label("EMBEDDED AGENT BROWSER (MCP)", cssClass: "tl-section-title"));
-        var browserCard = GtkUi.Box(vertical: true, spacing: 6, cssClass: "tl-card");
-        LinuxNative.tl_gtk_box_append(browserCard, GtkUi.Check(
-            "Enable Agent Browser (mimpli_browser MCP) for local Codex, Claude Code, AGY & Pi terminals",
-            state.Preferences.AgentBrowser,
-            enabled =>
-            {
-                state.Preferences.AgentBrowser = enabled;
-                onWorkspaceDirty();
-            }));
-        LinuxNative.tl_gtk_box_append(browserCard, GtkUi.Label(
-            "Each local terminal pane receives an isolated capability token so agents can inspect and automate only the WebKitGTK Chrome tabs they open.",
-            cssClass: "tl-muted tl-small", wrap: true));
-
-        var pfaActive = PasswordBrokerClient.IsAvailable();
-        LinuxNative.tl_gtk_box_append(browserCard, GtkUi.Label(
-            pfaActive
-                ? "🔑 Password for Agents companion: Connected (Unix socket active)"
-                : "🔑 Password for Agents companion: Not detected",
-            cssClass: pfaActive ? "tl-add tl-small" : "tl-muted tl-small"));
-        LinuxNative.tl_gtk_box_append(agentsBox, browserCard);
-
-        // Installed Skills
-        var skillsHdr = GtkUi.Box(vertical: false, spacing: 8);
-        LinuxNative.tl_gtk_box_append(skillsHdr, GtkUi.Label("INSTALLED MIMPLI AGENT SKILLS", cssClass: "tl-section-title"));
-        var sp = GtkUi.Box(false);
-        LinuxNative.tl_gtk_widget_set_expand(sp, 1, 0);
-        LinuxNative.tl_gtk_box_append(skillsHdr, sp);
-        LinuxNative.tl_gtk_box_append(skillsHdr, GtkUi.Button("↻ Verify / Reinstall Skills",
-            () => _ = RefreshAndRenderAgentsTabAsync(force: true), cssClass: "tl-btn-flat tl-small"));
-        LinuxNative.tl_gtk_box_append(agentsBox, skillsHdr);
-
-        foreach (var item in cachedSkills)
-        {
-            var card = GtkUi.Box(vertical: true, spacing: 4, cssClass: "tl-card");
-            var row = GtkUi.Box(vertical: false, spacing: 8);
-            LinuxNative.tl_gtk_box_append(row, GtkUi.Label(item.Agent.ToUpperInvariant(), cssClass: "tl-bold"));
-            LinuxNative.tl_gtk_box_append(row, GtkUi.Label(item.State, cssClass: "tl-pill tl-mono tl-small"));
-            LinuxNative.tl_gtk_box_append(card, row);
-            LinuxNative.tl_gtk_box_append(card, GtkUi.Label(item.Path, cssClass: "tl-mono tl-small tl-muted", selectable: true));
-            if (!string.IsNullOrEmpty(item.Message))
-                LinuxNative.tl_gtk_box_append(card, GtkUi.Label(item.Message, cssClass: "tl-small tl-muted", wrap: true));
-            LinuxNative.tl_gtk_box_append(agentsBox, card);
-        }
+        RenderConnectionsSection();
     }
 }

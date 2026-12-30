@@ -467,9 +467,322 @@
     "annotations": {
       "destructiveHint": false,
       "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read the dedicated CTO orchestrator state: live conversation messages, streaming status, queued prompts, workers summary and enabled project sections across local and SSH machines.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_cto_state"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Spawn an asynchronous headless CTO worker agent scoped inside an enabled CTO project (local Windows, WSL or SSH), with optional isolated Git worktree or fast local computer_use mode.",
+    "description": "Send a prompt to the dedicated CTO orchestrator (or a specific CTO tab_id). Queues the prompt if CTO is already running. image_paths attaches up to 10 local image files (absolute paths).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "image_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_send"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Stop the active turn of the dedicated CTO orchestrator (or a specific CTO tab_id).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_cto_stop"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List all projects known to Termiable (enabled, disabled, archived, extra CTO folders, local, WSL and SSH) with target_id, name, path, machine, enabled and archived.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_cto_project_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "Search existing local project folders (default projects folders or parent_path) and/or GitHub repositories via gh to find projects to add to Termiable and CTO.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "parent_path": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "local",
+            "github",
+            "all"
+          ],
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_cto_project_search"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a new blank project folder locally (under parent_path or the configured projects root) or on an SSH machine, register it in Termiable, optionally enable it in CTO (default true) and refresh the sidebar live.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent_path": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_project_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Add an existing local or SSH folder (path) OR clone a GitHub repository (github: owner/repo or URL into parent_path or the configured projects root), register it in Termiable, optionally enable it in CTO (default true) and refresh the sidebar live.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "github": {
+          "type": "string"
+        },
+        "parent_path": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_cto_project_add"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Enable, disable, or toggle a project or extra folder in the dedicated CTO scope.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "mimpli_cto_project_toggle"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Explicitly enable or disable a project or extra folder in the dedicated CTO sidebar, updating workspace state, live UI and authorized CTO targets.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "connection_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_project_set_enabled"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Archive or restore a Termiable project. Archiving automatically unchecks it from CTO and refreshes the CTO sidebar live.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "archived": {
+          "type": "boolean"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target_id",
+        "archived"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_project_archive"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Remove a project (or extra CTO folder) from Termiable and CTO without ever deleting files on disk.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_project_remove"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Spawn an asynchronous headless CTO worker agent scoped inside an enabled CTO project (local, WSL or SSH), with optional isolated Git worktree or fast local computer_use mode.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

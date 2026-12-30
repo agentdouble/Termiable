@@ -209,11 +209,6 @@ internal static unsafe class GtkUi
                 border-radius: 6px;
                 padding: 8px 10px;
             }
-            .tl-column {
-                background-color: {{bgSidebar}};
-                border: 1px solid {{border}};
-                border-radius: 6px;
-            }
             .tl-quote {
                 border-left: 3px solid {{accent}};
                 padding-left: 10px;
@@ -446,15 +441,140 @@ internal static unsafe class GtkUi
                 border-radius: 6px;
                 padding: 6px;
             }
+            button.tl-cto-rail-btn {
+                border-color: transparent;
+                border-radius: 7px;
+                padding: 4px;
+                min-width: 34px;
+                min-height: 34px;
+                font-family: "JetBrains Mono", "Ubuntu Mono", monospace;
+                font-size: 11px;
+                font-weight: 700;
+                color: {{muted}};
+            }
+            button.tl-cto-rail-btn:hover {
+                background-color: {{bgHover}};
+                color: {{text}};
+            }
+            button.tl-cto-rail-btn-active {
+                background-color: {{bgSelected}};
+                border-color: {{spark}};
+                color: {{spark}};
+            }
+            .tl-cto-workers-strip {
+                background-color: {{bgSidebar}};
+                border-bottom: 1px solid {{border}};
+                padding: 6px 12px;
+            }
+            .tl-worker-card {
+                background-color: {{card}};
+                border: 1px solid {{border}};
+                border-radius: 9px;
+                padding: 6px 8px;
+                min-width: 248px;
+            }
+            .tl-worker-card:hover {
+                background-color: {{bgHover}};
+            }
+            .tl-worker-card-error {
+                border-color: {{attention}};
+            }
+            .tl-worker-bar {
+                min-width: 3px;
+                border-radius: 2px;
+                background-color: {{spark}};
+            }
+            .tl-worker-elapsed {
+                font-family: "JetBrains Mono", "Ubuntu Mono", monospace;
+                font-size: 10.5px;
+                color: {{muted}};
+                background-color: {{bgSelected}};
+                border-radius: 4px;
+                padding: 1px 5px;
+            }
+            .tl-cto-queue-bar {
+                background-color: {{bgSidebar}};
+                border: 1px solid {{border}};
+                border-radius: 8px;
+                padding: 6px 8px;
+            }
+            .tl-cto-queue-item {
+                background-color: {{card}};
+                border: 1px solid {{border}};
+                border-radius: 6px;
+                padding: 4px 8px;
+            }
+            .tl-goal-badge {
+                color: {{spark}};
+                font-family: "JetBrains Mono", "Ubuntu Mono", monospace;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            .tl-autocomplete-box {
+                background-color: {{bgSidebar}};
+                border: 1px solid {{border}};
+                border-radius: 8px;
+                padding: 4px;
+            }
+            button.tl-autocomplete-row {
+                border-color: transparent;
+                border-radius: 5px;
+                padding: 5px 8px;
+            }
+            button.tl-autocomplete-row:hover {
+                background-color: {{bgHover}};
+            }
+            button.tl-autocomplete-row-selected {
+                background-color: {{bgSelected}};
+                border-color: {{spark}};
+            }
+            .tl-voice-bar {
+                background-color: {{card}};
+                border: 1px solid {{spark}};
+                border-radius: 8px;
+                padding: 6px 10px;
+            }
+            .tl-settings-nav {
+                background-color: {{bgSidebar}};
+                border-right: 1px solid {{border}};
+                padding: 10px 8px;
+            }
+            button.tl-settings-nav-btn {
+                border-color: transparent;
+                border-radius: 6px;
+                padding: 6px 10px;
+                min-height: 28px;
+            }
+            button.tl-settings-nav-btn:hover {
+                background-color: {{bgHover}};
+            }
+            button.tl-settings-nav-active {
+                background-color: {{bgSelected}};
+                font-weight: 600;
+            }
+            .tl-mcp-dot-on {
+                color: {{accent}};
+                font-weight: 700;
+            }
+            .tl-mcp-dot-off {
+                color: {{muted}};
+            }
             """);
 
-        // Machine rail accent classes (0..5)
+        // Machine rail & CTO worker card accent classes (0..5 + local)
+        var localTint = WorkspaceTheme.Hex(MachineColors.Blend(p.Canvas, p.Spark, p.IsNight ? 0.08 : 0.06));
+        sb.AppendLine($".tl-worker-local {{ background-color: {localTint}; border-color: {border}; }}");
+        sb.AppendLine($".tl-worker-bar-local {{ background-color: {spark}; }}");
         for (var i = 0; i < WorkspaceTheme.MachineAccents.Length; i++)
         {
-            var hex = WorkspaceTheme.Hex(WorkspaceTheme.MachineAccents[i].Color(p.IsNight));
+            var rgb = WorkspaceTheme.MachineAccents[i].Color(p.IsNight);
+            var hex = WorkspaceTheme.Hex(rgb);
+            var tint = WorkspaceTheme.Hex(MachineColors.Blend(p.Canvas, rgb, p.IsNight ? 0.11 : 0.07));
             sb.AppendLine($".tl-machine-accent-{i} {{ color: {hex}; font-weight: 700; }}");
             sb.AppendLine($"button.tl-machine-rail-{i} {{ color: {hex}; font-family: \"JetBrains Mono\", monospace; font-weight: 700; }}");
             sb.AppendLine($"button.tl-machine-rail-active-{i} {{ background-color: {bgSelected}; border-color: {hex}; color: {hex}; }}");
+            sb.AppendLine($".tl-worker-machine-{i} {{ background-color: {tint}; border-color: {hex}; }}");
+            sb.AppendLine($".tl-worker-bar-{i} {{ background-color: {hex}; }}");
         }
 
         LinuxNative.tl_gtk_apply_css(sb.ToString());
@@ -517,6 +637,13 @@ internal static unsafe class GtkUi
                 LinuxNative.tl_gtk_widget_add_css_class(btn, cls);
         }
         return btn;
+    }
+
+    public static nint LeftButton(string label, Action onClick, string? tooltip = null, string? cssClass = null, string? labelCss = null)
+    {
+        var lbl = Label(label, cssClass: labelCss, xalign: 0f, ellipsize: true);
+        LinuxNative.tl_gtk_widget_set_expand(lbl, 1, 0);
+        return IconButton(lbl, onClick, tooltip: tooltip, cssClass: cssClass);
     }
 
     public static nint IconButton(nint childWidget, Action onClick, string? tooltip = null, string? cssClass = null)
@@ -601,6 +728,40 @@ internal static unsafe class GtkUi
         if (ptr == 0) return "";
         try { return Marshal.PtrToStringUTF8(ptr) ?? ""; }
         finally { LinuxNative.tl_gtk_free(ptr); }
+    }
+
+    public static int GetTextViewCursorUtf16Offset(nint textView, string text)
+    {
+        var runeOffset = Math.Max(0, LinuxNative.tl_gtk_textview_get_cursor_offset(textView));
+        if (runeOffset == 0 || string.IsNullOrEmpty(text))
+            return 0;
+        var idx = 0;
+        var runes = 0;
+        while (idx < text.Length && runes < runeOffset)
+        {
+            if (char.IsHighSurrogate(text[idx]) && idx + 1 < text.Length && char.IsLowSurrogate(text[idx + 1]))
+                idx += 2;
+            else
+                idx++;
+            runes++;
+        }
+        return idx;
+    }
+
+    public static void SetTextViewCursorUtf16Offset(nint textView, string text, int utf16Offset)
+    {
+        utf16Offset = Math.Clamp(utf16Offset, 0, text.Length);
+        var runes = 0;
+        var idx = 0;
+        while (idx < utf16Offset)
+        {
+            if (char.IsHighSurrogate(text[idx]) && idx + 1 < text.Length && char.IsLowSurrogate(text[idx + 1]))
+                idx += 2;
+            else
+                idx++;
+            runes++;
+        }
+        LinuxNative.tl_gtk_textview_set_cursor_offset(textView, runes);
     }
 
     /// <summary>

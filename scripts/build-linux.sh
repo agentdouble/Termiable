@@ -133,6 +133,9 @@ chmod +x "$output_dir/Termiable" "$output_dir/Mimpli.Control" "$output_dir/mimpl
 if [[ -d "$output_dir/Shell" ]]; then
     find "$output_dir/Shell" -maxdepth 2 -name "*.sh" -exec chmod +x {} +
 fi
+if [[ -d "$output_dir/Voice" ]]; then
+    find "$output_dir/Voice" -maxdepth 2 \( -name "*.py" -o -name "*.sh" \) -exec chmod +x {} +
+fi
 if [[ -d "$output_dir/RemoteSession" ]]; then
     find "$output_dir/RemoteSession" -maxdepth 2 \( -name "*.sh" -o -name "agent.py" -o -name "bashrc" -o -name "shrc" \) -exec chmod +x {} +
     if [[ -d "$output_dir/RemoteSession/bin" ]]; then
@@ -193,12 +196,12 @@ Version=1.0
 Type=Application
 Name=$display_name
 GenericName=AI-Native Terminal & Agent Workspace
-Comment=Multi-machine POSIX & SSH tmux terminals, Chatable, Chrome MCP, File Explorer & Git Diff
+Comment=Multi-machine POSIX & SSH tmux terminals, CTO Orchestrator, Chatable, Chrome MCP, File Explorer & Git Diff
 Exec="$output_dir/Termiable" --channel $channel
 Icon=$output_dir/termiable.svg
 Terminal=false
 Categories=System;TerminalEmulator;Development;IDE;
-Keywords=terminal;shell;ssh;tmux;codex;claude;agy;git;agent;
+Keywords=terminal;shell;ssh;tmux;cto;codex;claude;agy;opencode;pi;git;agent;
 StartupNotify=true
 StartupWMClass=Termiable
 EOF
@@ -236,7 +239,7 @@ run_gui_desktop_smoke() {
     local launcher=()
     if [[ -z "${WAYLAND_DISPLAY:-}" && -z "${DISPLAY:-}" ]]; then
         if command -v xvfb-run >/dev/null 2>&1; then
-            launcher=(xvfb-run -a -s "-screen 0 1440x900x24")
+            launcher=(env GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a -s "-screen 0 1440x900x24")
         else
             rm -rf "$smoke_root"
             echo "Neither WAYLAND_DISPLAY nor DISPLAY is active and xvfb-run is not installed." >&2
@@ -271,9 +274,13 @@ run_gui_desktop_smoke() {
 
     "$output_dir/mimpli" --config "$cfg" state >/dev/null
     "$output_dir/mimpli" --config "$cfg" call project_attach "{\"path\":\"$smoke_proj\"}" >/dev/null
-    for v in settings projects; do
+    local cto_tab_id
+    cto_tab_id="$("$output_dir/mimpli" --config "$cfg" call cto_state "{}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tab_id"])')"
+    "$output_dir/mimpli" --config "$cfg" call cto_project_list "{\"tab_id\":\"$cto_tab_id\"}" >/dev/null
+    "$output_dir/mimpli" --config "$cfg" call cto_worker_list "{\"tab_id\":\"$cto_tab_id\"}" >/dev/null
+    for v in cto settings projects; do
         "$output_dir/mimpli" --config "$cfg" call view "{\"view\":\"$v\"}" >/dev/null
-        sleep 0.2
+        sleep 0.25
     done
 
     kill -TERM "$app_pid" 2>/dev/null || true

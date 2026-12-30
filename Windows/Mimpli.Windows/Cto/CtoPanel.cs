@@ -603,6 +603,13 @@ internal sealed partial class CtoPanel : IDisposable
         }
     }
 
+    internal bool IsRunning => activeTurn is not null;
+    internal IReadOnlyList<string> QueuedPromptsSnapshot => [.. waiting];
+    internal IReadOnlyList<ChatableMessage> TranscriptMessages => transcript.Messages;
+    internal string? LiveStreamingActivity => activeTurn is not null ? streamingActivityText?.Text : null;
+
+    internal void StopCurrentTurn() => StopAnswer();
+
     private void StopAnswer()
     {
         goalActive = false;

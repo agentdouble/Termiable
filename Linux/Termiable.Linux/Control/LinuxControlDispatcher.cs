@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Termiable.Core.Chatable;
 using Termiable.Core.Control;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Workspace;
@@ -13,8 +14,8 @@ using Termiable.Linux.Ui;
 namespace Termiable.Linux.Control;
 
 /// <summary>
-/// Full 21-tool <c>mimpli_*</c> workspace control dispatcher + 13-tool <c>browser_*</c> MCP automation dispatcher.
-/// Wire-compatible with macOS <c>Termiable</c> and <c>Mimpli.Control</c>.
+/// Full 35-tool <c>mimpli_*</c> workspace + CTO orchestrator control dispatcher + 13-tool <c>browser_*</c> MCP dispatcher.
+/// Wire-compatible with macOS <c>Termiable</c>, Windows <c>Mimpli</c>, and <c>Mimpli.Control</c>.
 /// </summary>
 internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
 {
@@ -361,6 +362,7 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
                 var targetView = viewRaw switch
                 {
                     "projects" => WorkspaceViewKind.Projects,
+                    "cto" => WorkspaceViewKind.Cto,
                     "settings" => WorkspaceViewKind.Settings,
                     _ => throw new InvalidOperationException($"Unknown view: {viewRaw}")
                 };
@@ -488,6 +490,25 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
 
             case "mimpli_chatable_open":
             {
+                var mode = OptString(args, "mode");
+                if (string.Equals(mode, "cto", StringComparison.OrdinalIgnoreCase))
+                {
+                    return await GtkUi.InvokeAsync(() =>
+                    {
+                        mainWindow.SwitchView(WorkspaceViewKind.Cto);
+                        var promptArg = OptString(args, "prompt");
+                        if (!string.IsNullOrWhiteSpace(promptArg))
+                            mainWindow.EnsureCtoView().SubmitExternalPrompt(promptArg);
+                        return (object)new
+                        {
+                            id = mainWindow.State.Cto.TabId,
+                            tab_id = mainWindow.State.Cto.TabId,
+                            mode = "cto",
+                            agent = mainWindow.State.Cto.AgentKind.ToWireName()
+                        };
+                    }).WaitAsync(cancellation);
+                }
+
                 var sessionId = OptGuid(args, "session_id");
                 var paneId = OptGuid(args, "pane_id");
                 var directory = OptString(args, "directory");
@@ -542,6 +563,26 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
                 }).WaitAsync(cancellation);
             }
 
+            case "mimpli_cto_state":
+            case "mimpli_cto_send":
+            case "mimpli_cto_stop":
+            case "mimpli_cto_project_list":
+            case "mimpli_cto_project_search":
+            case "mimpli_cto_project_create":
+            case "mimpli_cto_project_add":
+            case "mimpli_cto_project_toggle":
+            case "mimpli_cto_project_set_enabled":
+            case "mimpli_cto_project_archive":
+            case "mimpli_cto_project_remove":
+            case "mimpli_cto_worker_spawn":
+            case "mimpli_cto_worker_send":
+            case "mimpli_cto_worker_list":
+            case "mimpli_cto_worker_read":
+            case "mimpli_cto_worker_stop":
+            case "mimpli_cto_worker_remove":
+            case "mimpli_cto_peekaboo":
+                return await HandleCtoToolAsync(tool, args, cancellation).ConfigureAwait(false);
+
             case "mimpli_tab_move":
             {
                 var tabId = Guid.Parse(args.GetProperty("tab_id").GetString()!);
@@ -594,6 +635,7 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
         var state = mainWindow.State;
         var viewWire = mainWindow.ActiveView switch
         {
+            WorkspaceViewKind.Cto => "cto",
             WorkspaceViewKind.Settings => "settings",
             WorkspaceViewKind.ArchivedProjects => "archived",
             _ => "projects"
@@ -612,6 +654,13 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
             active_connection_id = state.ActiveConnectionId,
             projects_root = state.Preferences.ProjectsRoot,
             selection,
+            cto = new
+            {
+                tab_id = state.Cto.TabId,
+                agent = state.Cto.AgentKind.ToWireName(),
+                enabled_projects_count = CtoProjectControl.CountEnabledTargets(state),
+                workers_count = state.Cto.Workers.Count
+            },
             connections = state.Connections.Select(c => new
             {
                 id = c.Id,
@@ -764,6 +813,328 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
     {
         if (OptString(args, "distribution") is { Length: > 0 })
             throw new InvalidOperationException("WSL distributions are only available on Windows; use local folders or connection_id on Linux.");
+    }
+
+    private async Task<object> HandleCtoToolAsync(string tool, JsonElement args, CancellationToken cancellation)
+    {
+        var requestedTabId = OptGuid(args, "tab_id");
+        var activeTabId = await GtkUi.InvokeAsync(() => mainWindow.State.Cto.TabId).WaitAsync(cancellation);
+        if (requestedTabId is Guid tid && tid != activeTabId)
+            throw new InvalidOperationException($"Unknown CTO tab_id: {tid:D}. Active CTO tab_id is {activeTabId:D}.");
+
+        switch (tool)
+        {
+            case "mimpli_cto_state":
+            {
+                var limit = Math.Clamp(OptInt(args, "limit") ?? 80, 1, 200);
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    var state = mainWindow.State;
+                    var view = mainWindow.EnsureCtoView();
+                    var manager = mainWindow.EnsureCtoWorkerManager();
+                    var workers = manager.Workers;
+                    var slice = view.TranscriptMessages.TakeLast(limit).Select(m => new
+                    {
+                        id = m.Id.ToString("D"),
+                        role = m.Role.ToString().ToLowerInvariant(),
+                        text = m.Role == ChatableMessageRole.User
+                            ? m.Text
+                            : CtoGoalMarkerFilter.StripInternalGoalComments(m.Text),
+                        agent = m.Agent?.ToWireName(),
+                        error = string.IsNullOrWhiteSpace(m.Error) ? null : m.Error,
+                        created_at = m.CreatedAt.ToUniversalTime().ToString("O")
+                    }).ToArray();
+
+                    return (object)new
+                    {
+                        tab_id = state.Cto.TabId.ToString("D"),
+                        title = "CTO",
+                        agent = state.Cto.AgentKind.ToWireName(),
+                        model = state.Cto.GetModelOverride(state.Cto.AgentKind),
+                        effort = state.Cto.GetEffortOverride(state.Cto.AgentKind),
+                        running = view.IsRunning,
+                        streaming_activity = view.LiveStreamingActivity,
+                        detailed_replies = state.Cto.DetailedReplies,
+                        queued_prompts = view.QueuedPrompts.Select(static q => q.Text).ToArray(),
+                        accepts_images = true,
+                        supports_tts = false,
+                        enabled_projects_count = CtoProjectControl.CountEnabledTargets(state),
+                        active_workers_count = workers.Count(static w => w.Lifecycle == CtoWorkerLifecycle.Active),
+                        attention_workers_count = workers.Count(static w => w.Lifecycle == CtoWorkerLifecycle.Attention),
+                        closed_workers_count = workers.Count(static w => w.Lifecycle == CtoWorkerLifecycle.Closed),
+                        messages = slice,
+                        workers = workers.Select(static w => w.ToControlDictionary(includeTranscript: false)).ToArray(),
+                        project_sections = CtoProjectControl.BuildProjectSectionsPayload(state)
+                    };
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_send":
+            {
+                var prompt = (OptString(args, "prompt") ?? "").Trim();
+                var images = OptStringArray(args, "image_paths");
+                if (prompt.Length == 0 && images.Length == 0)
+                    throw new InvalidOperationException("Le message CTO ne peut pas être vide.");
+
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    var view = mainWindow.EnsureCtoView();
+                    view.SubmitExternalPrompt(prompt, images);
+                    return (object)new
+                    {
+                        tab_id = mainWindow.State.Cto.TabId.ToString("D"),
+                        accepted = true,
+                        running = view.IsRunning,
+                        queued_count = view.QueuedPrompts.Count
+                    };
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_stop":
+            {
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    var view = mainWindow.EnsureCtoView();
+                    view.StopCurrentTurn();
+                    return (object)new
+                    {
+                        tab_id = mainWindow.State.Cto.TabId.ToString("D"),
+                        running = view.IsRunning
+                    };
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_project_list":
+                return await GtkUi.InvokeAsync(() =>
+                    CtoProjectControl.BuildProjectListPayload(mainWindow.State)).WaitAsync(cancellation);
+
+            case "mimpli_cto_project_search":
+                return await CtoProjectControl.SearchAsync(
+                    mainWindow.State,
+                    OptString(args, "query"),
+                    OptString(args, "source"),
+                    OptString(args, "parent_path"),
+                    OptInt(args, "limit") ?? 25,
+                    cancellation).ConfigureAwait(false);
+
+            case "mimpli_cto_project_create":
+            {
+                var name = args.GetProperty("name").GetString()!;
+                var parentPath = OptString(args, "parent_path");
+                var connId = OptGuid(args, "connection_id");
+                var enabled = OptBool(args, "enabled") ?? true;
+                var (_, payload) = await CtoProjectControl.CreateProjectAsync(
+                    mainWindow.State, name, parentPath, connId, enabled, cancellation).ConfigureAwait(false);
+                await GtkUi.InvokeAsync(mainWindow.RefreshCtoViewsAfterWorkspaceChange).WaitAsync(cancellation);
+                return payload;
+            }
+
+            case "mimpli_cto_project_add":
+            {
+                var path = OptString(args, "path");
+                var github = OptString(args, "github");
+                var parentPath = OptString(args, "parent_path");
+                var connId = OptGuid(args, "connection_id");
+                var explicitEnabled = OptBool(args, "enabled");
+                var (_, payload) = await CtoProjectControl.AddProjectAsync(
+                    mainWindow.State, path, github, parentPath, connId, explicitEnabled, cancellation).ConfigureAwait(false);
+                await GtkUi.InvokeAsync(mainWindow.RefreshCtoViewsAfterWorkspaceChange).WaitAsync(cancellation);
+                return payload;
+            }
+
+            case "mimpli_cto_project_toggle":
+            case "mimpli_cto_project_set_enabled":
+            {
+                var targetId = OptGuid(args, "target_id");
+                var path = OptString(args, "path");
+                var connId = OptGuid(args, "connection_id");
+                var desired = OptBool(args, "enabled");
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    var payload = CtoProjectControl.ToggleOrSetEnabled(
+                        mainWindow.State, targetId, path, connId, desired);
+                    mainWindow.RefreshCtoViewsAfterWorkspaceChange();
+                    return payload;
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_project_archive":
+            {
+                var targetId = Guid.Parse(args.GetProperty("target_id").GetString()!);
+                var archived = args.GetProperty("archived").GetBoolean();
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    var project = CtoProjectControl.ArchiveOrRestore(mainWindow.State, targetId, archived);
+                    mainWindow.OnProjectArchiveChangedFromCto(project, archived);
+                    mainWindow.RefreshCtoViewsAfterWorkspaceChange();
+                    return CtoProjectControl.BuildProjectResponse(mainWindow.State, project);
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_project_remove":
+            {
+                var targetId = Guid.Parse(args.GetProperty("target_id").GetString()!);
+                var extraRemoval = await GtkUi.InvokeAsync<object?>(() =>
+                {
+                    var extra = mainWindow.State.Cto.ExtraTargets.FirstOrDefault(t => t.Id == targetId);
+                    if (extra is null) return null;
+                    mainWindow.State.Cto.ExtraTargets.Remove(extra);
+                    mainWindow.RefreshCtoViewsAfterWorkspaceChange();
+                    return new
+                    {
+                        tab_id = mainWindow.State.Cto.TabId.ToString("D"),
+                        target_id = extra.Id.ToString("D"),
+                        name = extra.FolderName,
+                        label = extra.EffectiveLabel,
+                        path = extra.Directory,
+                        machine = CtoProjectControl.MachineLabelFor(mainWindow.State, extra.Location),
+                        connection_id = extra.ConnectionId?.ToString("D"),
+                        is_local = extra.HostKind == HostKind.Local,
+                        is_project = false,
+                        removed = true,
+                        files_retained = true,
+                        enabled_projects_count = CtoProjectControl.CountEnabledTargets(mainWindow.State)
+                    };
+                }).WaitAsync(cancellation);
+                if (extraRemoval is not null)
+                    return extraRemoval;
+
+                var meta = await GtkUi.InvokeAsync(() =>
+                {
+                    var project = mainWindow.State.Projects.FirstOrDefault(p => p.Id == targetId)
+                        ?? throw new InvalidOperationException($"Projet CTO introuvable : {targetId:D}.");
+                    return (
+                        Name: project.Name,
+                        Label: CtoProjectControl.ProjectLabelFor(mainWindow.State, project),
+                        Path: project.Location.Directory,
+                        Machine: CtoProjectControl.MachineLabelFor(mainWindow.State, project.Location),
+                        ConnId: project.Location.ConnectionId?.ToString("D"),
+                        IsLocal: project.Location.Kind == HostKind.Local);
+                }).WaitAsync(cancellation);
+
+                await mainWindow.RemoveItemAsync("project", targetId).WaitAsync(cancellation);
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    mainWindow.State.Cto.EnabledProjectIds.Remove(targetId);
+                    mainWindow.RefreshCtoViewsAfterWorkspaceChange();
+                    return (object)new
+                    {
+                        tab_id = mainWindow.State.Cto.TabId.ToString("D"),
+                        target_id = targetId.ToString("D"),
+                        name = meta.Name,
+                        label = meta.Label,
+                        path = meta.Path,
+                        machine = meta.Machine,
+                        connection_id = meta.ConnId,
+                        is_local = meta.IsLocal,
+                        is_project = true,
+                        removed = true,
+                        files_retained = true,
+                        enabled_projects_count = CtoProjectControl.CountEnabledTargets(mainWindow.State)
+                    };
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_worker_spawn":
+            {
+                var manager = await GtkUi.InvokeAsync(mainWindow.EnsureCtoWorkerManager).WaitAsync(cancellation);
+                var record = await manager.SpawnWorkerAsync(new CtoWorkerSpawnOptions(
+                    Prompt: OptString(args, "prompt") ?? "",
+                    Name: OptString(args, "name"),
+                    Path: OptString(args, "path"),
+                    Agent: ChatableAgentExtensions.TryParseAgent(OptString(args, "agent")),
+                    Model: OptString(args, "model"),
+                    Effort: OptString(args, "effort"),
+                    Isolated: OptBool(args, "isolated") ?? false,
+                    TargetId: OptGuid(args, "target_id"),
+                    ConnectionId: OptGuid(args, "connection_id"),
+                    ComputerUse: OptBool(args, "computer_use") ?? false), cancellation).ConfigureAwait(false);
+                return record.ToControlDictionary(includeTranscript: false);
+            }
+
+            case "mimpli_cto_worker_send":
+            {
+                var workerId = Guid.Parse(args.GetProperty("worker_id").GetString()!);
+                var prompt = args.GetProperty("prompt").GetString()!;
+                return await GtkUi.InvokeAsync(() =>
+                    (object)mainWindow.EnsureCtoWorkerManager().SendToWorker(workerId, prompt).ToControlDictionary(includeTranscript: false))
+                    .WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_worker_list":
+            {
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    var state = mainWindow.State;
+                    var manager = mainWindow.EnsureCtoWorkerManager();
+                    return (object)new
+                    {
+                        tab_id = state.Cto.TabId.ToString("D"),
+                        screen_access_mode = state.Cto.ScreenAccessMode.ToWireValue(),
+                        targets = CtoProjectControl.BuildEnabledTargets(state).Select(static t => new
+                        {
+                            target_id = t.Id.ToString("D"),
+                            label = t.EffectiveLabel,
+                            directory = t.Directory,
+                            host_kind = t.HostKind.ToString().ToLowerInvariant(),
+                            connection_id = t.ConnectionId
+                        }).ToArray(),
+                        workers = manager.Workers.Select(static w => w.ToControlDictionary(includeTranscript: false)).ToArray()
+                    };
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_worker_read":
+            {
+                var workerId = Guid.Parse(args.GetProperty("worker_id").GetString()!);
+                var maxChars = Math.Clamp(OptInt(args, "max_chars") ?? 8000, 500, 60_000);
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    var worker = mainWindow.EnsureCtoWorkerManager().FindWorker(workerId)
+                        ?? throw new InvalidOperationException($"Worker CTO introuvable : {workerId:D}");
+                    return (object)worker.ToControlDictionary(includeTranscript: true, maxChars: maxChars);
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_worker_stop":
+            {
+                var workerId = Guid.Parse(args.GetProperty("worker_id").GetString()!);
+                return await GtkUi.InvokeAsync(() =>
+                    (object)mainWindow.EnsureCtoWorkerManager().StopWorker(workerId).ToControlDictionary(includeTranscript: false))
+                    .WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_worker_remove":
+            {
+                var workerId = Guid.Parse(args.GetProperty("worker_id").GetString()!);
+                return await GtkUi.InvokeAsync(() =>
+                {
+                    mainWindow.EnsureCtoWorkerManager().RemoveWorker(workerId);
+                    return (object)new { worker_id = workerId.ToString("D"), removed = true };
+                }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_peekaboo":
+            {
+                var pkArgs = OptStringArray(args, "args");
+                var mode = await GtkUi.InvokeAsync(() => mainWindow.State.Cto.ScreenAccessMode).WaitAsync(cancellation);
+                var exec = await CtoPeekabooBridge.RunAsync(pkArgs, mode, cancellation: cancellation).ConfigureAwait(false);
+                return exec.ToControlDictionary(activeTabId);
+            }
+
+            default:
+                throw new InvalidOperationException($"Unsupported CTO control tool: {tool}");
+        }
+    }
+
+    private static string[] OptStringArray(JsonElement args, string key)
+    {
+        if (!args.TryGetProperty(key, out var v) || v.ValueKind != JsonValueKind.Array)
+            return [];
+        return v.EnumerateArray()
+            .Where(static e => e.ValueKind == JsonValueKind.String)
+            .Select(static e => e.GetString()!)
+            .ToArray();
     }
 
     private static string? OptString(JsonElement args, string key) =>

@@ -55,6 +55,7 @@ internal sealed partial class MainWindow : IDisposable
     // Column 0 (48px Left Machine Rail) widgets
     private readonly nint railBox;
     private readonly nint railMachinesBox;
+    private readonly nint ctoRailBtn;
     private readonly nint localRailBtn;
     private readonly nint themeToggleRailBtn;
     private readonly nint archivedRailBtn;
@@ -159,16 +160,14 @@ internal sealed partial class MainWindow : IDisposable
         LinuxNative.tl_gtk_widget_set_margins(railInner, 8, 8, 6, 6);
         LinuxNative.tl_gtk_widget_set_expand(railInner, 1, 1);
 
-        // 1. Monolith T App Emblem Badge
-        var monolithSvg = MonolithIconRenderer.BuildSvg(isProd: channel == "prod");
-        var emblemPic = GtkUi.PictureFromSvg(monolithSvg, 30, 30);
-        var emblemBtn = GtkUi.IconButton(
-            emblemPic,
-            () => ToggleSidebar(),
-            tooltip: $"{AppChannel.DisplayName} · Toggle Sidebar (Ctrl+B)",
-            cssClass: "tl-rail-btn");
-        LinuxNative.tl_gtk_widget_set_align(emblemBtn, 3, 3);
-        LinuxNative.tl_gtk_box_append(railInner, emblemBtn);
+        // 1. CTO Button at the VERY TOP of the left rail (aligned with macOS & Windows)
+        ctoRailBtn = GtkUi.Button(
+            "CTO",
+            () => SwitchView(WorkspaceViewKind.Cto),
+            tooltip: "CTO (Ctrl+Shift+C)",
+            cssClass: "tl-cto-rail-btn");
+        LinuxNative.tl_gtk_box_append(railInner, ctoRailBtn);
+        LinuxNative.tl_gtk_box_append(railInner, GtkUi.Divider());
 
         // 2. Local Machine ("Ce PC") + Dynamic SSH Machine Rail Buttons
         localRailBtn = GtkUi.Button(
@@ -263,11 +262,19 @@ internal sealed partial class MainWindow : IDisposable
             skillInstaller,
             WindowHandle,
             CurrentTerminalPalette,
+            EnsureCtoAgentCatalog,
+            EnsureCtoNotificationService,
             onAppearanceChanged: SyncAllThemesLive,
             onConnectionsChanged: () =>
             {
                 RebuildRailMachineButtons();
                 RebuildSidebarHeaderAndTree();
+                ctoSidebar?.Refresh();
+            },
+            onCtoSettingsChanged: () =>
+            {
+                ctoView?.RefreshScope();
+                MarkWorkspaceDirty();
             },
             onWorkspaceDirty: MarkWorkspaceDirty);
         ParkCanvasWidget(settingsView.RootWidget);
@@ -389,11 +396,25 @@ internal sealed partial class MainWindow : IDisposable
 
         if (activeView == WorkspaceViewKind.Settings)
             settingsView.RefreshCurrentTab();
+        ctoView?.RefreshTheme();
     }
 
     private void RebuildRailMachineButtons()
     {
         LinuxNative.tl_gtk_box_clear(railMachinesBox);
+
+        var runningWorkers = ctoWorkerManager?.RunningCount ?? 0;
+        var ctoActive = activeView == WorkspaceViewKind.Cto;
+        if (ctoActive)
+            LinuxNative.tl_gtk_widget_add_css_class(ctoRailBtn, "tl-cto-rail-btn-active");
+        else
+            LinuxNative.tl_gtk_widget_remove_css_class(ctoRailBtn, "tl-cto-rail-btn-active");
+        LinuxNative.tl_gtk_button_set_label(ctoRailBtn, runningWorkers > 0 ? $"C·{runningWorkers}" : "CTO");
+        LinuxNative.tl_gtk_widget_set_tooltip(
+            ctoRailBtn,
+            runningWorkers > 0
+                ? $"CTO · {runningWorkers} worker{(runningWorkers > 1 ? "s" : "")} en cours (Ctrl+Shift+C)"
+                : "CTO (Ctrl+Shift+C)");
 
         var isProjects = activeView == WorkspaceViewKind.Projects;
         SetRailButtonActive(localRailBtn, isProjects && state.ActiveConnectionId is null);
@@ -448,7 +469,7 @@ internal sealed partial class MainWindow : IDisposable
             items.Add(("+ Add SSH Machine…", () =>
             {
                 SwitchView(WorkspaceViewKind.Settings);
-                settingsView.SelectTab(2);
+                settingsView.SelectConnectionsTab();
                 settingsView.ShowConnectionEditorModal(null);
             }, true));
         }
@@ -461,13 +482,13 @@ internal sealed partial class MainWindow : IDisposable
             items.Add(($"Edit {conn.Name}…", () =>
             {
                 SwitchView(WorkspaceViewKind.Settings);
-                settingsView.SelectTab(2);
+                settingsView.SelectConnectionsTab();
                 settingsView.ShowConnectionEditorModal(conn);
             }, true));
             items.Add(("+ Add SSH Machine…", () =>
             {
                 SwitchView(WorkspaceViewKind.Settings);
-                settingsView.SelectTab(2);
+                settingsView.SelectConnectionsTab();
                 settingsView.ShowConnectionEditorModal(null);
             }, true));
         }
@@ -517,10 +538,22 @@ internal sealed partial class MainWindow : IDisposable
         ParkCanvasWidget(archivedProjectsView.RootWidget);
         ParkCanvasWidget(settingsView.RootWidget);
         ParkCanvasWidget(emptyWorkspaceView);
+        if (ctoView is not null)
+            ParkCanvasWidget(ctoView.RootWidget);
         LinuxNative.tl_gtk_box_clear(canvasActiveSlot);
 
         switch (activeView)
         {
+            case WorkspaceViewKind.Cto:
+            {
+                var cto = EnsureCtoView();
+                AttachCanvasWidget(cto.RootWidget);
+                cto.RefreshScope();
+                cto.RefreshWorkersUi();
+                cto.FocusComposer();
+                break;
+            }
+
             case WorkspaceViewKind.ArchivedProjects:
                 archivedProjectsView.Refresh();
                 AttachCanvasWidget(archivedProjectsView.RootWidget);
@@ -550,6 +583,7 @@ internal sealed partial class MainWindow : IDisposable
             }
         }
 
+        MountActiveSidebarContent();
         RebuildRailMachineButtons();
         LinuxNative.tl_gtk_window_set_title(WindowHandle, BuildWindowTitle());
     }
@@ -569,9 +603,9 @@ internal sealed partial class MainWindow : IDisposable
         LinuxNative.tl_gtk_widget_set_visible(subLbl, 0);
 
         var actions = GtkUi.Box(vertical: false, spacing: 8);
-        LinuxNative.tl_gtk_box_append(actions, GtkUi.Button("+ New Project…", () => _ = PromptCreateProjectAsync(null), cssClass: "tl-btn-primary"));
-        LinuxNative.tl_gtk_box_append(actions, GtkUi.Button("Attach Folder…", () => _ = PromptAttachFolderAsync(null)));
-        LinuxNative.tl_gtk_box_append(actions, GtkUi.Button("Open Terminal", () => _ = CreateAndSelectSessionInteractiveAsync(null, null, false)));
+        LinuxNative.tl_gtk_box_append(actions, GtkUi.Button("+ Nouveau projet…", () => _ = PromptCreateProjectAsync(null), cssClass: "tl-btn-primary"));
+        LinuxNative.tl_gtk_box_append(actions, GtkUi.Button("Dossier existant…", () => _ = PromptAttachFolderAsync(null)));
+        LinuxNative.tl_gtk_box_append(actions, GtkUi.Button("Ouvrir un terminal", () => _ = CreateAndSelectSessionInteractiveAsync(null, null, false)));
 
         LinuxNative.tl_gtk_box_append(card, titleLbl);
         LinuxNative.tl_gtk_box_append(card, subLbl);
@@ -591,8 +625,9 @@ internal sealed partial class MainWindow : IDisposable
         var appTitle = AppChannel.DisplayName;
         return activeView switch
         {
-            WorkspaceViewKind.ArchivedProjects => $"Archived Projects — {appTitle}",
-            WorkspaceViewKind.Settings => $"Settings — {appTitle}",
+            WorkspaceViewKind.Cto => $"CTO — {appTitle}",
+            WorkspaceViewKind.ArchivedProjects => $"Projets archivés — {appTitle}",
+            WorkspaceViewKind.Settings => $"Réglages — {appTitle}",
             _ when GetSelectedScopedSession() is { } s => $"{(!string.IsNullOrWhiteSpace(s.Conversation) ? s.Conversation : s.Name)} — {appTitle}",
             _ => $"{ActiveMachineDisplayName()} — {appTitle}"
         };
@@ -622,6 +657,22 @@ internal sealed partial class MainWindow : IDisposable
         if (ctrl && !shift && !alt && keyval is 'b' or 'B')
         {
             ToggleSidebar();
+            return 1;
+        }
+
+        // Ctrl+Shift+C -> Switch to CTO view
+        if (ctrl && shift && !alt && keyval is 'c' or 'C')
+        {
+            SwitchView(WorkspaceViewKind.Cto);
+            return 1;
+        }
+
+        // Ctrl+Shift+M -> Toggle CTO voice dictation
+        if (ctrl && shift && !alt && keyval is 'm' or 'M')
+        {
+            if (activeView != WorkspaceViewKind.Cto)
+                SwitchView(WorkspaceViewKind.Cto);
+            EnsureCtoView().ToggleDictation();
             return 1;
         }
 
@@ -881,6 +932,7 @@ internal sealed partial class MainWindow : IDisposable
         }
         sessionDocks.Clear();
 
+        DisposeCtoResources();
         UnregisterCanvasWidget(archivedProjectsView.RootWidget);
         UnregisterCanvasWidget(settingsView.RootWidget);
         UnregisterCanvasWidget(emptyWorkspaceView);

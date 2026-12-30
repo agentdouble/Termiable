@@ -289,6 +289,42 @@ public sealed class CtoWorkerRecord
         }
     }
 
+    [JsonIgnore]
+    public DateTimeOffset ActiveTurnStartedAt => Turns.LastOrDefault()?.StartedAt ?? CreatedAt;
+
+    /// <summary>Elapsed duration of the active turn: live while running, frozen once finished.</summary>
+    public TimeSpan ElapsedDuration(DateTimeOffset? now = null)
+    {
+        var start = ActiveTurnStartedAt;
+        var end = Status == CtoWorkerStatus.Running
+            ? (now ?? DateTimeOffset.UtcNow)
+            : (Turns.LastOrDefault()?.FinishedAt ?? ClosedAt ?? UpdatedAt);
+        var diff = end - start;
+        return diff > TimeSpan.Zero ? diff : TimeSpan.Zero;
+    }
+
+    /// <summary>Compact human-readable elapsed duration (<c>0s</c>, <c>42s</c>, <c>3m 45s</c>, <c>1h 04m</c>).</summary>
+    public string ElapsedDisplay(DateTimeOffset? now = null) =>
+        FormatElapsedDuration(ElapsedDuration(now));
+
+    public static string FormatElapsedDuration(TimeSpan elapsed)
+    {
+        if (elapsed <= TimeSpan.Zero)
+            return "0s";
+        var totalSeconds = (long)elapsed.TotalSeconds;
+        if (totalSeconds < 60)
+            return $"{totalSeconds}s";
+        if (totalSeconds < 3600)
+        {
+            var minutes = totalSeconds / 60;
+            var seconds = totalSeconds % 60;
+            return $"{minutes}m {seconds:D2}s";
+        }
+        var hours = totalSeconds / 3600;
+        var remMinutes = (totalSeconds % 3600) / 60;
+        return $"{hours}h {remMinutes:D2}m";
+    }
+
     public AgentProgramState ToAgentProgramState() => Status switch
     {
         CtoWorkerStatus.Running => AgentProgramState.Working,
@@ -387,6 +423,7 @@ public sealed class CtoState
     public CtoScreenAccessMode ScreenAccessMode { get; set; } = CtoScreenAccessMode.Off;
     public CtoWorkerSettings WorkerSettings { get; set; } = new();
     public CtoComputerUseSettings ComputerUseSettings { get; set; } = new();
+    public CtoNotificationPreferences Notifications { get; set; } = new();
     public List<Guid> EnabledProjectIds { get; set; } = [];
     public List<CtoScopeTarget> ExtraTargets { get; set; } = [];
     public List<string> CollapsedMachineKeys { get; set; } = [];

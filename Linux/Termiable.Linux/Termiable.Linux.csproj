@@ -23,6 +23,9 @@
     <Content Include="../../scripts/linux-shell/**/*"
              Link="Shell/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../scripts/voice/linux_voice_daemon.py;../../scripts/voice/setup_linux_voice_env.sh"
+             Link="Voice/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../skills/**/*"
              Link="Skills/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />

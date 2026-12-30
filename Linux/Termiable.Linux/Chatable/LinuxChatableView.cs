@@ -1,6 +1,7 @@
 using System.Text;
 using Termiable.Core.Agents;
 using Termiable.Core.Chatable;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Workspace;
@@ -22,9 +23,7 @@ internal sealed class LinuxChatableView : IDisposable
     private readonly Action<ChatableTabState, string> onResumeInTerminal;
     private readonly Action onChanged;
 
-    private readonly nint agyBtn;
-    private readonly nint claudeBtn;
-    private readonly nint codexBtn;
+    private readonly Dictionary<ChatableAgentKind, nint> agentButtons = [];
     private readonly nint modelDropdown;
     private readonly nint effortDropdown;
     private readonly nint usageLabel;
@@ -104,20 +103,21 @@ internal sealed class LinuxChatableView : IDisposable
         RootWidget = GtkUi.Box(vertical: true, spacing: 0, cssClass: "tl-canvas");
         LinuxNative.tl_gtk_widget_set_expand(RootWidget, 1, 1);
 
-        // Top Bar: AGY / Claude / Codex switcher + Model & Effort dropdowns + Usage + History + Nouveau + Reprendre dans un terminal
+        // Top Bar: AGY / Claude / Codex / OpenCode / Pi switcher + Model & Effort dropdowns + Usage + History + Nouveau + Reprendre dans un terminal
         var topBar = GtkUi.Box(vertical: false, spacing: 6, cssClass: "tl-toolbar");
-        agyBtn = GtkUi.Button("AGY", () => SwitchAgent(ChatableAgentKind.Agy), cssClass: "tl-btn-flat");
-        claudeBtn = GtkUi.Button("Claude", () => SwitchAgent(ChatableAgentKind.Claude), cssClass: "tl-btn-flat");
-        codexBtn = GtkUi.Button("Codex", () => SwitchAgent(ChatableAgentKind.Codex), cssClass: "tl-btn-flat");
+        foreach (var agentKind in CtoAgentChoices.Agents)
+        {
+            var captured = agentKind;
+            var btn = GtkUi.Button(agentKind.DisplayTitle(), () => SwitchAgent(captured), cssClass: "tl-btn-flat");
+            agentButtons[agentKind] = btn;
+            LinuxNative.tl_gtk_box_append(topBar, btn);
+        }
 
         modelDropdown = GtkUi.DropDown(["Default model"], 0, OnModelDropdownChanged);
         effortDropdown = GtkUi.DropDown(["Default effort"], 0, OnEffortDropdownChanged);
         usageLabel = GtkUi.Label("", cssClass: "tl-pill tl-mono tl-small");
         LinuxNative.tl_gtk_widget_set_visible(usageLabel, 0);
 
-        LinuxNative.tl_gtk_box_append(topBar, agyBtn);
-        LinuxNative.tl_gtk_box_append(topBar, claudeBtn);
-        LinuxNative.tl_gtk_box_append(topBar, codexBtn);
         LinuxNative.tl_gtk_box_append(topBar, modelDropdown);
         LinuxNative.tl_gtk_box_append(topBar, effortDropdown);
         LinuxNative.tl_gtk_box_append(topBar, usageLabel);
@@ -419,9 +419,8 @@ internal sealed class LinuxChatableView : IDisposable
     private void UpdateAgentSwitcherUi()
     {
         var current = model.GetAgentKind();
-        SetBtnSelected(agyBtn, current == ChatableAgentKind.Agy);
-        SetBtnSelected(claudeBtn, current == ChatableAgentKind.Claude);
-        SetBtnSelected(codexBtn, current == ChatableAgentKind.Codex);
+        foreach (var (kind, btn) in agentButtons)
+            SetBtnSelected(btn, current == kind);
     }
 
     private static void SetBtnSelected(nint btn, bool selected)
@@ -482,6 +481,8 @@ internal sealed class LinuxChatableView : IDisposable
             }
         }
 
+        var effectiveModel = modelOverride ?? snap.ConfiguredModel;
+        availableEfforts = CtoAgentChoices.Efforts(agent, effectiveModel, snap);
         var effortOverride = model.GetEffortOverride(agent);
         var defaultEffortLabel = string.IsNullOrEmpty(snap.ConfiguredEffort)
             ? "Effort: Default"
@@ -501,6 +502,7 @@ internal sealed class LinuxChatableView : IDisposable
         {
             GtkUi.SetDropDownItems(modelDropdown, modelLabels, selectedModelIdx);
             GtkUi.SetDropDownItems(effortDropdown, effortLabels, selectedEffortIdx);
+            LinuxNative.tl_gtk_widget_set_visible(effortDropdown, availableEfforts.Count > 1 ? 1 : 0);
         }
         finally
         {
