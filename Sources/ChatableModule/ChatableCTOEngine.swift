@@ -380,7 +380,11 @@ public final class CTOWorkerManager: @unchecked Sendable {
 
     /// Resumes an existing worker using its preserved CLI conversation ID and working directory/worktree.
     @discardableResult
-    public func sendToWorker(id: UUID, prompt rawPrompt: String) throws -> CTOWorkerRecord {
+    public func sendToWorker(
+        id: UUID,
+        prompt rawPrompt: String,
+        launch: CTOWorkerLaunch? = nil
+    ) throws -> CTOWorkerRecord {
         let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { throw CTOWorkerError.emptyPrompt }
         guard let index = workers.firstIndex(where: { $0.id == id }) else {
@@ -406,6 +410,24 @@ public final class CTOWorkerManager: @unchecked Sendable {
         // Never fall back to another machine: the folder and the conversation only exist on this one.
         if workers[index].connectionID != nil, resolvedConnection(for: workers[index]) == nil {
             throw CTOWorkerError.missingSSHConnection(workers[index].connectionName ?? workers[index].name)
+        }
+
+        if let launch {
+            let agentChanged = !workers[index].isResumable && launch.agent != workers[index].agent
+            let modelChanged = launch.model != workers[index].model
+                || (workers[index].usedModel != nil && workers[index].usedModel != launch.model)
+            let effortChanged = launch.effort != workers[index].effort
+                || (workers[index].usedEffort != nil && workers[index].usedEffort != launch.effort)
+            if agentChanged {
+                workers[index].agent = launch.agent
+            }
+            if agentChanged || modelChanged || effortChanged {
+                workers[index].model = launch.model
+                workers[index].effort = launch.effort
+                workers[index].usedModel = nil
+                workers[index].usedEffort = nil
+            }
+            workers[index].launchNotice = launch.notice
         }
 
         let turn = CTOWorkerTurn(prompt: prompt)

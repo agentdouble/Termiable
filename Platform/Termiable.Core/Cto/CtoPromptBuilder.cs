@@ -237,7 +237,7 @@ public static class CtoPromptBuilder
         sb.AppendLine($"[Outils de pilotage des projets et workers CTO (tab_id={tabId:D})]");
         sb.AppendLine($"- Projets CTO : `mimpli call cto_project_list`, `cto_project_search`, `cto_project_create`, `cto_project_add`, `cto_project_set_enabled`, `cto_project_toggle`, `cto_project_archive`, `cto_project_remove` avec `tab_id=\"{tabId:D}\"`.");
         sb.AppendLine($"- Lancer un worker : `mimpli call cto_worker_spawn '{{\"tab_id\":\"{tabId:D}\",\"target_id\":\"<UUID>\",\"name\":\"...\",\"prompt\":\"...\",\"isolated\":false}}'`");
-        sb.AppendLine($"- Reprendre un worker : `mimpli call cto_worker_send '{{\"tab_id\":\"{tabId:D}\",\"worker_id\":\"<UUID>\",\"prompt\":\"...\"}}'`");
+        sb.AppendLine($"- Reprendre un worker : `mimpli call cto_worker_send '{{\"tab_id\":\"{tabId:D}\",\"worker_id\":\"<UUID>\",\"prompt\":\"...\"}}'` (paramètres optionnels : `\"model\"`, `\"effort\"`, et `\"agent\"` si aucune conversation n’existe encore ; en mode dynamique, un modèle historique hors grille est réaligné automatiquement sur le niveau Standard).");
         sb.AppendLine($"- Lister / lire / arrêter : `mimpli call cto_worker_list`, `cto_worker_read`, `cto_worker_stop` avec `tab_id=\"{tabId:D}\"`.");
         sb.AppendLine("Un worker travaille en arrière-plan : n’attends pas sa fin dans une boucle, informe l’utilisateur et termine ta réponse. Termiable te réveille automatiquement avec le résultat dès qu’un worker termine.");
         sb.AppendLine("Si le CLI `mimpli` n'est pas disponible dans cet environnement, tu peux émettre un bloc ```cto-action\\n{\"action\":\"spawn\",\"target_id\":\"...\",\"name\":\"...\",\"prompt\":\"...\"}\\n```.");
@@ -343,8 +343,8 @@ public static class CtoPromptBuilder
                 À chaque lancement de worker (`cto_worker_spawn` / `spawn`), évalue la complexité de la tâche et passe ensemble l’`agent`, le `model` et l’`effort` du niveau correspondant. En cas de doute, prends le niveau Standard.
                 {string.Join('\n', levels)}
                 Si l’utilisateur demande explicitement un agent, un modèle ou un effort, sa demande passe avant cette grille.
-                Un worker repris (`cto_worker_send` / `send`) garde son agent et son modèle.
-                Si le résultat d’un lancement contient `notice`, transmets cette information à l’utilisateur.
+                En mode dynamique, les reprises (`cto_worker_send` / `send`) suivent aussi la grille active (sauf si l’utilisateur demande explicitement un modèle précis) : `cto_worker_send` accepte `model` et `effort` (et `agent` si le worker repart sans conversation) pour adapter le niveau, et réaligne automatiquement tout modèle hors grille sur le niveau Standard de la grille active.
+                Si le résultat d’un lancement ou d’une reprise contient `notice`, transmets cette information à l’utilisateur.
                 """;
         }
 

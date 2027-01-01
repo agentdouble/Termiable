@@ -877,7 +877,7 @@ public enum CTOScopeResolver {
 
 public enum CTOActionDirective: Equatable, Sendable {
     case spawn(name: String, path: String, prompt: String, agent: SessionAgent?, model: String?, effort: String?, isolated: Bool, targetID: UUID? = nil)
-    case send(workerID: UUID, prompt: String)
+    case send(workerID: UUID, prompt: String, agent: SessionAgent? = nil, model: String? = nil, effort: String? = nil)
     case stop(workerID: UUID)
 }
 
@@ -931,7 +931,16 @@ public enum CTOActionBlockParser {
                           let workerID = UUID(uuidString: idRaw),
                           let prompt = (obj["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                           !prompt.isEmpty else { continue }
-                    directives.append(.send(workerID: workerID, prompt: prompt))
+                    let agent = (obj["agent"] as? String).flatMap { SessionAgent(rawValue: $0.lowercased()) }
+                    let model = (obj["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let effort = (obj["effort"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    directives.append(.send(
+                        workerID: workerID,
+                        prompt: prompt,
+                        agent: agent,
+                        model: model?.isEmpty == true ? nil : model,
+                        effort: effort?.isEmpty == true ? nil : effort
+                    ))
                 case "stop":
                     guard let idRaw = obj["worker_id"] as? String,
                           let workerID = UUID(uuidString: idRaw) else { continue }
@@ -1123,7 +1132,7 @@ public enum CTOPromptBuilder {
               ```cto-action
               {"action":"spawn","name":"test1 · titre court","path":"test1",\(agentExample)"isolated":false,"prompt":"Instructions complètes..."}
               ```
-            - Reprendre un agent existant, même clôturé (conserve tout son historique et contexte) :
+            - Reprendre un agent existant, même clôturé (conserve tout son historique et contexte ; `"model"` et `"effort"` optionnels pour mettre à jour le niveau) :
               ```cto-action
               {"action":"send","worker_id":"<UUID>","prompt":"Ajustement demandé..."}
               ```
@@ -1142,6 +1151,7 @@ public enum CTOPromptBuilder {
               Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"|"opencode"|"pi"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle)\(targetOption)
             - Reprendre un agent existant, même clôturé, pour un changement ou une suite (réutilise sa conversation exacte) :
               `mimpli call cto_worker_send '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>","prompt":"Ajustement demandé..."}'`
+              Paramètres optionnels : `"model"`, `"effort"` (et `"agent"` si le worker n’a pas encore de conversation). En mode dynamique, un modèle historique hors grille est réaligné automatiquement sur le niveau Standard.
             - Lister tes agents (`lifecycle` : `active` en cours, `attention` en erreur ou arrêté, `closed` clôturé) :
               `mimpli call cto_worker_list '{"tab_id":"\(tabID.uuidString)"}'`
             - Lire la sortie complète d’un agent :

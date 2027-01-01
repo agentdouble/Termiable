@@ -2634,8 +2634,8 @@ public final class ChatableView: NSView {
                         isolated: isolated,
                         targetID: targetID
                     ))
-                case .send(let workerID, let prompt):
-                    _ = try ctoSendToWorker(id: workerID, prompt: prompt)
+                case .send(let workerID, let prompt, let agent, let model, let effort):
+                    _ = try ctoSendToWorker(id: workerID, prompt: prompt, agent: agent, model: model, effort: effort)
                 case .stop(let workerID):
                     let worker = try ctoStopWorker(id: workerID)
                     notes.append("Agent arrêté : \(worker.name)")
@@ -3091,11 +3091,20 @@ public final class ChatableView: NSView {
     }
 
     @discardableResult
-    public func ctoSendToWorker(id: UUID, prompt: String) throws -> CTOWorkerRecord {
+    public func ctoSendToWorker(
+        id: UUID,
+        prompt: String,
+        agent: SessionAgent? = nil,
+        model: String? = nil,
+        effort: String? = nil
+    ) throws -> CTOWorkerRecord {
         guard let manager = ctoManager else {
             throw CTOWorkerError.workerNotFound(id)
         }
-        let worker = try manager.sendToWorker(id: id, prompt: prompt)
+        let launch = manager.worker(id: id).map {
+            ctoWorkerResumeLaunch(for: $0, agent: agent, model: model, effort: effort)
+        }
+        let worker = try manager.sendToWorker(id: id, prompt: prompt, launch: launch)
         insertInlineWorkerCard(for: worker)
         return worker
     }

@@ -272,6 +272,125 @@ public sealed class CtoWorkerSettings
         return Launch(agent, model, effort, levels, orchestrator, known);
     }
 
+    public CtoWorkerLaunch ResolveResume(
+        ChatableAgentKind orchestrator,
+        ChatableAgentKind currentAgent,
+        string? currentModel,
+        string? currentEffort,
+        bool isResumable,
+        ChatableAgentKind? requestedAgent,
+        string? requestedModel,
+        string? requestedEffort,
+        Snapshots? snapshots = null)
+    {
+        var known = snapshots ?? CtoAgentChoices.Unknown;
+        var cleanedCurrentModel = CtoAgentChoices.Clean(currentModel);
+        var cleanedCurrentEffort = CtoAgentChoices.Clean(currentEffort);
+        var model = CtoAgentChoices.Clean(requestedModel);
+        var effort = CtoAgentChoices.Clean(requestedEffort);
+        var levels = IsDynamic ? ResolveProfiles(orchestrator, known) : [];
+        var standard = levels.FirstOrDefault(static level => level.Complexity == CtoTaskComplexity.Standard);
+
+        string? agentNotice = null;
+        var targetAgent = currentAgent;
+        if (requestedAgent is { } asked && asked != currentAgent)
+        {
+            if (isResumable)
+            {
+                agentNotice = $"Impossible de changer d’agent ({asked.DisplayTitle()}) lors de la reprise d’une conversation {currentAgent.DisplayTitle()} : {currentAgent.DisplayTitle()} conservé.";
+            }
+            else
+            {
+                targetAgent = asked;
+            }
+        }
+
+        CtoWorkerLaunch MergeNotice(CtoWorkerLaunch launch, string? extra = null)
+        {
+            var parts = new[] { agentNotice, extra, launch.Notice }.Where(static s => !string.IsNullOrWhiteSpace(s)).ToArray();
+            return launch with { Notice = parts.Length == 0 ? null : string.Join(' ', parts) };
+        }
+
+        string RealignNotice(string? oldModel, CtoWorkerLaunch aligned)
+        {
+            var oldLabel = oldModel ?? "modèle par défaut";
+            var newModelLabel = aligned.Model ?? "modèle par défaut";
+            var newTarget = aligned.Effort is { } e ? $"{newModelLabel} ({e})" : newModelLabel;
+            var agentPrefix = aligned.Agent != currentAgent ? $"{aligned.Agent.DisplayTitle()} · " : "";
+            return $"Modèle hors grille dynamique ({oldLabel}) réaligné automatiquement sur le niveau Standard ({agentPrefix}{newTarget}).";
+        }
+
+        if (model is not null)
+            return MergeNotice(Launch(targetAgent, model, effort, levels, orchestrator, known));
+
+        if (effort is not null)
+        {
+            if (IsDynamic
+                && !IsModelInDynamicGrid(cleanedCurrentModel, targetAgent, levels, known)
+                && standard is not null
+                && (standard.Agent == targetAgent || !isResumable))
+            {
+                var aligned = Launch(standard.Agent, standard.Model, effort, levels, orchestrator, known);
+                return MergeNotice(aligned, RealignNotice(cleanedCurrentModel, aligned));
+            }
+            return MergeNotice(Launch(targetAgent, cleanedCurrentModel, effort, levels, orchestrator, known));
+        }
+
+        if (targetAgent != currentAgent)
+        {
+            if (IsDynamic && standard is not null && standard.Agent == targetAgent)
+                return MergeNotice(Launch(targetAgent, standard.Model, standard.Effort, levels, orchestrator, known));
+            return MergeNotice(Launch(targetAgent, null, null, levels, orchestrator, known));
+        }
+
+        if (!IsDynamic)
+            return new CtoWorkerLaunch(currentAgent, cleanedCurrentModel, cleanedCurrentEffort, agentNotice);
+
+        if (IsModelInDynamicGrid(cleanedCurrentModel, currentAgent, levels, known))
+            return new CtoWorkerLaunch(currentAgent, cleanedCurrentModel, cleanedCurrentEffort, agentNotice);
+
+        if (standard is not null && (standard.Agent == currentAgent || !isResumable))
+        {
+            var aligned = Launch(standard.Agent, standard.Model, standard.Effort, levels, orchestrator, known);
+            var changed = aligned.Agent != currentAgent
+                || !CtoAgentChoices.Same(aligned.Model, cleanedCurrentModel)
+                || !CtoAgentChoices.Same(aligned.Effort, cleanedCurrentEffort);
+            return changed
+                ? MergeNotice(aligned, RealignNotice(cleanedCurrentModel, aligned))
+                : MergeNotice(aligned);
+        }
+
+        return new CtoWorkerLaunch(currentAgent, cleanedCurrentModel, cleanedCurrentEffort, agentNotice);
+    }
+
+    private static bool IsModelInDynamicGrid(
+        string? model,
+        ChatableAgentKind agent,
+        IReadOnlyList<CtoWorkerProfile> levels,
+        Snapshots snapshots)
+    {
+        var agentLevels = levels.Where(level => level.Agent == agent).ToArray();
+        if (agentLevels.Length == 0) return false;
+        if (model is null)
+            return agentLevels.Any(static level => level.Model is null);
+        snapshots.TryGetValue(agent, out var snapshot);
+        return agentLevels.Any(level =>
+        {
+            if (level.Model is not { } profileModel) return false;
+            if (CtoAgentChoices.Same(profileModel, model)) return true;
+            if (snapshot is not null)
+            {
+                var profileOption = snapshot.FindOption(profileModel);
+                if (profileOption is not null && (CtoAgentChoices.Same(profileOption.Id, model) || CtoAgentChoices.Same(profileOption.Label, model)))
+                    return true;
+                var modelOption = snapshot.FindOption(model);
+                if (modelOption is not null && (CtoAgentChoices.Same(modelOption.Id, profileModel) || CtoAgentChoices.Same(modelOption.Label, profileModel)))
+                    return true;
+            }
+            return false;
+        });
+    }
+
     private static CtoWorkerLaunch Launch(
         ChatableAgentKind agent, string? model, string? effort,
         IReadOnlyList<CtoWorkerProfile> levels, ChatableAgentKind orchestrator, Snapshots snapshots)

@@ -415,7 +415,12 @@ internal sealed partial class MainWindow
             case "mimpli_cto_worker_send":
             {
                 var workerId = Id(args, "worker_id")!.Value;
-                var updated = manager.SendToWorker(workerId, String(args, "prompt") ?? "");
+                var updated = manager.SendToWorker(
+                    workerId,
+                    String(args, "prompt") ?? "",
+                    ChatableAgentExtensions.TryParseAgent(String(args, "agent")),
+                    String(args, "model"),
+                    String(args, "effort"));
                 return updated.ToControlDictionary(includeTranscript: false);
             }
 

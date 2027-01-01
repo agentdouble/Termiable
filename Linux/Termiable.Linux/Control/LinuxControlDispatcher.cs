@@ -1056,8 +1056,11 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
             {
                 var workerId = Guid.Parse(args.GetProperty("worker_id").GetString()!);
                 var prompt = args.GetProperty("prompt").GetString()!;
+                var agent = ChatableAgentExtensions.TryParseAgent(OptString(args, "agent"));
+                var model = OptString(args, "model");
+                var effort = OptString(args, "effort");
                 return await GtkUi.InvokeAsync(() =>
-                    (object)mainWindow.EnsureCtoWorkerManager().SendToWorker(workerId, prompt).ToControlDictionary(includeTranscript: false))
+                    (object)mainWindow.EnsureCtoWorkerManager().SendToWorker(workerId, prompt, agent, model, effort).ToControlDictionary(includeTranscript: false))
                     .WaitAsync(cancellation);
             }
 

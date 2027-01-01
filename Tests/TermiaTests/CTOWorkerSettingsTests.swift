@@ -588,4 +588,249 @@ final class CTOWorkerSettingsTests: XCTestCase {
         try choose("agy/gemini-4-neon-low", in: rows(controller)[0].modelPopup)
         XCTAssertTrue(rows(controller)[0].effortPopup.isHidden, "The effort is part of each AGY model")
     }
+
+    // MARK: Resume in dynamic mode (`cto_worker_send`)
+
+    private var heliumNeonAgyCatalog: ChatableAgentConfigSnapshot {
+        snapshot(.agy, ChatableAgentConfigResolver.parseAgyModelsOutput(
+            """
+            gemini-4-helium-xhigh\tHelium (XHigh)
+            gemini-4-neon-medium\tNeon (Medium)
+            gemini-4-neon-xhigh\tNeon (XHigh)
+            gemini-4-carbon-high\tCarbon (High)
+            """
+        ))
+    }
+
+    private func makeHeliumNeonDynamicSettings(snapshots: [SessionAgent: ChatableAgentConfigSnapshot]) -> CTOWorkerSettings {
+        var settings = CTOWorkerSettings(agent: .agy, isDynamic: true)
+        settings.setProfile(agent: .agy, model: "gemini-4-helium-xhigh", effort: "xhigh", for: .simple, orchestrator: .agy, snapshots: snapshots)
+        settings.setProfile(agent: .agy, model: "gemini-4-neon-medium", effort: "medium", for: .standard, orchestrator: .agy, snapshots: snapshots)
+        settings.setProfile(agent: .agy, model: "gemini-4-neon-xhigh", effort: "xhigh", for: .complex, orchestrator: .agy, snapshots: snapshots)
+        return settings
+    }
+
+    func testDynamicDirectiveDocumentsDynamicResumeRule() throws {
+        let snapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [.agy: heliumNeonAgyCatalog]
+        let settings = makeHeliumNeonDynamicSettings(snapshots: snapshots)
+        let text = try XCTUnwrap(CTOPromptBuilder.workerSettingsDirective(settings, orchestrator: .agy, snapshots: snapshots))
+        XCTAssertFalse(text.contains("garde son agent et son modèle"))
+        XCTAssertTrue(text.contains("les reprises (`cto_worker_send` / `send`) suivent aussi la grille active"))
+        XCTAssertTrue(text.contains("`cto_worker_send` accepte `model` et `effort`"))
+        XCTAssertTrue(text.contains("réaligne automatiquement tout modèle hors grille"))
+    }
+
+    func testResolveResumeRealignsOffGridModelAndPreservesExplicitModel() {
+        let snapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [
+            .agy: heliumNeonAgyCatalog,
+            .claude: fullCatalog[.claude]!,
+        ]
+        let settings = makeHeliumNeonDynamicSettings(snapshots: snapshots)
+
+        // (a) Explicit override with a grid model
+        let overridden = settings.resolveResume(
+            currentAgent: .agy,
+            currentModel: "gemini-4-carbon-high",
+            currentEffort: "high",
+            isResumable: true,
+            requestedAgent: nil,
+            requestedModel: "gemini-4-neon-xhigh",
+            requestedEffort: "xhigh",
+            orchestrator: .agy,
+            snapshots: snapshots
+        )
+        XCTAssertEqual(overridden, CTOWorkerLaunch(agent: .agy, model: "gemini-4-neon-xhigh", effort: "xhigh", notice: nil))
+
+        // (b) Off-grid historical model without explicit model/effort -> auto-realign to Standard with notice
+        let realigned = settings.resolveResume(
+            currentAgent: .agy,
+            currentModel: "gemini-4-carbon-high",
+            currentEffort: "high",
+            isResumable: true,
+            requestedAgent: nil,
+            requestedModel: nil,
+            requestedEffort: nil,
+            orchestrator: .agy,
+            snapshots: snapshots
+        )
+        XCTAssertEqual(realigned.agent, .agy)
+        XCTAssertEqual(realigned.model, "gemini-4-neon-medium")
+        XCTAssertEqual(realigned.effort, "medium")
+        XCTAssertNotNil(realigned.notice)
+        XCTAssertTrue(realigned.notice?.contains("gemini-4-carbon-high") == true)
+        XCTAssertTrue(realigned.notice?.contains("gemini-4-neon-medium") == true)
+
+        // Already on-grid model without explicit model/effort -> kept without notice
+        let keptOnGrid = settings.resolveResume(
+            currentAgent: .agy,
+            currentModel: "gemini-4-helium-xhigh",
+            currentEffort: "xhigh",
+            isResumable: true,
+            requestedAgent: nil,
+            requestedModel: nil,
+            requestedEffort: nil,
+            orchestrator: .agy,
+            snapshots: snapshots
+        )
+        XCTAssertEqual(keptOnGrid, CTOWorkerLaunch(agent: .agy, model: "gemini-4-helium-xhigh", effort: "xhigh", notice: nil))
+
+        // (c) Explicit off-grid model requested by user/CTO -> preserved without notice
+        let keptExplicit = settings.resolveResume(
+            currentAgent: .agy,
+            currentModel: "gemini-4-neon-medium",
+            currentEffort: "medium",
+            isResumable: true,
+            requestedAgent: nil,
+            requestedModel: "gemini-4-carbon-high",
+            requestedEffort: "high",
+            orchestrator: .agy,
+            snapshots: snapshots
+        )
+        XCTAssertEqual(keptExplicit, CTOWorkerLaunch(agent: .agy, model: "gemini-4-carbon-high", effort: "high", notice: nil))
+
+        // Non-resumable worker on a different agent -> realigns cleanly to Standard agent/model/effort
+        let freshRealigned = settings.resolveResume(
+            currentAgent: .claude,
+            currentModel: "sonnet",
+            currentEffort: "medium",
+            isResumable: false,
+            requestedAgent: nil,
+            requestedModel: nil,
+            requestedEffort: nil,
+            orchestrator: .agy,
+            snapshots: snapshots
+        )
+        XCTAssertEqual(freshRealigned.agent, .agy)
+        XCTAssertEqual(freshRealigned.model, "gemini-4-neon-medium")
+        XCTAssertEqual(freshRealigned.effort, "medium")
+        XCTAssertNotNil(freshRealigned.notice)
+
+        // Resumable worker asked to switch agent -> keeps current agent with notice
+        let refusedAgentSwitch = settings.resolveResume(
+            currentAgent: .agy,
+            currentModel: "gemini-4-neon-medium",
+            currentEffort: "medium",
+            isResumable: true,
+            requestedAgent: .claude,
+            requestedModel: nil,
+            requestedEffort: nil,
+            orchestrator: .agy,
+            snapshots: snapshots
+        )
+        XCTAssertEqual(refusedAgentSwitch.agent, .agy)
+        XCTAssertTrue(refusedAgentSwitch.notice?.contains("Impossible de changer d’agent") == true)
+    }
+
+    @MainActor func testSendToolSupportsOverrideAutoRealignAndExplicitPreservation() async throws {
+        _ = NSApplication.shared
+        let root = try makeRoot()
+        let suite = "Mimpli.CTOWorkerSettingsTests.Send.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let termiaSettings = TermiaSettings(defaults: defaults)
+        try termiaSettings.setProjectsRoot(root.path)
+        let store = WorkspaceStore(url: root.appendingPathComponent("workspace.json"))
+        let controller = WorkspaceController(settings: termiaSettings, store: store)
+        _ = controller.view
+        controller.loadProjects()
+        defer { controller.stopAll() }
+        controller.newTerminal()
+        controller.newChatableTab(directory: root.path, mode: .cto)
+        let tabID = try XCTUnwrap(controller.document.sessions.first?.chatableTabs?.first?.id)
+        let view = try XCTUnwrap(controller.chatableViews[tabID])
+        let client = RecordingAgentClient()
+        view.agentClient = client
+        view.inspectAgentAvailability = { _ in [] }
+
+        let snapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [
+            .agy: heliumNeonAgyCatalog,
+            .claude: fullCatalog[.claude]!,
+        ]
+        snapshots.values.forEach(view.applyConfigSnapshot)
+
+        // Spawn an historical worker on Carbon High before switching the grid to Helium/Neon.
+        let spawned = try await controller.performControl("mimpli_cto_worker_spawn", arguments: [
+            "tab_id": tabID.uuidString,
+            "path": "app",
+            "agent": "agy",
+            "model": "gemini-4-carbon-high",
+            "effort": "high",
+            "prompt": "Tâche initiale",
+        ])
+        let workerIDString = try XCTUnwrap(spawned["worker_id"] as? String)
+        let workerID = try XCTUnwrap(UUID(uuidString: workerIDString))
+        client.complete(0, text: "Terminé")
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        // Activate dynamic mode with Simple=Helium XHigh, Standard=Neon Medium, Complex=Neon XHigh.
+        view.setCTOWorkerSettings(makeHeliumNeonDynamicSettings(snapshots: snapshots))
+
+        // (b) Resume without model/effort -> auto-realigns Carbon High to Standard (Neon Medium) with notice.
+        let realigned = try await controller.performControl("mimpli_cto_worker_send", arguments: [
+            "tab_id": tabID.uuidString,
+            "worker_id": workerIDString,
+            "prompt": "Suite sans modèle explicite",
+        ])
+        XCTAssertEqual(realigned["agent"] as? String, "agy")
+        XCTAssertEqual(realigned["model"] as? String, "gemini-4-neon-medium")
+        XCTAssertEqual(realigned["effort"] as? String, "medium")
+        XCTAssertNotNil(realigned["notice"] as? String)
+        XCTAssertEqual(view.ctoListWorkers().first(where: { $0.id == workerID })?.modelDisplay, "Gemini 4 Neon · Medium")
+        let realignedArgs = ChatableCLIClient.localArguments(for: client.requests[1]).arguments
+        XCTAssertTrue(realignedArgs.contains("--conversation"))
+        XCTAssertTrue(realignedArgs.contains("c-0"))
+        XCTAssertTrue(realignedArgs.contains("--model"))
+        XCTAssertTrue(realignedArgs.contains("gemini-4-neon-medium"))
+        XCTAssertTrue(realignedArgs.contains("--effort"))
+        XCTAssertTrue(realignedArgs.contains("medium"))
+        client.complete(1, text: "OK 1")
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        // (a) Resume with explicit override (Complex = Neon XHigh) -> applies override & updates card.
+        let overridden = try await controller.performControl("mimpli_cto_worker_send", arguments: [
+            "tab_id": tabID.uuidString,
+            "worker_id": workerIDString,
+            "model": "gemini-4-neon-xhigh",
+            "effort": "xhigh",
+            "prompt": "Partie complexe",
+        ])
+        XCTAssertEqual(overridden["model"] as? String, "gemini-4-neon-xhigh")
+        XCTAssertEqual(overridden["effort"] as? String, "xhigh")
+        XCTAssertNil(overridden["notice"])
+        XCTAssertEqual(view.ctoListWorkers().first(where: { $0.id == workerID })?.modelDisplay, "Gemini 4 Neon · XHigh")
+        let overrideArgs = ChatableCLIClient.localArguments(for: client.requests[2]).arguments
+        XCTAssertTrue(overrideArgs.contains("gemini-4-neon-xhigh"))
+        XCTAssertTrue(overrideArgs.contains("xhigh"))
+        client.complete(2, text: "OK 2")
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        // (c) Resume with explicit off-grid model requested by user/CTO -> preserved without notice.
+        let explicitOffGrid = try await controller.performControl("mimpli_cto_worker_send", arguments: [
+            "tab_id": tabID.uuidString,
+            "worker_id": workerIDString,
+            "model": "gemini-4-carbon-high",
+            "effort": "high",
+            "prompt": "Reviens sur Carbon comme demandé",
+        ])
+        XCTAssertEqual(explicitOffGrid["model"] as? String, "gemini-4-carbon-high")
+        XCTAssertEqual(explicitOffGrid["effort"] as? String, "high")
+        XCTAssertNil(explicitOffGrid["notice"])
+        XCTAssertEqual(view.ctoListWorkers().first(where: { $0.id == workerID })?.modelDisplay, "Gemini 4 Carbon · High")
+        let explicitArgs = ChatableCLIClient.localArguments(for: client.requests[3]).arguments
+        XCTAssertTrue(explicitArgs.contains("gemini-4-carbon-high"))
+        XCTAssertTrue(explicitArgs.contains("high"))
+    }
+
+    func testCTOActionBlockParserParsesSendModelAndEffort() {
+        let workerID = UUID()
+        let markdown = """
+        ```cto-action
+        {"action":"send","worker_id":"\(workerID.uuidString)","model":"gemini-4-neon-xhigh","effort":"xhigh","prompt":"Continue"}
+        ```
+        """
+        XCTAssertEqual(
+            CTOActionBlockParser.parse(from: markdown),
+            [.send(workerID: workerID, prompt: "Continue", agent: nil, model: "gemini-4-neon-xhigh", effort: "xhigh")]
+        )
+    }
 }

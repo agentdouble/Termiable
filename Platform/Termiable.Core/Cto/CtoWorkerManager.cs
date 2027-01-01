@@ -171,7 +171,12 @@ public sealed class CtoWorkerManager : IDisposable
         return record;
     }
 
-    public CtoWorkerRecord SendToWorker(Guid workerId, string rawPrompt)
+    public CtoWorkerRecord SendToWorker(
+        Guid workerId,
+        string rawPrompt,
+        ChatableAgentKind? requestedAgent = null,
+        string? requestedModel = null,
+        string? requestedEffort = null)
     {
         var prompt = (rawPrompt ?? "").Trim();
         if (prompt.Length == 0)
@@ -184,6 +189,37 @@ public sealed class CtoWorkerManager : IDisposable
 
         if (worker.IsComputerUse && workspace.Cto.ScreenAccessMode == CtoScreenAccessMode.Off)
             throw new InvalidOperationException("L’accès à l’écran est désactivé pour CTO.");
+
+        var cto = workspace.Cto;
+        if (!(worker.IsComputerUse && requestedAgent is null && requestedModel is null && requestedEffort is null))
+        {
+            var snapshots = Catalog.For(worker.Location);
+            var launch = cto.WorkerSettings.ResolveResume(
+                cto.AgentKind,
+                worker.AgentKind,
+                worker.UsedModel ?? worker.Model,
+                worker.UsedEffort ?? worker.Effort,
+                worker.IsResumable,
+                requestedAgent,
+                requestedModel,
+                requestedEffort,
+                snapshots);
+            var agentChanged = !worker.IsResumable && launch.Agent != worker.AgentKind;
+            var modelChanged = !string.Equals(launch.Model, worker.Model, StringComparison.Ordinal)
+                || (worker.UsedModel is not null && !string.Equals(worker.UsedModel, launch.Model, StringComparison.Ordinal));
+            var effortChanged = !string.Equals(launch.Effort, worker.Effort, StringComparison.Ordinal)
+                || (worker.UsedEffort is not null && !string.Equals(worker.UsedEffort, launch.Effort, StringComparison.Ordinal));
+            if (agentChanged)
+                worker.AgentKind = launch.Agent;
+            if (agentChanged || modelChanged || effortChanged)
+            {
+                worker.Model = launch.Model;
+                worker.Effort = launch.Effort;
+                worker.UsedModel = null;
+                worker.UsedEffort = null;
+            }
+            worker.LaunchNotice = launch.Notice;
+        }
 
         var turn = new CtoWorkerTurn { Prompt = prompt };
         worker.Status = CtoWorkerStatus.Running;

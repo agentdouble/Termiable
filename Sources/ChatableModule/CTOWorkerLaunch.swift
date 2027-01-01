@@ -57,6 +57,140 @@ extension CTOWorkerSettings {
         return validated(agent: agent, model: model, effort: effort, levels: levels, orchestrator: orchestrator, snapshots: snapshots)
     }
 
+    /// Settles what a resumed worker runs with, from these settings, its current configuration, and optional overrides.
+    ///
+    /// - Explicit `model`/`effort` (and `agent` when `!isResumable`) are applied if compatible with the worker's agent.
+    /// - In dynamic mode, when `model`/`effort` are omitted and the worker's historical model is outside the active
+    ///   dynamic grid, it is automatically realigned to the grid's Standard level (when the agent matches or when the
+    ///   worker starts fresh without a saved conversation ID), with an explicit `notice`.
+    public func resolveResume(
+        currentAgent: SessionAgent,
+        currentModel: String?,
+        currentEffort: String?,
+        isResumable: Bool,
+        requestedAgent: SessionAgent?,
+        requestedModel: String?,
+        requestedEffort: String?,
+        orchestrator: SessionAgent,
+        snapshots: [SessionAgent: ChatableAgentConfigSnapshot] = [:]
+    ) -> CTOWorkerLaunch {
+        let cleanedCurrentModel = Self.cleaned(currentModel)
+        let cleanedCurrentEffort = Self.cleaned(currentEffort)
+        let model = Self.cleaned(requestedModel)
+        let effort = Self.cleaned(requestedEffort)
+        let levels = isDynamic ? profiles(orchestrator: orchestrator, snapshots: snapshots) : []
+        let standard = levels.first { $0.complexity == .standard }
+
+        var agentNotice: String?
+        let targetAgent: SessionAgent
+        if let requestedAgent, requestedAgent != currentAgent {
+            if isResumable {
+                targetAgent = currentAgent
+                agentNotice = "Impossible de changer d’agent (\(requestedAgent.title)) lors de la reprise d’une conversation \(currentAgent.title) : \(currentAgent.title) conservé."
+            } else {
+                targetAgent = requestedAgent
+            }
+        } else {
+            targetAgent = currentAgent
+        }
+
+        func mergeNotice(_ launch: CTOWorkerLaunch, extra: String? = nil) -> CTOWorkerLaunch {
+            let parts = [agentNotice, extra, launch.notice].compactMap { $0 }
+            return CTOWorkerLaunch(
+                agent: launch.agent,
+                model: launch.model,
+                effort: launch.effort,
+                notice: parts.isEmpty ? nil : parts.joined(separator: " ")
+            )
+        }
+
+        func realignNotice(oldModel: String?, aligned: CTOWorkerLaunch) -> String {
+            let oldLabel = oldModel ?? "modèle par défaut"
+            let newModelLabel = aligned.model ?? "modèle par défaut"
+            let newTarget = aligned.effort.map { "\(newModelLabel) (\($0))" } ?? newModelLabel
+            let agentPrefix = aligned.agent != currentAgent ? "\(aligned.agent.title) · " : ""
+            return "Modèle hors grille dynamique (\(oldLabel)) réaligné automatiquement sur le niveau Standard (\(agentPrefix)\(newTarget))."
+        }
+
+        if let model {
+            let resolved = validated(agent: targetAgent, model: model, effort: effort, levels: levels, orchestrator: orchestrator, snapshots: snapshots)
+            return mergeNotice(resolved)
+        }
+
+        if let effort {
+            if isDynamic,
+               !isModelInDynamicGrid(cleanedCurrentModel, for: targetAgent, levels: levels, snapshots: snapshots),
+               let standard,
+               standard.agent == targetAgent || !isResumable {
+                let aligned = validated(agent: standard.agent, model: standard.model, effort: effort, levels: levels, orchestrator: orchestrator, snapshots: snapshots)
+                return mergeNotice(aligned, extra: realignNotice(oldModel: cleanedCurrentModel, aligned: aligned))
+            }
+            let resolved = validated(agent: targetAgent, model: cleanedCurrentModel, effort: effort, levels: levels, orchestrator: orchestrator, snapshots: snapshots)
+            return mergeNotice(resolved)
+        }
+
+        if targetAgent != currentAgent {
+            if isDynamic, let standard, standard.agent == targetAgent {
+                let resolved = validated(agent: targetAgent, model: standard.model, effort: standard.effort, levels: levels, orchestrator: orchestrator, snapshots: snapshots)
+                return mergeNotice(resolved)
+            }
+            let resolved = validated(agent: targetAgent, model: nil, effort: nil, levels: levels, orchestrator: orchestrator, snapshots: snapshots)
+            return mergeNotice(resolved)
+        }
+
+        guard isDynamic else {
+            return CTOWorkerLaunch(agent: currentAgent, model: cleanedCurrentModel, effort: cleanedCurrentEffort, notice: agentNotice)
+        }
+
+        if isModelInDynamicGrid(cleanedCurrentModel, for: currentAgent, levels: levels, snapshots: snapshots) {
+            return CTOWorkerLaunch(agent: currentAgent, model: cleanedCurrentModel, effort: cleanedCurrentEffort, notice: agentNotice)
+        }
+
+        if let standard, standard.agent == currentAgent || !isResumable {
+            let aligned = validated(agent: standard.agent, model: standard.model, effort: standard.effort, levels: levels, orchestrator: orchestrator, snapshots: snapshots)
+            let changed = aligned.agent != currentAgent
+                || aligned.model?.caseInsensitiveCompare(cleanedCurrentModel ?? "") != .orderedSame
+                || (aligned.model == nil) != (cleanedCurrentModel == nil)
+                || aligned.effort?.caseInsensitiveCompare(cleanedCurrentEffort ?? "") != .orderedSame
+                || (aligned.effort == nil) != (cleanedCurrentEffort == nil)
+            guard changed else {
+                return mergeNotice(aligned)
+            }
+            return mergeNotice(aligned, extra: realignNotice(oldModel: cleanedCurrentModel, aligned: aligned))
+        }
+
+        return CTOWorkerLaunch(agent: currentAgent, model: cleanedCurrentModel, effort: cleanedCurrentEffort, notice: agentNotice)
+    }
+
+    private func isModelInDynamicGrid(
+        _ model: String?,
+        for agent: SessionAgent,
+        levels: [CTOWorkerProfile],
+        snapshots: Snapshots
+    ) -> Bool {
+        let agentLevels = levels.filter { $0.agent == agent }
+        guard !agentLevels.isEmpty else { return false }
+        guard let model else {
+            return agentLevels.contains { $0.model == nil }
+        }
+        let snapshot = snapshots[agent]
+        return agentLevels.contains { profile in
+            guard let profileModel = profile.model else { return false }
+            if profileModel.caseInsensitiveCompare(model) == .orderedSame { return true }
+            if let option = snapshot?.option(profileModel),
+               option.id.caseInsensitiveCompare(model) == .orderedSame
+               || option.label.caseInsensitiveCompare(model) == .orderedSame {
+                return true
+            }
+            if let option = snapshot?.option(model),
+               option.id.caseInsensitiveCompare(profileModel) == .orderedSame
+               || option.label.caseInsensitiveCompare(profileModel) == .orderedSame {
+                return true
+            }
+            return false
+        }
+    }
+
     private func validated(
         agent: SessionAgent, model: String?, effort: String?,
         levels: [CTOWorkerProfile], orchestrator: SessionAgent, snapshots: Snapshots
@@ -163,8 +297,8 @@ extension CTOPromptBuilder {
             À chaque lancement de worker (`cto_worker_spawn` / `spawn`), évalue la complexité de la tâche et passe ensemble l’`agent`, le `model` et l’`effort` du niveau correspondant. En cas de doute, prends le niveau Standard.
             \(levels.joined(separator: "\n"))
             Si l’utilisateur demande explicitement un agent, un modèle ou un effort, sa demande passe avant cette grille.
-            Un worker repris (`cto_worker_send` / `send`) garde son agent et son modèle.
-            Si le résultat d’un lancement contient `notice`, transmets cette information à l’utilisateur.
+            En mode dynamique, les reprises (`cto_worker_send` / `send`) suivent aussi la grille active (sauf si l’utilisateur demande explicitement un modèle précis) : `cto_worker_send` accepte `model` et `effort` (et `agent` si le worker repart sans conversation) pour adapter le niveau, et réaligne automatiquement tout modèle hors grille sur le niveau Standard de la grille active.
+            Si le résultat d’un lancement ou d’une reprise contient `notice`, transmets cette information à l’utilisateur.
             """
         }
         guard let agent = settings.agent else { return nil }

@@ -841,10 +841,26 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Resume an existing CTO headless worker using its preserved conversation ID and folder/worktree.",
+    "description": "Resume an existing CTO headless worker using its preserved conversation ID and folder/worktree. Optional model and effort (and agent when starting fresh) update the worker on resume; in dynamic mode, an outdated off-grid model is automatically realigned to Standard.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "agent": {
+          "enum": [
+            "agy",
+            "claude",
+            "codex",
+            "opencode",
+            "pi"
+          ],
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
         "prompt": {
           "type": "string"
         },

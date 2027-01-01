@@ -52,7 +52,9 @@ In a CTO orchestrator tab (launched with `cto` or `mode: "cto"`), use
 `cto_worker_stop`, and `cto_worker_remove` to manage resumable headless worker agents
 strictly scoped inside the CTO tab's folder (with optional `isolated:true` Git worktrees).
 A worker closes by itself once its task succeeds (`lifecycle:"closed"`): no process is left,
-and `cto_worker_send` with its `worker_id` makes it active again in the same conversation.
+and `cto_worker_send` with its `worker_id` makes it active again in the same conversation
+(accepting optional `model`, `effort`, and `agent` when starting fresh; in dynamic mode,
+an outdated off-grid model is automatically realigned to the grid's Standard level).
 For local CTO tabs with screen access enabled, use `cto_peekaboo` with `tab_id` and `args`
 (for example `{"tab_id":"...","args":["see","--mode","screen","--json"]}`) so Termiable
 executes Peekaboo directly with its own macOS Screen Recording and Accessibility permissions

@@ -16,6 +16,34 @@ extension ChatableView {
         )
     }
 
+    /// What a resumed worker runs with, applying explicit overrides or dynamic grid realignment.
+    public func ctoWorkerResumeLaunch(
+        for worker: CTOWorkerRecord,
+        agent: SessionAgent?,
+        model: String?,
+        effort: String?
+    ) -> CTOWorkerLaunch {
+        if worker.isComputerUse && agent == nil && model == nil && effort == nil {
+            return CTOWorkerLaunch(
+                agent: worker.agent,
+                model: worker.model,
+                effort: worker.effort,
+                notice: nil
+            )
+        }
+        return state.ctoWorkerSettings.resolveResume(
+            currentAgent: worker.agent,
+            currentModel: worker.usedModel ?? worker.model,
+            currentEffort: worker.usedEffort ?? worker.effort,
+            isResumable: worker.isResumable,
+            requestedAgent: agent,
+            requestedModel: model,
+            requestedEffort: effort,
+            orchestrator: state.agent,
+            snapshots: workerSnapshots
+        )
+    }
+
     /// What a fast computer-use (Peekaboo) worker runs with, according to the user's screen settings.
     public func ctoComputerUseLaunch() -> CTOWorkerLaunch {
         state.ctoComputerUseSettings.resolve(

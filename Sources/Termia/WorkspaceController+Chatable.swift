@@ -470,7 +470,13 @@ extension WorkspaceController {
                 throw ControlFailure("Missing worker_id.")
             }
             let prompt = (args["prompt"] as? String) ?? ""
-            let worker = try chatView.ctoSendToWorker(id: workerID, prompt: prompt)
+            let worker = try chatView.ctoSendToWorker(
+                id: workerID,
+                prompt: prompt,
+                agent: (args["agent"] as? String).flatMap(SessionAgent.init(rawValue:)),
+                model: args["model"] as? String,
+                effort: args["effort"] as? String
+            )
             var result = worker.toControlDictionary(includeTranscript: false)
             result["tab_id"] = tabID.uuidString
             return result
