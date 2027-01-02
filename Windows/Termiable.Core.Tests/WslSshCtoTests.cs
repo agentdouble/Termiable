@@ -161,9 +161,10 @@ public sealed class WslSshCtoTests
 
         var settings = new CtoWorkerSettings { IsDynamic = true };
         var profiles = settings.ResolveProfiles(ChatableAgentKind.Agy);
-        Assert.Equal(3, profiles.Count);
+        Assert.Equal(4, profiles.Count);
         Assert.Equal(CtoTaskComplexity.Simple, profiles[0].Complexity);
         Assert.Equal(CtoTaskComplexity.Complex, profiles[2].Complexity);
+        Assert.Equal(CtoTaskComplexity.Maximal, profiles[3].Complexity);
 
         var report = """
             Build OK: https://github.com/agentdouble/termia/pull/42

@@ -10,7 +10,8 @@ public enum CtoTaskComplexity
 {
     Simple,
     Standard,
-    Complex
+    Complex,
+    Maximal
 }
 
 public static class CtoTaskComplexityExtensions
@@ -19,28 +20,32 @@ public static class CtoTaskComplexityExtensions
     [
         CtoTaskComplexity.Simple,
         CtoTaskComplexity.Standard,
-        CtoTaskComplexity.Complex
+        CtoTaskComplexity.Complex,
+        CtoTaskComplexity.Maximal
     ];
 
     public static string ToTitle(this CtoTaskComplexity c) => c switch
     {
         CtoTaskComplexity.Simple => "Simple",
         CtoTaskComplexity.Standard => "Standard",
-        _ => "Complexe"
+        CtoTaskComplexity.Complex => "Complexe",
+        _ => "Maximal"
     };
 
     public static string ToGuidance(this CtoTaskComplexity c) => c switch
     {
         CtoTaskComplexity.Simple => "recherche, lecture, renommage, petite correction localisée",
         CtoTaskComplexity.Standard => "fonctionnalité ou correction courante, tests, quelques fichiers",
-        _ => "architecture, refonte, bug difficile, concurrence, sécurité, nombreux fichiers"
+        CtoTaskComplexity.Complex => "architecture, refonte, bug difficile, concurrence, sécurité, nombreux fichiers",
+        _ => "réservé aux tâches critiques, très lourdes ou nécessitant la puissance maximale, comme un incident en production, une migration à risque ou un problème resté sans solution au niveau Complexe"
     };
 
     public static string ToKey(this CtoTaskComplexity c) => c switch
     {
         CtoTaskComplexity.Simple => "simple",
         CtoTaskComplexity.Standard => "standard",
-        _ => "complex"
+        CtoTaskComplexity.Complex => "complex",
+        _ => "maximal"
     };
 }
 
@@ -133,11 +138,16 @@ public sealed class CtoWorkerSettings
         (ChatableAgentKind.Agy, CtoTaskComplexity.Complex) => new(level, agent, "gemini-4-neon-high", "high"),
         (ChatableAgentKind.Codex, CtoTaskComplexity.Simple) => new(level, agent, "gpt-6-luna", "low"),
         (ChatableAgentKind.Codex, CtoTaskComplexity.Standard) => new(level, agent, "gpt-6.2-sol", "medium"),
+        (ChatableAgentKind.Codex, CtoTaskComplexity.Complex) => new(level, agent, "gpt-6.3-astra", "high"),
         // Their models depend on the providers of the user: the agent's own default one is kept.
         (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, CtoTaskComplexity.Simple) => new(level, agent, null, "low"),
         (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, CtoTaskComplexity.Standard) => new(level, agent, null, "medium"),
         (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, CtoTaskComplexity.Complex) => new(level, agent, null, "high"),
-        _ => new(level, agent, "gpt-6.3-astra", "high")
+        (ChatableAgentKind.Claude, CtoTaskComplexity.Maximal) => new(level, agent, "opus", "max"),
+        (ChatableAgentKind.Agy, CtoTaskComplexity.Maximal) => new(level, agent, "gemini-4-neon-xhigh", "xhigh"),
+        (ChatableAgentKind.Codex, CtoTaskComplexity.Maximal) => new(level, agent, "gpt-6.3-astra", "max"),
+        (ChatableAgentKind.OpenCode or ChatableAgentKind.Pi, CtoTaskComplexity.Maximal) => new(level, agent, null, "max"),
+        _ => throw new ArgumentOutOfRangeException(nameof(level), $"Aucun profil pour {agent} au niveau {level}.")
     };
 
     /// <summary>Choosing another fixed agent later leaves a grid already in use as it is.</summary>
@@ -156,13 +166,41 @@ public sealed class CtoWorkerSettings
         var baseAgent = BaseAgent(orchestrator);
         return CtoTaskComplexityExtensions.All.Select(level =>
         {
-            var choice = Grid.TryGetValue(level.ToKey(), out var saved) && IsUsable(saved, level) ? saved : null;
+            var choice = SavedChoice(level) ?? InheritedChoice(level, known);
             var wanted = choice?.Agent ?? baseAgent;
             if (CtoAgentChoices.IsAvailable(wanted, known))
                 return Profile(level, wanted, choice, known);
             var other = CtoAgentChoices.Replacement(wanted, known, baseAgent, orchestrator);
             return Profile(level, other, null, known) with { UnavailableAgent = wanted };
         }).ToArray();
+    }
+
+    private CtoWorkerProfileChoice? SavedChoice(CtoTaskComplexity level) =>
+        Grid.TryGetValue(level.ToKey(), out var saved) && IsUsable(saved, level) ? saved : null;
+
+    /// <summary>
+    /// An unset Maximal level follows the Complex one the user set, so that it is never weaker: same agent and model,
+    /// with the stronger of the chosen effort and the Maximal one. <c>null</c> = the level keeps its own default.
+    /// Grids saved with three levels get their Maximal level this way.
+    /// </summary>
+    private CtoWorkerProfileChoice? InheritedChoice(CtoTaskComplexity level, Snapshots snapshots)
+    {
+        if (level != CtoTaskComplexity.Maximal || SavedChoice(CtoTaskComplexity.Complex) is not { } complex) return null;
+        // AGY puts the effort in the model name: another effort would be another model.
+        if (complex.Agent == ChatableAgentKind.Agy && ChatableAgentConfig.InferEffortFromAgyModelLabel(complex.Model) is not null) return complex;
+        var model = CtoAgentChoices.Clean(complex.Model);
+        var snapshot = snapshots.GetValueOrDefault(complex.Agent);
+        var allowed = CtoAgentChoices.Efforts(complex.Agent, model, snapshot).ToList();
+        // The Maximal effort, or the strongest one a model without it offers.
+        var top = CtoAgentChoices.CompatibleEffort(complex.Agent, model, null, level, snapshot);
+        var strongest = new[] { complex.Effort, top }
+            .Max(wanted => allowed.FindIndex(effort => CtoAgentChoices.Same(effort, wanted)));
+        return new CtoWorkerProfileChoice
+        {
+            Agent = complex.Agent,
+            Model = complex.Model,
+            Effort = strongest >= 0 ? allowed[strongest] : complex.Effort
+        };
     }
 
     /// <summary>A choice names its model, except for the agents that keep their own default one.</summary>
@@ -205,7 +243,10 @@ public sealed class CtoWorkerSettings
         var baseAgent = BaseAgent(orchestrator);
         var compatible = CtoAgentChoices.CompatibleEffort(agent, model, effort, level, snapshots.GetValueOrDefault(agent));
         var standard = Preferred(baseAgent, level);
-        if (standard.Agent == agent && standard.Model == model && standard.Effort == compatible)
+        var isDefault = InheritedChoice(level, snapshots) is { } inherited
+            ? inherited.Agent == agent && CtoAgentChoices.Clean(inherited.Model) == model && inherited.Effort == compatible
+            : standard.Agent == agent && standard.Model == model && standard.Effort == compatible;
+        if (isDefault)
             Grid.Remove(level.ToKey());
         else
             Grid[level.ToKey()] = new CtoWorkerProfileChoice { Agent = agent, Model = model ?? "", Effort = compatible };

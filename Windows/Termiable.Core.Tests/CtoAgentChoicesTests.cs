@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Termiable.Core.Execution;
@@ -257,6 +259,45 @@ public sealed class CtoAgentChoicesTests : IDisposable
         Assert.Equal((Agy, "gemini-4-neon-high"), (level.Agent, level.Model));
         Assert.Equal("Claude n’est pas disponible.", level.Notice);
         Assert.Equal(Codex, new CtoWorkerSettings { Agent = Claude }.ResolveLaunch(Codex, null, null, null, machine).Agent);
+    }
+
+    [Fact]
+    public void AGridSavedWithThreeLevelsGetsACoherentMaximalLevel()
+    {
+        var machine = Machine();
+        var untouched = new CtoWorkerSettings { IsDynamic = true, GridAgent = Claude };
+        var levels = untouched.ResolveProfiles(Agy, machine);
+        Assert.Equal(CtoTaskComplexityExtensions.All, levels.Select(static level => level.Complexity));
+        Assert.Equal(new CtoWorkerProfile(CtoTaskComplexity.Maximal, Claude, "opus", "max"), levels[3]);
+
+        // Complex changed: same agent and model, at least at the Maximal effort.
+        var changed = JsonSerializer.Deserialize<CtoWorkerSettings>(
+            """{"IsDynamic":true,"GridAgent":"Claude","Grid":{"complex":{"Agent":"Codex","Model":"gpt-6.3-astra","Effort":"high"}}}""",
+            new JsonSerializerOptions { Converters = { new JsonStringEnumConverter() } })!;
+        var maximal = changed.ResolveProfiles(Agy, machine)[3];
+        Assert.Equal((Codex, "gpt-6.3-astra", "ultra"), (maximal.Agent, maximal.Model, maximal.Effort));
+    }
+
+    [Fact]
+    public void TheMaximalLevelCanBeSetApartFromTheComplexOne()
+    {
+        var machine = Machine();
+        var settings = new CtoWorkerSettings { IsDynamic = true };
+        void Set(string model, string effort, CtoTaskComplexity level) => settings.SetProfile(level, Claude, model, effort, Claude, machine);
+        (string?, string?) Maximal() => settings.ResolveProfiles(Claude, machine)[3] is var level ? (level.Model, level.Effort) : default;
+
+        Set("sonnet", "high", CtoTaskComplexity.Complex);
+        Assert.Equal(("sonnet", "max"), Maximal());
+        Set("opus", "max", CtoTaskComplexity.Maximal);
+        Assert.Equal(("opus", "max"), Maximal());
+        // Choosing what it would be anyway records nothing: it follows Complex again.
+        Set("sonnet", "max", CtoTaskComplexity.Maximal);
+        Assert.False(settings.Grid.ContainsKey("maximal"));
+        Set("haiku", "low", CtoTaskComplexity.Complex);
+        Assert.Equal(("haiku", "max"), Maximal());
+
+        var directive = CtoPromptBuilder.BuildWorkerSettingsDirective(settings, Claude, machine)!;
+        Assert.Contains("- Maximal (réservé aux tâches critiques", directive);
     }
 
     [Fact]

@@ -73,13 +73,14 @@ public struct CTOWorkerSettings: Codable, Equatable, Sendable {
 }
 
 public enum CTOTaskComplexity: String, CaseIterable, Sendable {
-    case simple, standard, complex
+    case simple, standard, complex, maximal
 
     public var title: String {
         switch self {
         case .simple: return "Simple"
         case .standard: return "Standard"
         case .complex: return "Complexe"
+        case .maximal: return "Maximal"
         }
     }
 
@@ -89,6 +90,7 @@ public enum CTOTaskComplexity: String, CaseIterable, Sendable {
         case .simple: return "recherche, lecture, renommage, petite correction localisée"
         case .standard: return "fonctionnalité ou correction courante, tests, quelques fichiers"
         case .complex: return "architecture, refonte, bug difficile, concurrence, sécurité, nombreux fichiers"
+        case .maximal: return "réservé aux tâches critiques, très lourdes ou nécessitant la puissance maximale, comme un incident en production, une migration à risque ou un problème resté sans solution au niveau Complexe"
         }
     }
 }
@@ -144,24 +146,28 @@ public struct CTOWorkerProfile: Equatable, Sendable {
                 .init(complexity: .simple, agent: agent, model: "haiku", effort: "low"),
                 .init(complexity: .standard, agent: agent, model: "sonnet", effort: "medium"),
                 .init(complexity: .complex, agent: agent, model: "opus", effort: "high"),
+                .init(complexity: .maximal, agent: agent, model: "opus", effort: "max"),
             ]
         case .agy:
             return [
                 .init(complexity: .simple, agent: agent, model: "gemini-4-neon-low", effort: "low"),
                 .init(complexity: .standard, agent: agent, model: "gemini-4-neon-medium", effort: "medium"),
                 .init(complexity: .complex, agent: agent, model: "gemini-4-neon-high", effort: "high"),
+                .init(complexity: .maximal, agent: agent, model: "gemini-4-neon-xhigh", effort: "xhigh"),
             ]
         case .codex:
             return [
                 .init(complexity: .simple, agent: agent, model: "gpt-6-luna", effort: "low"),
                 .init(complexity: .standard, agent: agent, model: "gpt-6.2-sol", effort: "medium"),
                 .init(complexity: .complex, agent: agent, model: "gpt-6.3-astra", effort: "high"),
+                .init(complexity: .maximal, agent: agent, model: "gpt-6.3-astra", effort: "max"),
             ]
         case .opencode, .pi:
             return [
                 .init(complexity: .simple, agent: agent, model: nil, effort: "low"),
                 .init(complexity: .standard, agent: agent, model: nil, effort: "medium"),
                 .init(complexity: .complex, agent: agent, model: nil, effort: "high"),
+                .init(complexity: .maximal, agent: agent, model: nil, effort: "max"),
             ]
         }
     }
@@ -224,7 +230,7 @@ extension CTOWorkerSettings {
         let base = baseAgent(orchestrator)
         let choices = choices(orchestrator)
         return CTOTaskComplexity.allCases.map { level in
-            let choice = choices[level.rawValue]
+            let choice = choices[level.rawValue] ?? Self.inheritedChoice(for: level, from: choices, snapshots: snapshots)
             let wanted = choice?.agent ?? base
             guard Self.isAvailable(wanted, snapshots) else {
                 let agent = Self.replacement(for: wanted, preferring: [base, orchestrator], snapshots)
@@ -234,6 +240,25 @@ extension CTOWorkerSettings {
             }
             return Self.profile(level, agent: wanted, choice: choice, snapshot: snapshots[wanted])
         }
+    }
+
+    /// An unset Maximal level follows the Complex one the user set, so that it is never weaker: same agent and model,
+    /// with the stronger of the chosen effort and the Maximal one. `nil` = the level keeps its own default.
+    /// Grids saved with three levels get their Maximal level this way.
+    private static func inheritedChoice(
+        for level: CTOTaskComplexity, from choices: [String: CTOWorkerProfileChoice], snapshots: Snapshots
+    ) -> CTOWorkerProfileChoice? {
+        guard level == .maximal, let complex = choices[CTOTaskComplexity.complex.rawValue] else { return nil }
+        // AGY puts the effort in the model name: another effort would be another model.
+        if complex.agent == .agy, ChatableAgentConfigResolver.inferredEffort(fromAgyModelLabel: complex.model) != nil { return complex }
+        let snapshot = snapshots[complex.agent]
+        let allowed = CTOWorkerProfile.efforts(of: complex.model, agent: complex.agent, snapshot: snapshot)
+        // The Maximal effort, or the strongest one a model without it offers.
+        let top = CTOWorkerProfile.compatibleEffort(nil, model: complex.model, complexity: level, agent: complex.agent, snapshot: snapshot)
+        let strongest = [complex.effort, top]
+            .compactMap { wanted in allowed.firstIndex { $0.caseInsensitiveCompare(wanted ?? "") == .orderedSame } }
+            .max()
+        return .init(agent: complex.agent, model: complex.model, effort: strongest.map { allowed[$0] } ?? complex.effort)
     }
 
     private static func profile(
@@ -267,7 +292,9 @@ extension CTOWorkerSettings {
         let base = baseAgent(orchestrator)
         let effort = CTOWorkerProfile.compatibleEffort(effort, model: model, complexity: complexity, agent: agent, snapshot: snapshots[agent])
         let standard = CTOWorkerProfile.preferred(for: base, complexity)
-        let isStandard = standard.agent == agent && standard.model == model && standard.effort == effort
+        let isStandard = Self.inheritedChoice(for: complexity, from: levels, snapshots: snapshots)
+            .map { $0 == .init(agent: agent, model: model, effort: effort) }
+            ?? (standard.agent == agent && standard.model == model && standard.effort == effort)
         levels[complexity.rawValue] = isStandard ? nil : .init(agent: agent, model: model, effort: effort)
         grid = levels
         gridAgent = base

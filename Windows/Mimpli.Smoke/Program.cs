@@ -571,8 +571,8 @@ static async Task TestWslSshAndCto()
     // 5. CTO settings, dynamic grid, WSL target containment & Computer Use fast model
     var workerSettings = new CtoWorkerSettings { IsDynamic = true };
     var profiles = workerSettings.ResolveProfiles(ChatableAgentKind.Agy);
-    Check(profiles.Count == 3 && profiles[0].Complexity == CtoTaskComplexity.Simple && profiles[2].Complexity == CtoTaskComplexity.Complex,
-        "CTO dynamic 3-level grid resolution failed.");
+    Check(profiles.Count == 4 && profiles[0].Complexity == CtoTaskComplexity.Simple && profiles[3].Complexity == CtoTaskComplexity.Maximal,
+        "CTO dynamic 4-level grid resolution failed.");
     var cuSettings = new CtoComputerUseSettings { Strategy = CtoComputerUseStrategy.FastDefault };
     var cuLaunch = cuSettings.Resolve(ChatableAgentKind.Claude);
     Check(cuLaunch.Agent == ChatableAgentKind.Claude && cuLaunch.Model == "haiku", "CTO Computer Use fast default failed.");

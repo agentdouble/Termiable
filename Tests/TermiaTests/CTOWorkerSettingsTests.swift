@@ -38,7 +38,10 @@ final class CTOWorkerSettingsTests: XCTestCase {
 
     private var fullCatalog: [SessionAgent: ChatableAgentConfigSnapshot] {
         Dictionary(uniqueKeysWithValues: SessionAgent.allCases.map { agent in
-            (agent, snapshot(agent, CTOWorkerProfile.preferred(for: agent).compactMap(\.model).map { ChatableModelOption(id: $0, label: $0) }))
+            // Two levels can share a model: a real catalog lists it once.
+            var seen = Set<String>()
+            let models = CTOWorkerProfile.preferred(for: agent).compactMap(\.model).filter { seen.insert($0).inserted }
+            return (agent, snapshot(agent, models.map { ChatableModelOption(id: $0, label: $0) }))
         })
     }
 
@@ -157,9 +160,9 @@ final class CTOWorkerSettingsTests: XCTestCase {
             XCTAssertEqual(CTOWorkerSettings(agent: agent).profiles(orchestrator: .agy, snapshots: fullCatalog), profiles)
         }
         let partial = CTOWorkerSettings().profiles(orchestrator: .codex, snapshots: [.codex: snapshot(.codex, [.init(id: "gpt-6-luna", label: "Luna")])])
-        XCTAssertEqual(partial.map(\.model), ["gpt-6-luna", nil, nil])
-        XCTAssertEqual(partial.map(\.effort), ["low", "medium", "high"])
-        XCTAssertEqual(partial.map(\.unavailableModel), [nil, "gpt-6.2-sol", "gpt-6.3-astra"])
+        XCTAssertEqual(partial.map(\.model), ["gpt-6-luna", nil, nil, nil])
+        XCTAssertEqual(partial.map(\.effort), ["low", "medium", "high", "max"])
+        XCTAssertEqual(partial.map(\.unavailableModel), [nil, "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-astra"])
     }
 
     func testCodexCatalogListsOnlySelectableModels() throws {
@@ -195,12 +198,13 @@ final class CTOWorkerSettingsTests: XCTestCase {
             #" `"agent":"agy"`, `"model":"gemini-4-neon-low"`, `"effort":"low"`"#,
             #" `"agent":"claude"`, `"model":"sonnet"`, `"effort":"medium"`"#,
             #" `"agent":"claude"`, `"model":"opus"`, `"effort":"high"`"#,
+            #" `"agent":"claude"`, `"model":"opus"`, `"effort":"max"`"#,
         ])
         XCTAssertFalse(text.contains("ne passe `agent` que si"))
         XCTAssertTrue(text.contains("sa demande passe avant cette grille"))
 
         let unknown = try XCTUnwrap(CTOPromptBuilder.workerSettingsDirective(.init(isDynamic: true), orchestrator: .agy, snapshots: [:]))
-        XCTAssertEqual(unknown.components(separatedBy: #""agent":"agy""#).count, 4)
+        XCTAssertEqual(unknown.components(separatedBy: #""agent":"agy""#).count, 5, "One line per level")
         XCTAssertFalse(unknown.contains("\"model\":"), "No model is suggested before the agent's list is known")
     }
 
@@ -330,14 +334,14 @@ final class CTOWorkerSettingsTests: XCTestCase {
         XCTAssertEqual(changes.last?.model(for: .claude), "sonnet", "The fixed choice returns when dynamic mode is turned off")
         XCTAssertTrue(controller.modelPopup.isHiddenOrHasHiddenAncestor)
         XCTAssertTrue(controller.agentPopup.isHiddenOrHasHiddenAncestor, "The models of the grid say which agent runs")
-        XCTAssertEqual(rows(controller).map { $0.modelPopup.selectedItem?.title }, ["haiku", "sonnet", "opus"], "The grid starts from the chosen agent")
+        XCTAssertEqual(rows(controller).map { $0.modelPopup.selectedItem?.title }, ["haiku", "sonnet", "opus", "opus"], "The grid starts from the chosen agent")
 
         controller.dynamicSwitch.state = .off
         controller.dynamicSwitch.sendAction(controller.dynamicSwitch.action, to: controller.dynamicSwitch.target)
         try choose("codex", in: controller.agentPopup)
         controller.dynamicSwitch.state = .on
         controller.dynamicSwitch.sendAction(controller.dynamicSwitch.action, to: controller.dynamicSwitch.target)
-        XCTAssertEqual(rows(controller).map { $0.modelPopup.selectedItem?.title }, ["haiku", "sonnet", "opus"], "The fixed agent no longer moves the grid")
+        XCTAssertEqual(rows(controller).map { $0.modelPopup.selectedItem?.title }, ["haiku", "sonnet", "opus", "opus"], "The fixed agent no longer moves the grid")
     }
 
     @MainActor func testEveryLevelOffersTheModelsOfAllUsableAgentsByAgent() throws {
@@ -347,11 +351,11 @@ final class CTOWorkerSettingsTests: XCTestCase {
         _ = controller.view
         let items = try XCTUnwrap(rows(controller).first).modelPopup.itemArray
         XCTAssertEqual(items.filter { $0.representedObject == nil }.map(\.title), ["AGY", "Claude", "Codex"])
-        XCTAssertEqual(items.count, 12)
+        XCTAssertEqual(items.count, 13)
 
         try choose("agy/gemini-4-neon-low", in: rows(controller)[0].modelPopup)
         try choose("codex/gpt-6.3-astra", in: rows(controller)[1].modelPopup)
-        XCTAssertEqual(controller.settings.profiles(orchestrator: .claude, snapshots: snapshots).map(\.agent), [.agy, .codex, .claude])
+        XCTAssertEqual(controller.settings.profiles(orchestrator: .claude, snapshots: snapshots).map(\.agent), [.agy, .codex, .claude, .claude])
         XCTAssertEqual(rows(controller)[1].effortPopup.selectedItem?.title, "Medium", "A compatible effort is kept")
 
         snapshots[.agy]?.isAvailable = false
@@ -416,15 +420,16 @@ final class CTOWorkerSettingsTests: XCTestCase {
         let former = #""profiles":{"codex":{"complex":{"model":"gpt-6-astra","effort":"ultra"}},"claude":{"simple":{"model":"sonnet","effort":"low"}}}"#
         var codex = try decode(#"{"agent":"codex","isDynamic":true,\#(former)}"#)
         let started = codex.profiles(orchestrator: .claude, snapshots: mixedCatalog)
-        XCTAssertEqual(started.map(\.agent), [.codex, .codex, .codex])
+        XCTAssertEqual(started.map(\.agent), [.codex, .codex, .codex, .codex])
         XCTAssertEqual([started[2].model, started[2].effort], ["gpt-6-astra", "ultra"])
+        XCTAssertEqual([started[3].model, started[3].effort], ["gpt-6-astra", "ultra"], "Maximal is never weaker than Complex")
         XCTAssertEqual(codex.gridAgent, .codex)
 
         // Changing one level keeps the others, and the former grids stay in the file.
         codex.setProfile(agent: .agy, model: "gemini-4-neon-low", effort: nil, for: .simple, orchestrator: .claude, snapshots: mixedCatalog)
         let saved = try JSONDecoder().decode(CTOWorkerSettings.self, from: JSONEncoder().encode(codex))
         let changed = saved.profiles(orchestrator: .claude, snapshots: mixedCatalog)
-        XCTAssertEqual(changed.map(\.agent), [.agy, .codex, .codex])
+        XCTAssertEqual(changed.map(\.agent), [.agy, .codex, .codex, .codex])
         XCTAssertEqual(changed[2], started[2])
         XCTAssertEqual(saved.profiles["claude"], ["simple": .init(model: "sonnet", effort: "low")])
 
@@ -432,6 +437,74 @@ final class CTOWorkerSettingsTests: XCTestCase {
         let free = try decode(#"{"isDynamic":true,\#(former)}"#)
         XCTAssertEqual(free.profiles(orchestrator: .claude, snapshots: fullCatalog)[0], .init(complexity: .simple, agent: .claude, model: "sonnet", effort: "low"))
         XCTAssertEqual(free.profiles(orchestrator: .codex, snapshots: mixedCatalog)[2].model, "gpt-6-astra")
+    }
+
+    func testAGridSavedWithThreeLevelsGetsACoherentMaximalLevel() throws {
+        func maximal(_ json: String, _ snapshots: [SessionAgent: ChatableAgentConfigSnapshot]) throws -> CTOWorkerProfile {
+            let profiles = try decode(json).profiles(orchestrator: .agy, snapshots: snapshots)
+            XCTAssertEqual(profiles.map(\.complexity), [.simple, .standard, .complex, .maximal])
+            return try XCTUnwrap(profiles.last)
+        }
+        // Nothing changed: the strongest default of the grid's agent.
+        for agent in SessionAgent.allCases {
+            let untouched = try maximal(#"{"agent":"\#(agent.rawValue)","isDynamic":true,"gridAgent":"\#(agent.rawValue)","grid":{}}"#, fullCatalog)
+            XCTAssertEqual(untouched, CTOWorkerProfile.preferred(for: agent, .maximal))
+        }
+        // Complex changed: same agent and model, at least at the Maximal effort.
+        let raised = try maximal(#"{"isDynamic":true,"gridAgent":"claude","grid":{"complex":{"agent":"claude","model":"sonnet","effort":"high"}}}"#, fullCatalog)
+        XCTAssertEqual(raised, .init(complexity: .maximal, agent: .claude, model: "sonnet", effort: "max"))
+        let other = try maximal(#"{"isDynamic":true,"gridAgent":"claude","grid":{"complex":{"agent":"codex","model":"gpt-6-astra","effort":"ultra"}}}"#, mixedCatalog)
+        XCTAssertEqual(other, .init(complexity: .maximal, agent: .codex, model: "gpt-6-astra", effort: "ultra"))
+        // A model without the Maximal effort takes the strongest one it offers.
+        let strongest = try maximal(#"{"isDynamic":true,"gridAgent":"claude","grid":{"complex":{"agent":"codex","model":"gpt-6-astra","effort":"high"}}}"#, mixedCatalog)
+        XCTAssertEqual(strongest.effort, "ultra")
+        // AGY carries the effort in the model name.
+        let agy = try maximal(#"{"isDynamic":true,"gridAgent":"claude","grid":{"complex":{"agent":"agy","model":"gemini-4-neon-xhigh","effort":"xhigh"}}}"#, mixedCatalog)
+        XCTAssertEqual(agy, .init(complexity: .maximal, agent: .agy, model: "gemini-4-neon-xhigh", effort: "xhigh"))
+    }
+
+    func testTheMaximalLevelCanBeSetApartFromTheComplexOne() throws {
+        var settings = CTOWorkerSettings(agent: .claude, isDynamic: true)
+        func set(_ model: String, _ effort: String, _ level: CTOTaskComplexity) {
+            settings.setProfile(agent: .claude, model: model, effort: effort, for: level, orchestrator: .claude, snapshots: fullCatalog)
+        }
+        func maximal() -> [String?] {
+            let profile = settings.profiles(orchestrator: .claude, snapshots: fullCatalog)[3]
+            return [profile.model, profile.effort]
+        }
+        set("sonnet", "high", .complex)
+        XCTAssertEqual(maximal(), ["sonnet", "max"])
+
+        // The usual default stays available while Complex was changed.
+        set("opus", "max", .maximal)
+        XCTAssertEqual(maximal(), ["opus", "max"])
+        let restored = try JSONDecoder().decode(CTOWorkerSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(restored, settings)
+
+        // Choosing what it would be anyway records nothing: it follows Complex again.
+        set("sonnet", "max", .maximal)
+        XCTAssertNil(settings.grid?["maximal"])
+        set("haiku", "low", .complex)
+        XCTAssertEqual(maximal(), ["haiku", "max"])
+    }
+
+    func testDirectiveLaunchAndResumeKnowTheMaximalLevel() throws {
+        let settings = CTOWorkerSettings(agent: .agy, isDynamic: true)
+        let text = try XCTUnwrap(CTOPromptBuilder.workerSettingsDirective(settings, orchestrator: .agy, snapshots: fullCatalog))
+        let line = try XCTUnwrap(text.components(separatedBy: "\n").first { $0.hasPrefix("- Maximal (réservé aux tâches critiques") })
+        XCTAssertTrue(line.contains(#""agent":"agy"`, `"model":"gemini-4-neon-xhigh"`, `"effort":"xhigh""#))
+
+        XCTAssertEqual(
+            settings.resolve(requestedAgent: nil, requestedModel: "gemini-4-neon-xhigh", requestedEffort: nil, orchestrator: .claude, snapshots: fullCatalog),
+            CTOWorkerLaunch(agent: .agy, model: "gemini-4-neon-xhigh", effort: "xhigh")
+        )
+        XCTAssertEqual(
+            settings.resolveResume(
+                currentAgent: .agy, currentModel: "gemini-4-neon-xhigh", currentEffort: "xhigh", isResumable: true,
+                requestedAgent: nil, requestedModel: nil, requestedEffort: nil, orchestrator: .agy, snapshots: fullCatalog
+            ),
+            CTOWorkerLaunch(agent: .agy, model: "gemini-4-neon-xhigh", effort: "xhigh"), "The Maximal model is part of the grid"
+        )
     }
 
     func testEffortAlwaysMatchesTheModel() {
@@ -442,7 +515,7 @@ final class CTOWorkerSettingsTests: XCTestCase {
         set(.agy, "gemini-4-neon-xhigh", "low", .simple)
         set(.codex, "gpt-6-astra", "medium", .standard)
         set(.agy, "orchestrator", "high", .complex)
-        XCTAssertEqual(settings.profiles(orchestrator: .agy, snapshots: mixedCatalog).map(\.effort), ["xhigh", "ultra", nil],
+        XCTAssertEqual(settings.profiles(orchestrator: .agy, snapshots: mixedCatalog).map(\.effort), ["xhigh", "ultra", nil, nil],
                        "Astra accepts neither the asked nor the default effort")
 
         func launch(_ model: String, _ effort: String, _ agent: SessionAgent) -> CTOWorkerLaunch {
@@ -486,8 +559,8 @@ final class CTOWorkerSettingsTests: XCTestCase {
         catalog[.codex]?.isAvailable = false
         let dynamic = CTOWorkerSettings(agent: .codex, isDynamic: true)
         let levels = dynamic.profiles(orchestrator: .claude, snapshots: catalog)
-        XCTAssertEqual(levels.map(\.agent), [.claude, .claude, .claude])
-        XCTAssertEqual(levels.map(\.notice), Array(repeating: "Codex n’est pas disponible.", count: 3))
+        XCTAssertEqual(levels.map(\.agent), [.claude, .claude, .claude, .claude])
+        XCTAssertEqual(levels.map(\.notice), Array(repeating: "Codex n’est pas disponible.", count: 4))
         let asked = dynamic.resolve(requestedAgent: .codex, requestedModel: "gpt-6-luna", requestedEffort: "low", orchestrator: .claude, snapshots: catalog)
         XCTAssertEqual(asked, .init(agent: .claude, model: "sonnet", effort: "medium", notice: "Codex n’est pas disponible : Claude le remplace."))
         let fixed = CTOWorkerSettings(agent: .codex, models: ["codex": "gpt-6-luna"])
@@ -533,8 +606,8 @@ final class CTOWorkerSettingsTests: XCTestCase {
             agent: .codex, configuredModel: "gpt-6.1-terra", configuredEffort: nil, availableModels: codexCatalog.availableModels, availableEfforts: ["low"]
         )
         let levels = CTOWorkerSettings(agent: .codex, isDynamic: true).profiles(orchestrator: .agy, snapshots: [.codex: codex])
-        XCTAssertEqual(levels.map(\.model), ["gpt-6-luna", "gpt-6-luna", "gpt-6-luna"])
-        XCTAssertEqual(levels.map(\.unavailableModel), [nil, "gpt-6.2-sol", "gpt-6.3-astra"])
+        XCTAssertEqual(levels.map(\.model), ["gpt-6-luna", "gpt-6-luna", "gpt-6-luna", "gpt-6-luna"])
+        XCTAssertEqual(levels.map(\.unavailableModel), [nil, "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-astra"])
     }
 
     func testModelListsAreOnlyAuthoritativeOnceDiscovered() throws {
@@ -569,21 +642,22 @@ final class CTOWorkerSettingsTests: XCTestCase {
         _ = NSApplication.shared
         let controller = CTOWorkerSettingsController(settings: .init(agent: .codex, isDynamic: true), orchestrator: .agy, snapshots: mixedCatalog)
         _ = controller.view
-        XCTAssertEqual(rows(controller).map(\.notice.stringValue), ["", "Le modèle gpt-6.2-sol n’est pas disponible.", "Le modèle gpt-6.3-astra n’est pas disponible."])
+        XCTAssertEqual(rows(controller).map(\.notice.stringValue), ["", "Le modèle gpt-6.2-sol n’est pas disponible.", "Le modèle gpt-6.3-astra n’est pas disponible.", "Le modèle gpt-6.3-astra n’est pas disponible."])
         XCTAssertEqual(rows(controller)[2].modelPopup.selectedItem?.title, "Modèle par défaut")
-        XCTAssertEqual(controller.profileGrid.arrangedSubviews.count, 3, "Nothing to reset yet")
+        XCTAssertEqual(controller.profileGrid.arrangedSubviews.count, 4, "Nothing to reset yet")
 
         try choose("codex/gpt-6-astra", in: rows(controller)[2].modelPopup)
         XCTAssertEqual(rows(controller)[2].effortPopup.itemTitles, ["Low", "High", "Ultra"])
         XCTAssertEqual(rows(controller)[2].notice.stringValue, "")
         try choose("ultra", in: rows(controller)[2].effortPopup)
+        XCTAssertEqual(rows(controller)[3].effortPopup.selectedItem?.title, "Ultra", "The untouched Maximal row follows Complex")
         XCTAssertEqual(controller.settings.grid, ["complex": .init(agent: .codex, model: "gpt-6-astra", effort: "ultra")])
 
         let reset = try XCTUnwrap(controller.profileGrid.arrangedSubviews.last?.subviews.compactMap { $0 as? WorkspaceButton }.first)
         XCTAssertEqual(reset.title, "Rétablir les valeurs par défaut")
         reset.performClick(nil)
         XCTAssertEqual(controller.settings.grid, [:])
-        XCTAssertEqual(controller.profileGrid.arrangedSubviews.count, 3)
+        XCTAssertEqual(controller.profileGrid.arrangedSubviews.count, 4)
 
         try choose("agy/gemini-4-neon-low", in: rows(controller)[0].modelPopup)
         XCTAssertTrue(rows(controller)[0].effortPopup.isHidden, "The effort is part of each AGY model")

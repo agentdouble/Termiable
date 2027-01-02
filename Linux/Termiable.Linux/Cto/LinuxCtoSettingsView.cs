@@ -7,7 +7,7 @@ namespace Termiable.Linux.Cto;
 
 /// <summary>
 /// CTO technical settings panel (used both inside CTO Settings dialog and inside Main Settings → CTO):
-/// Orchestrator agent/model/effort, Workers fixed/auto/dynamic 3-level grid (Simple/Standard/Complexe),
+/// Orchestrator agent/model/effort, Workers fixed/auto/dynamic 4-level grid (Simple/Standard/Complexe/Maximal),
 /// and Screen access (Off/ViewOnly/Control) + Computer Use fast model strategy.
 /// Mirrors <c>Windows/Mimpli.Windows/Cto/CtoSettingsView.cs</c> and <c>CTOSettingsPopover.swift</c>.
 /// </summary>

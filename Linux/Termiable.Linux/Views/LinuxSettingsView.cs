@@ -377,7 +377,7 @@ internal sealed class LinuxSettingsView
     }
 
     // =========================================================================
-    // 2. CTO (Orchestrateur, Mode dynamique workers 3 niveaux, Écran)
+    // 2. CTO (Orchestrateur, Mode dynamique workers 4 niveaux, Écran)
     // =========================================================================
 
     private void RenderCtoSection()
