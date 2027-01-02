@@ -194,6 +194,13 @@ internal sealed partial class LinuxCtoView
     private void ReportCompletions()
     {
         GtkUi.StopTimer(ref completionTimerId);
+        if (activeTurn is not null || isCompactingContext)
+            return;
+        if (ShouldAutoCompact(workspace.Cto.AgentKind))
+        {
+            StartContextCompaction(workspace.Cto.AgentKind, focus: null);
+            return;
+        }
         var finished = completions.Take(answering: activeTurn is not null);
         if (finished.Count == 0)
             return;
@@ -206,18 +213,23 @@ internal sealed partial class LinuxCtoView
 
         var goal = goalActive;
         StartTurn(
-            (agent, isFirst) =>
+            (agent, isFirst, handoff) =>
             {
                 var cto = workspace.Cto;
                 var snaps = workerManager.Catalog.Snapshots;
                 var report = CtoPromptBuilder.BuildWorkerCompletion(
                     finished, workerManager.Workers, cto.TabId, cto.DetailedReplies, cto.WorkerSettings, agent, snaps, goal);
-                return isFirst
-                    ? CtoPromptBuilder.BuildSystemInstructions(
+                var parts = new List<string>(3);
+                if (isFirst)
+                {
+                    parts.Add(CtoPromptBuilder.BuildSystemInstructions(
                         cto.TabId, CtoProjectControl.BuildEnabledTargets(workspace), workerManager.Workers,
-                        cto.DetailedReplies, cto.ScreenAccessMode, CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, snaps, goal)
-                      + "\n\n" + report
-                    : report;
+                        cto.DetailedReplies, cto.ScreenAccessMode, CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, snaps, goal));
+                }
+                if (handoff is not null)
+                    parts.Add(CtoContextCompaction.FormatHandoffSection(handoff));
+                parts.Add(report);
+                return string.Join("\n\n", parts);
             },
             activity: "Synthèse du résultat…",
             withoutAnswer: () => CtoCompletions.Results(finished));

@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Termiable.Core.Cto;
 using Termiable.Core.Markdown;
 using Termiable.Core.Workspace;
 
@@ -321,6 +322,14 @@ public sealed record ChatableUsageSummary
             cachedIncludedInInput: newer.CachedIncludedInInput ?? CachedIncludedInInput);
     }
 
+    public ChatableUsageSummary MergingMetadata(ChatableUsageSummary metadata) => new(
+        inputTokens: InputTokens,
+        outputTokens: OutputTokens > 0 ? OutputTokens : metadata.OutputTokens,
+        cachedInputTokens: CachedInputTokens,
+        costUsd: metadata.CostUsd ?? CostUsd,
+        contextWindow: metadata.ContextWindow ?? ContextWindow,
+        cachedIncludedInInput: CachedIncludedInInput);
+
     public int EffectiveContextWindow(ChatableAgentKind agent, string? modelHint)
     {
         if (ContextWindow is > 0)
@@ -604,6 +613,10 @@ public sealed class ChatableTranscriptDocument
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ChatableRemoteRunRef? ActiveRemoteRun { get; set; }
 
+    [JsonPropertyName("pendingCompactionHandoff")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CtoContextCompactionHandoff? PendingCompactionHandoff { get; set; }
+
     public ChatableUsageSummary? GetUsage(ChatableAgentKind agent)
     {
         if (UsageByAgent is not null && UsageByAgent.TryGetValue(agent.ToWireName(), out var mapped))
@@ -618,6 +631,13 @@ public sealed class ChatableTranscriptDocument
         var merged = UsageByAgent.TryGetValue(key, out var existing) ? existing.Merged(next) : next;
         UsageByAgent[key] = merged;
         Usage = merged;
+    }
+
+    public void ClearUsage(ChatableAgentKind agent)
+    {
+        UsageByAgent ??= new Dictionary<string, ChatableUsageSummary>(StringComparer.Ordinal);
+        UsageByAgent.Remove(agent.ToWireName());
+        Usage = null;
     }
 }
 

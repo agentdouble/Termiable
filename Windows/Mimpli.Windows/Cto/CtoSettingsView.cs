@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -27,6 +28,7 @@ internal sealed class CtoSettingsView
     private readonly ChoiceBox agentBox = new("Agent de l’orchestrateur");
     private readonly ChoiceBox model = new("Modèle de l’orchestrateur");
     private readonly ChoiceBox effort = new("Effort de l’orchestrateur");
+    private readonly ChoiceBox autoCompact = new("Compaction automatique");
     private readonly FrameworkElement effortRow;
     private readonly TextBlock agentNotice = Notice();
 
@@ -60,12 +62,17 @@ internal sealed class CtoSettingsView
         Row("Agent", agentBox);
         Row("Modèle", model);
         effortRow = Row("Effort", effort);
+        Row("Compaction auto", autoCompact);
         panel.Children.Add(agentNotice);
         AddRuntime("Exécution de l’orchestrateur", cto.OrchestratorDistribution,
             value => Commit(() => cto.OrchestratorDistribution = value, elsewhere: true));
         agentBox.Chosen += value => Commit(() => cto.AgentKind = ChatableAgentExtensions.ParseAgent(value));
         model.Chosen += value => Commit(() => cto.ChooseModel(cto.AgentKind, value, Snapshot(cto.AgentKind)));
         effort.Chosen += value => Commit(() => cto.SetEffortOverride(cto.AgentKind, value));
+        autoCompact.Chosen += value => Commit(() =>
+            cto.AutoCompactThresholdTokens = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tokens)
+                ? CtoContextCompaction.NormalizedThreshold(tokens)
+                : CtoContextCompaction.DefaultThresholdTokens);
 
         var workers = cto.WorkerSettings;
         Title("Agents workers");
@@ -148,6 +155,10 @@ internal sealed class CtoSettingsView
         agentBox.Show([.. CtoChoices.Agents(catalog.Snapshots, agent)], agent.ToWireName());
         var usable = CtoAgentChoices.Validate(agent, cto.GetModelOverride(agent), cto.GetEffortOverride(agent), catalog.Snapshots);
         ShowModelAndEffort(model, effort, effortRow, agent, snapshot, usable);
+        var currentCompact = CtoContextCompaction.NormalizedThreshold(cto.AutoCompactThresholdTokens);
+        autoCompact.Show(
+            CtoChoices.AutoCompactThresholds(currentCompact),
+            currentCompact.ToString(CultureInfo.InvariantCulture));
         Tell(agentNotice, Unavailable(agent) ?? usable.Notice);
     }
 

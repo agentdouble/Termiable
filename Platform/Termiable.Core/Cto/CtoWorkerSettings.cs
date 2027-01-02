@@ -380,10 +380,10 @@ public sealed class CtoWorkerSettings
             if (CtoAgentChoices.Same(profileModel, model)) return true;
             if (snapshot is not null)
             {
-                var profileOption = snapshot.FindOption(profileModel);
+                var profileOption = snapshot.OptionNamed(profileModel);
                 if (profileOption is not null && (CtoAgentChoices.Same(profileOption.Id, model) || CtoAgentChoices.Same(profileOption.Label, model)))
                     return true;
-                var modelOption = snapshot.FindOption(model);
+                var modelOption = snapshot.OptionNamed(model);
                 if (modelOption is not null && (CtoAgentChoices.Same(modelOption.Id, profileModel) || CtoAgentChoices.Same(modelOption.Label, profileModel)))
                     return true;
             }

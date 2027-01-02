@@ -149,6 +149,50 @@ extension ChatableView {
         moreButton.setAccessibilityIdentifier("chatable.cto.more")
         moreButton.target = self
         moreButton.action = #selector(moreTapped)
+
+        autoCompactSelector.toolTip = "Compaction automatique du contexte CTO"
+        autoCompactSelector.setAccessibilityLabel("Compaction auto")
+        autoCompactSelector.setAccessibilityIdentifier("chatable.cto.autoCompactSelector")
+        autoCompactSelector.target = self
+        autoCompactSelector.action = #selector(changeAutoCompactFromPopup)
+        autoCompactSelector.setContentHuggingPriority(.required, for: .horizontal)
+        autoCompactSelector.setContentCompressionResistancePriority(.required, for: .horizontal)
+        syncAutoCompactSelector()
+    }
+
+    public func setCTOAutoCompactThresholdTokens(_ tokens: Int) {
+        let normalized = CTOContextCompaction.normalizedThreshold(tokens)
+        guard state.mode == .cto, state.autoCompactThresholdTokens != normalized else { return }
+        state.autoCompactThresholdTokens = normalized
+        syncAutoCompactSelector()
+        onStateChanged?(state)
+        refreshSettingsPopover()
+    }
+
+    func syncAutoCompactSelector() {
+        guard state.mode == .cto else { return }
+        isPopulatingPopup = true
+        defer { isPopulatingPopup = false }
+        let current = CTOContextCompaction.normalizedThreshold(state.autoCompactThresholdTokens)
+        var values = CTOContextCompaction.presetThresholds
+        if !values.contains(current) {
+            values.append(current)
+            values.sort()
+        }
+        autoCompactSelector.removeAllItems()
+        for value in values {
+            autoCompactSelector.addItem(withTitle: CTOContextCompaction.thresholdLabel(value))
+            autoCompactSelector.lastItem?.representedObject = value
+        }
+        if let idx = autoCompactSelector.itemArray.firstIndex(where: { ($0.representedObject as? Int) == current }) {
+            autoCompactSelector.selectItem(at: idx)
+        }
+    }
+
+    @objc private func changeAutoCompactFromPopup() {
+        guard !isPopulatingPopup,
+              let value = autoCompactSelector.selectedItem?.representedObject as? Int else { return }
+        setCTOAutoCompactThresholdTokens(value)
     }
 
     public var isDetailedRepliesEnabled: Bool { state.ctoDetailedReplies }
@@ -214,7 +258,7 @@ extension ChatableView {
         }
         return CTOSettingsPopoverController(
             agentSelector: agentSelector, modelSelector: modelSelector, effortSelector: effortSelector,
-            usageLabel: usageLabel, workers: workers, screen: screen,
+            autoCompactSelector: autoCompactSelector, usageLabel: usageLabel, workers: workers, screen: screen,
             voiceSection: makeCTOVoiceSettingsSection()
         )
     }

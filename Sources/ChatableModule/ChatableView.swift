@@ -35,6 +35,8 @@ public final class ChatableView: NSView {
     public var onPickRemoteFolder: ((SSHConnection, @escaping (String) -> Void) -> Void)?
     /// Debounce interval before waking CTO when one or more headless workers finish.
     public var ctoCompletionDebounceInterval: TimeInterval = 0.35
+    /// Timeout for the silent internal summarization turn during CTO context compaction.
+    public var ctoCompactionSummaryTimeout: TimeInterval = CTOContextCompaction.defaultSummaryTimeout
 
     public var agentClient: ChatableAgentRunning = ChatableCLIClient() {
         didSet {
@@ -42,15 +44,16 @@ public final class ChatableView: NSView {
         }
     }
 
-    public private(set) var state: ChatableTabState
+    public internal(set) var state: ChatableTabState
     let connection: SSHConnection?
     private let transcriptStore: ChatableTranscriptStore
-    public private(set) var transcript = ChatableTranscriptDocument()
+    public internal(set) var transcript = ChatableTranscriptDocument()
     public private(set) var isRunning = false
+    public internal(set) var isCompactingContext = false
     public private(set) var agentState: TerminalProgramStatus.State = .idle
     public private(set) var agentStateChangedAt = Date()
     public private(set) var pendingAttachments: [ChatableImageAttachment] = []
-    public private(set) var queuedPrompts: [ChatableQueuedPrompt] = []
+    public internal(set) var queuedPrompts: [ChatableQueuedPrompt] = []
     /// True while the conversation follows its end; scrolling up lets go of it.
     public var isPinnedToBottom: Bool { transcriptView.followsEnd }
     public private(set) var ctoManager: CTOWorkerManager?
@@ -81,9 +84,9 @@ public final class ChatableView: NSView {
         agentState == .done || agentState == .error
     }
 
-    /// True while this tab has an active agent turn or any running CTO worker.
+    /// True while this tab has an active agent turn, an ongoing compaction, or any running CTO worker.
     public var hasActiveWork: Bool {
-        isRunning || (ctoManager?.runningCount ?? 0) > 0
+        isRunning || isCompactingContext || (ctoManager?.runningCount ?? 0) > 0
     }
 
     public internal(set) var focusedWorkerID: UUID?
@@ -95,6 +98,7 @@ public final class ChatableView: NSView {
     public let agentSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     public let modelSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     public let effortSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
+    public let autoCompactSelector: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     private let statusPill = NSStackView()
     private let statusDot = NSView()
     private let statusLabel = WorkspaceTheme.label("", size: 11, color: WorkspaceTheme.muted, weight: .medium)
@@ -170,13 +174,17 @@ public final class ChatableView: NSView {
     private var promptHistoryIndex: Int?
     private var savedDraftBeforeHistory = ""
     private var isUpdatingInputProgrammatically = false
-    private var isPopulatingPopup = false
+    var isPopulatingPopup = false
     private var appearanceObservation: NSKeyValueObservation?
-    private var ctoSystemPromptSentForAgents: Set<SessionAgent> = []
+    var ctoSystemPromptSentForAgents: Set<SessionAgent> = []
     private var ctoGoalModeActive = false
-    private var pendingCTOWorkerCompletions: [CTOWorkerRecord] = []
+    var pendingCTOWorkerCompletions: [CTOWorkerRecord] = []
     private var ctoCompletionDebounceWork: DispatchWorkItem?
     private var ctoLastRunningCount = 0
+    var activeCompactionHandle: ChatableTurnHandle?
+    var compactionTimeoutWork: DispatchWorkItem?
+    var activeCompactionToken: UUID?
+    var activeTurnHandoff: CTOContextCompactionHandoff?
     var activeWorkerPopover: NSPopover?
     weak var activeWorkerInspector: CTOWorkerInspectorController?
     var workerPopoverDelegate: NSObject?
@@ -229,6 +237,8 @@ public final class ChatableView: NSView {
     deinit {
         appearanceObservation?.invalidate()
         ctoCompletionDebounceWork?.cancel()
+        compactionTimeoutWork?.cancel()
+        activeCompactionHandle?.cancel()
         voiceOverlay?.hide()
         voiceEngine?.stop()
         ctoManager?.detachAll()
@@ -261,6 +271,7 @@ public final class ChatableView: NSView {
     }
 
     public func stopCurrentTurn() {
+        cancelCTOContextCompaction()
         streamRenderWork?.cancel()
         streamRenderWork = nil
         activeHandle?.cancel()
@@ -268,10 +279,15 @@ public final class ChatableView: NSView {
         let stoppedID = activeAssistantMessageID
         activeAssistantMessageID = nil
         activeStreamRow = nil
+        let usedHandoff = activeTurnHandoff
+        activeTurnHandoff = nil
         let wasRunning = isRunning
         isRunning = false
         let hadRemoteRun = transcript.activeRemoteRun != nil
         transcript.activeRemoteRun = nil
+        if let usedHandoff, state.conversationID(for: state.agent) == nil, transcript.pendingCompactionHandoff == nil {
+            transcript.pendingCompactionHandoff = usedHandoff
+        }
         if wasRunning, let stoppedID,
            let index = transcript.messages.firstIndex(where: { $0.id == stoppedID }) {
             let cleaned = KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffer)
@@ -310,6 +326,7 @@ public final class ChatableView: NSView {
     /// Detaches from an in-flight remote SSH turn (e.g. when quitting Termiable) so the
     /// detached remote agent keeps running and automatically re-attaches on next launch.
     public func detachCurrentTurn() {
+        cancelCTOContextCompaction()
         ctoCompletionDebounceWork?.cancel()
         ctoCompletionDebounceWork = nil
         let hadCTO = ctoManager != nil
@@ -400,7 +417,7 @@ public final class ChatableView: NSView {
 
     public func selectAgent(_ agent: SessionAgent) {
         guard state.agent != agent else { return }
-        let wasRunning = isRunning
+        let wasRunning = isRunning || isCompactingContext
         if wasRunning { stopCurrentTurn() }
         state.agent = agent
         if agentState == .error || agentState == .done {
@@ -520,7 +537,7 @@ public final class ChatableView: NSView {
     }
 
     /// `showsEnd` is false for a queued message, sent while the user may be reading something else.
-    private func submit(prompt rawText: String, attachments explicitAttachments: [ChatableImageAttachment]?, showsEnd: Bool) {
+    func submit(prompt rawText: String, attachments explicitAttachments: [ChatableImageAttachment]?, showsEnd: Bool) {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsToSend = explicitAttachments ?? pendingAttachments
         guard !trimmed.isEmpty || !attachmentsToSend.isEmpty else { return }
@@ -530,7 +547,18 @@ public final class ChatableView: NSView {
             return
         }
 
-        if isRunning {
+        // In CTO mode, `/compact` triggers a real transparent rotation onto a fresh CLI thread.
+        if state.mode == .cto, attachmentsToSend.isEmpty,
+           let manualCompactFocus = CTOContextCompaction.parseManualCommand(trimmed) {
+            if isRunning || isCompactingContext {
+                enqueuePrompt(text: trimmed, attachments: [])
+            } else {
+                startCTOContextCompaction(agent: state.agent, focus: manualCompactFocus)
+            }
+            return
+        }
+
+        if isRunning || isCompactingContext {
             if explicitAttachments == nil {
                 pendingAttachments = []
                 rebuildPendingAttachmentsStrip()
@@ -544,8 +572,18 @@ public final class ChatableView: NSView {
             rebuildPendingAttachmentsStrip()
         }
 
+        // Pre-turn auto-compaction safeguard (e.g. if user lowered the threshold or resumed a heavy thread).
+        if state.mode == .cto, shouldAutoCompactCTO(for: state.agent) {
+            queuedPrompts.insert(ChatableQueuedPrompt(text: trimmed, attachments: attachmentsToSend), at: 0)
+            rebuildQueueStrip()
+            updateComposerControls()
+            startCTOContextCompaction(agent: state.agent, focus: nil)
+            return
+        }
+
         let expandedPrompt = expandSlashPromptIfNeeded(trimmed)
         let dispatchedPrompt: String
+        let consumedHandoff: CTOContextCompactionHandoff?
         if state.mode == .cto {
             let parsedGoal = CTOGoalCommand.parse(trimmed)
             let isGoalTurn = parsedGoal.isGoal
@@ -564,9 +602,16 @@ public final class ChatableView: NSView {
             if ctoOrchestrationGuide == nil && connection == nil && !state.ctoProjectsOnly {
                 ctoOrchestrationGuide = CTOScopeResolver.loadLocalOrchestrationGuide(in: state.directory)
             }
-            let needsSystemPrompt = state.conversationID(for: state.agent) == nil
+            let isFreshThread = state.conversationID(for: state.agent) == nil
+            let needsSystemPrompt = isFreshThread
                 || !ctoSystemPromptSentForAgents.contains(state.agent)
             ctoSystemPromptSentForAgents.insert(state.agent)
+            if isFreshThread, let pendingHandoff = transcript.pendingCompactionHandoff {
+                consumedHandoff = pendingHandoff
+                transcript.pendingCompactionHandoff = nil
+            } else {
+                consumedHandoff = nil
+            }
             let peekabooStatus = state.screenAccessMode == .off ? nil : CTOPeekabooStatus.inspect()
             dispatchedPrompt = CTOPromptBuilder.wrapUserPrompt(
                 promptBodyForCTO,
@@ -585,11 +630,14 @@ public final class ChatableView: NSView {
                 screenAccessMode: state.screenAccessMode,
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: state.ctoComputerUseSettings,
-                workerDirective: ctoWorkerDirective
+                workerDirective: ctoWorkerDirective,
+                compactionHandoff: consumedHandoff
             )
         } else {
             dispatchedPrompt = expandedPrompt
+            consumedHandoff = nil
         }
+        activeTurnHandoff = consumedHandoff
         lastSubmittedPrompt = trimmed
         lastSubmittedAttachments = attachmentsToSend
         promptHistoryIndex = nil
@@ -720,7 +768,8 @@ public final class ChatableView: NSView {
             focus()
             return
         }
-        if isRunning { stopCurrentTurn() }
+        if isRunning || isCompactingContext { stopCurrentTurn() }
+        activeTurnHandoff = nil
         archiveCurrentConversation()
         var restoredUsageByAgent: [String: ChatableUsageSummary]? = nil
         if let usage = archived.usage {
@@ -736,6 +785,7 @@ public final class ChatableView: NSView {
         )
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
+        activeTurnHandoff = nil
         ctoSystemPromptSentForAgents.removeAll()
         ctoGoalModeActive = false
         state.agent = archived.agent
@@ -1230,6 +1280,7 @@ public final class ChatableView: NSView {
         updateVoiceButtonAppearance()
         selectAgentInPopup(state.agent)
         syncModelAndEffortSelectors()
+        syncAutoCompactSelector()
         let extraTargets = state.ctoTargets ?? []
         let extraSuffix = (state.mode == .cto && !extraTargets.isEmpty) ? " (+\(extraTargets.count))" : ""
         if let connection {
@@ -1276,7 +1327,7 @@ public final class ChatableView: NSView {
         let isEmpty = transcript.messages.isEmpty
         emptyStateView.isHidden = !isEmpty
         transcriptView.isHidden = isEmpty
-        resetButton.isEnabled = !isEmpty || isRunning
+        resetButton.isEnabled = !isEmpty || isRunning || isCompactingContext
 
         guard isEmpty else { return }
         emptyTitle.stringValue = state.mode == .cto ? "Que veux-tu faire avancer ?" : state.folderName
@@ -1375,8 +1426,8 @@ public final class ChatableView: NSView {
         inputView.needsDisplay = true
     }
 
-    private func refreshUsageIndicator() {
-        let modelHint = state.modelOverride(for: state.agent) ?? configSnapshots[state.agent]?.configuredModel
+    func refreshUsageIndicator() {
+        let modelHint = effectiveModelHint(for: state.agent)
         if let usage = transcript.usage(for: state.agent),
            let compact = usage.compactDisplay(agent: state.agent, modelHint: modelHint) {
             usageLabel.stringValue = compact
@@ -1387,6 +1438,7 @@ public final class ChatableView: NSView {
             usageLabel.toolTip = nil
             usageLabel.isHidden = true
         }
+        refreshSettingsPopover()
     }
 
     // MARK: - Transcript & Streaming
@@ -1400,7 +1452,7 @@ public final class ChatableView: NSView {
         }
     }
 
-    private func saveTranscript() {
+    func saveTranscript() {
         transcriptStore.saveLater(transcript)
         onTranscriptSaved?(transcript)
     }
@@ -1482,7 +1534,7 @@ public final class ChatableView: NSView {
         renderRows(from: index - Self.transcriptPageSize / 4)
     }
 
-    private func rebuildTranscript(trimming: Bool = true) {
+    func rebuildTranscript(trimming: Bool = true) {
         if trimming { trimEarlierRows() }
         let firstRendered = firstRenderedIndex
         activeStreamRow = nil
@@ -1575,12 +1627,12 @@ public final class ChatableView: NSView {
         return row
     }
 
-    private func updateLiveStatus() {
+    func updateLiveStatus() {
         transcriptView.status.update(
-            isRunning: isRunning,
-            hasText: streamingBuffer.nilIfBlank != nil,
-            activity: streamingActivity,
-            output: streamingLiveOutput
+            isRunning: isRunning || isCompactingContext,
+            hasText: isRunning && streamingBuffer.nilIfBlank != nil,
+            activity: isCompactingContext ? "Compaction du contexte…" : streamingActivity,
+            output: isCompactingContext ? nil : streamingLiveOutput
         )
     }
 
@@ -1717,10 +1769,15 @@ public final class ChatableView: NSView {
         streamRenderWork = nil
         activeHandle = nil
         activeAssistantMessageID = nil
+        let usedHandoff = activeTurnHandoff
+        activeTurnHandoff = nil
         isRunning = false
         transcript.activeRemoteRun = nil
 
         guard let index = transcript.messages.firstIndex(where: { $0.id == messageID }) else {
+            if let usedHandoff, state.conversationID(for: agent) == nil, transcript.pendingCompactionHandoff == nil {
+                transcript.pendingCompactionHandoff = usedHandoff
+            }
             saveTranscript()
             updateComposerControls()
             return
@@ -1755,6 +1812,9 @@ public final class ChatableView: NSView {
             shouldDequeueNext = true
 
         case .failure(let errorMessage):
+            if let usedHandoff, state.conversationID(for: agent) == nil, transcript.pendingCompactionHandoff == nil {
+                transcript.pendingCompactionHandoff = usedHandoff
+            }
             transcript.messages[index].text = KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffer)
             transcript.messages[index].activities = streamingActivities
             transcript.messages[index].error = errorMessage
@@ -1763,6 +1823,9 @@ public final class ChatableView: NSView {
             setAgentState(.error)
 
         case .cancelled:
+            if let usedHandoff, state.conversationID(for: agent) == nil, transcript.pendingCompactionHandoff == nil {
+                transcript.pendingCompactionHandoff = usedHandoff
+            }
             voiceEngine?.cancelCurrentReply()
             let cleaned = KanbanMarkdownRenderer.strippingInternalGoalComments(from: streamingBuffer)
             if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1796,6 +1859,11 @@ public final class ChatableView: NSView {
             voiceEngine?.speakAssistantReply(text, isComplete: true)
         }
 
+        if shouldDequeueNext, state.mode == .cto, shouldAutoCompactCTO(for: agent) {
+            startCTOContextCompaction(agent: agent, focus: nil)
+            return
+        }
+
         if shouldDequeueNext, !queuedPrompts.isEmpty {
             let next = queuedPrompts.removeFirst()
             rebuildQueueStrip()
@@ -1807,12 +1875,13 @@ public final class ChatableView: NSView {
 
     // MARK: - Composer & Actions
 
-    private func updateComposerControls() {
+    func updateComposerControls() {
         let hasText = !inputView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasAttachments = !pendingAttachments.isEmpty
+        let busy = isRunning || isCompactingContext
         attachButton.isEnabled = true
-        stopButton.isHidden = !isRunning
-        if isRunning {
+        stopButton.isHidden = !busy
+        if busy {
             sendButton.image = WorkspaceTheme.symbol("text.append", size: 12, weight: .semibold, color: .white)
                 ?? WorkspaceTheme.symbol("arrow.up", size: 13, weight: .semibold, color: .white)
             sendButton.toolTip = "Mettre en file d’attente (↩)"
@@ -1833,7 +1902,7 @@ public final class ChatableView: NSView {
         }
     }
 
-    private func rebuildQueueStrip() {
+    func rebuildQueueStrip() {
         for view in queueStrip.arrangedSubviews {
             queueStrip.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -2369,6 +2438,7 @@ public final class ChatableView: NSView {
         cleanupUnusedAttachments(droppedQueuedAttachments + droppedPending)
         lastSubmittedPrompt = nil
         lastSubmittedAttachments = []
+        activeTurnHandoff = nil
         ctoSystemPromptSentForAgents.removeAll()
         ctoGoalModeActive = false
         ctoCompletionDebounceWork?.cancel()
@@ -2481,7 +2551,7 @@ public final class ChatableView: NSView {
         }
     }
 
-    private func buildExtraEnvironment() -> [String: String] {
+    func buildExtraEnvironment() -> [String: String] {
         guard state.mode == .cto, connection == nil else { return [:] }
         var env = controlEnvironmentProvider?() ?? [:]
         env["MIMPLI_CTO_TAB_ID"] = state.id.uuidString
@@ -2534,15 +2604,19 @@ public final class ChatableView: NSView {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.ctoCompletionDebounceWork = nil
-            guard !self.isRunning, !self.pendingCTOWorkerCompletions.isEmpty else { return }
+            guard !self.isRunning, !self.isCompactingContext, !self.pendingCTOWorkerCompletions.isEmpty else { return }
             self.dispatchPendingCTOWorkerCompletions()
         }
         ctoCompletionDebounceWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, ctoCompletionDebounceInterval), execute: work)
     }
 
-    private func dispatchPendingCTOWorkerCompletions() {
-        guard state.mode == .cto, !isRunning, !pendingCTOWorkerCompletions.isEmpty else { return }
+    func dispatchPendingCTOWorkerCompletions() {
+        guard state.mode == .cto, !isRunning, !isCompactingContext, !pendingCTOWorkerCompletions.isEmpty else { return }
+        if shouldAutoCompactCTO(for: state.agent) {
+            startCTOContextCompaction(agent: state.agent, focus: nil)
+            return
+        }
         let batch = pendingCTOWorkerCompletions
         pendingCTOWorkerCompletions.removeAll()
 
@@ -2559,10 +2633,23 @@ public final class ChatableView: NSView {
         let assistantMessage = ChatableMessage(role: .assistant, agent: state.agent, text: "")
         transcript.messages.append(systemMessage)
         transcript.messages.append(assistantMessage)
+
+        let isFreshThread = state.conversationID(for: state.agent) == nil
+        let needsSystemPrompt = isFreshThread || !ctoSystemPromptSentForAgents.contains(state.agent)
+        ctoSystemPromptSentForAgents.insert(state.agent)
+        let consumedHandoff: CTOContextCompactionHandoff?
+        if isFreshThread, let pendingHandoff = transcript.pendingCompactionHandoff {
+            consumedHandoff = pendingHandoff
+            transcript.pendingCompactionHandoff = nil
+        } else {
+            consumedHandoff = nil
+        }
+        activeTurnHandoff = consumedHandoff
+
         saveTranscript()
         archiveCurrentConversation()
 
-        let wakeupPrompt = CTOPromptBuilder.workerCompletionPrompt(
+        let completionReport = CTOPromptBuilder.workerCompletionPrompt(
             completedWorkers: batch,
             allWorkers: ctoManager?.workers ?? batch,
             tabID: state.id,
@@ -2571,6 +2658,38 @@ public final class ChatableView: NSView {
             goalMode: ctoGoalModeActive,
             workerDirective: ctoWorkerDirective
         )
+        var promptParts: [String] = []
+        if needsSystemPrompt {
+            if ctoProjects.isEmpty && connection == nil && !state.ctoProjectsOnly {
+                ctoProjects = CTOScopeResolver.discoverLocalProjects(in: state.directory)
+            }
+            if ctoOrchestrationGuide == nil && connection == nil && !state.ctoProjectsOnly {
+                ctoOrchestrationGuide = CTOScopeResolver.loadLocalOrchestrationGuide(in: state.directory)
+            }
+            let peekabooStatus = state.screenAccessMode == .off ? nil : CTOPeekabooStatus.inspect()
+            promptParts.append(CTOPromptBuilder.systemInstructions(
+                tabID: state.id,
+                rootDirectory: state.directory,
+                projects: ctoProjects,
+                targets: state.ctoTargets ?? [],
+                projectsOnly: state.ctoProjectsOnly,
+                workers: ctoManager?.workers ?? batch,
+                isRemoteSSH: connection != nil,
+                orchestrationGuide: ctoOrchestrationGuide,
+                voiceMode: isVoiceModeActive,
+                detailedReplies: state.ctoDetailedReplies,
+                goalMode: ctoGoalModeActive,
+                screenAccessMode: state.screenAccessMode,
+                peekabooStatus: peekabooStatus,
+                computerUseSettings: state.ctoComputerUseSettings,
+                workerDirective: ctoWorkerDirective
+            ))
+        }
+        if let consumedHandoff {
+            promptParts.append(CTOContextCompaction.formatHandoffSection(consumedHandoff))
+        }
+        promptParts.append(completionReport)
+        let wakeupPrompt = promptParts.joined(separator: "\n\n")
 
         activeAssistantMessageID = assistantMessage.id
         streamingBuffer = ""

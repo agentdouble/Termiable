@@ -189,7 +189,9 @@ internal sealed partial class CtoPanel
     {
         waiting.Clear();
         goalActive = false;
+        activeTurnHandoff = null;
         ForgetCompletions();
+        CancelContextCompaction();
         CancelTurn();
         streamThrottle.Stop();
         streamingMessage = null;

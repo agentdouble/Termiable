@@ -1000,6 +1000,8 @@ public enum CTOPromptBuilder {
     /// Sent by "Faire le point": CTO reads the real state of the projects and says what comes next.
     public static let briefingRequest = "Fais le point sur mes projets et dis-moi ce que je dois décider ou lancer maintenant."
 
+    public static let maxClosedWorkersInPrompt = 15
+
     public static func wrapUserPrompt(
         _ userPrompt: String,
         tabID: UUID,
@@ -1017,7 +1019,8 @@ public enum CTOPromptBuilder {
         screenAccessMode: CTOScreenAccessMode = .off,
         peekabooStatus: CTOPeekabooStatus? = nil,
         computerUseSettings: CTOComputerUseSettings? = nil,
-        workerDirective: String? = nil
+        workerDirective: String? = nil,
+        compactionHandoff: CTOContextCompactionHandoff? = nil
     ) -> String {
         if includeFullSystemInstructions {
             let instructions = systemInstructions(
@@ -1037,6 +1040,17 @@ public enum CTOPromptBuilder {
                 computerUseSettings: computerUseSettings,
                 workerDirective: workerDirective
             )
+            if let compactionHandoff {
+                let handoffSection = CTOContextCompaction.formatHandoffSection(compactionHandoff)
+                return """
+                \(instructions)
+
+                \(handoffSection)
+
+                [Message utilisateur]
+                \(userPrompt)
+                """
+            }
             return """
             \(instructions)
 
@@ -1070,6 +1084,9 @@ public enum CTOPromptBuilder {
             [État actuel des agents CTO (tab_id=\(tabID.uuidString))]
             \(formatWorkerRoster(workers))
             """)
+        }
+        if let compactionHandoff {
+            sections.append(CTOContextCompaction.formatHandoffSection(compactionHandoff))
         }
         guard !sections.isEmpty else { return userPrompt }
         sections.append("[Message utilisateur]\n\(userPrompt)")
@@ -1420,15 +1437,38 @@ public enum CTOPromptBuilder {
     }
 
     /// Separates the workers really running from those put away, so CTO never reports a finished one as active.
+    /// Keeps all active and attention/error workers, and limits closed workers to the 15 most recent by `updatedAt`.
     public static func formatWorkerRoster(_ workers: [CTOWorkerRecord]) -> String {
-        let closed = workers.closedByDate
-        var groups = ["Agents en cours : \(workers.filter(.active).isEmpty ? "aucun." : "")" + lines(workers.filter(.active))]
+        let active = workers.filter(.active)
         let attention = workers.filter(.attention)
+        let closed = workers
+            .filter(.closed)
+            .sorted { lhs, rhs in
+                if lhs.updatedAt != rhs.updatedAt {
+                    return lhs.updatedAt > rhs.updatedAt
+                }
+                let lhsClosed = lhs.closedAt ?? lhs.updatedAt
+                let rhsClosed = rhs.closedAt ?? rhs.updatedAt
+                if lhsClosed != rhsClosed {
+                    return lhsClosed > rhsClosed
+                }
+                return lhs.closedAt != nil && rhs.closedAt == nil
+            }
+        var groups = ["Agents en cours : \(active.isEmpty ? "aucun." : "")" + lines(active)]
         if !attention.isEmpty {
             groups.append("Agents en erreur ou arrêtés (aucun processus) :" + lines(attention))
         }
         if !closed.isEmpty {
-            groups.append("Agents clôturés (tâche finie, aucun processus, reprenables à la demande avec leur `worker_id`) :" + lines(closed))
+            let visibleClosed = Array(closed.prefix(maxClosedWorkersInPrompt))
+            let hiddenCount = closed.count - visibleClosed.count
+            var closedSection = "Agents clôturés (tâche finie, aucun processus, reprenables à la demande avec leur `worker_id`) :" + lines(visibleClosed)
+            if hiddenCount > 0 {
+                let notice = hiddenCount == 1
+                    ? "1 autre worker clôturé masqué (accessible via `cto_worker_list` / `cto_worker_read`)."
+                    : "\(hiddenCount) autres workers clôturés masqués (accessibles via `cto_worker_list` / `cto_worker_read`)."
+                closedSection += "\n- \(notice)"
+            }
+            groups.append(closedSection)
         }
         return groups.joined(separator: "\n")
     }

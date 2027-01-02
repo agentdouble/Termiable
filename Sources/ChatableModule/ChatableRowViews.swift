@@ -58,6 +58,10 @@ final class ChatableMessageRowView: NSView {
 
     private func buildSystemEventLayout(message: ChatableMessage) {
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if CTOContextCompaction.isCompactionSeparator(text) {
+            buildCompactionSeparatorLayout(text: text)
+            return
+        }
         let label = WorkspaceTheme.label(text, size: 11.5, color: WorkspaceTheme.muted)
         label.lineBreakMode = .byTruncatingMiddle
         label.toolTip = text
@@ -69,6 +73,45 @@ final class ChatableMessageRowView: NSView {
             label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             label.topAnchor.constraint(equalTo: topAnchor),
             label.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    private func buildCompactionSeparatorLayout(text: String) {
+        setAccessibilityIdentifier("chatable.compactionSeparator")
+
+        let leftLine = NSView()
+        let rightLine = NSView()
+        for line in [leftLine, rightLine] {
+            line.translatesAutoresizingMaskIntoConstraints = false
+            WorkspaceTheme.fill(line, color: WorkspaceTheme.border)
+        }
+
+        let label = WorkspaceTheme.label(text, size: 11, color: WorkspaceTheme.muted, weight: .medium)
+        label.lineBreakMode = .byTruncatingMiddle
+        label.toolTip = text
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(leftLine)
+        addSubview(label)
+        addSubview(rightLine)
+
+        NSLayoutConstraint.activate([
+            leftLine.leadingAnchor.constraint(equalTo: leadingAnchor),
+            leftLine.trailingAnchor.constraint(equalTo: label.leadingAnchor, constant: -10),
+            leftLine.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+            leftLine.heightAnchor.constraint(equalToConstant: 1),
+
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+
+            rightLine.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
+            rightLine.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rightLine.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+            rightLine.heightAnchor.constraint(equalToConstant: 1),
+            rightLine.widthAnchor.constraint(equalTo: leftLine.widthAnchor),
         ])
     }
 

@@ -140,6 +140,8 @@ public static class CtoPromptBuilder
     public const string WorkerVerificationProofRule =
         "À chaque lancement ou reprise d’un worker, demande-lui systématiquement de terminer son rapport avec au moins une preuve cliquable : un lien testable (`http(s)://`, commit/PR, exécutable ou fichier de sortie) et/ou le chemin d’une capture d’écran locale (`.png`, `.jpg`, `.jpeg`, `.webp`).";
 
+    public const int MaxClosedWorkersInPrompt = 15;
+
     public static string WrapUserPrompt(
         string userPrompt,
         Guid tabId,
@@ -152,12 +154,18 @@ public static class CtoPromptBuilder
         CtoWorkerSettings workerSettings,
         ChatableAgentKind orchestrator,
         IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
-        bool goalMode = false)
+        bool goalMode = false,
+        CtoContextCompactionHandoff? compactionHandoff = null)
     {
         var sb = new StringBuilder();
         if (includeFullInstructions)
         {
             sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator, snapshots, goalMode));
+            if (compactionHandoff is not null)
+            {
+                sb.AppendLine();
+                sb.AppendLine(CtoContextCompaction.FormatHandoffSection(compactionHandoff));
+            }
             sb.AppendLine();
             sb.AppendLine("[Message utilisateur]");
             sb.Append(userPrompt);
@@ -194,6 +202,12 @@ public static class CtoPromptBuilder
             sb.AppendLine();
             sb.AppendLine($"[État actuel des agents CTO (tab_id={tabId:D})]");
             sb.AppendLine(FormatWorkerRoster(workers));
+        }
+
+        if (compactionHandoff is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(CtoContextCompaction.FormatHandoffSection(compactionHandoff));
         }
 
         sb.AppendLine();
@@ -418,11 +432,36 @@ public static class CtoPromptBuilder
         return "[Projets activés — seuls dossiers autorisés]\n" + string.Join('\n', lines);
     }
 
-    public static string FormatWorkerRoster(IReadOnlyList<CtoWorkerRecord> workers) =>
-        string.Join('\n', workers.Select(w =>
+    /// <summary>
+    /// Keeps all active and attention/error workers, and caps closed workers to the 15 most recent by <c>UpdatedAt</c>.
+    /// </summary>
+    public static string FormatWorkerRoster(IReadOnlyList<CtoWorkerRecord> workers)
+    {
+        var active = workers.Where(static w => w.Lifecycle == CtoWorkerLifecycle.Active);
+        var attention = workers.Where(static w => w.Lifecycle == CtoWorkerLifecycle.Attention);
+        var closedAll = workers
+            .Where(static w => w.Lifecycle == CtoWorkerLifecycle.Closed)
+            .OrderByDescending(static w => w.UpdatedAt)
+            .ThenByDescending(static w => w.ClosedAt ?? w.UpdatedAt)
+            .ToArray();
+        var visibleClosed = closedAll.Take(MaxClosedWorkersInPrompt);
+        var hiddenClosed = Math.Max(0, closedAll.Length - MaxClosedWorkersInPrompt);
+
+        var lines = active.Concat(attention).Concat(visibleClosed).Select(FormatWorkerLine).ToList();
+        if (hiddenClosed > 0)
         {
-            var wt = string.IsNullOrWhiteSpace(w.WorktreeBranch) ? "" : $" · branche `{w.WorktreeBranch}`";
-            var summary = CtoText.Headline(w.LastSummary, 120) is { } headline ? $" — {headline}" : "";
-            return $"- `{w.Name}` (`worker_id`: `{w.Id:D}`, statut: `{w.Status.ToString().ToLowerInvariant()}`, cycle: `{w.Lifecycle.ToString().ToLowerInvariant()}`, dossier: `{w.EffectiveDirectory}`{wt}){summary}";
-        }));
+            var notice = hiddenClosed == 1
+                ? "1 autre worker clôturé masqué (accessible via `cto_worker_list` / `cto_worker_read`)."
+                : $"{hiddenClosed} autres workers clôturés masqués (accessibles via `cto_worker_list` / `cto_worker_read`).";
+            lines.Add($"- {notice}");
+        }
+        return string.Join('\n', lines);
+    }
+
+    private static string FormatWorkerLine(CtoWorkerRecord w)
+    {
+        var wt = string.IsNullOrWhiteSpace(w.WorktreeBranch) ? "" : $" · branche `{w.WorktreeBranch}`";
+        var summary = CtoText.Headline(w.LastSummary, 120) is { } headline ? $" — {headline}" : "";
+        return $"- `{w.Name}` (`worker_id`: `{w.Id:D}`, statut: `{w.Status.ToString().ToLowerInvariant()}`, cycle: `{w.Lifecycle.ToString().ToLowerInvariant()}`, dossier: `{w.EffectiveDirectory}`{wt}){summary}";
+    }
 }

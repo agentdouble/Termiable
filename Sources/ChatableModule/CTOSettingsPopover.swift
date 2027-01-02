@@ -37,6 +37,7 @@ final class CTOSettingsPopoverController: NSViewController {
     private let agentSelector: NSPopUpButton
     private let modelSelector: NSPopUpButton
     private let effortSelector: NSPopUpButton
+    private let autoCompactSelector: NSPopUpButton?
     private let usageLabel: NSTextField
     private lazy var modelRow = CTOSettingsRow.make("Modèle", modelSelector)
     private let stack = NSStackView()
@@ -46,6 +47,7 @@ final class CTOSettingsPopoverController: NSViewController {
         agentSelector: NSPopUpButton,
         modelSelector: NSPopUpButton,
         effortSelector: NSPopUpButton,
+        autoCompactSelector: NSPopUpButton? = nil,
         usageLabel: NSTextField,
         workers: CTOWorkerSettingsController,
         screen: CTOScreenAccessController?,
@@ -54,6 +56,7 @@ final class CTOSettingsPopoverController: NSViewController {
         self.agentSelector = agentSelector
         self.modelSelector = modelSelector
         self.effortSelector = effortSelector
+        self.autoCompactSelector = autoCompactSelector
         self.usageLabel = usageLabel
         self.workers = workers
         self.screen = screen
@@ -79,6 +82,9 @@ final class CTOSettingsPopoverController: NSViewController {
         add(CTOSettingsRow.make("Agent", agentSelector))
         add(modelRow)
         add(CTOSettingsRow.make("Effort", effortSelector))
+        if let autoCompactSelector {
+            add(CTOSettingsRow.make("Compaction auto", autoCompactSelector))
+        }
 
         workers.onLayoutChange = { [weak self] in self?.fitContent() }
         screen?.onLayoutChange = { [weak self] in self?.fitContent() }

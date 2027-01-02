@@ -36,6 +36,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var ctoWorkerSettings: CTOWorkerSettings
     /// When false (default), CTO replies stay short (1-3 sentences); when true, CTO can develop freely.
     public var ctoDetailedReplies: Bool
+    /// Automatic CTO context compaction threshold in tokens (`0` = disabled, default `200_000`).
+    public var autoCompactThresholdTokens: Int
 
     public init(
         id: UUID = UUID(),
@@ -51,7 +53,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         screenAccessMode: CTOScreenAccessMode = .off,
         ctoComputerUseSettings: CTOComputerUseSettings = CTOComputerUseSettings(),
         ctoWorkerSettings: CTOWorkerSettings = CTOWorkerSettings(),
-        ctoDetailedReplies: Bool = false
+        ctoDetailedReplies: Bool = false,
+        autoCompactThresholdTokens: Int = CTOContextCompaction.defaultThresholdTokens
     ) {
         self.id = id
         self.directory = directory
@@ -67,10 +70,11 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         self.ctoComputerUseSettings = ctoComputerUseSettings
         self.ctoWorkerSettings = ctoWorkerSettings
         self.ctoDetailedReplies = ctoDetailedReplies
+        self.autoCompactThresholdTokens = CTOContextCompaction.normalizedThreshold(autoCompactThresholdTokens)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, ctoProjectsOnly, screenAccessMode, ctoComputerUseSettings, ctoWorkerSettings, ctoDetailedReplies
+        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, ctoProjectsOnly, screenAccessMode, ctoComputerUseSettings, ctoWorkerSettings, ctoDetailedReplies, autoCompactThresholdTokens
     }
 
     public init(from decoder: Decoder) throws {
@@ -89,6 +93,9 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         ctoComputerUseSettings = try container.decodeIfPresent(CTOComputerUseSettings.self, forKey: .ctoComputerUseSettings) ?? CTOComputerUseSettings()
         ctoWorkerSettings = try container.decodeIfPresent(CTOWorkerSettings.self, forKey: .ctoWorkerSettings) ?? CTOWorkerSettings()
         ctoDetailedReplies = try container.decodeIfPresent(Bool.self, forKey: .ctoDetailedReplies) ?? false
+        let decodedThreshold = try container.decodeIfPresent(Int.self, forKey: .autoCompactThresholdTokens)
+            ?? CTOContextCompaction.defaultThresholdTokens
+        autoCompactThresholdTokens = CTOContextCompaction.normalizedThreshold(decodedThreshold)
     }
 
     public func modelOverride(for agent: SessionAgent) -> String? {
@@ -234,6 +241,19 @@ public struct ChatableUsageSummary: Codable, Equatable, Sendable {
             costUSD: newer.costUSD ?? costUSD,
             contextWindow: newer.contextWindow ?? contextWindow,
             cachedIncludedInInput: newer.cachedIncludedInInput ?? cachedIncludedInInput
+        )
+    }
+
+    /// Merges only metadata (`costUSD`, `contextWindow`, and missing `outputTokens`) without replacing
+    /// the per-call context token counts (`inputTokens` / `cachedInputTokens`).
+    public func mergingMetadata(from metadata: ChatableUsageSummary) -> ChatableUsageSummary {
+        ChatableUsageSummary(
+            inputTokens: inputTokens,
+            outputTokens: outputTokens > 0 ? outputTokens : metadata.outputTokens,
+            cachedInputTokens: cachedInputTokens,
+            costUSD: metadata.costUSD ?? costUSD,
+            contextWindow: metadata.contextWindow ?? contextWindow,
+            cachedIncludedInInput: cachedIncludedInInput
         )
     }
 
@@ -582,6 +602,8 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
     public var usageByAgent: [String: ChatableUsageSummary]? = nil
     public var activeRemoteRun: ChatableRemoteRunRef? = nil
     public var ctoWorkers: [CTOWorkerRecord]? = nil
+    /// One-shot compacted context handoff injected once on the next fresh CTO CLI thread.
+    public var pendingCompactionHandoff: CTOContextCompactionHandoff? = nil
 
     public init(
         version: Int = 1,
@@ -590,7 +612,8 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         usage: ChatableUsageSummary? = nil,
         usageByAgent: [String: ChatableUsageSummary]? = nil,
         activeRemoteRun: ChatableRemoteRunRef? = nil,
-        ctoWorkers: [CTOWorkerRecord]? = nil
+        ctoWorkers: [CTOWorkerRecord]? = nil,
+        pendingCompactionHandoff: CTOContextCompactionHandoff? = nil
     ) {
         self.version = version
         self.threadID = threadID
@@ -599,6 +622,7 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         self.usageByAgent = usageByAgent
         self.activeRemoteRun = activeRemoteRun
         self.ctoWorkers = ctoWorkers
+        self.pendingCompactionHandoff = pendingCompactionHandoff
     }
 
     public func usage(for agent: SessionAgent) -> ChatableUsageSummary? {
@@ -619,8 +643,20 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         usage = merged
     }
 
+    /// Resets the active context load for `agent` (e.g. after rotating to a fresh CLI thread)
+    /// while leaving other agents' stored usage intact.
+    public mutating func clearUsage(for agent: SessionAgent) {
+        if var map = usageByAgent {
+            map.removeValue(forKey: agent.rawValue)
+            usageByAgent = map
+        } else {
+            usageByAgent = [:]
+        }
+        usage = nil
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case version, threadID, messages, usage, usageByAgent, activeRemoteRun, ctoWorkers
+        case version, threadID, messages, usage, usageByAgent, activeRemoteRun, ctoWorkers, pendingCompactionHandoff
     }
 
     public init(from decoder: Decoder) throws {
@@ -632,6 +668,7 @@ public struct ChatableTranscriptDocument: Codable, Equatable, Sendable {
         usageByAgent = try container.decodeIfPresent([String: ChatableUsageSummary].self, forKey: .usageByAgent)
         activeRemoteRun = try container.decodeIfPresent(ChatableRemoteRunRef.self, forKey: .activeRemoteRun)
         ctoWorkers = try container.decodeIfPresent([CTOWorkerRecord].self, forKey: .ctoWorkers)
+        pendingCompactionHandoff = try container.decodeIfPresent(CTOContextCompactionHandoff.self, forKey: .pendingCompactionHandoff)
     }
 }
 

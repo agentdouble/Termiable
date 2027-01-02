@@ -420,6 +420,8 @@ public sealed class CtoState
     public Dictionary<string, string> ModelOverrides { get; set; } = [];
     public Dictionary<string, string> EffortOverrides { get; set; } = [];
     public bool DetailedReplies { get; set; }
+    /// <summary>Automatic CTO context compaction threshold in tokens (0 = disabled, default 200,000).</summary>
+    public int AutoCompactThresholdTokens { get; set; } = CtoContextCompaction.DefaultThresholdTokens;
     public CtoScreenAccessMode ScreenAccessMode { get; set; } = CtoScreenAccessMode.Off;
     public CtoWorkerSettings WorkerSettings { get; set; } = new();
     public CtoComputerUseSettings ComputerUseSettings { get; set; } = new();

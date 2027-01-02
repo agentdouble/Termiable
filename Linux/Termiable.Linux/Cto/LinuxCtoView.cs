@@ -62,10 +62,10 @@ internal sealed partial class LinuxCtoView : IDisposable
     private bool disposed;
 
     public nint RootWidget { get; }
-    public bool IsRunning => activeTurn is not null;
+    public bool IsRunning => activeTurn is not null || isCompactingContext;
     public IReadOnlyList<ChatableQueuedPrompt> QueuedPrompts => queuedPrompts;
     public IReadOnlyList<ChatableMessage> TranscriptMessages => transcript.Messages;
-    public string? LiveStreamingActivity => activeTurn is not null ? liveActivity : null;
+    public string? LiveStreamingActivity => activeTurn is not null ? liveActivity : (isCompactingContext ? "Compaction du contexte…" : null);
 
     public LinuxCtoView(
         MainWindow mainWindow,
@@ -357,7 +357,9 @@ internal sealed partial class LinuxCtoView : IDisposable
             return BuildUserBubble(message);
 
         if (message.Role == ChatableMessageRole.System)
-            return GtkUi.Label(message.Text, cssClass: "tl-muted tl-small", wrap: true);
+            return CtoContextCompaction.IsCompactionSeparator(message.Text)
+                ? BuildCompactionSeparatorWidget(message.Text)
+                : GtkUi.Label(message.Text, cssClass: "tl-muted tl-small", wrap: true);
 
         var col = GtkUi.Box(vertical: true, spacing: 6);
         LinuxNative.tl_gtk_widget_set_expand(col, 1, 0);
@@ -507,7 +509,7 @@ internal sealed partial class LinuxCtoView : IDisposable
 
     private void OnSendOrStopClicked()
     {
-        if (activeTurn is not null && string.IsNullOrWhiteSpace(GtkUi.GetTextViewText(composerTextView)) && pendingAttachments.Count == 0)
+        if ((activeTurn is not null || isCompactingContext) && string.IsNullOrWhiteSpace(GtkUi.GetTextViewText(composerTextView)) && pendingAttachments.Count == 0)
             StopCurrentTurn();
         else
             SubmitFromComposer();
@@ -546,10 +548,30 @@ internal sealed partial class LinuxCtoView : IDisposable
 
     private bool SubmitPrompt(string userPrompt, List<ChatableImageAttachment> attachments)
     {
-        if (activeTurn is not null)
+        if (attachments.Count == 0 && CtoContextCompaction.TryParseManualCommand(userPrompt, out var manualFocus))
+        {
+            if (activeTurn is not null || isCompactingContext)
+            {
+                queuedPrompts.Add(new ChatableQueuedPrompt(userPrompt, []));
+                RenderQueuedPrompts();
+                return false;
+            }
+            StartContextCompaction(workspace.Cto.AgentKind, manualFocus);
+            return true;
+        }
+
+        if (activeTurn is not null || isCompactingContext)
         {
             queuedPrompts.Add(new ChatableQueuedPrompt(userPrompt, attachments));
             RenderQueuedPrompts();
+            return false;
+        }
+
+        if (ShouldAutoCompact(workspace.Cto.AgentKind))
+        {
+            queuedPrompts.Insert(0, new ChatableQueuedPrompt(userPrompt, attachments));
+            RenderQueuedPrompts();
+            StartContextCompaction(workspace.Cto.AgentKind, focus: null);
             return false;
         }
 
@@ -565,7 +587,7 @@ internal sealed partial class LinuxCtoView : IDisposable
         });
 
         StartTurn(
-            (agent, isFirst) => CtoPromptBuilder.WrapUserPrompt(
+            (agent, isFirst, handoff) => CtoPromptBuilder.WrapUserPrompt(
                 userPrompt: CtoCommands.Expand(goal, commands),
                 tabId: workspace.Cto.TabId,
                 targets: CtoProjectControl.BuildEnabledTargets(workspace),
@@ -577,13 +599,14 @@ internal sealed partial class LinuxCtoView : IDisposable
                 workerSettings: workspace.Cto.WorkerSettings,
                 orchestrator: agent,
                 snapshots: workerManager.Catalog.Snapshots,
-                goalMode: goal.IsGoal),
+                goalMode: goal.IsGoal,
+                compactionHandoff: handoff),
             attachments: attachments);
         return true;
     }
 
     private void StartTurn(
-        Func<ChatableAgentKind, bool, string> buildPrompt,
+        Func<ChatableAgentKind, bool, CtoContextCompactionHandoff?, string> buildPrompt,
         string activity = "Réflexion…",
         Func<string>? withoutAnswer = null,
         IReadOnlyList<ChatableImageAttachment>? attachments = null)
@@ -593,6 +616,16 @@ internal sealed partial class LinuxCtoView : IDisposable
         var agent = cto.AgentKind;
         var launch = CtoAgentChoices.Validate(
             agent, cto.GetModelOverride(agent), cto.GetEffortOverride(agent), workerManager.Catalog.Snapshots);
+
+        var convId = cto.GetConversationId(agent);
+        var isFreshThread = string.IsNullOrWhiteSpace(convId);
+        CtoContextCompactionHandoff? consumedHandoff = null;
+        if (isFreshThread && transcript.PendingCompactionHandoff is { } pendingHandoff)
+        {
+            consumedHandoff = pendingHandoff;
+            transcript.PendingCompactionHandoff = null;
+        }
+        activeTurnHandoff = consumedHandoff;
 
         var assistantMsg = new ChatableMessage
         {
@@ -607,7 +640,6 @@ internal sealed partial class LinuxCtoView : IDisposable
         RenderTranscript();
         SetRunningUi(true, activity);
 
-        var convId = cto.GetConversationId(agent);
         var extraDirs = CtoProjectControl.BuildEnabledTargets(workspace)
             .Where(static t => t.HostKind == HostKind.Local && Directory.Exists(t.Directory))
             .Select(static t => t.Directory)
@@ -616,7 +648,7 @@ internal sealed partial class LinuxCtoView : IDisposable
 
         var request = new ChatableTurnRequest(
             Agent: agent,
-            Prompt: buildPrompt(agent, string.IsNullOrWhiteSpace(convId)),
+            Prompt: buildPrompt(agent, isFreshThread, consumedHandoff),
             Location: cto.OrchestratorLocation,
             Connections: workspace.Connections,
             ConversationId: convId,
@@ -650,6 +682,9 @@ internal sealed partial class LinuxCtoView : IDisposable
                             liveActivity = string.IsNullOrWhiteSpace(act.Label) ? "En cours…" : act.Label!;
                             LinuxNative.tl_gtk_label_set_text(liveStatusLabel, liveActivity);
                             break;
+                        case ChatableStreamUpdate.Usage usage:
+                            transcript.MergeUsage(usage.Summary, agent);
+                            break;
                     }
                 });
             },
@@ -658,11 +693,13 @@ internal sealed partial class LinuxCtoView : IDisposable
                 GtkUi.Dispatch(() =>
                 {
                     if (disposed || !transcript.Messages.Contains(assistantMsg)) return;
+                    var usedHandoff = activeTurnHandoff;
                     if (streamingMessage == assistantMsg)
                     {
                         GtkUi.StopTimer(ref streamTimerId);
                         streamDirty = false;
                         activeTurn = null;
+                        activeTurnHandoff = null;
                         streamingMessage = null;
                         streamingMarkdownView = null;
                         SetRunningUi(false, "");
@@ -674,6 +711,8 @@ internal sealed partial class LinuxCtoView : IDisposable
                         {
                             if (!string.IsNullOrWhiteSpace(ok.Result.ConversationId))
                                 cto.SetConversationId(agent, ok.Result.ConversationId);
+                            if (ok.Result.Usage is { } finalUsage)
+                                transcript.MergeUsage(finalUsage, agent);
                             var raw = string.IsNullOrWhiteSpace(ok.Result.ResponseText)
                                 ? buf.ToString()
                                 : ok.Result.ResponseText;
@@ -683,11 +722,23 @@ internal sealed partial class LinuxCtoView : IDisposable
                             break;
                         }
                         case ChatableTurnOutcome.Failed fail:
+                            if (usedHandoff is not null &&
+                                string.IsNullOrWhiteSpace(cto.GetConversationId(agent)) &&
+                                transcript.PendingCompactionHandoff is null)
+                            {
+                                transcript.PendingCompactionHandoff = usedHandoff;
+                            }
                             assistantMsg.Error = fail.ErrorMessage;
                             if (withoutAnswer is not null && string.IsNullOrWhiteSpace(assistantMsg.Text))
                                 assistantMsg.Text = CtoGoalMarkerFilter.StripInternalGoalComments(withoutAnswer());
                             break;
                         case ChatableTurnOutcome.Cancelled:
+                            if (usedHandoff is not null &&
+                                string.IsNullOrWhiteSpace(cto.GetConversationId(agent)) &&
+                                transcript.PendingCompactionHandoff is null)
+                            {
+                                transcript.PendingCompactionHandoff = usedHandoff;
+                            }
                             if (string.IsNullOrWhiteSpace(assistantMsg.Text))
                                 assistantMsg.Text = "_Réponse arrêtée._";
                             break;
@@ -697,7 +748,12 @@ internal sealed partial class LinuxCtoView : IDisposable
                     RenderTranscript();
                     queueSave();
 
-                    if (activeTurn is not null) return;
+                    if (activeTurn is not null || isCompactingContext) return;
+                    if (outcome is ChatableTurnOutcome.Succeeded && ShouldAutoCompact(agent))
+                    {
+                        StartContextCompaction(agent, focus: null);
+                        return;
+                    }
                     if (queuedPrompts.Count > 0)
                     {
                         var next = queuedPrompts[0];
@@ -782,6 +838,7 @@ internal sealed partial class LinuxCtoView : IDisposable
     public void StopCurrentTurn()
     {
         goalActive = false;
+        CancelContextCompaction();
         CancelTurn();
     }
 
@@ -789,7 +846,7 @@ internal sealed partial class LinuxCtoView : IDisposable
     {
         activeTurn?.Cancel();
         activeTurn = null;
-        SetRunningUi(false, "");
+        SetRunningUi(isCompactingContext, isCompactingContext ? "Compaction du contexte…" : "");
     }
 
     public void Dispose()
@@ -805,6 +862,7 @@ internal sealed partial class LinuxCtoView : IDisposable
         GtkUi.StopTimer(ref noticeTimerId);
         GtkUi.StopTimer(ref completionTimerId);
         GtkUi.StopTimer(ref workerElapsedTimerId);
+        CancelContextCompaction();
         activeTurn?.Cancel();
     }
 }

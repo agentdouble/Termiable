@@ -193,10 +193,10 @@ public sealed class CtoWorkerManager : IDisposable
         var cto = workspace.Cto;
         if (!(worker.IsComputerUse && requestedAgent is null && requestedModel is null && requestedEffort is null))
         {
-            var snapshots = Catalog.For(worker.Location);
+            var snapshots = Catalog.For(worker.AgentLocation);
             var launch = cto.WorkerSettings.ResolveResume(
                 cto.AgentKind,
-                worker.AgentKind,
+                worker.Agent,
                 worker.UsedModel ?? worker.Model,
                 worker.UsedEffort ?? worker.Effort,
                 worker.IsResumable,
@@ -204,13 +204,13 @@ public sealed class CtoWorkerManager : IDisposable
                 requestedModel,
                 requestedEffort,
                 snapshots);
-            var agentChanged = !worker.IsResumable && launch.Agent != worker.AgentKind;
+            var agentChanged = !worker.IsResumable && launch.Agent != worker.Agent;
             var modelChanged = !string.Equals(launch.Model, worker.Model, StringComparison.Ordinal)
                 || (worker.UsedModel is not null && !string.Equals(worker.UsedModel, launch.Model, StringComparison.Ordinal));
             var effortChanged = !string.Equals(launch.Effort, worker.Effort, StringComparison.Ordinal)
                 || (worker.UsedEffort is not null && !string.Equals(worker.UsedEffort, launch.Effort, StringComparison.Ordinal));
             if (agentChanged)
-                worker.AgentKind = launch.Agent;
+                worker.Agent = launch.Agent;
             if (agentChanged || modelChanged || effortChanged)
             {
                 worker.Model = launch.Model;

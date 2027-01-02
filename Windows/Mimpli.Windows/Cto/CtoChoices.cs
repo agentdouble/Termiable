@@ -1,3 +1,4 @@
+using System.Globalization;
 using Termiable.Core.Chatable;
 using Termiable.Core.Cto;
 using Choice = Mimpli.Windows.ChoiceBox.Choice;
@@ -59,6 +60,20 @@ internal static class CtoChoices
 
     internal static List<Choice> LevelEfforts(CtoWorkerProfile profile, ChatableAgentConfigSnapshot? snapshot) =>
         [.. CtoAgentChoices.Efforts(profile.Agent, profile.Model, snapshot).Select(Effort)];
+
+    internal static List<Choice> AutoCompactThresholds(int current)
+    {
+        var normalized = CtoContextCompaction.NormalizedThreshold(current);
+        var values = CtoContextCompaction.PresetThresholds.ToList();
+        if (!values.Contains(normalized))
+        {
+            values.Add(normalized);
+            values.Sort();
+        }
+        return [.. values.Select(static v => new Choice(
+            CtoContextCompaction.ThresholdLabel(v),
+            v.ToString(CultureInfo.InvariantCulture)))];
+    }
 
     internal static List<Choice> ScreenModels(ChatableAgentKind agent, ChatableAgentConfigSnapshot? snapshot, string? selected)
     {

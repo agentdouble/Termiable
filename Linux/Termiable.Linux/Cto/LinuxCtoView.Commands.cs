@@ -84,8 +84,8 @@ internal sealed partial class LinuxCtoView
                 }
             }
 
-            // Escape cancels active turn if no autocomplete is open
-            if (keyval == 0xFF1B && activeTurn is not null)
+            // Escape cancels active turn or compaction if no autocomplete is open
+            if (keyval == 0xFF1B && (activeTurn is not null || isCompactingContext))
             {
                 StopCurrentTurn();
                 return 1;
@@ -286,7 +286,9 @@ internal sealed partial class LinuxCtoView
         queuedPrompts.Clear();
         RenderQueuedPrompts();
         goalActive = false;
+        activeTurnHandoff = null;
         ForgetCompletions();
+        CancelContextCompaction();
         CancelTurn();
         GtkUi.StopTimer(ref streamTimerId);
         streamingMessage = null;

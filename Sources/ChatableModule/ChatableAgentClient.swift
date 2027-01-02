@@ -136,32 +136,37 @@ public enum ChatableAgyStreamEvent: Equatable, Sendable {
     case result(conversationID: String?, status: String, response: String?, error: String?, usage: ChatableUsageSummary?)
 
     public static func parse(line data: Data) -> ChatableAgyStreamEvent? {
+        parseAll(line: data).first
+    }
+
+    public static func parseAll(line data: Data) -> [ChatableAgyStreamEvent] {
         guard !data.isEmpty,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let event = json["event"] as? String else {
-            return nil
+            return []
         }
 
         switch event {
         case "init":
             let cid = cleaned((json["conversation_id"] as? String)
                 ?? ((json["init"] as? [String: Any])?["conversation_id"] as? String))
-            return .initialized(conversationID: cid, model: cleaned((json["init"] as? [String: Any])?["model"] as? String))
+            return [.initialized(conversationID: cid, model: cleaned((json["init"] as? [String: Any])?["model"] as? String))]
 
         case "step_update":
-            guard let update = json["step_update"] as? [String: Any] else { return nil }
+            guard let update = json["step_update"] as? [String: Any] else { return [] }
             let cid = cleaned(update["conversation_id"] as? String)
             let stepType = (update["step_type"] as? String ?? "").lowercased()
             let state = (update["state"] as? String ?? "").uppercased()
 
             if stepType == "agent_response" {
+                var events: [ChatableAgyStreamEvent] = []
                 if let delta = update["text_delta"] as? String, !delta.isEmpty {
-                    return .textDelta(delta, conversationID: cid)
+                    events.append(.textDelta(delta, conversationID: cid))
                 }
                 if let parsedUsage = parseUsageDict(update["usage"] as? [String: Any]) {
-                    return .usage(parsedUsage, conversationID: cid)
+                    events.append(.usage(parsedUsage, conversationID: cid))
                 }
-                return nil
+                return events
             }
             if stepType == "tool" {
                 let info = update["tool_info"] as? [String: Any]
@@ -172,24 +177,24 @@ public enum ChatableAgyStreamEvent: Equatable, Sendable {
                 if toolName.lowercased() == "ask_question" {
                     let prompts = ChatableQuestionDetector.parseStructuredQuestions(from: params)
                     if !prompts.isEmpty {
-                        return .questionPrompts(prompts, conversationID: cid)
+                        return [.questionPrompts(prompts, conversationID: cid)]
                     }
                 }
                 let label = describeTool(name: toolName, parameters: params)
                 if state == "ACTIVE" {
-                    return .toolActive(label: label, conversationID: cid)
+                    return [.toolActive(label: label, conversationID: cid)]
                 } else if state == "DONE" {
                     let output = previewOutput(info?["output"] as? String)
-                    return .toolDone(label: label, output: output, conversationID: cid)
+                    return [.toolDone(label: label, output: output, conversationID: cid)]
                 }
             }
             if let parsedUsage = parseUsageDict(update["usage"] as? [String: Any]) {
-                return .usage(parsedUsage, conversationID: cid)
+                return [.usage(parsedUsage, conversationID: cid)]
             }
-            return nil
+            return []
 
         case "result":
-            guard let result = json["result"] as? [String: Any] else { return nil }
+            guard let result = json["result"] as? [String: Any] else { return [] }
             let cid = cleaned((result["conversation_id"] as? String) ?? (json["conversation_id"] as? String))
             let status = (result["status"] as? String ?? "SUCCESS").uppercased()
             let response = result["response"] as? String
@@ -198,10 +203,10 @@ public enum ChatableAgyStreamEvent: Equatable, Sendable {
                 ?? (result["stats"] as? [String: Any])
                 ?? (json["usage"] as? [String: Any]),
                 extraCost: (result["cost_usd"] as? Double) ?? (result["total_cost_usd"] as? Double))
-            return .result(conversationID: cid, status: status, response: response, error: error, usage: usage)
+            return [.result(conversationID: cid, status: status, response: response, error: error, usage: usage)]
 
         default:
-            return nil
+            return []
         }
     }
 
@@ -394,7 +399,8 @@ public enum ClaudeStreamEvent: Equatable, Sendable {
         case "assistant":
             guard let message = json["message"] as? [String: Any],
                   let content = message["content"] as? [[String: Any]] else { return [] }
-            let msgUsage = ChatableAgyStreamEvent.parseUsageDict(message["usage"] as? [String: Any])
+            let isSubagent = cleaned(json["parent_tool_use_id"] as? String) != nil
+            let msgUsage = isSubagent ? nil : ChatableAgyStreamEvent.parseUsageDict(message["usage"] as? [String: Any])
             var events: [ClaudeStreamEvent] = []
             for block in content {
                 if (block["type"] as? String) == "tool_use" {
@@ -766,6 +772,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
     private let remoteCancelExecutor: RemoteCancelExecutor
     private let reconnectDelays: [TimeInterval]
     private let agyBrainDirectory: URL
+    private let codexHomeDirectory: URL?
 
     public init(
         resolveExecutable: @escaping @Sendable (SessionAgent) -> URL? = { agent in
@@ -775,7 +782,8 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         sshProcessFactory: SSHProcessFactory? = nil,
         remoteCancelExecutor: RemoteCancelExecutor? = nil,
         reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15],
-        agyBrainDirectory: URL = ChatableAgyTranscriptRecovery.defaultBrainDirectory()
+        agyBrainDirectory: URL = ChatableAgyTranscriptRecovery.defaultBrainDirectory(),
+        codexHomeDirectory: URL? = nil
     ) {
         self.resolveExecutable = resolveExecutable
         self.baseEnvironment = baseEnvironment
@@ -802,6 +810,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         }
         self.reconnectDelays = reconnectDelays.isEmpty ? [1] : reconnectDelays
         self.agyBrainDirectory = agyBrainDirectory
+        self.codexHomeDirectory = codexHomeDirectory
     }
 
     public static func enrichedEnvironment(
@@ -1385,6 +1394,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         let cancelRemote = remoteCancelExecutor
         let backoffDelays = reconnectDelays
         let brainDir = agyBrainDirectory
+        let codexHome = codexHomeDirectory
 
         DispatchQueue.global(qos: .userInitiated).async {
             let accumulator = ChatableStreamAccumulator(
@@ -1417,6 +1427,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
                 executableResolver: executableResolver,
                 envProvider: envProvider,
                 agyBrainDirectory: brainDir,
+                codexHomeDirectory: codexHome,
                 onUpdate: onUpdate,
                 onComplete: onComplete
             )
@@ -1432,6 +1443,7 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         executableResolver: @Sendable (SessionAgent) -> URL?,
         envProvider: @Sendable () -> [String: String],
         agyBrainDirectory: URL,
+        codexHomeDirectory: URL?,
         onUpdate: @escaping @Sendable (ChatableStreamUpdate) -> Void,
         onComplete: @escaping @Sendable (ChatableTurnOutcome) -> Void
     ) {
@@ -1581,7 +1593,24 @@ public final class ChatableCLIClient: ChatableAgentRunning {
         }
 
         let stderrText = stderrCollector.text().trimmingCharacters(in: .whitespacesAndNewlines)
-        onComplete(accumulator.finish(exitCode: process.terminationStatus, stderrText: stderrText))
+        var outcome = accumulator.finish(exitCode: process.terminationStatus, stderrText: stderrText)
+        if request.agent == .codex,
+           case .success(let result) = outcome,
+           let threadID = result.conversationID,
+           let exactUsage = CodexSessionUsageReader.latestContextUsage(
+               threadID: threadID,
+               codexHome: codexHomeDirectory
+           ) {
+            let refined = result.usage.map { exactUsage.mergingMetadata(from: $0) } ?? exactUsage
+            onUpdate(.usage(refined))
+            outcome = .success(ChatableTurnResult(
+                conversationID: result.conversationID,
+                responseText: result.responseText,
+                usage: refined,
+                promptChoices: result.promptChoices
+            ))
+        }
+        onComplete(outcome)
     }
 
     private static func runRemoteTurn(
@@ -1848,6 +1877,7 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
     private var finalResultResponse: String?
     private var finalResultError: String?
     private var capturedUsage: ChatableUsageSummary?
+    private var sawStepUsageInTurn = false
     private var capturedPrompts: [ChatableQuestionPrompt] = []
     private var claudeStreamedAnyDelta = false
     private var piStreamedAnyDelta = false
@@ -1933,6 +1963,25 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
         }
     }
 
+    private func recordStepUsageLocked(_ next: ChatableUsageSummary?, out: inout [ChatableStreamUpdate]) {
+        guard let next, next.hasData else { return }
+        sawStepUsageInTurn = true
+        recordUsageLocked(next, out: &out)
+    }
+
+    /// `agy` and `claude` emit cumulative usage on `result` (summed across multiple steps/turns),
+    /// while per-step events (`step_update` / top-level `assistant`) carry the exact single-call context load.
+    private func recordResultUsageLocked(_ next: ChatableUsageSummary?, out: inout [ChatableStreamUpdate]) {
+        guard let next, next.hasData else { return }
+        if sawStepUsageInTurn, let existing = capturedUsage {
+            let merged = existing.mergingMetadata(from: next)
+            capturedUsage = merged
+            out.append(.usage(merged))
+        } else {
+            recordUsageLocked(next, out: &out)
+        }
+    }
+
     private func recordActivityLogLocked(_ label: String?, out: inout [ChatableStreamUpdate]) {
         guard let label, !label.isEmpty, label != lastLoggedActivity else { return }
         lastLoggedActivity = label
@@ -1958,40 +2007,42 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
             var out: [ChatableStreamUpdate] = []
             switch agent {
             case .agy:
-                guard let parsed = ChatableAgyStreamEvent.parse(line: lineData) else { return [] }
-                switch parsed {
-                case .initialized(let cid, let model):
-                    updateConversationIDLocked(cid, out: &out)
-                    recordModelLocked(model, out: &out)
-                case .textDelta(let delta, let cid):
-                    updateConversationIDLocked(cid, out: &out)
-                    appendStreamedDeltaLocked(delta, out: &out)
-                case .toolActive(let label, let cid):
-                    updateConversationIDLocked(cid, out: &out)
-                    if !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                    out.append(.activity(label))
-                case .toolDone(let label, let output, let cid):
-                    updateConversationIDLocked(cid, out: &out)
-                    if !accumulatedText.isEmpty { sawToolSinceLastText = true }
-                    if let output, !output.isEmpty {
+                let events = ChatableAgyStreamEvent.parseAll(line: lineData)
+                for parsed in events {
+                    switch parsed {
+                    case .initialized(let cid, let model):
+                        updateConversationIDLocked(cid, out: &out)
+                        recordModelLocked(model, out: &out)
+                    case .textDelta(let delta, let cid):
+                        updateConversationIDLocked(cid, out: &out)
+                        appendStreamedDeltaLocked(delta, out: &out)
+                    case .toolActive(let label, let cid):
+                        updateConversationIDLocked(cid, out: &out)
+                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
                         out.append(.activity(label))
-                        out.append(.liveOutput(output))
-                    } else {
-                        out.append(.activity(nil))
+                    case .toolDone(let label, let output, let cid):
+                        updateConversationIDLocked(cid, out: &out)
+                        if !accumulatedText.isEmpty { sawToolSinceLastText = true }
+                        if let output, !output.isEmpty {
+                            out.append(.activity(label))
+                            out.append(.liveOutput(output))
+                        } else {
+                            out.append(.activity(nil))
+                        }
+                    case .questionPrompts(let prompts, let cid):
+                        updateConversationIDLocked(cid, out: &out)
+                        capturedPrompts = prompts
+                        out.append(.questionPrompts(prompts))
+                    case .usage(let usage, let cid):
+                        updateConversationIDLocked(cid, out: &out)
+                        recordStepUsageLocked(usage, out: &out)
+                    case .result(let cid, let status, let response, let error, let usage):
+                        updateConversationIDLocked(cid, out: &out)
+                        recordResultUsageLocked(usage, out: &out)
+                        finalResultSuccess = (status == "SUCCESS")
+                        finalResultResponse = response
+                        finalResultError = error
                     }
-                case .questionPrompts(let prompts, let cid):
-                    updateConversationIDLocked(cid, out: &out)
-                    capturedPrompts = prompts
-                    out.append(.questionPrompts(prompts))
-                case .usage(let usage, let cid):
-                    updateConversationIDLocked(cid, out: &out)
-                    recordUsageLocked(usage, out: &out)
-                case .result(let cid, let status, let response, let error, let usage):
-                    updateConversationIDLocked(cid, out: &out)
-                    recordUsageLocked(usage, out: &out)
-                    finalResultSuccess = (status == "SUCCESS")
-                    finalResultResponse = response
-                    finalResultError = error
                 }
 
             case .claude:
@@ -2021,7 +2072,7 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
                         out.append(.questionPrompts(prompts))
                     case .assistantText(let text, let sid, let usage):
                         updateConversationIDLocked(sid, out: &out)
-                        recordUsageLocked(usage, out: &out)
+                        recordStepUsageLocked(usage, out: &out)
                         if !claudeStreamedAnyDelta && !text.isEmpty {
                             if !accumulatedText.isEmpty && !accumulatedText.hasSuffix("\n") {
                                 accumulatedText.append("\n\n")
@@ -2033,7 +2084,7 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
                         }
                     case .result(let sid, let isError, let text, let error, let usage):
                         updateConversationIDLocked(sid, out: &out)
-                        recordUsageLocked(usage, out: &out)
+                        recordResultUsageLocked(usage, out: &out)
                         finalResultSuccess = !isError
                         if !isError { finalResultResponse = text }
                         if isError { finalResultError = error }

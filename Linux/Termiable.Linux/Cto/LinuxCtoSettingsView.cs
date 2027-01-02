@@ -89,6 +89,22 @@ internal sealed class LinuxCtoSettingsView
             AppendLabeledRow("Effort", effortDrop);
         }
 
+        var currentCompact = CtoContextCompaction.NormalizedThreshold(cto.AutoCompactThresholdTokens);
+        var compactValues = CtoContextCompaction.PresetThresholds.ToList();
+        if (!compactValues.Contains(currentCompact))
+        {
+            compactValues.Add(currentCompact);
+            compactValues.Sort();
+        }
+        var compactLabels = compactValues.Select(CtoContextCompaction.ThresholdLabel).ToArray();
+        var compactIdx = Math.Max(0, compactValues.IndexOf(currentCompact));
+        var compactDrop = GtkUi.DropDown(compactLabels, compactIdx, idx =>
+        {
+            if (idx >= 0 && idx < compactValues.Count)
+                Commit(() => cto.AutoCompactThresholdTokens = compactValues[idx]);
+        });
+        AppendLabeledRow("Compaction auto", compactDrop);
+
         var notice = (!CtoAgentChoices.IsAvailable(agent, snaps) ? $"{agent.DisplayTitle()} n’est pas installé ou pas connecté." : null)
             ?? usable.Notice;
         if (!string.IsNullOrWhiteSpace(notice))

@@ -286,7 +286,9 @@ internal sealed partial class CtoPanel : IDisposable
         if (message.Role == ChatableMessageRole.User)
             return UserBubble(message.Text);
         if (message.Role == ChatableMessageRole.System)
-            return EventLine(message.Text);
+            return CtoContextCompaction.IsCompactionSeparator(message.Text)
+                ? CompactionSeparatorLine(message.Text)
+                : EventLine(message.Text);
         if (message == streamingMessage)
             return LiveAnswer(message);
 
@@ -368,7 +370,18 @@ internal sealed partial class CtoPanel : IDisposable
             Run(command.Action);
             return;
         }
-        if (text.Length == 0 || activeTurn is not null)
+        if (text.Length == 0)
+            return;
+        if (CtoContextCompaction.TryParseManualCommand(text, out var focus))
+        {
+            composer.Text = "";
+            if (activeTurn is not null || isCompactingContext)
+                waiting.Enqueue(text);
+            else
+                StartContextCompaction(workspace.Cto.AgentKind, focus);
+            return;
+        }
+        if (activeTurn is not null || isCompactingContext)
             return;
         composer.Text = "";
         SendPrompt(text);
@@ -380,14 +393,17 @@ internal sealed partial class CtoPanel : IDisposable
     /// </summary>
     internal bool SendOrQueue(string text)
     {
-        if (activeTurn is null)
+        if (activeTurn is null && !isCompactingContext)
         {
             SendPrompt(text);
             return true;
         }
         waiting.Enqueue(text);
-        transcriptStack.Children.Add(WaitingBubble(text));
-        transcriptScroll.ScrollToEnd();
+        if (!CtoContextCompaction.TryParseManualCommand(text, out _))
+        {
+            transcriptStack.Children.Add(WaitingBubble(text));
+            transcriptScroll.ScrollToEnd();
+        }
         return false;
     }
 
@@ -399,8 +415,26 @@ internal sealed partial class CtoPanel : IDisposable
 
     private void SendPrompt(string userPrompt)
     {
-        if (activeTurn is not null)
+        if (activeTurn is not null || isCompactingContext)
             return;
+
+        if (CtoContextCompaction.TryParseManualCommand(userPrompt, out var manualFocus))
+        {
+            StartContextCompaction(workspace.Cto.AgentKind, manualFocus);
+            return;
+        }
+
+        if (ShouldAutoCompact(workspace.Cto.AgentKind))
+        {
+            var pending = new Queue<string>();
+            pending.Enqueue(userPrompt);
+            while (waiting.TryDequeue(out var existing))
+                pending.Enqueue(existing);
+            while (pending.TryDequeue(out var item))
+                waiting.Enqueue(item);
+            StartContextCompaction(workspace.Cto.AgentKind, focus: null);
+            return;
+        }
 
         var goal = CtoGoalCommand.Parse(userPrompt);
         goalActive = goal.IsGoal;
@@ -411,7 +445,7 @@ internal sealed partial class CtoPanel : IDisposable
             Agent = workspace.Cto.AgentKind,
             Text = userPrompt
         });
-        StartTurn((agent, isFirst) => CtoPromptBuilder.WrapUserPrompt(
+        StartTurn((agent, isFirst, handoff) => CtoPromptBuilder.WrapUserPrompt(
             userPrompt: CtoCommands.Expand(goal, commands),
             tabId: workspace.Cto.TabId,
             targets: getTargets(),
@@ -423,14 +457,15 @@ internal sealed partial class CtoPanel : IDisposable
             workerSettings: workspace.Cto.WorkerSettings,
             orchestrator: agent,
             snapshots: workerManager.Catalog.Snapshots,
-            goalMode: goal.IsGoal));
+            goalMode: goal.IsGoal,
+            compactionHandoff: handoff));
     }
 
     /// <summary>Asks CTO. The prompt depends on its agent, and on whether that agent already knows the conversation.</summary>
     /// <param name="activity">Shown until the agent says what it does.</param>
     /// <param name="withoutAnswer">What the conversation shows when the agent could not answer.</param>
     private void StartTurn(
-        Func<ChatableAgentKind, bool, string> prompt,
+        Func<ChatableAgentKind, bool, CtoContextCompactionHandoff?, string> prompt,
         string activity = "Réflexion…",
         Func<string>? withoutAnswer = null)
     {
@@ -441,6 +476,16 @@ internal sealed partial class CtoPanel : IDisposable
         var launch = CtoAgentChoices.Validate(
             agent, cto.GetModelOverride(agent), cto.GetEffortOverride(agent), workerManager.Catalog.Snapshots);
         var targets = getTargets();
+
+        var (distribution, convId) = cto.NextTurn(agent, workerManager.Catalog.Snapshots.GetValueOrDefault(agent));
+        var isFreshThread = string.IsNullOrWhiteSpace(convId);
+        CtoContextCompactionHandoff? consumedHandoff = null;
+        if (isFreshThread && transcript.PendingCompactionHandoff is { } pendingHandoff)
+        {
+            consumedHandoff = pendingHandoff;
+            transcript.PendingCompactionHandoff = null;
+        }
+        activeTurnHandoff = consumedHandoff;
 
         var assistantMsg = new ChatableMessage
         {
@@ -456,8 +501,6 @@ internal sealed partial class CtoPanel : IDisposable
 
         ShowTurnRunning(true);
 
-        var (distribution, convId) = cto.NextTurn(agent, workerManager.Catalog.Snapshots.GetValueOrDefault(agent));
-
         // Translated for WSL when the turn starts.
         var extraDirs = distribution is not null
             ? targets
@@ -472,7 +515,7 @@ internal sealed partial class CtoPanel : IDisposable
 
         var request = new ChatableTurnRequest(
             Agent: agent,
-            Prompt: prompt(agent, string.IsNullOrWhiteSpace(convId)),
+            Prompt: prompt(agent, isFreshThread, consumedHandoff),
             Location: cto.OrchestratorLocation,
             Connections: workspace.Connections,
             ConversationId: convId,
@@ -512,6 +555,9 @@ internal sealed partial class CtoPanel : IDisposable
                             if (streamingActivityText is not null)
                                 streamingActivityText.Text = act.Label ?? "";
                             break;
+                        case ChatableStreamUpdate.Usage usage:
+                            transcript.MergeUsage(usage.Summary, agent);
+                            break;
                     }
                 }, DispatcherPriority.Background);
             },
@@ -521,11 +567,13 @@ internal sealed partial class CtoPanel : IDisposable
                 {
                     // The answer of a conversation that was left has nowhere to go.
                     if (disposed || !transcript.Messages.Contains(assistantMsg)) return;
+                    var usedHandoff = activeTurnHandoff;
                     // A stopped turn may end after the next one started: leave that one alone.
                     if (streamingMessage == assistantMsg)
                     {
                         streamThrottle.Stop();
                         activeTurn = null;
+                        activeTurnHandoff = null;
                         streamingMessage = null;
                         streamingMarkdownView = null;
                         streamingActivityText = null;
@@ -537,17 +585,31 @@ internal sealed partial class CtoPanel : IDisposable
                         case ChatableTurnOutcome.Succeeded ok:
                             if (!string.IsNullOrWhiteSpace(ok.Result.ConversationId))
                                 cto.SetConversationId(agent, ok.Result.ConversationId);
+                            if (ok.Result.Usage is { } finalUsage)
+                                transcript.MergeUsage(finalUsage, agent);
                             assistantMsg.Text = string.IsNullOrWhiteSpace(ok.Result.ResponseText)
                                 ? buf.ToString()
                                 : ok.Result.ResponseText;
                             _ = ExecuteInlineCtoActionsAsync(assistantMsg.Text);
                             break;
                         case ChatableTurnOutcome.Failed fail:
+                            if (usedHandoff is not null &&
+                                string.IsNullOrWhiteSpace(cto.GetConversationId(agent)) &&
+                                transcript.PendingCompactionHandoff is null)
+                            {
+                                transcript.PendingCompactionHandoff = usedHandoff;
+                            }
                             assistantMsg.Error = fail.ErrorMessage;
                             if (withoutAnswer is not null && string.IsNullOrWhiteSpace(assistantMsg.Text))
                                 assistantMsg.Text = withoutAnswer();
                             break;
                         case ChatableTurnOutcome.Cancelled:
+                            if (usedHandoff is not null &&
+                                string.IsNullOrWhiteSpace(cto.GetConversationId(agent)) &&
+                                transcript.PendingCompactionHandoff is null)
+                            {
+                                transcript.PendingCompactionHandoff = usedHandoff;
+                            }
                             if (string.IsNullOrWhiteSpace(assistantMsg.Text))
                                 assistantMsg.Text = "_Réponse arrêtée._";
                             break;
@@ -556,8 +618,13 @@ internal sealed partial class CtoPanel : IDisposable
                     chatableStore.SaveTranscript(cto.TabId, transcript);
                     RenderTranscript();
                     queueSave();
-                    if (activeTurn is not null)
+                    if (activeTurn is not null || isCompactingContext)
                         return;
+                    if (outcome is ChatableTurnOutcome.Succeeded && ShouldAutoCompact(agent))
+                    {
+                        StartContextCompaction(agent, focus: null);
+                        return;
+                    }
                     if (waiting.TryDequeue(out var next))
                         SendPrompt(next);
                     // After a stop, CTO stays quiet until the next message or the next worker.
@@ -603,16 +670,17 @@ internal sealed partial class CtoPanel : IDisposable
         }
     }
 
-    internal bool IsRunning => activeTurn is not null;
+    internal bool IsRunning => activeTurn is not null || isCompactingContext;
     internal IReadOnlyList<string> QueuedPromptsSnapshot => [.. waiting];
     internal IReadOnlyList<ChatableMessage> TranscriptMessages => transcript.Messages;
-    internal string? LiveStreamingActivity => activeTurn is not null ? streamingActivityText?.Text : null;
+    internal string? LiveStreamingActivity => activeTurn is not null ? streamingActivityText?.Text : (isCompactingContext ? "Compaction du contexte…" : null);
 
     internal void StopCurrentTurn() => StopAnswer();
 
     private void StopAnswer()
     {
         goalActive = false;
+        CancelContextCompaction();
         CancelTurn();
     }
 
@@ -620,7 +688,7 @@ internal sealed partial class CtoPanel : IDisposable
     {
         activeTurn?.Cancel();
         activeTurn = null;
-        ShowTurnRunning(false);
+        ShowTurnRunning(isCompactingContext);
     }
 
     private void OnScopeNoticed(string message)
@@ -635,6 +703,7 @@ internal sealed partial class CtoPanel : IDisposable
         scope.Noticed -= OnScopeNoticed;
         workerManager.Catalog.Changed -= OnCatalogChanged;
         streamThrottle.Stop();
+        CancelContextCompaction();
         activeTurn?.Cancel();
         dictationNoteTimer.Stop();
         completionTimer.Stop();

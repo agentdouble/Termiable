@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Termiable.Core.Cto;
 using Termiable.Core.Execution;
 using Termiable.Core.Identity;
 using Termiable.Core.Terminal;
@@ -438,14 +439,15 @@ public sealed partial class ChatableAgentClient
         {
             HostKind.Ssh => await RunRemoteSshTurnAsync(request, handle, accumulator, onUpdate).ConfigureAwait(false),
             HostKind.Wsl => await RunWslTurnAsync(request, runtime, handle, accumulator).ConfigureAwait(false),
-            _ => await RunLocalTurnAsync(request, handle, accumulator).ConfigureAwait(false)
+            _ => await RunLocalTurnAsync(request, handle, accumulator, onUpdate).ConfigureAwait(false)
         };
     }
 
     private static async Task<ChatableTurnOutcome> RunLocalTurnAsync(
         ChatableTurnRequest request,
         TurnHandle handle,
-        StreamAccumulator accumulator)
+        StreamAccumulator accumulator,
+        Action<ChatableStreamUpdate> onUpdate)
     {
         var agentName = request.Agent.ToWireName();
         var rawExe = Executable.TryFind(agentName);
@@ -496,7 +498,17 @@ public sealed partial class ChatableAgentClient
         if (stopped || handle.IsStopped)
             return new ChatableTurnOutcome.Cancelled();
 
-        return accumulator.Finish(exitCode, stderrText);
+        var outcome = accumulator.Finish(exitCode, stderrText);
+        if (request.Agent == ChatableAgentKind.Codex &&
+            outcome is ChatableTurnOutcome.Succeeded ok &&
+            !string.IsNullOrWhiteSpace(ok.Result.ConversationId) &&
+            CodexSessionUsageReader.LatestContextUsage(ok.Result.ConversationId) is { } exactUsage)
+        {
+            var refined = ok.Result.Usage is { } existing ? exactUsage.MergingMetadata(existing) : exactUsage;
+            onUpdate(new ChatableStreamUpdate.Usage(refined));
+            return new ChatableTurnOutcome.Succeeded(ok.Result with { Usage = refined });
+        }
+        return outcome;
     }
 
     // -------------------------------------------------------------------------
@@ -1430,6 +1442,7 @@ public sealed partial class ChatableAgentClient
         private string? finalResultResponse;
         private string? finalResultError;
         private ChatableUsageSummary? capturedUsage;
+        private bool sawStepUsageInTurn;
         private IReadOnlyList<ChatableQuestionPrompt> capturedPrompts = [];
         private bool streamedAnyDelta;
         private bool sawToolSinceLastText;
@@ -1452,6 +1465,27 @@ public sealed partial class ChatableAgentClient
             if (next is null || !next.HasData) return;
             capturedUsage = capturedUsage is not null ? capturedUsage.Merged(next) : next;
             onUpdate(new ChatableStreamUpdate.Usage(capturedUsage));
+        }
+
+        private void RecordStepUsage(ChatableUsageSummary? next)
+        {
+            if (next is null || !next.HasData) return;
+            sawStepUsageInTurn = true;
+            RecordUsage(next);
+        }
+
+        private void RecordResultUsage(ChatableUsageSummary? next)
+        {
+            if (next is null || !next.HasData) return;
+            if (sawStepUsageInTurn && capturedUsage is not null)
+            {
+                capturedUsage = capturedUsage.MergingMetadata(next);
+                onUpdate(new ChatableStreamUpdate.Usage(capturedUsage));
+            }
+            else
+            {
+                RecordUsage(next);
+            }
         }
 
         private void RecordActivityLog(string? label)
@@ -1578,52 +1612,52 @@ public sealed partial class ChatableAgentClient
 
         private void HandleAgyLine(ReadOnlySpan<byte> lineBytes)
         {
-            if (ChatableNdjsonParser.ParseAgyLine(lineBytes) is not { } ev)
-                return;
-
-            UpdateConversationId(ev.ConversationId);
-
-            switch (ev.Kind)
+            foreach (var ev in ChatableNdjsonParser.ParseAgyLineAll(lineBytes))
             {
-                case AgyEventKind.Initialized:
-                    break;
-                case AgyEventKind.TextDelta:
-                    AppendStreamedDelta(ev.Text ?? "");
-                    break;
-                case AgyEventKind.ToolActive:
-                    if (accumulatedText.Length > 0) sawToolSinceLastText = true;
-                    onUpdate(new ChatableStreamUpdate.Activity(ev.ToolLabel));
-                    RecordActivityLog(ev.ToolLabel);
-                    break;
-                case AgyEventKind.ToolDone:
-                    if (accumulatedText.Length > 0) sawToolSinceLastText = true;
-                    RecordActivityLog(ev.ToolLabel);
-                    if (!string.IsNullOrEmpty(ev.LiveOutput))
-                    {
+                UpdateConversationId(ev.ConversationId);
+
+                switch (ev.Kind)
+                {
+                    case AgyEventKind.Initialized:
+                        break;
+                    case AgyEventKind.TextDelta:
+                        AppendStreamedDelta(ev.Text ?? "");
+                        break;
+                    case AgyEventKind.ToolActive:
+                        if (accumulatedText.Length > 0) sawToolSinceLastText = true;
                         onUpdate(new ChatableStreamUpdate.Activity(ev.ToolLabel));
-                        onUpdate(new ChatableStreamUpdate.LiveOutput(ev.LiveOutput));
-                    }
-                    else
-                    {
-                        onUpdate(new ChatableStreamUpdate.Activity(null));
-                    }
-                    break;
-                case AgyEventKind.QuestionPrompts:
-                    if (ev.Prompts is { Count: > 0 })
-                    {
-                        capturedPrompts = ev.Prompts;
-                        onUpdate(new ChatableStreamUpdate.QuestionPrompts(ev.Prompts));
-                    }
-                    break;
-                case AgyEventKind.Usage:
-                    RecordUsage(ev.Usage);
-                    break;
-                case AgyEventKind.Result:
-                    RecordUsage(ev.Usage);
-                    finalResultSuccess = string.Equals(ev.Status, "SUCCESS", StringComparison.OrdinalIgnoreCase);
-                    finalResultResponse = ev.Text;
-                    finalResultError = ev.Error;
-                    break;
+                        RecordActivityLog(ev.ToolLabel);
+                        break;
+                    case AgyEventKind.ToolDone:
+                        if (accumulatedText.Length > 0) sawToolSinceLastText = true;
+                        RecordActivityLog(ev.ToolLabel);
+                        if (!string.IsNullOrEmpty(ev.LiveOutput))
+                        {
+                            onUpdate(new ChatableStreamUpdate.Activity(ev.ToolLabel));
+                            onUpdate(new ChatableStreamUpdate.LiveOutput(ev.LiveOutput));
+                        }
+                        else
+                        {
+                            onUpdate(new ChatableStreamUpdate.Activity(null));
+                        }
+                        break;
+                    case AgyEventKind.QuestionPrompts:
+                        if (ev.Prompts is { Count: > 0 })
+                        {
+                            capturedPrompts = ev.Prompts;
+                            onUpdate(new ChatableStreamUpdate.QuestionPrompts(ev.Prompts));
+                        }
+                        break;
+                    case AgyEventKind.Usage:
+                        RecordStepUsage(ev.Usage);
+                        break;
+                    case AgyEventKind.Result:
+                        RecordResultUsage(ev.Usage);
+                        finalResultSuccess = string.Equals(ev.Status, "SUCCESS", StringComparison.OrdinalIgnoreCase);
+                        finalResultResponse = ev.Text;
+                        finalResultError = ev.Error;
+                        break;
+                }
             }
         }
 
@@ -1658,11 +1692,11 @@ public sealed partial class ChatableAgentClient
                         }
                         break;
                     case ClaudeEventKind.AssistantText:
-                        RecordUsage(ev.Usage);
+                        RecordStepUsage(ev.Usage);
                         AppendWholeMessage(ev.Text);
                         break;
                     case ClaudeEventKind.Result:
-                        RecordUsage(ev.Usage);
+                        RecordResultUsage(ev.Usage);
                         finalResultSuccess = !ev.IsError;
                         if (!ev.IsError) finalResultResponse = ev.Text;
                         else finalResultError = ev.Error;
@@ -1850,16 +1884,19 @@ public static class ChatableNdjsonParser
     public const int LiveOutputTailLines = 6;
     public const int LiveOutputMaxColumns = 120;
 
-    public static ParsedAgyEvent? ParseAgyLine(ReadOnlySpan<byte> line)
+    public static ParsedAgyEvent? ParseAgyLine(ReadOnlySpan<byte> line) =>
+        ParseAgyLineAll(line) is { Count: > 0 } events ? events[0] : null;
+
+    public static IReadOnlyList<ParsedAgyEvent> ParseAgyLineAll(ReadOnlySpan<byte> line)
     {
         if (!TryParseJsonObject(line, out var doc))
-            return null;
+            return [];
 
         using (doc)
         {
             var root = doc.RootElement;
             var eventName = TryString(root, "event");
-            if (eventName is null) return null;
+            if (eventName is null) return [];
 
             switch (eventName)
             {
@@ -1869,13 +1906,13 @@ public static class ChatableNdjsonParser
                               ?? (root.TryGetProperty("init", out var initObj) && initObj.ValueKind == JsonValueKind.Object
                                   ? TryString(initObj, "conversation_id")
                                   : null);
-                    return new ParsedAgyEvent(AgyEventKind.Initialized, ConversationId: cid);
+                    return [new ParsedAgyEvent(AgyEventKind.Initialized, ConversationId: cid)];
                 }
 
                 case "step_update":
                 {
                     if (!root.TryGetProperty("step_update", out var update) || update.ValueKind != JsonValueKind.Object)
-                        return null;
+                        return [];
 
                     var cid = TryString(update, "conversation_id");
                     var stepType = (TryString(update, "step_type") ?? "").ToLowerInvariant();
@@ -1883,15 +1920,16 @@ public static class ChatableNdjsonParser
 
                     if (stepType == "agent_response")
                     {
+                        var events = new List<ParsedAgyEvent>(2);
                         if (update.TryGetProperty("text_delta", out var deltaEl) &&
                             deltaEl.ValueKind == JsonValueKind.String &&
                             deltaEl.GetString() is { Length: > 0 } delta)
                         {
-                            return new ParsedAgyEvent(AgyEventKind.TextDelta, ConversationId: cid, Text: delta);
+                            events.Add(new ParsedAgyEvent(AgyEventKind.TextDelta, ConversationId: cid, Text: delta));
                         }
                         if (update.TryGetProperty("usage", out var uEl) && ParseUsageObject(uEl) is { } u)
-                            return new ParsedAgyEvent(AgyEventKind.Usage, ConversationId: cid, Usage: u);
-                        return null;
+                            events.Add(new ParsedAgyEvent(AgyEventKind.Usage, ConversationId: cid, Usage: u));
+                        return events;
                     }
 
                     if (stepType == "tool")
@@ -1907,28 +1945,28 @@ public static class ChatableNdjsonParser
                         {
                             var prompts = ChatableQuestionDetector.ParseStructuredQuestions(parameters);
                             if (prompts.Count > 0)
-                                return new ParsedAgyEvent(AgyEventKind.QuestionPrompts, ConversationId: cid, Prompts: prompts);
+                                return [new ParsedAgyEvent(AgyEventKind.QuestionPrompts, ConversationId: cid, Prompts: prompts)];
                         }
 
                         var label = DescribeAgyTool(toolName, hasParams ? parameters : null);
                         if (state == "ACTIVE")
-                            return new ParsedAgyEvent(AgyEventKind.ToolActive, ConversationId: cid, ToolLabel: label);
+                            return [new ParsedAgyEvent(AgyEventKind.ToolActive, ConversationId: cid, ToolLabel: label)];
                         if (state == "DONE")
                         {
                             var preview = FormatLiveOutputPreview(hasInfo ? TryRawString(info, "output") : null);
-                            return new ParsedAgyEvent(AgyEventKind.ToolDone, ConversationId: cid, ToolLabel: label, LiveOutput: preview);
+                            return [new ParsedAgyEvent(AgyEventKind.ToolDone, ConversationId: cid, ToolLabel: label, LiveOutput: preview)];
                         }
                     }
 
                     if (update.TryGetProperty("usage", out var fallbackUsageEl) && ParseUsageObject(fallbackUsageEl) is { } fallbackUsage)
-                        return new ParsedAgyEvent(AgyEventKind.Usage, ConversationId: cid, Usage: fallbackUsage);
-                    return null;
+                        return [new ParsedAgyEvent(AgyEventKind.Usage, ConversationId: cid, Usage: fallbackUsage)];
+                    return [];
                 }
 
                 case "result":
                 {
                     if (!root.TryGetProperty("result", out var res) || res.ValueKind != JsonValueKind.Object)
-                        return null;
+                        return [];
 
                     var cid = TryString(res, "conversation_id") ?? TryString(root, "conversation_id");
                     var status = (TryString(res, "status") ?? "SUCCESS").ToUpperInvariant();
@@ -1942,11 +1980,11 @@ public static class ChatableNdjsonParser
                                    (root.TryGetProperty("usage", out usageEl) && usageEl.ValueKind == JsonValueKind.Object);
 
                     var usage = ParseUsageObject(hasUsage ? usageEl : null, extraCost: extraCost);
-                    return new ParsedAgyEvent(AgyEventKind.Result, ConversationId: cid, Text: response, Status: status, Error: error, Usage: usage);
+                    return [new ParsedAgyEvent(AgyEventKind.Result, ConversationId: cid, Text: response, Status: status, Error: error, Usage: usage)];
                 }
 
                 default:
-                    return null;
+                    return [];
             }
         }
     }
@@ -2016,7 +2054,8 @@ public static class ChatableNdjsonParser
                         return [];
                     }
 
-                    var msgUsage = msg.TryGetProperty("usage", out var uEl) ? ParseUsageObject(uEl) : null;
+                    var isSubagent = TryString(root, "parent_tool_use_id") is not null;
+                    var msgUsage = !isSubagent && msg.TryGetProperty("usage", out var uEl) ? ParseUsageObject(uEl) : null;
                     var events = new List<ParsedClaudeEvent>();
                     var textBuilder = new StringBuilder();
 
