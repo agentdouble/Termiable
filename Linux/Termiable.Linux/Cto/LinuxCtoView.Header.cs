@@ -40,6 +40,7 @@ internal sealed partial class LinuxCtoView
 
         LinuxNative.tl_gtk_box_append(bar, closedWorkersBtn);
         LinuxNative.tl_gtk_box_append(bar, detailBtn);
+        LinuxNative.tl_gtk_box_append(bar, BuildContextGauge());
         LinuxNative.tl_gtk_box_append(bar, agentBtn);
         LinuxNative.tl_gtk_box_append(bar, kanbanBtn);
         LinuxNative.tl_gtk_box_append(bar, historyBtn);
@@ -66,6 +67,7 @@ internal sealed partial class LinuxCtoView
             LinuxNative.tl_gtk_widget_add_css_class(detailBtn, "tl-btn-selected");
         else
             LinuxNative.tl_gtk_widget_remove_css_class(detailBtn, "tl-btn-selected");
+        RefreshContextGauge();
     }
 
     private void ToggleDetailedReplies()

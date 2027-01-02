@@ -2111,7 +2111,9 @@ private final class ChatableStreamAccumulator: @unchecked Sendable {
                 case .toolOutput(let output):
                     out.append(.liveOutput(output))
                 case .turnCompleted(let usage):
-                    recordUsageLocked(usage, out: &out)
+                    // Codex sums this over the whole thread: it only travels with the result, which the exact
+                    // rollout reading replaces, so the context gauge never flashes the cumulative figure.
+                    if let usage, usage.hasData { capturedUsage = usage }
                     finalResultSuccess = true
                 case .turnFailed(let msg):
                     finalResultSuccess = false

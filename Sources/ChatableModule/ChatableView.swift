@@ -111,6 +111,7 @@ public final class ChatableView: NSView {
     private let folderBadge: ChatHeaderPill
     /// CTO header: every technical setting sits behind this one button.
     let settingsPill = ChatHeaderPill(symbol: "slider.horizontal.3", truncates: false)
+    let contextGauge = CTOContextGaugeView()
     let closedWorkersButton = WorkspaceButton("")
     let moreButton = WorkspaceButton(symbol: "ellipsis", help: "Plus d’actions")
     public let detailedRepliesButton = WorkspaceButton(symbol: "text.alignleft", help: "Réponses courtes par défaut (cliquer pour laisser CTO développer)")
@@ -954,7 +955,7 @@ public final class ChatableView: NSView {
         resetButton.action = #selector(resetTapped)
 
         let rightStack = NSStackView(views: isCTO
-            ? [closedWorkersButton, historyButton, detailedRepliesButton, voiceControlsStack, settingsPill, moreButton]
+            ? [closedWorkersButton, historyButton, detailedRepliesButton, voiceControlsStack, contextGauge, settingsPill, moreButton]
             : [historyButton, openTerminalButton, resetButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
@@ -1332,6 +1333,8 @@ public final class ChatableView: NSView {
             snapshot: snapshot,
             selected: state.effortOverride(for: state.agent)
         )
+        // The model decides the context window, hence the effective threshold.
+        refreshContextGauge()
         refreshSettingsPopover()
     }
 
@@ -1450,6 +1453,7 @@ public final class ChatableView: NSView {
             usageLabel.toolTip = nil
             usageLabel.isHidden = true
         }
+        refreshContextGauge()
         refreshSettingsPopover()
     }
 

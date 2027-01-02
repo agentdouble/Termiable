@@ -40,7 +40,7 @@ internal sealed partial class CtoPanel
         moreButton = Ui.IconButton(MainWindow.DotsIcon(), ShowMoreMenu, "Autres actions");
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var button in new[] { closedWorkersButton, detailButton, agentPill, kanbanButton, settingsButton, moreButton })
+        foreach (var button in new[] { closedWorkersButton, detailButton, BuildContextGauge(), agentPill, kanbanButton, settingsButton, moreButton })
             right.Children.Add(button);
         foreach (var button in new[] { scopePill, closedWorkersButton, detailButton, agentPill, kanbanButton, settingsButton, moreButton })
             WindowChrome.SetIsHitTestVisibleInChrome(button, true);
@@ -80,6 +80,7 @@ internal sealed partial class CtoPanel
             1 => "1 projet",
             _ => $"{count} projets"
         };
+        RefreshContextGauge();
     }
 
     private void ToggleReplyStyle()
@@ -201,6 +202,8 @@ internal sealed partial class CtoPanel
 
     private void OnCatalogChanged() => owner.Dispatcher.InvokeAsync(() =>
     {
-        if (!disposed) settingsView?.Refresh();
+        if (disposed) return;
+        settingsView?.Refresh();
+        RefreshContextGauge();
     });
 }

@@ -1739,7 +1739,9 @@ public sealed partial class ChatableAgentClient
                     onUpdate(new ChatableStreamUpdate.LiveOutput(ev.LiveOutput));
                     break;
                 case CodexEventKind.TurnCompleted:
-                    RecordUsage(ev.Usage);
+                    // Codex sums this over the whole thread: it only travels with the result, which the exact
+                    // rollout reading replaces, so the context gauge never flashes the cumulative figure.
+                    if (ev.Usage is { HasData: true } codexUsage) capturedUsage = codexUsage;
                     finalResultSuccess = true;
                     break;
                 case CodexEventKind.TurnFailed:

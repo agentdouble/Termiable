@@ -158,6 +158,7 @@ extension ChatableView {
         autoCompactSelector.setContentHuggingPriority(.required, for: .horizontal)
         autoCompactSelector.setContentCompressionResistancePriority(.required, for: .horizontal)
         syncAutoCompactSelector()
+        configureContextGauge()
     }
 
     public func setCTOAutoCompactThresholdTokens(_ tokens: Int) {
@@ -165,6 +166,7 @@ extension ChatableView {
         guard state.mode == .cto, state.autoCompactThresholdTokens != normalized else { return }
         state.autoCompactThresholdTokens = normalized
         syncAutoCompactSelector()
+        refreshContextGauge()
         onStateChanged?(state)
         refreshSettingsPopover()
     }

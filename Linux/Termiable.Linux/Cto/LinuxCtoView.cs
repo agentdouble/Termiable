@@ -305,6 +305,8 @@ internal sealed partial class LinuxCtoView : IDisposable
 
     private void RenderTranscript()
     {
+        // Every new thread, compaction and finished turn renders the conversation again.
+        RefreshContextGauge();
         LinuxNative.tl_gtk_box_clear(transcriptColumn);
         var empty = transcript.Messages.Count == 0;
         LinuxNative.tl_gtk_widget_set_visible(emptyStateBox, empty ? 1 : 0);
@@ -686,6 +688,7 @@ internal sealed partial class LinuxCtoView : IDisposable
                             break;
                         case ChatableStreamUpdate.Usage usage:
                             transcript.MergeUsage(usage.Summary, agent);
+                            RefreshContextGauge();
                             break;
                     }
                 });

@@ -197,6 +197,8 @@ internal sealed partial class CtoPanel : IDisposable
 
     private void RenderTranscript()
     {
+        // Every new thread, compaction and finished turn renders the conversation again.
+        RefreshContextGauge();
         transcriptStack.Children.Clear();
         var empty = transcript.Messages.Count == 0;
         emptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
@@ -559,6 +561,7 @@ internal sealed partial class CtoPanel : IDisposable
                             break;
                         case ChatableStreamUpdate.Usage usage:
                             transcript.MergeUsage(usage.Summary, agent);
+                            RefreshContextGauge();
                             break;
                     }
                 }, DispatcherPriority.Background);
