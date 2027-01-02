@@ -324,10 +324,18 @@ public sealed class CtoStrategyMemoryTests : IDisposable
         Assert.DoesNotContain("cto_memory_", Prompt(null));
         if (!firstTurn)
         {
+            Assert.Contains("traite toi-même les actions rapides et les questions ciblées", prompt);
             Assert.Contains("Objectif / Contraintes / Critères d’acceptation / Preuve cliquable", prompt);
             return;
         }
-        Assert.Contains("n’explore pas le code et ne rédige pas de plan technique détaillé", prompt);
+        Assert.Contains("Avant de déléguer une tâche de développement, n’explore pas le code et ne rédige pas de plan technique détaillé", prompt);
+        foreach (var directAction in new[]
+        {
+            "lancer une application ou une commande simple", "piloter l’écran", "faire le point",
+            "coup d’œil ciblé et rapide", "recherche large ou une modification est nécessaire, délègue"
+        })
+            Assert.Contains(directAction, prompt);
+        Assert.DoesNotContain("Seule vérification", prompt);
         foreach (var heading in new[] { "**Objectif**", "**Contraintes**", "**Critères d’acceptation**", "**Preuve cliquable**" })
             Assert.Contains(heading, prompt);
         Assert.Contains($"mimpli call cto_memory_update '{{\"tab_id\":\"{tab:D}\"", prompt);

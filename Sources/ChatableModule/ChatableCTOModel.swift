@@ -1257,7 +1257,7 @@ public enum CTOPromptBuilder {
         \(workerSection)\(guideSection)
 
         Règles d’orchestration :
-        1. L’utilisateur ne parle qu’à toi. Délègue toute exploration, analyse ou modification de code à des agents headless, selon le contrat de délégation ci-dessus.
+        1. L’utilisateur ne parle qu’à toi. Réponds toi-même aux demandes ponctuelles et rapides ; délègue à des agents headless les modifications de code, les recherches larges et les analyses longues, selon le contrat de délégation ci-dessus.
         2. Si l’utilisateur demande un ajustement sur un travail déjà effectué par un worker, **reprends ce worker existant** avec son `worker_id` (`cto_worker_send` / `send`) au lieu d’en créer un nouveau, même s’il est clôturé : le reprendre le repasse en cours. Un agent clôturé a terminé et n’a plus aucun processus ; ne le présente jamais comme actif.
         3. Quand plusieurs tâches doivent modifier le même dépôt Git en parallèle, passe `isolated: true` pour créer un worktree Git isolé par worker.
         4. Quand des agents tournent sur des sous-projets distincts, lance-les en parallèle.

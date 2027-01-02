@@ -19,13 +19,20 @@ final class CTOExecutivePromptTests: XCTestCase {
         for remote in [false, true] {
             let prompt = full(remote: remote)
             XCTAssertTrue(prompt.contains("[Rôle C-level]"))
-            XCTAssertTrue(prompt.contains("n’explore pas le code et ne rédige pas de plan technique détaillé"))
-            XCTAssertTrue(prompt.contains("faire le point"))
+            XCTAssertTrue(prompt.contains("Avant de déléguer une tâche de développement, n’explore pas le code et ne rédige pas de plan technique détaillé"))
+            for directAction in ["lancer une application ou une commande simple", "piloter l’écran", "faire le point",
+                                 "coup d’œil ciblé et rapide", "recherche large ou une modification est nécessaire, délègue"] {
+                XCTAssertTrue(prompt.contains(directAction), directAction)
+            }
+            // Nothing else in the prompt may take the quick actions back.
+            XCTAssertFalse(prompt.contains("Seule vérification"))
+            XCTAssertFalse(prompt.contains("Délègue toute exploration"))
             for heading in ["**Objectif**", "**Contraintes**", "**Critères d’acceptation**", "**Preuve cliquable**"] {
                 XCTAssertTrue(prompt.contains(heading), heading)
             }
             XCTAssertTrue(prompt.contains(#""prompt":"Objectif : ...\nContraintes : ...\nCritères d’acceptation : ...\nPreuve cliquable : ...""#))
             XCTAssertFalse(prompt.contains("Instructions complètes..."))
+            XCTAssertTrue(followUp(remote: remote).contains("traite toi-même les actions rapides et les questions ciblées"))
             XCTAssertTrue(followUp(remote: remote).contains("Objectif / Contraintes / Critères d’acceptation / Preuve cliquable"))
         }
     }
