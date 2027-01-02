@@ -8,7 +8,7 @@ namespace Termiable.Linux.Cto;
 /// <summary>
 /// CTO technical settings panel (used both inside CTO Settings dialog and inside Main Settings → CTO):
 /// Orchestrator agent/model/effort, Workers fixed/auto/dynamic 4-level grid (Simple/Standard/Complexe/Maximal),
-/// and Screen access (Off/ViewOnly/Control) + Computer Use fast model strategy.
+/// Kanban mode, and Screen access (Off/ViewOnly/Control) + Computer Use fast model strategy.
 /// Mirrors <c>Windows/Mimpli.Windows/Cto/CtoSettingsView.cs</c> and <c>CTOSettingsPopover.swift</c>.
 /// </summary>
 internal sealed class LinuxCtoSettingsView
@@ -39,6 +39,10 @@ internal sealed class LinuxCtoSettingsView
         BuildOrchestratorSection();
         LinuxNative.tl_gtk_box_append(RootWidget, GtkUi.Divider());
         BuildWorkersSection();
+        LinuxNative.tl_gtk_box_append(RootWidget, GtkUi.Divider());
+        LinuxNative.tl_gtk_box_append(RootWidget, GtkUi.Label("KANBAN", cssClass: "tl-section-title"));
+        LinuxNative.tl_gtk_box_append(RootWidget, GtkUi.Check("Mode Kanban (Factory Studio)", cto.KanbanMode, enabled =>
+            Commit(() => cto.SetKanbanMode(enabled))));
         LinuxNative.tl_gtk_box_append(RootWidget, GtkUi.Divider());
         BuildScreenSection();
     }

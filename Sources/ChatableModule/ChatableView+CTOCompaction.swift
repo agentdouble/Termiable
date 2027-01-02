@@ -188,8 +188,8 @@ extension ChatableView {
             let next = queuedPrompts.removeFirst()
             rebuildQueueStrip()
             submit(prompt: next.text, attachments: next.attachments, showsEnd: false)
-        } else if state.mode == .cto, !pendingCTOWorkerCompletions.isEmpty {
-            dispatchPendingCTOWorkerCompletions()
+        } else if state.mode == .cto {
+            dispatchPendingCTOEvents()
         }
     }
 }

@@ -73,6 +73,12 @@ CTO keeps one strategic note per enabled project in the shared Obsidian memory
 or replaces a section with `mode:"replace"` and the `revision` returned by the read. Workers report to CTO instead
 of writing this note themselves.
 
+`cto_kanban_status`, `cto_kanban_create`, `cto_kanban_list`, `cto_kanban_read` and `cto_kanban_update` work on the
+Kanban board of Factory Studio, a separate Mac app that must be open. They only cover the enabled local projects.
+A ticket created in `todo` starts an agent at once, and a reply is recorded as the user's. When CTO's Kanban mode is
+on, it delegates development with these tickets instead of workers. After a timeout, check `cto_kanban_list` before
+creating the ticket again.
+
 For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send
 only confirms input delivery; read the pane afterwards to verify execution.

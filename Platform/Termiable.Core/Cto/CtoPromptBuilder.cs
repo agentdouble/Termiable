@@ -156,12 +156,13 @@ public static class CtoPromptBuilder
         IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
         bool goalMode = false,
         CtoContextCompactionHandoff? compactionHandoff = null,
-        CtoStrategyIndex? strategyIndex = null)
+        CtoStrategyIndex? strategyIndex = null,
+        bool kanbanMode = false)
     {
         var sb = new StringBuilder();
         if (includeFullInstructions)
         {
-            sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator, snapshots, goalMode, strategyIndex));
+            sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator, snapshots, goalMode, strategyIndex, kanbanMode));
             if (compactionHandoff is not null)
             {
                 sb.AppendLine();
@@ -178,9 +179,10 @@ public static class CtoPromptBuilder
         if (goalMode)
         {
             sb.AppendLine(GoalModeDirective);
+            if (kanbanMode) sb.AppendLine(CtoKanbanPrompt.GoalNote);
             sb.AppendLine();
         }
-        sb.AppendLine($"[Consigne] {CtoExecutivePrompt.DelegationReminder}");
+        sb.AppendLine($"[Consigne] {(kanbanMode ? CtoKanbanPrompt.DelegationReminder : CtoExecutivePrompt.DelegationReminder)}");
         sb.AppendLine(WorkerDisclosureRule);
         sb.AppendLine(WorkerVerificationProofRule);
 
@@ -234,7 +236,8 @@ public static class CtoPromptBuilder
         ChatableAgentKind orchestrator,
         IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
         bool goalMode = false,
-        CtoStrategyIndex? strategyIndex = null)
+        CtoStrategyIndex? strategyIndex = null,
+        bool kanbanMode = false)
     {
         var platformLabel = OperatingSystem.IsWindows()
             ? "Windows / WSL / SSH"
@@ -243,15 +246,16 @@ public static class CtoPromptBuilder
         var sb = new StringBuilder();
         sb.AppendLine($"Tu es le CTO orchestrateur de Termiable ({platformLabel}).");
         sb.AppendLine();
-        sb.AppendLine(CtoExecutivePrompt.ExecutiveRole);
+        sb.AppendLine(kanbanMode ? CtoKanbanPrompt.ExecutiveRole : CtoExecutivePrompt.ExecutiveRole);
         sb.AppendLine();
-        sb.AppendLine(CtoExecutivePrompt.DelegationContract);
+        sb.AppendLine(kanbanMode ? CtoKanbanPrompt.DelegationContract : CtoExecutivePrompt.DelegationContract);
         sb.AppendLine();
         sb.AppendLine(detailedReplies ? DetailedReplyDirective : ShortReplyDirective);
         sb.AppendLine();
         if (goalMode)
         {
             sb.AppendLine(GoalModeDirective);
+            if (kanbanMode) sb.AppendLine(CtoKanbanPrompt.GoalNote);
             sb.AppendLine();
         }
         sb.AppendLine(WorkerDisclosureRule);
@@ -268,6 +272,12 @@ public static class CtoPromptBuilder
         sb.AppendLine($"- Lister / lire / arrêter : `mimpli call cto_worker_list`, `cto_worker_read`, `cto_worker_stop` avec `tab_id=\"{tabId:D}\"`.");
         sb.AppendLine("Un worker travaille en arrière-plan : n’attends pas sa fin dans une boucle, informe l’utilisateur et termine ta réponse. Termiable te réveille automatiquement avec le résultat dès qu’un worker termine.");
         sb.AppendLine("Si le CLI `mimpli` n'est pas disponible dans cet environnement, tu peux émettre un bloc ```cto-action\\n{\"action\":\"spawn\",\"target_id\":\"...\",\"name\":\"...\",\"prompt\":\"...\"}\\n```.");
+
+        if (kanbanMode)
+        {
+            sb.AppendLine();
+            sb.AppendLine(CtoKanbanPrompt.Instructions(tabId));
+        }
 
         if (strategyIndex is not null)
         {

@@ -219,7 +219,7 @@ extension ChatableView {
         detailedRepliesButton.setAccessibilityValue(active ? 1 : 0)
     }
 
-    /// The pill names the orchestrator and only marks the modes worth noticing: dynamic workers, screen access.
+    /// The pill names the orchestrator and only marks the modes worth noticing: dynamic workers, Kanban, screen access.
     func updateSettingsPill() {
         guard state.mode == .cto else { return }
         let workers = state.ctoWorkerSettings
@@ -229,6 +229,10 @@ extension ChatableView {
             "Workers : \(workers.isDynamic ? "mode dynamique" : workers.agent?.title ?? "au choix de CTO")",
         ]
         if workers.isDynamic { marks.append(.init(symbol: "sparkles", color: WorkspaceTheme.accent)) }
+        if !isRemoteTab, state.ctoKanban.isEnabled {
+            marks.append(.init(symbol: "rectangle.split.3x1", color: WorkspaceTheme.accent))
+            tips.append("Mode Kanban : tickets dans Factory Studio")
+        }
         if !isRemoteTab, state.screenAccessMode != .off {
             let controls = state.screenAccessMode == .control
             marks.append(.init(symbol: "display", color: controls ? WorkspaceTheme.attention : WorkspaceTheme.accent))
@@ -256,9 +260,14 @@ extension ChatableView {
             screen?.onSelectMode = { [weak self] in self?.setCTOScreenAccessMode($0) }
             screen?.onChangeComputerUse = { [weak self] in self?.setCTOComputerUseSettings($0) }
         }
+        var kanban: CTOKanbanSettingsController?
+        if !isRemoteTab {
+            kanban = CTOKanbanSettingsController(isEnabled: state.ctoKanban.isEnabled, client: ctoFactoryStudioProvider?())
+            kanban?.onChange = { [weak self] in self?.setCTOKanbanMode($0) }
+        }
         return CTOSettingsPopoverController(
             agentSelector: agentSelector, modelSelector: modelSelector, effortSelector: effortSelector,
-            autoCompactSelector: autoCompactSelector, usageLabel: usageLabel, workers: workers, screen: screen,
+            autoCompactSelector: autoCompactSelector, usageLabel: usageLabel, workers: workers, kanban: kanban, screen: screen,
             voiceSection: makeCTOVoiceSettingsSection()
         )
     }

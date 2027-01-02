@@ -221,12 +221,12 @@ internal sealed partial class LinuxCtoView
                     finished, workerManager.Workers, cto.TabId, cto.DetailedReplies, cto.WorkerSettings, agent, snaps, goal,
                     hasStrategyMemory: CtoStrategyMemory.Shared.IsAvailable);
                 var parts = new List<string>(3);
-                if (isFirst)
+                if (cto.TakeOutdatedInstructions(agent) || isFirst)
                 {
                     parts.Add(CtoPromptBuilder.BuildSystemInstructions(
                         cto.TabId, CtoProjectControl.BuildEnabledTargets(workspace), workerManager.Workers,
                         cto.DetailedReplies, cto.ScreenAccessMode, CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, snaps, goal,
-                        CtoStrategyMemory.Shared.Index(CtoProjectControl.BuildEnabledTargets(workspace))));
+                        CtoStrategyMemory.Shared.Index(CtoProjectControl.BuildEnabledTargets(workspace)), cto.KanbanMode));
                 }
                 if (handoff is not null)
                     parts.Add(CtoContextCompaction.FormatHandoffSection(handoff));

@@ -249,6 +249,7 @@ internal sealed partial class MainWindow
                     running = panel.IsRunning,
                     streaming_activity = panel.LiveStreamingActivity,
                     detailed_replies = state.Cto.DetailedReplies,
+                    kanban_mode = state.Cto.KanbanMode,
                     queued_prompts = panel.QueuedPromptsSnapshot,
                     enabled_projects_count = CtoProjectControl.CountEnabledTargets(state),
                     active_workers_count = workers.Count(static w => w.Lifecycle == CtoWorkerLifecycle.Active),
@@ -293,6 +294,13 @@ internal sealed partial class MainWindow
                 var target = CtoStrategyControl.ResolveTarget(state, args);
                 return await Task.Run(() => CtoStrategyControl.Run(tool, args, target, tabId, CtoStrategyMemory.Shared), cancellation);
             }
+
+            case "mimpli_cto_kanban_create":
+            case "mimpli_cto_kanban_list":
+            case "mimpli_cto_kanban_read":
+            case "mimpli_cto_kanban_status":
+            case "mimpli_cto_kanban_update":
+                return await CtoKanbanBridge.RunAsync(tool, args, state, CtoFactoryStudioClient.Shared, cancellation);
 
             case "mimpli_cto_project_list":
                 return CtoProjectControl.BuildProjectListPayload(state, GetKnownWslDistributions());

@@ -21,6 +21,7 @@ internal sealed partial class CtoPanel
     private Button settingsButton = null!;
     private Button closedWorkersButton = null!;
     private Button detailButton = null!;
+    private Button kanbanButton = null!;
     private Button moreButton = null!;
     private Popup? settingsFlyout;
     private CtoSettingsView? settingsView;
@@ -34,12 +35,14 @@ internal sealed partial class CtoPanel
         settingsButton = Ui.IconButton(Icons.Sliders, ShowSettingsFlyout, "Orchestrateur, écran et workers");
         closedWorkersButton = Ui.IconButton(Icons.History, ShowClosedWorkersDialog, "Workers terminés", iconSize: 16);
         detailButton = Ui.IconButton(Icons.Lines, ToggleReplyStyle, "Réponses détaillées");
+        kanbanButton = Ui.IconButton(Icons.Kanban, ShowSettingsFlyout, "Mode Kanban : tickets dans Factory Studio");
+        Ui.SetIconButtonOn(kanbanButton, true);
         moreButton = Ui.IconButton(MainWindow.DotsIcon(), ShowMoreMenu, "Autres actions");
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var button in new[] { closedWorkersButton, detailButton, agentPill, settingsButton, moreButton })
+        foreach (var button in new[] { closedWorkersButton, detailButton, agentPill, kanbanButton, settingsButton, moreButton })
             right.Children.Add(button);
-        foreach (var button in new[] { scopePill, closedWorkersButton, detailButton, agentPill, settingsButton, moreButton })
+        foreach (var button in new[] { scopePill, closedWorkersButton, detailButton, agentPill, kanbanButton, settingsButton, moreButton })
             WindowChrome.SetIsHitTestVisibleInChrome(button, true);
 
         var row = new DockPanel { LastChildFill = false };
@@ -67,6 +70,8 @@ internal sealed partial class CtoPanel
         composerHint.Text = $"Confier une tâche à CTO ({cto.AgentKind.DisplayTitle()})…";
         Ui.SetIconButtonOn(detailButton, cto.DetailedReplies);
         detailButton.ToolTip = cto.DetailedReplies ? "Réponses détaillées · activées" : "Réponses détaillées";
+
+        kanbanButton.Visibility = cto.KanbanMode ? Visibility.Visible : Visibility.Collapsed;
 
         var count = getTargets().Count;
         scopeLabel.Text = count switch

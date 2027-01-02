@@ -582,6 +582,11 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
             case "mimpli_cto_worker_remove":
             case "mimpli_cto_memory_read":
             case "mimpli_cto_memory_update":
+            case "mimpli_cto_kanban_create":
+            case "mimpli_cto_kanban_list":
+            case "mimpli_cto_kanban_read":
+            case "mimpli_cto_kanban_status":
+            case "mimpli_cto_kanban_update":
             case "mimpli_cto_peekaboo":
                 return await HandleCtoToolAsync(tool, args, cancellation).ConfigureAwait(false);
 
@@ -857,6 +862,7 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
                         running = view.IsRunning,
                         streaming_activity = view.LiveStreamingActivity,
                         detailed_replies = state.Cto.DetailedReplies,
+                        kanban_mode = state.Cto.KanbanMode,
                         queued_prompts = view.QueuedPrompts.Select(static q => q.Text).ToArray(),
                         accepts_images = true,
                         supports_tts = false,
@@ -913,6 +919,17 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
                     (CtoStrategyControl.ResolveTarget(mainWindow.State, args), mainWindow.State.Cto.TabId)).WaitAsync(cancellation);
                 return await Task.Run(() => CtoStrategyControl.Run(tool, args, target, tabId, CtoStrategyMemory.Shared), cancellation)
                     .ConfigureAwait(false);
+            }
+
+            case "mimpli_cto_kanban_create":
+            case "mimpli_cto_kanban_list":
+            case "mimpli_cto_kanban_read":
+            case "mimpli_cto_kanban_status":
+            case "mimpli_cto_kanban_update":
+            {
+                var request = await GtkUi.InvokeAsync(() =>
+                    CtoKanbanBridge.RunAsync(tool, args, mainWindow.State, CtoFactoryStudioClient.Shared, cancellation)).WaitAsync(cancellation);
+                return await request.ConfigureAwait(false);
             }
 
             case "mimpli_cto_project_list":

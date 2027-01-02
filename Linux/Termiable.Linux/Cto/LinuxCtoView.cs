@@ -592,7 +592,7 @@ internal sealed partial class LinuxCtoView : IDisposable
                 tabId: workspace.Cto.TabId,
                 targets: CtoProjectControl.BuildEnabledTargets(workspace),
                 workers: workerManager.Workers,
-                includeFullInstructions: isFirst,
+                includeFullInstructions: workspace.Cto.TakeOutdatedInstructions(agent) || isFirst,
                 detailedReplies: workspace.Cto.DetailedReplies,
                 screenMode: workspace.Cto.ScreenAccessMode,
                 peekabooStatus: CtoPeekabooBridge.Inspect(),
@@ -601,7 +601,8 @@ internal sealed partial class LinuxCtoView : IDisposable
                 snapshots: workerManager.Catalog.Snapshots,
                 goalMode: goal.IsGoal,
                 compactionHandoff: handoff,
-                strategyIndex: CtoStrategyMemory.Shared.Index(CtoProjectControl.BuildEnabledTargets(workspace))),
+                strategyIndex: CtoStrategyMemory.Shared.Index(CtoProjectControl.BuildEnabledTargets(workspace)),
+                kanbanMode: workspace.Cto.KanbanMode),
             attachments: attachments);
         return true;
     }

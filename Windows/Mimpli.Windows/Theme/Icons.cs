@@ -16,6 +16,7 @@ internal static class Icons
     internal const string ArrowUp = "M 12,20 V 4.5 M 5.5,11 L 12,4.5 L 18.5,11";
     internal const string Pause = "M 8.5,6 V 18 M 15.5,6 V 18";
     internal const string Resume = "M 20,12 A 8,8 0 1 1 17.2,5.9 M 20.5,3.5 V 8 H 16";
+    internal const string Kanban = "M 4.5,4 H 19.5 A 2,2 0 0 1 21.5,6 V 18 A 2,2 0 0 1 19.5,20 H 4.5 A 2,2 0 0 1 2.5,18 V 6 A 2,2 0 0 1 4.5,4 Z M 8.8,4 V 20 M 15.2,4 V 20";
     internal const string Monitor = "M 4.5,4 H 19.5 A 2,2 0 0 1 21.5,6 V 14.5 A 2,2 0 0 1 19.5,16.5 H 4.5 A 2,2 0 0 1 2.5,14.5 V 6 A 2,2 0 0 1 4.5,4 Z M 12,16.5 V 20 M 8,20 H 16";
     internal const string Server = "M 4,4.5 H 20 A 1.5,1.5 0 0 1 21.5,6 V 9.5 H 2.5 V 6 A 1.5,1.5 0 0 1 4,4.5 Z M 2.5,9.5 H 21.5 V 14.5 H 2.5 Z M 2.5,14.5 H 21.5 V 18 A 1.5,1.5 0 0 1 20,19.5 H 4 A 1.5,1.5 0 0 1 2.5,18 Z M 17.5,7 H 17.51 M 17.5,12 H 17.51 M 17.5,17 H 17.51";
     internal const string Terminal = "M 4.5,4 H 19.5 A 2,2 0 0 1 21.5,6 V 18 A 2,2 0 0 1 19.5,20 H 4.5 A 2,2 0 0 1 2.5,18 V 6 A 2,2 0 0 1 4.5,4 Z M 6.5,9 L 9.5,12 L 6.5,15 M 12.5,15 H 17";

@@ -59,12 +59,12 @@ internal sealed partial class CtoPanel
                     finished, workerManager.Workers, cto.TabId, cto.DetailedReplies, cto.WorkerSettings, agent, catalog, goal,
                     hasStrategyMemory: CtoStrategyMemory.Shared.IsAvailable);
                 var parts = new List<string>(3);
-                if (isFirst)
+                if (cto.TakeOutdatedInstructions(agent) || isFirst)
                 {
                     parts.Add(CtoPromptBuilder.BuildSystemInstructions(
                         cto.TabId, getTargets(), workerManager.Workers, cto.DetailedReplies, cto.ScreenAccessMode,
                         CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, catalog, goal,
-                        CtoStrategyMemory.Shared.Index(getTargets())));
+                        CtoStrategyMemory.Shared.Index(getTargets()), cto.KanbanMode));
                 }
                 if (handoff is not null)
                     parts.Add(CtoContextCompaction.FormatHandoffSection(handoff));

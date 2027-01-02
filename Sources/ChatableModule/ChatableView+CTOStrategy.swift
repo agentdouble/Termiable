@@ -12,7 +12,7 @@ extension ChatableView {
     }
 
     /// The enabled projects, and the folder of the tab itself when CTO was opened in one.
-    private var ctoStrategyTargets: [CTOScopeTarget] {
+    var ctoStrategyTargets: [CTOScopeTarget] {
         let targets = state.ctoTargets ?? []
         return state.ctoProjectsOnly ? targets : [CTOScopeTarget(directory: state.directory)] + targets
     }

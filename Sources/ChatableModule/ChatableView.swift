@@ -27,6 +27,9 @@ public final class ChatableView: NSView {
     public var controlEnvironmentProvider: (() -> [String: String])?
     /// Strategic notes of the projects, for a CTO tab. Nothing is read or written without it.
     public var ctoStrategyMemoryProvider: (() -> CTOStrategyMemory?)?
+    /// Factory Studio of this Mac, for the Kanban mode. Nothing is sent to it without this.
+    public var ctoFactoryStudioProvider: (() -> CTOFactoryStudioClient?)?
+    public var ctoKanbanRefreshInterval: TimeInterval = 15
     /// Providers for CTO folder/remote SSH scope management.
     public var availableConnectionsProvider: (() -> [SSHConnection])? {
         didSet {
@@ -181,6 +184,9 @@ public final class ChatableView: NSView {
     var ctoSystemPromptSentForAgents: Set<SessionAgent> = []
     private var ctoGoalModeActive = false
     var pendingCTOWorkerCompletions: [CTOWorkerRecord] = []
+    /// Changes of the followed tickets, announced when CTO is free.
+    var pendingKanbanEvents: [CTOKanbanEvent] = []
+    let kanbanWatch = CTOKanbanWatch()
     private var ctoCompletionDebounceWork: DispatchWorkItem?
     private var ctoLastRunningCount = 0
     var activeCompactionHandle: ChatableTurnHandle?
@@ -224,6 +230,7 @@ public final class ChatableView: NSView {
         refreshAgentConfig(for: state.agent)
         loadSlashCatalogAsync()
         refreshEmptyState()
+        syncKanbanWatch()
         appearanceObservation = observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.refreshThemeColors() }
         }
@@ -320,6 +327,7 @@ public final class ChatableView: NSView {
         ctoCompletionDebounceWork?.cancel()
         ctoCompletionDebounceWork = nil
         pendingCTOWorkerCompletions.removeAll()
+        kanbanWatch.stop()
         voiceOverlay?.hide()
         voiceEngine?.stop()
         ctoManager?.stopAll()
@@ -634,6 +642,7 @@ public final class ChatableView: NSView {
                 computerUseSettings: state.ctoComputerUseSettings,
                 workerDirective: ctoWorkerDirective,
                 strategyIndex: ctoStrategyIndex(),
+                kanbanTickets: ctoKanbanTickets,
                 compactionHandoff: consumedHandoff
             )
         } else {
@@ -1871,8 +1880,8 @@ public final class ChatableView: NSView {
             let next = queuedPrompts.removeFirst()
             rebuildQueueStrip()
             submit(prompt: next.text, attachments: next.attachments, showsEnd: false)
-        } else if shouldDequeueNext, state.mode == .cto, !pendingCTOWorkerCompletions.isEmpty {
-            dispatchPendingCTOWorkerCompletions()
+        } else if shouldDequeueNext, state.mode == .cto {
+            dispatchPendingCTOEvents()
         }
     }
 
@@ -2609,31 +2618,37 @@ public final class ChatableView: NSView {
             guard let self else { return }
             self.ctoCompletionDebounceWork = nil
             guard !self.isRunning, !self.isCompactingContext, !self.pendingCTOWorkerCompletions.isEmpty else { return }
-            self.dispatchPendingCTOWorkerCompletions()
+            self.dispatchPendingCTOEvents()
         }
         ctoCompletionDebounceWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, ctoCompletionDebounceInterval), execute: work)
     }
 
-    func dispatchPendingCTOWorkerCompletions() {
-        guard state.mode == .cto, !isRunning, !isCompactingContext, !pendingCTOWorkerCompletions.isEmpty else { return }
+    /// Wakes CTO up with the workers that finished and the tickets that moved since its last turn.
+    func dispatchPendingCTOEvents() {
+        guard state.mode == .cto, !isRunning, !isCompactingContext,
+              !pendingCTOWorkerCompletions.isEmpty || !pendingKanbanEvents.isEmpty else { return }
         if shouldAutoCompactCTO(for: state.agent) {
             startCTOContextCompaction(agent: state.agent, focus: nil)
             return
         }
         let batch = pendingCTOWorkerCompletions
         pendingCTOWorkerCompletions.removeAll()
+        let kanbanEvents = takeKanbanEvents()
 
-        let eventSummary: String
-        if batch.count == 1, let only = batch.first {
+        var eventSummaries: [String] = []
+        if batch.isEmpty {
+            // Only tickets moved.
+        } else if batch.count == 1, let only = batch.first {
             let verb = only.status == .error ? "en erreur" : "terminé"
-            eventSummary = "↳ \(only.name) (\(only.agent.title)) \(verb)"
+            eventSummaries.append("↳ \(only.name) (\(only.agent.title)) \(verb)")
         } else {
             let names = batch.map(\.name).joined(separator: ", ")
-            eventSummary = "↳ \(batch.count) agents terminés : \(names)"
+            eventSummaries.append("↳ \(batch.count) agents terminés : \(names)")
         }
+        eventSummaries += kanbanEvents.map { "↳ Ticket \($0.summary)" }
 
-        let systemMessage = ChatableMessage(role: .system, agent: nil, text: eventSummary)
+        let systemMessage = ChatableMessage(role: .system, agent: nil, text: eventSummaries.joined(separator: "\n"))
         let assistantMessage = ChatableMessage(role: .assistant, agent: state.agent, text: "")
         transcript.messages.append(systemMessage)
         transcript.messages.append(assistantMessage)
@@ -2653,16 +2668,29 @@ public final class ChatableView: NSView {
         saveTranscript()
         archiveCurrentConversation()
 
-        let completionReport = CTOPromptBuilder.workerCompletionPrompt(
-            completedWorkers: batch,
-            allWorkers: ctoManager?.workers ?? batch,
-            tabID: state.id,
-            voiceMode: isVoiceModeActive,
-            detailedReplies: state.ctoDetailedReplies,
-            goalMode: ctoGoalModeActive,
-            workerDirective: ctoWorkerDirective,
-            hasStrategyMemory: ctoStrategyMemory != nil
-        )
+        var reports: [String] = []
+        if !batch.isEmpty {
+            reports.append(CTOPromptBuilder.workerCompletionPrompt(
+                completedWorkers: batch,
+                allWorkers: ctoManager?.workers ?? batch,
+                tabID: state.id,
+                voiceMode: isVoiceModeActive,
+                detailedReplies: state.ctoDetailedReplies,
+                goalMode: ctoGoalModeActive,
+                workerDirective: ctoWorkerDirective,
+                hasStrategyMemory: ctoStrategyMemory != nil
+            ))
+        }
+        if !kanbanEvents.isEmpty {
+            reports.append(CTOPromptBuilder.kanbanEventPrompt(
+                kanbanEvents,
+                tabID: state.id,
+                voiceMode: isVoiceModeActive,
+                detailedReplies: state.ctoDetailedReplies,
+                goalMode: ctoGoalModeActive,
+                hasStrategyMemory: ctoStrategyMemory != nil
+            ))
+        }
         var promptParts: [String] = []
         if needsSystemPrompt {
             if ctoProjects.isEmpty && connection == nil && !state.ctoProjectsOnly {
@@ -2688,13 +2716,14 @@ public final class ChatableView: NSView {
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: state.ctoComputerUseSettings,
                 workerDirective: ctoWorkerDirective,
-                strategyIndex: ctoStrategyIndex()
+                strategyIndex: ctoStrategyIndex(),
+                kanbanTickets: ctoKanbanTickets
             ))
         }
         if let consumedHandoff {
             promptParts.append(CTOContextCompaction.formatHandoffSection(consumedHandoff))
         }
-        promptParts.append(completionReport)
+        promptParts += reports
         let wakeupPrompt = promptParts.joined(separator: "\n\n")
 
         activeAssistantMessageID = assistantMessage.id
@@ -2899,6 +2928,15 @@ public final class ChatableView: NSView {
     func applyCTOComputerUseSettings(_ settings: CTOComputerUseSettings) {
         state.ctoComputerUseSettings = settings
         ctoSystemPromptSentForAgents.removeAll()
+        onStateChanged?(state)
+    }
+
+    func applyCTOKanban(_ change: (inout CTOKanbanSettings) -> Void) {
+        let previous = state.ctoKanban
+        change(&state.ctoKanban)
+        guard state.ctoKanban != previous else { return }
+        // Instructions already sent describe the other way to delegate.
+        if state.ctoKanban.isEnabled != previous.isEnabled { ctoSystemPromptSentForAgents.removeAll() }
         onStateChanged?(state)
     }
 

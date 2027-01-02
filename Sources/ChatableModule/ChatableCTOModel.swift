@@ -1021,8 +1021,11 @@ public enum CTOPromptBuilder {
         computerUseSettings: CTOComputerUseSettings? = nil,
         workerDirective: String? = nil,
         strategyIndex: CTOStrategyIndex? = nil,
+        kanbanTickets: [CTOKanbanTrackedTicket]? = nil,
         compactionHandoff: CTOContextCompactionHandoff? = nil
     ) -> String {
+        // `mimpli` only exists on this Mac, and so does Factory Studio.
+        let kanbanTickets = isRemoteSSH ? nil : kanbanTickets
         if includeFullSystemInstructions {
             let instructions = systemInstructions(
                 tabID: tabID,
@@ -1040,7 +1043,8 @@ public enum CTOPromptBuilder {
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: computerUseSettings,
                 workerDirective: workerDirective,
-                strategyIndex: strategyIndex
+                strategyIndex: strategyIndex,
+                kanbanTickets: kanbanTickets
             )
             if let compactionHandoff {
                 let handoffSection = CTOContextCompaction.formatHandoffSection(compactionHandoff)
@@ -1064,9 +1068,9 @@ public enum CTOPromptBuilder {
         var sections: [String] = []
         sections.append(contentsOf: responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode))
         if goalMode {
-            sections.append(goalModeDirective)
+            sections.append(kanbanTickets == nil ? goalModeDirective : "\(goalModeDirective)\n\(kanbanGoalNote)")
         }
-        sections.append("[Consigne] \(delegationReminder)\n\(workerDisclosureRule)\n\(workerVerificationProofRule)")
+        sections.append("[Consigne] \(kanbanTickets == nil ? delegationReminder : kanbanReminder)\n\(workerDisclosureRule)\n\(workerVerificationProofRule)")
         if !isRemoteSSH, let screenDirective = screenAccessDirective(
             mode: screenAccessMode,
             tabID: tabID,
@@ -1082,6 +1086,7 @@ public enum CTOPromptBuilder {
             sections.append("[Dossiers supplémentaires autorisés (locaux & SSH)]\n\(formatTargetsList(targets))")
         }
         if !isRemoteSSH, let strategyIndex { sections.append(strategyReminder(strategyIndex)) }
+        if let kanbanTickets { sections.append(kanbanTicketsReminder(kanbanTickets)) }
         if !workers.isEmpty {
             sections.append("""
             [État actuel des agents CTO (tab_id=\(tabID.uuidString))]
@@ -1118,8 +1123,12 @@ public enum CTOPromptBuilder {
         peekabooStatus: CTOPeekabooStatus? = nil,
         computerUseSettings: CTOComputerUseSettings? = nil,
         workerDirective: String? = nil,
-        strategyIndex: CTOStrategyIndex? = nil
+        strategyIndex: CTOStrategyIndex? = nil,
+        /// Tickets CTO follows when the Kanban mode is on, `nil` when it is off.
+        kanbanTickets: [CTOKanbanTrackedTicket]? = nil
     ) -> String {
+        let kanbanTickets = isRemoteSSH ? nil : kanbanTickets
+        let usesKanban = kanbanTickets != nil
         let projectLines: String
         if projects.isEmpty {
             projectLines = "- (aucun sous-dossier détecté ; utilise `path: \".\"` pour le dossier courant)"
@@ -1180,7 +1189,7 @@ public enum CTOPromptBuilder {
             - Arrêter un agent en cours :
               `mimpli call cto_worker_stop '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>"}'`
 
-            IMPORTANT : `cto_worker_spawn` et `cto_worker_send` lancent les agents en arrière-plan (en local comme en SSH macOS/Linux/Windows) et reviennent tout de suite. N’attends pas dans une boucle `sleep` et ne lance jamais de tâche longue en arrière-plan via ton propre outil shell/`ssh` (cela bloque la fin de ton tour) : délègue toujours via `cto_worker_spawn`, puis informe l’utilisateur. Termiable te réveillera automatiquement avec le résultat dès qu’un agent termine.
+            IMPORTANT : `cto_worker_spawn` et `cto_worker_send` lancent les agents en arrière-plan (en local comme en SSH macOS/Linux/Windows) et reviennent tout de suite. N’attends pas dans une boucle `sleep` et ne lance jamais de tâche longue en arrière-plan via ton propre outil shell/`ssh` (cela bloque la fin de ton tour) : \(usesKanban ? "crée toujours un ticket avec `cto_kanban_create`" : "délègue toujours via `cto_worker_spawn`"), puis informe l’utilisateur. Termiable te réveillera automatiquement avec le résultat dès qu’un agent termine.
 
             Gestion autonome des projets de la barre latérale CTO (`mimpli call cto_project_*`) :
             Quand l’utilisateur te demande de lister, chercher, créer, ajouter, cloner, cocher, décocher, archiver, restaurer ou retirer un projet, exécute directement ces commandes sans demander de confirmation inutile (demande une clarification uniquement en cas d’ambiguïté réelle entre plusieurs projets ; `cto_project_remove` retire uniquement l’entrée de Termiable et ne supprime jamais les fichiers sur le disque) :
@@ -1226,7 +1235,7 @@ public enum CTOPromptBuilder {
             """
         }
         let styleSection = "\n\n" + responseStyleDirectives(detailedReplies: detailedReplies, voiceMode: voiceMode).joined(separator: "\n\n")
-        let goalSection = goalMode ? "\n\n\(goalModeDirective)" : ""
+        let goalSection = goalMode ? "\n\n\(goalModeDirective)\(usesKanban ? "\n\(kanbanGoalNote)" : "")" : ""
         let workerSettingsSection = workerDirective.map { "\n\n\($0)" } ?? ""
         let screenSection: String
         if !isRemoteSSH, let dir = screenAccessDirective(
@@ -1242,14 +1251,18 @@ public enum CTOPromptBuilder {
 
         // `mimpli` only exists on this Mac: a CTO running on a remote machine cannot reach the notes.
         let strategySection = isRemoteSSH ? "" : strategyIndex.map { "\n\n\(strategyInstructions($0, tabID: tabID))" } ?? ""
+        let kanbanSection = kanbanTickets.map { "\n\n\(kanbanInstructions($0, tabID: tabID))" } ?? ""
+        let delegationRule = usesKanban
+            ? "crée un ticket Factory Studio pour les modifications de code, les recherches larges et les analyses longues, selon le contrat de délégation ci-dessus et les règles du mode Kanban."
+            : "délègue à des agents headless les modifications de code, les recherches larges et les analyses longues, selon le contrat de délégation ci-dessus."
 
         return """
         [Contexte CTO — Orchestrateur Termiable]
         Tu es **CTO**, l’agent orchestrateur unique auquel parle l’utilisateur.
 
-        \(executiveRole)
+        \(usesKanban ? kanbanExecutiveRole : executiveRole)
 
-        \(delegationContract)
+        \(usesKanban ? kanbanDelegationContract : delegationContract)
 
         \(scopeSection)
 
@@ -1257,7 +1270,7 @@ public enum CTOPromptBuilder {
         \(workerSection)\(guideSection)
 
         Règles d’orchestration :
-        1. L’utilisateur ne parle qu’à toi. Réponds toi-même aux demandes ponctuelles et rapides ; délègue à des agents headless les modifications de code, les recherches larges et les analyses longues, selon le contrat de délégation ci-dessus.
+        1. L’utilisateur ne parle qu’à toi. Réponds toi-même aux demandes ponctuelles et rapides ; \(delegationRule)
         2. Si l’utilisateur demande un ajustement sur un travail déjà effectué par un worker, **reprends ce worker existant** avec son `worker_id` (`cto_worker_send` / `send`) au lieu d’en créer un nouveau, même s’il est clôturé : le reprendre le repasse en cours. Un agent clôturé a terminé et n’a plus aucun processus ; ne le présente jamais comme actif.
         3. Quand plusieurs tâches doivent modifier le même dépôt Git en parallèle, passe `isolated: true` pour créer un worktree Git isolé par worker.
         4. Quand des agents tournent sur des sous-projets distincts, lance-les en parallèle.
@@ -1269,7 +1282,7 @@ public enum CTOPromptBuilder {
         10. \(workerDisclosureRule)
         11. \(workerVerificationProofRule)
 
-        \(toolingSection)\(strategySection)\(workerSettingsSection)\(screenSection)\(styleSection)\(goalSection)
+        \(toolingSection)\(kanbanSection)\(strategySection)\(workerSettingsSection)\(screenSection)\(styleSection)\(goalSection)
         """
     }
 

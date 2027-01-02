@@ -426,6 +426,10 @@ public sealed class CtoState
     public CtoWorkerSettings WorkerSettings { get; set; } = new();
     public CtoComputerUseSettings ComputerUseSettings { get; set; } = new();
     public CtoNotificationPreferences Notifications { get; set; } = new();
+    /// <summary>Development tasks become Factory Studio tickets instead of workers. Changed with <see cref="SetKanbanMode"/>.</summary>
+    public bool KanbanMode { get; set; }
+    /// <summary>Agents whose conversation still follows the instructions of the other mode.</summary>
+    public List<string> OutdatedInstructions { get; set; } = [];
     public List<Guid> EnabledProjectIds { get; set; } = [];
     public List<CtoScopeTarget> ExtraTargets { get; set; } = [];
     public List<string> CollapsedMachineKeys { get; set; } = [];
@@ -443,6 +447,16 @@ public sealed class CtoState
         get => ChatableAgentExtensions.ParseAgent(Agent);
         set => Agent = value.ToWireName();
     }
+
+    public void SetKanbanMode(bool enabled)
+    {
+        if (KanbanMode == enabled) return;
+        KanbanMode = enabled;
+        OutdatedInstructions = [.. ConversationIds.Keys];
+    }
+
+    /// <summary>Whether this agent needs the full instructions again. Asked once, when its turn starts.</summary>
+    public bool TakeOutdatedInstructions(ChatableAgentKind agent) => OutdatedInstructions.Remove(agent.ToWireName());
 
     public string? GetConversationId(ChatableAgentKind agent) =>
         ConversationIds.TryGetValue(agent.ToWireName(), out var raw) && !string.IsNullOrWhiteSpace(raw)

@@ -36,6 +36,8 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
     public var ctoWorkerSettings: CTOWorkerSettings
     /// When false (default), CTO replies stay short (1-3 sentences); when true, CTO can develop freely.
     public var ctoDetailedReplies: Bool
+    /// Kanban mode: development tasks become Factory Studio tickets instead of workers.
+    public var ctoKanban: CTOKanbanSettings
     /// Automatic CTO context compaction threshold in tokens (`0` = disabled, default `200_000`).
     public var autoCompactThresholdTokens: Int
 
@@ -54,6 +56,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         ctoComputerUseSettings: CTOComputerUseSettings = CTOComputerUseSettings(),
         ctoWorkerSettings: CTOWorkerSettings = CTOWorkerSettings(),
         ctoDetailedReplies: Bool = false,
+        ctoKanban: CTOKanbanSettings = CTOKanbanSettings(),
         autoCompactThresholdTokens: Int = CTOContextCompaction.defaultThresholdTokens
     ) {
         self.id = id
@@ -70,11 +73,12 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         self.ctoComputerUseSettings = ctoComputerUseSettings
         self.ctoWorkerSettings = ctoWorkerSettings
         self.ctoDetailedReplies = ctoDetailedReplies
+        self.ctoKanban = ctoKanban
         self.autoCompactThresholdTokens = CTOContextCompaction.normalizedThreshold(autoCompactThresholdTokens)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, ctoProjectsOnly, screenAccessMode, ctoComputerUseSettings, ctoWorkerSettings, ctoDetailedReplies, autoCompactThresholdTokens
+        case id, directory, agent, mode, title, conversationIDs, modelOverrides, effortOverrides, ctoTargets, ctoProjectsOnly, screenAccessMode, ctoComputerUseSettings, ctoWorkerSettings, ctoDetailedReplies, ctoKanban, autoCompactThresholdTokens
     }
 
     public init(from decoder: Decoder) throws {
@@ -93,6 +97,7 @@ public struct ChatableTabState: Codable, Equatable, Identifiable, Sendable {
         ctoComputerUseSettings = try container.decodeIfPresent(CTOComputerUseSettings.self, forKey: .ctoComputerUseSettings) ?? CTOComputerUseSettings()
         ctoWorkerSettings = try container.decodeIfPresent(CTOWorkerSettings.self, forKey: .ctoWorkerSettings) ?? CTOWorkerSettings()
         ctoDetailedReplies = try container.decodeIfPresent(Bool.self, forKey: .ctoDetailedReplies) ?? false
+        ctoKanban = try container.decodeIfPresent(CTOKanbanSettings.self, forKey: .ctoKanban) ?? CTOKanbanSettings()
         let decodedThreshold = try container.decodeIfPresent(Int.self, forKey: .autoCompactThresholdTokens)
             ?? CTOContextCompaction.defaultThresholdTokens
         autoCompactThresholdTokens = CTOContextCompaction.normalizedThreshold(decodedThreshold)

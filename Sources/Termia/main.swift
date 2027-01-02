@@ -32,6 +32,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         let window = WorkspaceWindow(settings: settings)
         workspaceWindow = window
         window.workspace.ctoStrategyMemory = .shared
+        window.workspace.ctoFactoryStudio = CTOFactoryStudioClient()
         window.showWindow(nil)
         do { try MimpliControlCoordinator.shared.start(workspace: window.workspace) }
         catch { NSLog("Mimpli control could not start: %@", error.localizedDescription) }

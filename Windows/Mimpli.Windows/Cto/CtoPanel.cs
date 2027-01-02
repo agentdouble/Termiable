@@ -450,7 +450,7 @@ internal sealed partial class CtoPanel : IDisposable
             tabId: workspace.Cto.TabId,
             targets: getTargets(),
             workers: workerManager.Workers,
-            includeFullInstructions: isFirst,
+            includeFullInstructions: workspace.Cto.TakeOutdatedInstructions(agent) || isFirst,
             detailedReplies: workspace.Cto.DetailedReplies,
             screenMode: workspace.Cto.ScreenAccessMode,
             peekabooStatus: CtoPeekabooBridge.Inspect(),
@@ -459,7 +459,8 @@ internal sealed partial class CtoPanel : IDisposable
             snapshots: workerManager.Catalog.Snapshots,
             goalMode: goal.IsGoal,
             compactionHandoff: handoff,
-            strategyIndex: CtoStrategyMemory.Shared.Index(getTargets())));
+            strategyIndex: CtoStrategyMemory.Shared.Index(getTargets()),
+            kanbanMode: workspace.Cto.KanbanMode));
     }
 
     /// <summary>Asks CTO. The prompt depends on its agent, and on whether that agent already knows the conversation.</summary>

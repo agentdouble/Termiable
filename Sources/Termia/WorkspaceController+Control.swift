@@ -52,6 +52,10 @@ extension WorkspaceController {
             guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
             return try await controlCTOMemory(tool, args: args)
         }
+        if tool.hasPrefix("mimpli_cto_kanban_") {
+            guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
+            return try await controlCTOKanban(tool, args: args)
+        }
         if tool == "mimpli_cto_peekaboo" {
             guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
             return try await controlCTOPeekaboo(args: args)

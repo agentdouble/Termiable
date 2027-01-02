@@ -25,11 +25,13 @@ enum CTOSettingsRow {
     }
 }
 
-/// Every technical setting of a CTO tab in one place: orchestrator, workers, then screen access.
+/// Every technical setting of a CTO tab in one place: orchestrator, workers, Kanban, then screen access.
 final class CTOSettingsPopoverController: NSViewController {
     static let width: CGFloat = 340
 
     let workers: CTOWorkerSettingsController
+    /// `nil` over SSH, where Factory Studio is out of reach.
+    let kanban: CTOKanbanSettingsController?
     /// `nil` over SSH, where this Mac's screen is out of reach.
     let screen: CTOScreenAccessController?
     let voiceSection: NSView?
@@ -50,6 +52,7 @@ final class CTOSettingsPopoverController: NSViewController {
         autoCompactSelector: NSPopUpButton? = nil,
         usageLabel: NSTextField,
         workers: CTOWorkerSettingsController,
+        kanban: CTOKanbanSettingsController? = nil,
         screen: CTOScreenAccessController?,
         voiceSection: NSView? = nil
     ) {
@@ -59,6 +62,7 @@ final class CTOSettingsPopoverController: NSViewController {
         self.autoCompactSelector = autoCompactSelector
         self.usageLabel = usageLabel
         self.workers = workers
+        self.kanban = kanban
         self.screen = screen
         self.voiceSection = voiceSection
         super.init(nibName: nil, bundle: nil)
@@ -87,8 +91,9 @@ final class CTOSettingsPopoverController: NSViewController {
         }
 
         workers.onLayoutChange = { [weak self] in self?.fitContent() }
+        kanban?.onLayoutChange = { [weak self] in self?.fitContent() }
         screen?.onLayoutChange = { [weak self] in self?.fitContent() }
-        for section in [workers, screen].compactMap({ $0 as NSViewController? }) {
+        for section in [workers, kanban, screen].compactMap({ $0 as NSViewController? }) {
             addDivider()
             addChild(section)
             add(section.view)

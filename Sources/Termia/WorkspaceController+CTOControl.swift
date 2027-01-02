@@ -106,6 +106,7 @@ extension WorkspaceController {
             "agent": chatView.state.agent.rawValue,
             "running": chatView.isRunning,
             "detailed_replies": chatView.state.ctoDetailedReplies,
+            "kanban_mode": chatView.isKanbanModeEnabled,
             "queued_prompts": chatView.queuedPrompts.map { $0.text.isEmpty ? $0.previewText : $0.text },
             "accepts_images": true,
             "supports_tts": true,

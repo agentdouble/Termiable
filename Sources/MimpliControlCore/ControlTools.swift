@@ -17,6 +17,9 @@ public enum ControlTools {
     }
     private static let boolean: [String: Any] = ["type": "boolean"]
     private static let stringArray: [String: Any] = ["type": "array", "items": ["type": "string"]]
+    private static let kanbanColumns = ["ideas", "todo", "in_progress", "review", "merge", "done", "rejected"]
+    private static let kanbanLevels = ["simple", "standard", "complexe", "maximal"]
+    private static let kanbanPriorities = ["low", "medium", "high", "urgent"]
     private static func integer(_ min: Int, _ max: Int) -> [String: Any] { ["type": "integer", "minimum": min, "maximum": max] }
     private static func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], _ required: [String] = [], read: Bool = false, destructive: Bool = false) -> [String: Any] {
         ["name": name, "description": description,
@@ -104,6 +107,21 @@ public enum ControlTools {
              ["tab_id": string(), "target_id": string(), "section": string(["roadmap", "decisions", "progress", "debt", "blockers"]),
               "content": string(), "mode": string(["append", "replace"]), "revision": string()],
              ["tab_id", "section", "content"]),
+        tool("mimpli_cto_kanban_status", "Check whether the Factory Studio application is running on this machine and ready to receive tickets. When it is, returns the ticket count of each column for the enabled projects and, for each level, the canvas agent that takes new tickets (null when none does). When it is closed, returns reachable:false with an explanation.",
+             ["tab_id": string()], ["tab_id"], read: true),
+        tool("mimpli_cto_kanban_create", "Create a development ticket on the Kanban board of Factory Studio for one enabled local project. objective, constraints, acceptance and proof become the sections of its description; level routes it to the station of that complexity. In the todo column (default) a listening agent starts at once; ideas keeps the ticket aside. A notice says when no agent will take it. On macOS, CTO is woken up when the ticket is blocked, ready to merge or closed. target_id may be omitted when a single project is enabled. Never retry after a timeout without checking cto_kanban_list.",
+             ["tab_id": string(), "target_id": string(), "title": string(), "objective": string(), "constraints": string(), "acceptance": string(), "proof": string(),
+              "level": string(kanbanLevels), "priority": string(kanbanPriorities), "column": string(kanbanColumns)],
+             ["tab_id", "title", "objective", "constraints", "acceptance", "level"]),
+        tool("mimpli_cto_kanban_list", "List the Factory Studio tickets of the enabled projects, blocked ones first and closed ones last. attention:true keeps only the blocked ones.",
+             ["tab_id": string(), "target_id": string(), "column": string(kanbanColumns), "level": string(kanbanLevels), "attention": boolean, "query": string(), "limit": integer(1, 200)],
+             ["tab_id"], read: true),
+        tool("mimpli_cto_kanban_read", "Read one Factory Studio ticket: description, last replies, error, branch, pull requests, links and screenshots given as proof, and the executions of its current run with the end of their logs (max_chars in total, 4000 by default).",
+             ["tab_id": string(), "ticket_id": string(), "max_chars": integer(500, 60000)],
+             ["tab_id", "ticket_id"], read: true),
+        tool("mimpli_cto_kanban_update", "Reply to a Factory Studio ticket and/or change its column, level or priority. The reply is recorded as the user's: it clears a blocked state and is handed over to the next agent, which starts when the ticket returns to todo. Use rejected to give up a ticket; tickets are never deleted.",
+             ["tab_id": string(), "ticket_id": string(), "reply": string(), "column": string(kanbanColumns), "level": string(kanbanLevels), "priority": string(kanbanPriorities)],
+             ["tab_id", "ticket_id"]),
         tool("mimpli_cto_peekaboo", "Execute Peekaboo directly from the Termiable process for a local CTO tab so it inherits Termiable's macOS Screen Recording and Accessibility permissions. Enforces the CTO tab's screen access mode (off rejects, viewOnly allows read-only observation commands, control allows observation and UI actions), displays a non-intrusive virtual cursor overlay without moving the user's physical mouse (unless --foreground is explicitly requested), and automatically appends --no-remote.",
              ["tab_id": string(), "args": stringArray],
              ["tab_id", "args"]),

@@ -9,7 +9,7 @@ using Choice = Mimpli.Windows.ChoiceBox.Choice;
 namespace Mimpli.Windows.Cto;
 
 /// <summary>
-/// Every technical setting of CTO in one place: orchestrator, workers, then screen access. Each choice applies at once.
+/// Every technical setting of CTO in one place: orchestrator, workers, Kanban mode, then screen access. Each choice applies at once.
 /// Mirrors <c>CTOSettingsPopover.swift</c>, <c>CTOWorkerSettingsSection.swift</c> and <c>CTOScreenAccessSection.swift</c>.
 /// </summary>
 internal sealed class CtoSettingsView
@@ -108,6 +108,14 @@ internal sealed class CtoSettingsView
         resetLevels.Margin = new Thickness(0, 8, 0, 0);
         panel.Children.Add(resetLevels);
         AddRuntime("Exécution des workers", workers.Distribution, value => Commit(() => workers.Distribution = value));
+
+        Title("Kanban");
+        var kanban = new CheckBox { IsChecked = cto.KanbanMode, HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(kanban, "Mode Kanban (Factory Studio)");
+        kanban.ToolTip = "CTO crée des tickets dans Factory Studio au lieu de lancer des workers";
+        kanban.Checked += (_, _) => Commit(() => cto.SetKanbanMode(true));
+        kanban.Unchecked += (_, _) => Commit(() => cto.SetKanbanMode(false));
+        Row("Factory Studio", kanban);
 
         Title("Écran");
         Row("Accès", Ui.Segmented(

@@ -1072,6 +1072,245 @@
   {
     "annotations": {
       "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Check whether the Factory Studio application is running on this machine and ready to receive tickets. When it is, returns the ticket count of each column for the enabled projects and, for each level, the canvas agent that takes new tickets (null when none does). When it is closed, returns reachable:false with an explanation.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_kanban_status"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a development ticket on the Kanban board of Factory Studio for one enabled local project. objective, constraints, acceptance and proof become the sections of its description; level routes it to the station of that complexity. In the todo column (default) a listening agent starts at once; ideas keeps the ticket aside. A notice says when no agent will take it. On macOS, CTO is woken up when the ticket is blocked, ready to merge or closed. target_id may be omitted when a single project is enabled. Never retry after a timeout without checking cto_kanban_list.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "acceptance": {
+          "type": "string"
+        },
+        "column": {
+          "enum": [
+            "ideas",
+            "todo",
+            "in_progress",
+            "review",
+            "merge",
+            "done",
+            "rejected"
+          ],
+          "type": "string"
+        },
+        "constraints": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "simple",
+            "standard",
+            "complexe",
+            "maximal"
+          ],
+          "type": "string"
+        },
+        "objective": {
+          "type": "string"
+        },
+        "priority": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "urgent"
+          ],
+          "type": "string"
+        },
+        "proof": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "title",
+        "objective",
+        "constraints",
+        "acceptance",
+        "level"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_kanban_create"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the Factory Studio tickets of the enabled projects, blocked ones first and closed ones last. attention:true keeps only the blocked ones.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "attention": {
+          "type": "boolean"
+        },
+        "column": {
+          "enum": [
+            "ideas",
+            "todo",
+            "in_progress",
+            "review",
+            "merge",
+            "done",
+            "rejected"
+          ],
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "simple",
+            "standard",
+            "complexe",
+            "maximal"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_kanban_list"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read one Factory Studio ticket: description, last replies, error, branch, pull requests, links and screenshots given as proof, and the executions of its current run with the end of their logs (max_chars in total, 4000 by default).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_chars": {
+          "maximum": 60000,
+          "minimum": 500,
+          "type": "integer"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "ticket_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "ticket_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_kanban_read"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Reply to a Factory Studio ticket and/or change its column, level or priority. The reply is recorded as the user's: it clears a blocked state and is handed over to the next agent, which starts when the ticket returns to todo. Use rejected to give up a ticket; tickets are never deleted.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "column": {
+          "enum": [
+            "ideas",
+            "todo",
+            "in_progress",
+            "review",
+            "merge",
+            "done",
+            "rejected"
+          ],
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "simple",
+            "standard",
+            "complexe",
+            "maximal"
+          ],
+          "type": "string"
+        },
+        "priority": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "urgent"
+          ],
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "ticket_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "ticket_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_kanban_update"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
       "openWorldHint": true,
       "readOnlyHint": false
     },

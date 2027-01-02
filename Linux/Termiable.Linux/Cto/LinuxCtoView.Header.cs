@@ -12,6 +12,7 @@ internal sealed partial class LinuxCtoView
     private nint closedWorkersBtn;
     private nint detailBtn;
     private nint agentBtn;
+    private nint kanbanBtn;
     private nint historyBtn;
     private nint settingsBtn;
     private nint moreBtn;
@@ -31,6 +32,8 @@ internal sealed partial class LinuxCtoView
         LinuxNative.tl_gtk_widget_set_visible(closedWorkersBtn, 0);
         detailBtn = GtkUi.Button("Court", ToggleDetailedReplies, "Basculer réponses courtes / détaillées", "tl-btn-flat tl-small");
         agentBtn = GtkUi.Button("AGY", ShowAgentMenu, "Choisir l’agent CTO", "tl-pill tl-bold");
+        kanbanBtn = GtkUi.Button("Kanban", ShowCtoSettingsDialog, "Mode Kanban : tickets dans Factory Studio", "tl-btn-selected tl-small");
+        LinuxNative.tl_gtk_widget_set_visible(kanbanBtn, 0);
         historyBtn = GtkUi.Button("🕘", ShowHistoryMenu, "Historique des conversations CTO", "tl-btn-flat tl-small");
         settingsBtn = GtkUi.Button("⚙", ShowCtoSettingsDialog, "Réglages CTO (orchestrateur, workers, écran)", "tl-btn-flat tl-small");
         moreBtn = GtkUi.Button("⋯", ShowMoreMenu, "Autres actions CTO", "tl-btn-flat tl-small");
@@ -38,6 +41,7 @@ internal sealed partial class LinuxCtoView
         LinuxNative.tl_gtk_box_append(bar, closedWorkersBtn);
         LinuxNative.tl_gtk_box_append(bar, detailBtn);
         LinuxNative.tl_gtk_box_append(bar, agentBtn);
+        LinuxNative.tl_gtk_box_append(bar, kanbanBtn);
         LinuxNative.tl_gtk_box_append(bar, historyBtn);
         LinuxNative.tl_gtk_box_append(bar, settingsBtn);
         LinuxNative.tl_gtk_box_append(bar, moreBtn);
@@ -56,6 +60,7 @@ internal sealed partial class LinuxCtoView
         };
         LinuxNative.tl_gtk_button_set_label(scopeBtn, scopeText);
         LinuxNative.tl_gtk_button_set_label(agentBtn, $"{cto.AgentKind.DisplayTitle()} ▾");
+        LinuxNative.tl_gtk_widget_set_visible(kanbanBtn, cto.KanbanMode ? 1 : 0);
         LinuxNative.tl_gtk_button_set_label(detailBtn, cto.DetailedReplies ? "Détaillé" : "Court");
         if (cto.DetailedReplies)
             LinuxNative.tl_gtk_widget_add_css_class(detailBtn, "tl-btn-selected");

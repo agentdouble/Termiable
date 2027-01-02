@@ -84,6 +84,8 @@ final class WorkspaceController: NSSplitViewController {
     }
     /// Strategic notes kept by CTO. Set by the running app only, so that tests never reach the real Obsidian vault.
     var ctoStrategyMemory: CTOStrategyMemory?
+    /// Kanban board of Factory Studio. Set by the running app only, so that tests never create real tickets.
+    var ctoFactoryStudio: CTOFactoryStudioClient?
     /// Test hooks for `mimpli_cto_project_*` search, GitHub clone, and remote SSH folder helpers.
     var ctoProjectSearchRootsProvider: (() -> [String])?
     var ctoGitHubSearchRunner: (@Sendable (_ query: String, _ limit: Int) throws -> [CTOGitHubRepoCandidate])?

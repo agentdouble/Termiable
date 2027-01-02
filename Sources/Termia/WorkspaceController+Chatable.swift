@@ -35,6 +35,7 @@ extension WorkspaceController {
             return env
         }
         view.ctoStrategyMemoryProvider = { [weak self] in self?.ctoStrategyMemory }
+        view.ctoFactoryStudioProvider = { [weak self] in self?.ctoFactoryStudio }
         view.availableConnectionsProvider = { [weak self] in
             self?.document.connections ?? []
         }
