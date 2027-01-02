@@ -2398,13 +2398,14 @@ public final class ChatableView: NSView {
 
     @objc private func changeModelFromPopup() {
         guard !isPopulatingPopup,
-              let raw = modelSelector.selectedItem?.representedObject as? String else { return }
+              let selected = modelSelector.selectedItem?.representedObject as? String else { return }
+        guard let raw = ChatableAgentSelectors.chosenModel(selected) else { return syncModelAndEffortSelectors() }
         let value = raw.isEmpty ? nil : raw
         state.setModelOverride(value, for: state.agent)
         if let existingEffort = state.effortOverride(for: state.agent) {
             let snapshot = configSnapshots[state.agent]
             let allowed = CTOWorkerProfile.efforts(of: value ?? snapshot?.configuredModel, agent: state.agent, snapshot: snapshot)
-            if !allowed.isEmpty,
+            if !allowed.isEmpty || state.agent == .claude,
                !allowed.contains(where: { $0.caseInsensitiveCompare(existingEffort) == .orderedSame }) {
                 state.setEffortOverride(nil, for: state.agent)
             }

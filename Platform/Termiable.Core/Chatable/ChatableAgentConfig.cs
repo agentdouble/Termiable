@@ -45,20 +45,13 @@ public sealed record ChatableAgentConfigSnapshot(
 /// <summary>
 /// Discovers available models and reasoning effort options (<c>low</c>, <c>medium</c>, <c>high</c>, <c>xhigh</c> / <c>max</c>)
 /// for <c>agy</c> (<c>~/.gemini/antigravity-cli/settings.json</c> + <c>agy models</c>),
-/// <c>claude</c> (<c>~/.claude/settings.json</c> + <c>opus</c>/<c>sonnet</c>/<c>haiku</c>),
+/// <c>claude</c> (<c>~/.claude/settings.json</c> + see <see cref="ClaudeModelCatalog"/>),
 /// <c>opencode</c> and <c>pi</c> (see <see cref="OpenCodePiConfig"/>),
 /// and <c>codex</c> (<c>~/.codex/config.toml</c> <c>model</c> &amp; <c>model_reasoning_effort</c> + <c>~/.codex/models_cache.json</c>)
 /// across Local (Windows &amp; Linux), WSL, and SSH.
 /// </summary>
 public static class ChatableAgentConfig
 {
-    private static readonly IReadOnlyList<ChatableModelOption> BuiltInClaudeModels =
-    [
-        new("opus", "Opus"),
-        new("sonnet", "Sonnet"),
-        new("haiku", "Haiku")
-    ];
-
     public static IReadOnlyList<ChatableModelOption> BuiltInCodexModels { get; } =
     [
         new("gpt-6.3-astra", "GPT-6.3-Astra", ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]),
@@ -113,7 +106,7 @@ public static class ChatableAgentConfig
             {
                 var path = Path.Combine(home, ".claude", "settings.json");
                 var (model, effort) = ParseClaudeSettings(TryReadBytes(path));
-                var models = BuildClaudeModelsList(model);
+                var models = ClaudeModelCatalog.Models(model, ClaudeModelCatalog.Read(home));
                 return new ChatableAgentConfigSnapshot(agent, model, effort, models, DefaultEfforts(agent));
             }
             case ChatableAgentKind.OpenCode:
@@ -234,7 +227,7 @@ public static class ChatableAgentConfig
     {
         var location = runtime.Location;
         const string probeScript = """
-            import json, os, shutil, subprocess, sys
+            import glob, json, os, shutil, subprocess, sys
             agent = sys.argv[1]
             discover = sys.argv[2] == "1"
             out = {"settings_json": None, "codex_toml": None, "codex_models": None, "models_raw": "", "opencode_config": None, "pi_settings": None, "pi_models": None}
@@ -277,6 +270,11 @@ public static class ChatableAgentConfig
                 if os.path.isfile(p):
                     try: out["settings_json"] = open(p, "r", encoding="utf-8").read()
                     except Exception: pass
+                try:
+                    files = glob.glob(os.path.expanduser("~/.claude/cache/model-catalog/*-cc.json"))
+                    if files:
+                        out["claude_catalog"] = open(max(files, key=os.path.getmtime), "r", encoding="utf-8").read()
+                except Exception: pass
             elif agent == "codex":
                 p = os.path.expanduser("~/.codex/config.toml")
                 if os.path.isfile(p):
@@ -338,7 +336,8 @@ public static class ChatableAgentConfig
                 case ChatableAgentKind.Claude:
                 {
                     var (model, effort) = ParseClaudeSettings(settingsBytes);
-                    return new ChatableAgentConfigSnapshot(agent, model, effort, BuildClaudeModelsList(model), DefaultEfforts(agent));
+                    var catalog = Encoding.UTF8.GetBytes(root.Raw("claude_catalog") ?? "");
+                    return new ChatableAgentConfigSnapshot(agent, model, effort, ClaudeModelCatalog.Models(model, catalog), DefaultEfforts(agent));
                 }
                 case ChatableAgentKind.Codex:
                 default:
@@ -358,7 +357,7 @@ public static class ChatableAgentConfig
         {
             IReadOnlyList<ChatableModelOption> fallbackModels = agent switch
             {
-                ChatableAgentKind.Claude => BuiltInClaudeModels,
+                ChatableAgentKind.Claude => ClaudeModelCatalog.Models(null, null),
                 ChatableAgentKind.Codex => BuiltInCodexModels,
                 _ => []
             };
@@ -562,17 +561,6 @@ public static class ChatableAgentConfig
             if (quote is null && ch == '#') return rawValue[..i];
         }
         return rawValue;
-    }
-
-    private static List<ChatableModelOption> BuildClaudeModelsList(string? configuredModel)
-    {
-        var list = new List<ChatableModelOption>(BuiltInClaudeModels);
-        if (!string.IsNullOrEmpty(configuredModel) &&
-            !list.Any(m => string.Equals(m.Id, configuredModel, StringComparison.OrdinalIgnoreCase)))
-        {
-            list.Insert(0, new ChatableModelOption(configuredModel, configuredModel));
-        }
-        return list;
     }
 
     private static List<ChatableModelOption> BuildCodexFallbackModelsList(string? configuredModel)

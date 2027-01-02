@@ -144,12 +144,13 @@ internal static class CtoSettingsSelfTest
         var prefixes = kind switch
         {
             Agy => new[] { "gemini-", "claude-opus-5-5-" },
-            Claude => ["opus", "sonnet", "haiku"],
+            Claude => ["opus", "sonnet", "haiku", "fable", "claude-"],
             OpenCode => ["opencode/", "anthropic/", "openai/"],
             Pi => ["anthropic/", "openai/"],
             _ => ["gpt-"]
         };
-        var offered = model.Choices.Select(static choice => choice.Value).OfType<string>().ToArray();
+        var offered = model.Choices.Select(static choice => choice.Value).OfType<string>()
+            .Where(static id => id != ClaudeModelCatalog.CustomModelValue).ToArray();
         if (offered.Length < 2 || !offered.All(id => prefixes.Any(prefix => id.StartsWith(prefix, StringComparison.Ordinal))))
             throw new InvalidOperationException($"{kind} offers: {string.Join(", ", offered)}.");
         if (model.IsEditable || model.SelectedItem is null)

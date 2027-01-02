@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Mimpli.Windows.Cto;
 using Mimpli.Windows.Markdown;
 using Termiable.Core.Agents;
 using Termiable.Core.Chatable;
@@ -105,6 +106,7 @@ internal sealed class ChatablePanel : IDisposable
     private bool suppressPickers;
     private bool suppressAutocomplete;
     private int configLoadVersion;
+    private ChatableAgentConfigSnapshot? shownConfig;
     private bool disposed;
 
     internal Grid View { get; } = new();
@@ -222,9 +224,7 @@ internal sealed class ChatablePanel : IDisposable
         {
             if (suppressPickers || modelCombo.SelectedItem is not OptionItem selected)
                 return;
-            tabState.SetModelOverride(tabState.GetAgentKind(), selected.Id);
-            UpdateUsageGauge();
-            queueSave();
+            ChooseModel(selected.Id);
         };
         effortCombo.SelectionChanged += (_, _) =>
         {
@@ -364,8 +364,29 @@ internal sealed class ChatablePanel : IDisposable
         });
     }
 
+    private void ChooseModel(string? value)
+    {
+        var agent = tabState.GetAgentKind();
+        if (!CtoChoices.TryModel(owner, value, out var chosen))
+        {
+            if (shownConfig is not null) ApplyConfigSnapshot(shownConfig);
+            return;
+        }
+        tabState.SetModelOverride(agent, chosen);
+        // A Claude model may refuse the recorded effort: it would go to the CLI all the same.
+        if (agent == ChatableAgentKind.Claude && shownConfig is not null && tabState.GetEffortOverride(agent) is { } effort &&
+            CtoAgentChoices.AcceptedEffort(agent, chosen, effort, shownConfig) is null)
+        {
+            tabState.SetEffortOverride(agent, null);
+        }
+        if (shownConfig is not null) ApplyConfigSnapshot(shownConfig);
+        UpdateUsageGauge();
+        queueSave();
+    }
+
     private void ApplyConfigSnapshot(ChatableAgentConfigSnapshot config)
     {
+        shownConfig = config;
         suppressPickers = true;
         var agent = config.Agent;
         if (config.Distribution is not null) runtimeDistributions.TryAdd(agent, config.Distribution);
@@ -394,6 +415,8 @@ internal sealed class ChatablePanel : IDisposable
             chosenModel = new OptionItem(modelOverride, modelOverride);
             modelCombo.Items.Add(chosenModel);
         }
+        if (agent == ChatableAgentKind.Claude)
+            modelCombo.Items.Add(new OptionItem(ClaudeModelCatalog.CustomModelValue, ClaudeModelCatalog.CustomModelTitle));
         modelCombo.SelectedItem = chosenModel;
 
         // Efforts
@@ -406,7 +429,10 @@ internal sealed class ChatablePanel : IDisposable
         effortCombo.Items.Add(defaultEffortOpt);
 
         OptionItem? chosenEffort = defaultEffortOpt;
-        foreach (var eff in config.AvailableEfforts)
+        var efforts = agent == ChatableAgentKind.Claude
+            ? CtoAgentChoices.Efforts(agent, modelOverride ?? config.ConfiguredModel, config)
+            : config.AvailableEfforts;
+        foreach (var eff in efforts)
         {
             var item = new OptionItem(eff, ChatableAgentConfig.FormatEffortLabel(eff));
             effortCombo.Items.Add(item);

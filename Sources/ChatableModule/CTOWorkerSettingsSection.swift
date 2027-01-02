@@ -151,8 +151,10 @@ final class CTOWorkerSettingsController: NSViewController {
     }
 
     @objc private func modelChanged() {
-        guard let agent = settings.agent else { return }
-        commit { $0.setModel(modelPopup.selectedItem?.representedObject as? String, for: agent) }
+        guard let agent = settings.agent,
+              let raw = modelPopup.selectedItem?.representedObject as? String else { return }
+        guard let model = ChatableAgentSelectors.chosenModel(raw) else { return render() }
+        commit { $0.setModel(model, for: agent) }
     }
 
     @objc private func effortChanged() {

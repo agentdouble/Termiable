@@ -111,20 +111,11 @@ public enum ChatableAgentConfigResolver {
             let settingsURL = home.appendingPathComponent(".claude/settings.json")
             let data = try? Data(contentsOf: settingsURL)
             let parsed = parseClaudeSettings(data)
-            var models: [ChatableModelOption] = [
-                ChatableModelOption(id: "opus", label: "Opus"),
-                ChatableModelOption(id: "sonnet", label: "Sonnet"),
-                ChatableModelOption(id: "haiku", label: "Haiku"),
-            ]
-            if let current = parsed.model,
-               !models.contains(where: { $0.id.caseInsensitiveCompare(current) == .orderedSame }) {
-                models.insert(ChatableModelOption(id: current, label: current), at: 0)
-            }
             return ChatableAgentConfigSnapshot(
                 agent: .claude,
                 configuredModel: parsed.model,
                 configuredEffort: parsed.effort,
-                availableModels: models,
+                availableModels: ClaudeModelCatalog.models(configured: parsed.model, catalog: ClaudeModelCatalog.read(home: home)),
                 availableEfforts: defaultEfforts(for: .claude)
             )
 
@@ -193,7 +184,7 @@ public enum ChatableAgentConfigResolver {
 
     public static func loadRemote(for agent: SessionAgent, connection: SSHConnection) -> ChatableAgentConfigSnapshot {
         let script = """
-        import json, os, shutil, subprocess, sys
+        import glob, json, os, shutil, subprocess, sys
         agent = sys.argv[1]
         out = {"model": None, "effort": None, "models_raw": ""}
         if agent == "agy":
@@ -225,6 +216,12 @@ public enum ChatableAgentConfigResolver {
                     out["effort"] = data.get("effortLevel") or data.get("reasoningEffort")
                 except Exception:
                     pass
+            try:
+                files = glob.glob(os.path.expanduser("~/.claude/cache/model-catalog/*-cc.json"))
+                if files:
+                    out["claude_catalog"] = open(max(files, key=os.path.getmtime), "r", encoding="utf-8").read()
+            except Exception:
+                pass
         elif agent == "codex":
             path = os.path.expanduser("~/.codex/config.toml")
             if os.path.isfile(path):
@@ -290,11 +287,7 @@ public enum ChatableAgentConfigResolver {
             let fallbackModels: [ChatableModelOption]
             switch agent {
             case .claude:
-                fallbackModels = [
-                    ChatableModelOption(id: "opus", label: "Opus"),
-                    ChatableModelOption(id: "sonnet", label: "Sonnet"),
-                    ChatableModelOption(id: "haiku", label: "Haiku"),
-                ]
+                fallbackModels = ClaudeModelCatalog.models(configured: nil, catalog: nil)
             case .codex:
                 fallbackModels = builtInCodexModels
             default:
@@ -333,20 +326,12 @@ public enum ChatableAgentConfigResolver {
         case .claude:
             let model = cleaned(dict["model"] as? String)
             let effort = cleaned(dict["effort"] as? String)
-            var models: [ChatableModelOption] = [
-                ChatableModelOption(id: "opus", label: "Opus"),
-                ChatableModelOption(id: "sonnet", label: "Sonnet"),
-                ChatableModelOption(id: "haiku", label: "Haiku"),
-            ]
-            if let model,
-               !models.contains(where: { $0.id.caseInsensitiveCompare(model) == .orderedSame }) {
-                models.insert(ChatableModelOption(id: model, label: model), at: 0)
-            }
+            let catalog = (dict["claude_catalog"] as? String).map { Data($0.utf8) }
             return ChatableAgentConfigSnapshot(
                 agent: .claude,
                 configuredModel: model,
                 configuredEffort: effort,
-                availableModels: models,
+                availableModels: ClaudeModelCatalog.models(configured: model, catalog: catalog),
                 availableEfforts: defaultEfforts(for: .claude)
             )
 

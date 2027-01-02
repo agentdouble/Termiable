@@ -242,6 +242,11 @@ final class CTOScreenAccessController: NSViewController {
             item.representedObject = selected
             computerUseModelPopup.menu?.addItem(item)
         }
+        if ChatableAgentSelectors.acceptsCustomModel(agent) {
+            let item = NSMenuItem(title: ChatableAgentSelectors.customModelTitle, action: nil, keyEquivalent: "")
+            item.representedObject = ChatableAgentSelectors.customModelValue
+            computerUseModelPopup.menu?.addItem(item)
+        }
         if let selected,
            let idx = computerUseModelPopup.itemArray.firstIndex(where: {
                ($0.representedObject as? String)?.caseInsensitiveCompare(selected) == .orderedSame
@@ -310,8 +315,9 @@ final class CTOScreenAccessController: NSViewController {
     }
 
     @objc private func computerUseModelChanged() {
-        guard let agent = computerUseSettings.agent else { return }
-        let raw = computerUseModelPopup.selectedItem?.representedObject as? String
+        guard let agent = computerUseSettings.agent,
+              let value = computerUseModelPopup.selectedItem?.representedObject as? String else { return }
+        guard let raw = ChatableAgentSelectors.chosenModel(value) else { return render() }
         commitComputerUse { settings in
             settings.setModel(raw, for: agent)
             // Keep stored effort only when compatible with the newly chosen model.

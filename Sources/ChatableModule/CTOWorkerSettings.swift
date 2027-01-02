@@ -275,6 +275,11 @@ extension CTOWorkerSettings {
         let knowsModels = snapshot?.hasModelCatalog == true
         if let choice {
             if let option = snapshot?.option(choice.model) { return profile(model: option.id, effort: choice.effort) }
+            // Claude takes any full identifier: one typed by hand, or gone from the cached list, is kept.
+            if agent == .claude, choice.model.lowercased().hasPrefix("claude-"),
+               ChatableAgentConfigResolver.inferredEffort(fromAgyModelLabel: choice.model) == nil {
+                return profile(model: choice.model, effort: choice.effort)
+            }
             // Until the list is known, the model picked from it earlier is trusted.
             if !knowsModels { return .init(complexity: level, agent: agent, model: choice.model, effort: choice.effort) }
         }

@@ -351,7 +351,7 @@ final class CTOWorkerSettingsTests: XCTestCase {
         _ = controller.view
         let items = try XCTUnwrap(rows(controller).first).modelPopup.itemArray
         XCTAssertEqual(items.filter { $0.representedObject == nil }.map(\.title), ["AGY", "Claude", "Codex"])
-        XCTAssertEqual(items.count, 13)
+        XCTAssertEqual(items.count, 14, "Claude also offers to type an identifier")
 
         try choose("agy/gemini-4-neon-low", in: rows(controller)[0].modelPopup)
         try choose("codex/gpt-6.3-astra", in: rows(controller)[1].modelPopup)

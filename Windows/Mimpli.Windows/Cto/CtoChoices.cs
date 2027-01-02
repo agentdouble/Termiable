@@ -24,16 +24,34 @@ internal static class CtoChoices
         .. selected is null || distributions.Contains(selected, StringComparer.OrdinalIgnoreCase) ? [] : new[] { new Choice($"WSL · {selected}", selected) }
     ];
 
+    /// <summary>The model behind a choice, asking for it when the choice is the custom one; <c>false</c> when the user gave up.</summary>
+    internal static bool TryModel(System.Windows.Window? owner, string? value, out string? model)
+    {
+        model = value;
+        if (value != ClaudeModelCatalog.CustomModelValue) return true;
+        model = ClaudeModelCatalog.Identifier(Ui.Ask(owner, "Autre modèle", "Identifiant du modèle"));
+        return model is not null;
+    }
+
+    /// <summary>Only Claude runs models it does not list: the other agents' lists are read from their CLI.</summary>
+    private static Choice[] Custom(ChatableAgentKind? agent) =>
+        agent == ChatableAgentKind.Claude ? [new Choice(ClaudeModelCatalog.CustomModelTitle, ClaudeModelCatalog.CustomModelValue)] : [];
+
     /// <summary>The agent's own default first, then what it offers, then a saved model it does not list.</summary>
     internal static List<Choice> Models(ChatableAgentConfigSnapshot? snapshot, string? selected)
     {
         var configured = snapshot?.ConfiguredModel;
         var standard = snapshot?.OptionNamed(configured);
+        // A configured exact Claude model stays listed as well: choosing it pins it, the default follows the settings.
+        var pinnable = snapshot?.Agent == ChatableAgentKind.Claude &&
+                       configured?.StartsWith("claude-", StringComparison.OrdinalIgnoreCase) == true;
+        var label = standard?.Label ?? configured ?? "Modèle par défaut";
         return
         [
-            new Choice(standard?.Label ?? configured ?? "Modèle par défaut", null),
-            .. Offered(snapshot).Where(choice => standard is null || choice.Value != standard.Id),
-            .. Unlisted(snapshot, selected)
+            new Choice(pinnable ? $"Par défaut ({label})" : label, null),
+            .. Offered(snapshot).Where(choice => pinnable || standard is null || choice.Value != standard.Id),
+            .. Unlisted(snapshot, selected),
+            .. Custom(snapshot?.Agent)
         ];
     }
 
@@ -55,7 +73,8 @@ internal static class CtoChoices
             ? [new Choice("Modèle par défaut", null)]
             : Array.Empty<Choice>(),
         .. Unlisted(snapshot, selected),
-        .. Offered(snapshot)
+        .. Offered(snapshot),
+        .. Custom(agent)
     ];
 
     internal static List<Choice> LevelEfforts(CtoWorkerProfile profile, ChatableAgentConfigSnapshot? snapshot) =>
@@ -82,7 +101,8 @@ internal static class CtoChoices
         [
             new Choice(fast is null ? "Rapide par défaut" : $"Rapide ({snapshot?.Option(fast)?.Label ?? fast})", null),
             .. Offered(snapshot),
-            .. Unlisted(snapshot, selected)
+            .. Unlisted(snapshot, selected),
+            .. Custom(agent)
         ];
     }
 

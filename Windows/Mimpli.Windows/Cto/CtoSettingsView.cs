@@ -67,7 +67,7 @@ internal sealed class CtoSettingsView
         AddRuntime("Exécution de l’orchestrateur", cto.OrchestratorDistribution,
             value => Commit(() => cto.OrchestratorDistribution = value, elsewhere: true));
         agentBox.Chosen += value => Commit(() => cto.AgentKind = ChatableAgentExtensions.ParseAgent(value));
-        model.Chosen += value => Commit(() => cto.ChooseModel(cto.AgentKind, value, Snapshot(cto.AgentKind)));
+        model.Chosen += value => ChooseModel(value, id => cto.ChooseModel(cto.AgentKind, id, Snapshot(cto.AgentKind)));
         effort.Chosen += value => Commit(() => cto.SetEffortOverride(cto.AgentKind, value));
         autoCompact.Chosen += value => Commit(() =>
             cto.AutoCompactThresholdTokens = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tokens)
@@ -87,9 +87,9 @@ internal sealed class CtoSettingsView
         workerModelRow = Row("Modèle", workerModel);
         workerEffortRow = Row("Effort", workerEffort);
         panel.Children.Add(workerNotice);
-        workerModel.Chosen += value => Commit(() =>
+        workerModel.Chosen += value => ChooseModel(value, id =>
         {
-            if (workers.Agent is { } agent) workers.ChooseModel(agent, value, Snapshot(agent));
+            if (workers.Agent is { } agent) workers.ChooseModel(agent, id, Snapshot(agent));
         });
         workerEffort.Chosen += value => Commit(() =>
         {
@@ -98,8 +98,8 @@ internal sealed class CtoSettingsView
         levels = [.. CtoTaskComplexityExtensions.All.Select(level => new LevelRow(level))];
         foreach (var row in levels)
         {
-            row.Chosen += (agent, chosenModel, chosenEffort) => Commit(() =>
-                workers.SetProfile(row.Level, agent, chosenModel, chosenEffort, cto.AgentKind, catalog.Snapshots));
+            row.Chosen += (agent, chosenModel, chosenEffort) => ChooseModel(chosenModel, id =>
+                workers.SetProfile(row.Level, agent, id, chosenEffort, cto.AgentKind, catalog.Snapshots));
             row.AgentChosen += agent => Commit(() => GiveLevel(row.Level, agent));
             panel.Children.Add(row.View);
         }
@@ -119,9 +119,9 @@ internal sealed class CtoSettingsView
         screenEffortRow = Row("Effort", screenEffort);
         panel.Children.Add(screenNotice);
         screenAgent.Chosen += value => Commit(() => ChooseScreenAgent(value));
-        screenModel.Chosen += value => Commit(() =>
+        screenModel.Chosen += value => ChooseModel(value, id =>
         {
-            if (cto.ComputerUseSettings.Agent is { } agent) cto.ComputerUseSettings.SetModel(agent, value, Snapshot(agent));
+            if (cto.ComputerUseSettings.Agent is { } agent) cto.ComputerUseSettings.SetModel(agent, id, Snapshot(agent));
         });
         screenEffort.Chosen += value => Commit(() =>
         {
@@ -254,6 +254,14 @@ internal sealed class CtoSettingsView
         runtime.Show(CtoChoices.Runtimes(distributions, selected), selected);
         runtime.Chosen += chosen;
         Row("Exécution", runtime);
+    }
+
+    private void ChooseModel(string? value, Action<string?> apply)
+    {
+        if (CtoChoices.TryModel(System.Windows.Application.Current?.MainWindow, value, out var chosen))
+            Commit(() => apply(chosen));
+        else
+            Refresh();
     }
 
     private void Commit(Action change, bool elsewhere = false)

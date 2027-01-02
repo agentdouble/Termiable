@@ -58,6 +58,8 @@ internal sealed class LinuxChatableView : IDisposable
     private uint streamRenderTimer;
     private bool streamDirty;
     private bool suppressDropdownEvents;
+    private bool offersCustomModel;
+    private ChatableAgentConfigSnapshot? shownConfig;
     private bool suppressAutocomplete;
     private int historyCursor = -1;
     private DateTimeOffset activitySince = DateTimeOffset.UtcNow;
@@ -460,6 +462,7 @@ internal sealed class LinuxChatableView : IDisposable
     private void ApplyAgentConfigSnapshot(ChatableAgentConfigSnapshot snap)
     {
         var agent = snap.Agent;
+        shownConfig = snap;
         availableModels = snap.AvailableModels;
         availableEfforts = snap.AvailableEfforts;
 
@@ -480,6 +483,9 @@ internal sealed class LinuxChatableView : IDisposable
                 selectedModelIdx = 1;
             }
         }
+
+        offersCustomModel = agent == ChatableAgentKind.Claude;
+        if (offersCustomModel) modelLabels.Add(ClaudeModelCatalog.CustomModelTitle);
 
         var effectiveModel = modelOverride ?? snap.ConfiguredModel;
         availableEfforts = CtoAgentChoices.Efforts(agent, effectiveModel, snap);
@@ -510,11 +516,35 @@ internal sealed class LinuxChatableView : IDisposable
         }
     }
 
-    private void OnModelDropdownChanged(int idx)
+    private async void OnModelDropdownChanged(int idx)
     {
         if (suppressDropdownEvents) return;
         var agent = model.GetAgentKind();
-        model.SetModelOverride(agent, idx > 0 && idx - 1 < availableModels.Count ? availableModels[idx - 1].Id : null);
+        if (!offersCustomModel || idx != availableModels.Count + 1)
+        {
+            ChooseModel(agent, idx > 0 && idx - 1 < availableModels.Count ? availableModels[idx - 1].Id : null);
+            return;
+        }
+        var typed = ClaudeModelCatalog.Identifier(await GtkDialogs.PromptTextAsync(parentWindow, "Autre modèle", "Identifiant du modèle"));
+        // The dialog answers off the GTK thread.
+        GtkUi.Dispatch(() =>
+        {
+            if (disposed || model.GetAgentKind() != agent) return;
+            if (typed is not null) ChooseModel(agent, typed);
+            else if (shownConfig is not null) ApplyAgentConfigSnapshot(shownConfig);
+        });
+    }
+
+    private void ChooseModel(ChatableAgentKind agent, string? chosen)
+    {
+        model.SetModelOverride(agent, chosen);
+        // A Claude model may refuse the recorded effort: it would go to the CLI all the same.
+        if (agent == ChatableAgentKind.Claude && shownConfig is not null && model.GetEffortOverride(agent) is { } effort &&
+            CtoAgentChoices.AcceptedEffort(agent, chosen, effort, shownConfig) is null)
+        {
+            model.SetEffortOverride(agent, null);
+        }
+        if (shownConfig is not null) ApplyAgentConfigSnapshot(shownConfig);
         UpdateUsageBadge();
         onChanged();
     }

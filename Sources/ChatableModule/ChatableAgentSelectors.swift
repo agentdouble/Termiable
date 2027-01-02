@@ -4,6 +4,18 @@ import AppKit
 /// Fills the agent, model and effort menus shared by the Chatable header and the CTO worker settings.
 /// Every item carries its raw value; an empty one means "agent's own default".
 enum ChatableAgentSelectors {
+    /// Value of the item that asks for an identifier the lists do not have; never a model.
+    static let customModelValue = "\u{1}custom"
+    static let customModelTitle = "Autre modèle…"
+
+    /// The model behind a chosen item; `nil` when the user gave up typing one.
+    @MainActor static func chosenModel(_ value: String) -> String? {
+        value == customModelValue ? ChatableCustomModelPrompt.ask().flatMap(ChatableCustomModelPrompt.identifier) : value
+    }
+
+    /// Only Claude runs models it does not list: the other agents' lists are read from their CLI.
+    static func acceptsCustomModel(_ agent: SessionAgent?) -> Bool { agent == .claude }
+
     static func populateAgents(_ popup: NSPopUpButton, leading: (title: String, value: String)? = nil, selected: String) {
         popup.removeAllItems()
         if let leading { add(leading.title, value: leading.value, to: popup) }
@@ -17,17 +29,21 @@ enum ChatableAgentSelectors {
     static func populateModels(_ popup: NSPopUpButton, snapshot: ChatableAgentConfigSnapshot?, selected: String?) {
         let configured = snapshot?.configuredModel
         let configuredOption = configured.flatMap { snapshot?.option($0) }
+        // A configured exact Claude model stays listed as well: choosing it pins it, the default follows the settings.
+        let pinnable = snapshot?.agent == .claude && configured?.lowercased().hasPrefix("claude-") == true
+        let standard = configuredOption?.label ?? configured ?? "Modèle par défaut"
         popup.removeAllItems()
-        add(configuredOption?.label ?? configured ?? "Modèle par défaut", value: "", to: popup)
+        add(pinnable ? "Par défaut (\(standard))" : standard, value: "", to: popup)
         var addedIDs = Set<String>()
         for option in snapshot?.availableModels ?? [] {
-            if let configured, matches(option.id, configured) || matches(option.label, configured) { continue }
+            if !pinnable, let configured, matches(option.id, configured) || matches(option.label, configured) { continue }
             guard addedIDs.insert(option.id.lowercased()).inserted else { continue }
             add(option.label, value: option.id, to: popup)
         }
         if let selected, index(of: selected, in: popup) == nil {
             add(selected, value: selected, to: popup)
         }
+        if acceptsCustomModel(snapshot?.agent) { add(customModelTitle, value: customModelValue, to: popup) }
         select(selected, in: popup)
     }
 
@@ -40,7 +56,8 @@ enum ChatableAgentSelectors {
     ) {
         let effectiveModel = model ?? snapshot?.configuredModel
         let modelEfforts = CTOWorkerProfile.efforts(of: effectiveModel, agent: agent, snapshot: snapshot)
-        let allowed = modelEfforts.isEmpty
+        // Claude's catalog says so when a model takes no effort at all.
+        let allowed = modelEfforts.isEmpty && agent != .claude
             ? (snapshot?.availableEfforts ?? ChatableAgentConfigResolver.defaultEfforts(for: agent))
             : modelEfforts
         let configured = snapshot?.configuredEffort
@@ -74,6 +91,7 @@ enum ChatableAgentSelectors {
                 }
             }
             guard !models.isEmpty else { continue }
+            if acceptsCustomModel(agent) { models.append((customModelTitle, customModelValue)) }
             popup.menu?.addItem(sectionHeader(agent.title))
             for model in models {
                 add(model.title, value: gridValue(agent, model.id), to: popup)

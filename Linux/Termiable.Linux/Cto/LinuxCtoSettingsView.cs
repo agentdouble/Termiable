@@ -50,6 +50,23 @@ internal sealed class LinuxCtoSettingsView
         Refresh();
     }
 
+    /// <summary>Applies the picked model, asking for its identifier first when the pick is the custom one.</summary>
+    private async void PickModel(string? value, Action<string?> apply)
+    {
+        if (value != ClaudeModelCatalog.CustomModelValue)
+        {
+            Commit(() => apply(value));
+            return;
+        }
+        var typed = ClaudeModelCatalog.Identifier(await GtkDialogs.PromptTextAsync(0, "Autre modèle", "Identifiant du modèle"));
+        // The dialog answers off the GTK thread.
+        GtkUi.Dispatch(() =>
+        {
+            if (typed is null) Refresh();
+            else Commit(() => apply(typed));
+        });
+    }
+
     private void BuildOrchestratorSection()
     {
         LinuxNative.tl_gtk_box_append(RootWidget, GtkUi.Label("ORCHESTRATEUR", cssClass: "tl-section-title"));
@@ -73,7 +90,7 @@ internal sealed class LinuxCtoSettingsView
         var modelDrop = GtkUi.DropDown(modelLabels, modelIdx, idx =>
         {
             if (idx >= 0 && idx < modelValues.Count)
-                Commit(() => cto.ChooseModel(cto.AgentKind, modelValues[idx], snapshot));
+                PickModel(modelValues[idx], model => cto.ChooseModel(cto.AgentKind, model, snapshot));
         });
         AppendLabeledRow("Modèle", modelDrop);
 
@@ -148,7 +165,7 @@ internal sealed class LinuxCtoSettingsView
                 var mDrop = GtkUi.DropDown(mLabels, mIdx, idx =>
                 {
                     if (idx >= 0 && idx < mValues.Count)
-                        Commit(() => workers.ChooseModel(fixedAgent, mValues[idx], snap));
+                        PickModel(mValues[idx], model => workers.ChooseModel(fixedAgent, model, snap));
                 });
                 AppendLabeledRow("Modèle", mDrop);
 
@@ -201,7 +218,7 @@ internal sealed class LinuxCtoSettingsView
                 var mDrop = GtkUi.DropDown(mLabels, mIdx, idx =>
                 {
                     if (idx >= 0 && idx < mValues.Count)
-                        Commit(() => workers.SetProfile(captured.Complexity, captured.Agent, mValues[idx], captured.Effort, cto.AgentKind, snaps));
+                        PickModel(mValues[idx], model => workers.SetProfile(captured.Complexity, captured.Agent, model, captured.Effort, cto.AgentKind, snaps));
                 });
                 LinuxNative.tl_gtk_widget_set_expand(mDrop, 1, 0);
                 LinuxNative.tl_gtk_box_append(row, mDrop);
@@ -299,7 +316,7 @@ internal sealed class LinuxCtoSettingsView
                 var mDrop = GtkUi.DropDown(mLabels, mIdx, idx =>
                 {
                     if (idx >= 0 && idx < mValues.Count)
-                        Commit(() => cu.SetModel(agent, mValues[idx], snap));
+                        PickModel(mValues[idx], model => cu.SetModel(agent, model, snap));
                 });
                 AppendLabeledRow("Modèle écran", mDrop);
 
@@ -366,6 +383,12 @@ internal sealed class LinuxCtoSettingsView
                 values.Insert(1, currentModel);
                 selectedIdx = 1;
             }
+        }
+        // Only Claude runs models it does not list: the other agents' lists are read from their CLI.
+        if (snapshot?.Agent == ChatableAgentKind.Claude)
+        {
+            labels.Add(ClaudeModelCatalog.CustomModelTitle);
+            values.Add(ClaudeModelCatalog.CustomModelValue);
         }
         return (labels, values, selectedIdx);
     }

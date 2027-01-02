@@ -754,6 +754,11 @@ public enum WindowsRemoteAgentSupport {
                     elseif ($data.reasoningEffort) { $out['effort'] = [string]$data.reasoningEffort }
                 } catch {}
             }
+            $catalog = Get-ChildItem -Path (Join-Path $HOME '.claude\\cache\\model-catalog') -Filter '*-cc.json' -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($catalog) {
+                try { $out['claude_catalog'] = [System.IO.File]::ReadAllText($catalog.FullName, [System.Text.Encoding]::UTF8) } catch {}
+            }
         } elseif ($agent -eq 'codex') {
             $path = Join-Path $HOME '.codex\\config.toml'
             if (Test-Path -LiteralPath $path -PathType Leaf) {

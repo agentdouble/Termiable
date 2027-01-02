@@ -5,6 +5,8 @@ import AppUI
 /// One complexity level of the grid: its model among all agents, and its effort when the model leaves a choice.
 final class CTOWorkerProfileRow: NSStackView {
     var onChange: ((_ agent: SessionAgent, _ model: String, _ effort: String?) -> Void)?
+    /// Selection to come back to when no custom model is typed.
+    private var shownModel = ""
 
     let modelPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
     let effortPopup: NSPopUpButton = WorkspacePopUpButton(frame: .zero, pullsDown: false)
@@ -18,6 +20,7 @@ final class CTOWorkerProfileRow: NSStackView {
         spacing = 4
 
         ChatableAgentSelectors.populateGridModels(modelPopup, snapshots: snapshots, selected: profile)
+        shownModel = ChatableAgentSelectors.gridValue(profile.agent, profile.model ?? "")
         modelPopup.menu?.autoenablesItems = false
         configure(modelPopup, label: "Modèle, niveau \(profile.complexity.title), \(profile.agent.title)", id: "\(profile.complexity.rawValue).model")
 
@@ -59,6 +62,10 @@ final class CTOWorkerProfileRow: NSStackView {
     @objc private func changed() {
         guard let value = modelPopup.selectedItem?.representedObject as? String,
               let choice = ChatableAgentSelectors.gridChoice(value) else { return }
-        onChange?(choice.agent, choice.model, effortPopup.selectedItem?.representedObject as? String)
+        guard let model = ChatableAgentSelectors.chosenModel(choice.model) else {
+            modelPopup.selectItem(at: modelPopup.itemArray.firstIndex { $0.representedObject as? String == shownModel } ?? 0)
+            return
+        }
+        onChange?(choice.agent, model, effortPopup.selectedItem?.representedObject as? String)
     }
 }
