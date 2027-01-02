@@ -984,6 +984,94 @@
   {
     "annotations": {
       "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read the strategic note CTO keeps for one enabled project in the shared Obsidian memory: roadmap, decisions, progress, debt and blockers. Returns each section with the revision needed to replace it; a section longer than max_chars (4000 by default) is shortened and has no revision. target_id may be omitted when a single project is enabled.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_chars": {
+          "maximum": 60000,
+          "minimum": 500,
+          "type": "integer"
+        },
+        "section": {
+          "enum": [
+            "roadmap",
+            "decisions",
+            "progress",
+            "debt",
+            "blockers"
+          ],
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_memory_read"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Update one section of the strategic note of an enabled project in the shared Obsidian memory, creating the note on the first entry. append (default) adds an entry, dated for decisions and progress, and keeps everything else. replace rewrites the section and requires the revision returned by cto_memory_read; an empty content removes it. Other notes are never modified. The vault is then synchronized in the background when work-sync is installed.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "append",
+            "replace"
+          ],
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "section": {
+          "enum": [
+            "roadmap",
+            "decisions",
+            "progress",
+            "debt",
+            "blockers"
+          ],
+          "type": "string"
+        },
+        "tab_id": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id",
+        "section",
+        "content"
+      ],
+      "type": "object"
+    },
+    "name": "mimpli_cto_memory_update"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
       "openWorldHint": true,
       "readOnlyHint": false
     },

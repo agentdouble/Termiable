@@ -486,7 +486,7 @@ static async Task TestAgentsSkillsAndControl()
         });
         var address = JsonSerializer.Deserialize<ControlAddress>(await File.ReadAllBytesAsync(server.Registration), ControlWire.Json)!;
 
-        Check(ToolSchemas.Control.GetArrayLength() == 35, $"Expected 35 control tools, found {ToolSchemas.Control.GetArrayLength()}.");
+        Check(ToolSchemas.Control.GetArrayLength() == 37, $"Expected 37 control tools, found {ToolSchemas.Control.GetArrayLength()}.");
         var viewArgs = JsonSerializer.SerializeToElement(new { view = "settings" });
         var result = await ControlWire.Call(address, new(address.Token, "mimpli_view", viewArgs));
         Check(result.GetProperty("running").GetBoolean(), "Control payload missing.");

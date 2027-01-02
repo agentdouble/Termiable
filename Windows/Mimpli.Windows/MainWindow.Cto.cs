@@ -287,6 +287,13 @@ internal sealed partial class MainWindow
                 };
             }
 
+            case "mimpli_cto_memory_read":
+            case "mimpli_cto_memory_update":
+            {
+                var target = CtoStrategyControl.ResolveTarget(state, args);
+                return await Task.Run(() => CtoStrategyControl.Run(tool, args, target, tabId, CtoStrategyMemory.Shared), cancellation);
+            }
+
             case "mimpli_cto_project_list":
                 return CtoProjectControl.BuildProjectListPayload(state, GetKnownWslDistributions());
 

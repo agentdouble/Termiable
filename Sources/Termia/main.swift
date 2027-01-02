@@ -31,6 +31,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate {
         applyShortcuts()
         let window = WorkspaceWindow(settings: settings)
         workspaceWindow = window
+        window.workspace.ctoStrategyMemory = .shared
         window.showWindow(nil)
         do { try MimpliControlCoordinator.shared.start(workspace: window.workspace) }
         catch { NSLog("Mimpli control could not start: %@", error.localizedDescription) }

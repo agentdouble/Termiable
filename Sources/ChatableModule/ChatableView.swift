@@ -25,6 +25,8 @@ public final class ChatableView: NSView {
     public var onFocusTabWindow: (() -> Void)?
     /// Optional provider supplying MimpliControl environment variables (`MIMPLI_CONTROL_CONFIG`, `PATH`, etc.) for local CTO runs.
     public var controlEnvironmentProvider: (() -> [String: String])?
+    /// Strategic notes of the projects, for a CTO tab. Nothing is read or written without it.
+    public var ctoStrategyMemoryProvider: (() -> CTOStrategyMemory?)?
     /// Providers for CTO folder/remote SSH scope management.
     public var availableConnectionsProvider: (() -> [SSHConnection])? {
         didSet {
@@ -631,6 +633,7 @@ public final class ChatableView: NSView {
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: state.ctoComputerUseSettings,
                 workerDirective: ctoWorkerDirective,
+                strategyIndex: ctoStrategyIndex(),
                 compactionHandoff: consumedHandoff
             )
         } else {
@@ -2656,7 +2659,8 @@ public final class ChatableView: NSView {
             voiceMode: isVoiceModeActive,
             detailedReplies: state.ctoDetailedReplies,
             goalMode: ctoGoalModeActive,
-            workerDirective: ctoWorkerDirective
+            workerDirective: ctoWorkerDirective,
+            hasStrategyMemory: ctoStrategyMemory != nil
         )
         var promptParts: [String] = []
         if needsSystemPrompt {
@@ -2682,7 +2686,8 @@ public final class ChatableView: NSView {
                 screenAccessMode: state.screenAccessMode,
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: state.ctoComputerUseSettings,
-                workerDirective: ctoWorkerDirective
+                workerDirective: ctoWorkerDirective,
+                strategyIndex: ctoStrategyIndex()
             ))
         }
         if let consumedHandoff {

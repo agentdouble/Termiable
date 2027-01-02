@@ -82,6 +82,8 @@ final class WorkspaceController: NSSplitViewController {
     var ctoRemoteTTSSynthesizer: @Sendable (String, CTOVoicePreferences) async throws -> CTOSynthesizedAudio = { text, preferences in
         try await CTORemoteTTSService.shared.synthesize(text: text, preferences: preferences)
     }
+    /// Strategic notes kept by CTO. Set by the running app only, so that tests never reach the real Obsidian vault.
+    var ctoStrategyMemory: CTOStrategyMemory?
     /// Test hooks for `mimpli_cto_project_*` search, GitHub clone, and remote SSH folder helpers.
     var ctoProjectSearchRootsProvider: (() -> [String])?
     var ctoGitHubSearchRunner: (@Sendable (_ query: String, _ limit: Int) throws -> [CTOGitHubRepoCandidate])?

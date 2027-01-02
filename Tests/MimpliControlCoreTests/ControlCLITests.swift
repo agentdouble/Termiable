@@ -48,7 +48,7 @@ final class ControlCLITests: XCTestCase {
 
     func testDiscoveryLoadsOnlyOneSchemaAndCallsAcceptShortActionNames() throws {
         let names = try ControlCLI.evaluate(["tools"]) { _, _ in XCTFail("Discovery does not contact the app"); return [:] }
-        XCTAssertEqual((names["tools"] as? [String])?.count, 36)
+        XCTAssertEqual((names["tools"] as? [String])?.count, 38)
         XCTAssertTrue((names["tools"] as? [String])?.contains("chatable_open") == true)
         XCTAssertTrue((names["tools"] as? [String])?.contains("cto_state") == true)
         XCTAssertTrue((names["tools"] as? [String])?.contains("cto_send") == true)
@@ -64,6 +64,8 @@ final class ControlCLITests: XCTestCase {
         XCTAssertTrue((names["tools"] as? [String])?.contains("cto_project_remove") == true)
         XCTAssertTrue((names["tools"] as? [String])?.contains("cto_worker_spawn") == true)
         XCTAssertTrue((names["tools"] as? [String])?.contains("cto_worker_send") == true)
+        XCTAssertTrue((names["tools"] as? [String])?.contains("cto_memory_read") == true)
+        XCTAssertTrue((names["tools"] as? [String])?.contains("cto_memory_update") == true)
         XCTAssertTrue((names["tools"] as? [String])?.contains("cto_peekaboo") == true)
         XCTAssertTrue((names["tools"] as? [String])?.contains("tab_move") == true)
         XCTAssertFalse((names["tools"] as? [String])?.contains("kanban_update") == true)

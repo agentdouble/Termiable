@@ -56,13 +56,15 @@ internal sealed partial class CtoPanel
                 var cto = workspace.Cto;
                 var catalog = workerManager.Catalog.Snapshots;
                 var report = CtoPromptBuilder.BuildWorkerCompletion(
-                    finished, workerManager.Workers, cto.TabId, cto.DetailedReplies, cto.WorkerSettings, agent, catalog, goal);
+                    finished, workerManager.Workers, cto.TabId, cto.DetailedReplies, cto.WorkerSettings, agent, catalog, goal,
+                    hasStrategyMemory: CtoStrategyMemory.Shared.IsAvailable);
                 var parts = new List<string>(3);
                 if (isFirst)
                 {
                     parts.Add(CtoPromptBuilder.BuildSystemInstructions(
                         cto.TabId, getTargets(), workerManager.Workers, cto.DetailedReplies, cto.ScreenAccessMode,
-                        CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, catalog, goal));
+                        CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, catalog, goal,
+                        CtoStrategyMemory.Shared.Index(getTargets())));
                 }
                 if (handoff is not null)
                     parts.Add(CtoContextCompaction.FormatHandoffSection(handoff));

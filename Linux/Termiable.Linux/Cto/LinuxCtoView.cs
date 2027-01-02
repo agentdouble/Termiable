@@ -600,7 +600,8 @@ internal sealed partial class LinuxCtoView : IDisposable
                 orchestrator: agent,
                 snapshots: workerManager.Catalog.Snapshots,
                 goalMode: goal.IsGoal,
-                compactionHandoff: handoff),
+                compactionHandoff: handoff,
+                strategyIndex: CtoStrategyMemory.Shared.Index(CtoProjectControl.BuildEnabledTargets(workspace))),
             attachments: attachments);
         return true;
     }

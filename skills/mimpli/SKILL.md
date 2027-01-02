@@ -67,6 +67,12 @@ To manage projects in the CTO sidebar directly, use `cto_project_list`, `cto_pro
 `cto_project_create`, `cto_project_add` (local/SSH `path` or `github` clone), `cto_project_toggle`,
 `cto_project_set_enabled`, `cto_project_archive`, and `cto_project_remove` (never deletes files on disk).
 
+CTO keeps one strategic note per enabled project in the shared Obsidian memory
+(`~/.work-environment/memory/Projects/<project>/Strategie CTO - <project>.md`), with the sections `roadmap`,
+`decisions`, `progress`, `debt` and `blockers`. `cto_memory_read` returns them; `cto_memory_update` appends an entry,
+or replaces a section with `mode:"replace"` and the `revision` returned by the read. Workers report to CTO instead
+of writing this note themselves.
+
 For terminal_send, inspect the target pane first: input goes to its foreground
 program, including an agent, and `submit:true` appends Return. A successful send
 only confirms input delivery; read the pane afterwards to verify execution.

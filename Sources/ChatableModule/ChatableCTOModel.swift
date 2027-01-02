@@ -1020,6 +1020,7 @@ public enum CTOPromptBuilder {
         peekabooStatus: CTOPeekabooStatus? = nil,
         computerUseSettings: CTOComputerUseSettings? = nil,
         workerDirective: String? = nil,
+        strategyIndex: CTOStrategyIndex? = nil,
         compactionHandoff: CTOContextCompactionHandoff? = nil
     ) -> String {
         if includeFullSystemInstructions {
@@ -1038,7 +1039,8 @@ public enum CTOPromptBuilder {
                 screenAccessMode: screenAccessMode,
                 peekabooStatus: peekabooStatus,
                 computerUseSettings: computerUseSettings,
-                workerDirective: workerDirective
+                workerDirective: workerDirective,
+                strategyIndex: strategyIndex
             )
             if let compactionHandoff {
                 let handoffSection = CTOContextCompaction.formatHandoffSection(compactionHandoff)
@@ -1064,7 +1066,7 @@ public enum CTOPromptBuilder {
         if goalMode {
             sections.append(goalModeDirective)
         }
-        sections.append("[Consigne] \(workerDisclosureRule)\n\(workerVerificationProofRule)")
+        sections.append("[Consigne] \(delegationReminder)\n\(workerDisclosureRule)\n\(workerVerificationProofRule)")
         if !isRemoteSSH, let screenDirective = screenAccessDirective(
             mode: screenAccessMode,
             tabID: tabID,
@@ -1079,6 +1081,7 @@ public enum CTOPromptBuilder {
         } else if !targets.isEmpty {
             sections.append("[Dossiers supplémentaires autorisés (locaux & SSH)]\n\(formatTargetsList(targets))")
         }
+        if !isRemoteSSH, let strategyIndex { sections.append(strategyReminder(strategyIndex)) }
         if !workers.isEmpty {
             sections.append("""
             [État actuel des agents CTO (tab_id=\(tabID.uuidString))]
@@ -1114,7 +1117,8 @@ public enum CTOPromptBuilder {
         screenAccessMode: CTOScreenAccessMode = .off,
         peekabooStatus: CTOPeekabooStatus? = nil,
         computerUseSettings: CTOComputerUseSettings? = nil,
-        workerDirective: String? = nil
+        workerDirective: String? = nil,
+        strategyIndex: CTOStrategyIndex? = nil
     ) -> String {
         let projectLines: String
         if projects.isEmpty {
@@ -1147,7 +1151,7 @@ public enum CTOPromptBuilder {
             Pour piloter tes agents headless sur cette machine distante, ajoute à la fin de ta réponse un ou plusieurs blocs JSON ```cto-action``` :
             - Lancer un nouvel agent headless :
               ```cto-action
-              {"action":"spawn","name":"test1 · titre court","path":"test1",\(agentExample)"isolated":false,"prompt":"Instructions complètes..."}
+              {"action":"spawn","name":"test1 · titre court","path":"test1",\(agentExample)"isolated":false,"prompt":"\(delegationPromptExample)"}
               ```
             - Reprendre un agent existant, même clôturé (conserve tout son historique et contexte ; `"model"` et `"effort"` optionnels pour mettre à jour le niveau) :
               ```cto-action
@@ -1164,7 +1168,7 @@ public enum CTOPromptBuilder {
             toolingSection = """
             Tu disposes de la commande locale `mimpli` (déjà configurée dans ton environnement) pour piloter tes agents headless dans Termiable (tab_id exact : `\(tabID.uuidString)`) :
             - Lancer un agent headless (non bloquant, retourne immédiatement le `worker_id`) :
-              `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche",\(spawnFolder),\(agentExample)"prompt":"Instructions complètes..."}'`
+              `mimpli call cto_worker_spawn '{"tab_id":"\(tabID.uuidString)","name":"test1 · tâche",\(spawnFolder),\(agentExample)"prompt":"\(delegationPromptExample)"}'`
               Paramètres optionnels : `"agent"` (`"agy"|"claude"|"codex"|"opencode"|"pi"`), `"model"`, `"effort"`, `"isolated":true` (crée un worktree Git isolé si deux agents modifient le même dépôt en parallèle)\(targetOption)
             - Reprendre un agent existant, même clôturé, pour un changement ou une suite (réutilise sa conversation exacte) :
               `mimpli call cto_worker_send '{"tab_id":"\(tabID.uuidString)","worker_id":"<UUID>","prompt":"Ajustement demandé..."}'`
@@ -1236,28 +1240,36 @@ public enum CTOPromptBuilder {
             screenSection = ""
         }
 
+        // `mimpli` only exists on this Mac: a CTO running on a remote machine cannot reach the notes.
+        let strategySection = isRemoteSSH ? "" : strategyIndex.map { "\n\n\(strategyInstructions($0, tabID: tabID))" } ?? ""
+
         return """
         [Contexte CTO — Orchestrateur Termiable]
         Tu es **CTO**, l’agent orchestrateur unique auquel parle l’utilisateur.
+
+        \(executiveRole)
+
+        \(delegationContract)
+
         \(scopeSection)
 
         Agents workers :
         \(workerSection)\(guideSection)
 
         Règles d’orchestration :
-        1. L’utilisateur ne parle qu’à toi. Délègue les modifications de code, analyses longues et tâches par projet à des agents headless plutôt que tout modifier toi-même.
+        1. L’utilisateur ne parle qu’à toi. Délègue toute exploration, analyse ou modification de code à des agents headless, selon le contrat de délégation ci-dessus.
         2. Si l’utilisateur demande un ajustement sur un travail déjà effectué par un worker, **reprends ce worker existant** avec son `worker_id` (`cto_worker_send` / `send`) au lieu d’en créer un nouveau, même s’il est clôturé : le reprendre le repasse en cours. Un agent clôturé a terminé et n’a plus aucun processus ; ne le présente jamais comme actif.
         3. Quand plusieurs tâches doivent modifier le même dépôt Git en parallèle, passe `isolated: true` pour créer un worktree Git isolé par worker.
         4. Quand des agents tournent sur des sous-projets distincts, lance-les en parallèle.
         5. Quand Termiable te transmet un événement de fin d’agent, synthétise clairement le résultat à l’utilisateur (ce qui a été fait, vérifications, éventuelles erreurs ou actions restantes).
         6. C’est toi qui mènes : après chaque résultat, propose la prochaine étape utile. Lance toi-même ce qui découle de la demande ; ne demande une décision que si elle engage vraiment l’utilisateur (choix produit, action irréversible, coût).
         7. Quand tu attends une décision, termine ton message par une seule question suivie de 2 à 4 options numérotées, une par ligne, la meilleure marquée « (recommandé) ». Termiable les affiche en boutons.
-        8. Quand l’utilisateur demande de faire le point, vérifie l’état réel (`git status`, branches non fusionnées, derniers commits, agents en cours) avant de répondre, puis donne au plus trois priorités. Ne lance rien pour ce simple point.
+        8. Quand l’utilisateur demande de faire le point, vérifie l’état réel (`git status`, branches non fusionnées, derniers commits, agents en cours) sans ouvrir le code, puis donne au plus trois priorités. Ne lance rien pour ce simple point.
         9. Réponds en français.
         10. \(workerDisclosureRule)
         11. \(workerVerificationProofRule)
 
-        \(toolingSection)\(workerSettingsSection)\(screenSection)\(styleSection)\(goalSection)
+        \(toolingSection)\(strategySection)\(workerSettingsSection)\(screenSection)\(styleSection)\(goalSection)
         """
     }
 
@@ -1367,7 +1379,8 @@ public enum CTOPromptBuilder {
         voiceMode: Bool = false,
         detailedReplies: Bool = false,
         goalMode: Bool = false,
-        workerDirective: String? = nil
+        workerDirective: String? = nil,
+        hasStrategyMemory: Bool = false
     ) -> String {
         let running = allWorkers.filter { $0.status == .running }
         let runningSummary = running.isEmpty
@@ -1417,7 +1430,8 @@ public enum CTOPromptBuilder {
             closingAction = "Transmets un compte-rendu complet et détaillé à l’utilisateur en relayant les liens cliquables et/ou captures fournis pour tester le résultat. Ne relance un agent que si une étape suivante ou une correction automatique est nécessaire pour finir la demande en cours."
         }
         let goalReminder = goalMode ? "\n\n\(goalWorkerCompletionReminder)" : ""
-        let closingInstruction = "\(styleBlock)\(goalReminder)\n\n\(closingAction)"
+        let strategyStep = hasStrategyMemory ? "\n\n\(strategyCompletionReminder)" : ""
+        let closingInstruction = "\(styleBlock)\(goalReminder)\n\n\(deliveryReview)\(strategyStep)\n\n\(closingAction)"
 
         return """
         [Événement CTO — Fin d’exécution d’agent(s) (tab_id=\(tabID.uuidString))]

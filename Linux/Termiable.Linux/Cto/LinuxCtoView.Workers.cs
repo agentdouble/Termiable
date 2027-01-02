@@ -218,13 +218,15 @@ internal sealed partial class LinuxCtoView
                 var cto = workspace.Cto;
                 var snaps = workerManager.Catalog.Snapshots;
                 var report = CtoPromptBuilder.BuildWorkerCompletion(
-                    finished, workerManager.Workers, cto.TabId, cto.DetailedReplies, cto.WorkerSettings, agent, snaps, goal);
+                    finished, workerManager.Workers, cto.TabId, cto.DetailedReplies, cto.WorkerSettings, agent, snaps, goal,
+                    hasStrategyMemory: CtoStrategyMemory.Shared.IsAvailable);
                 var parts = new List<string>(3);
                 if (isFirst)
                 {
                     parts.Add(CtoPromptBuilder.BuildSystemInstructions(
                         cto.TabId, CtoProjectControl.BuildEnabledTargets(workspace), workerManager.Workers,
-                        cto.DetailedReplies, cto.ScreenAccessMode, CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, snaps, goal));
+                        cto.DetailedReplies, cto.ScreenAccessMode, CtoPeekabooBridge.Inspect(), cto.WorkerSettings, agent, snaps, goal,
+                        CtoStrategyMemory.Shared.Index(CtoProjectControl.BuildEnabledTargets(workspace))));
                 }
                 if (handoff is not null)
                     parts.Add(CtoContextCompaction.FormatHandoffSection(handoff));

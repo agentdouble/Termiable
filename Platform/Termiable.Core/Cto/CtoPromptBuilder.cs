@@ -155,12 +155,13 @@ public static class CtoPromptBuilder
         ChatableAgentKind orchestrator,
         IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
         bool goalMode = false,
-        CtoContextCompactionHandoff? compactionHandoff = null)
+        CtoContextCompactionHandoff? compactionHandoff = null,
+        CtoStrategyIndex? strategyIndex = null)
     {
         var sb = new StringBuilder();
         if (includeFullInstructions)
         {
-            sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator, snapshots, goalMode));
+            sb.AppendLine(BuildSystemInstructions(tabId, targets, workers, detailedReplies, screenMode, peekabooStatus, workerSettings, orchestrator, snapshots, goalMode, strategyIndex));
             if (compactionHandoff is not null)
             {
                 sb.AppendLine();
@@ -179,7 +180,8 @@ public static class CtoPromptBuilder
             sb.AppendLine(GoalModeDirective);
             sb.AppendLine();
         }
-        sb.AppendLine($"[Consigne] {WorkerDisclosureRule}");
+        sb.AppendLine($"[Consigne] {CtoExecutivePrompt.DelegationReminder}");
+        sb.AppendLine(WorkerDisclosureRule);
         sb.AppendLine(WorkerVerificationProofRule);
 
         if (BuildScreenAccessDirective(screenMode, tabId, peekabooStatus) is { } screenDir)
@@ -196,6 +198,11 @@ public static class CtoPromptBuilder
 
         sb.AppendLine();
         sb.AppendLine(FormatTargetsSection(targets));
+        if (strategyIndex is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(CtoExecutivePrompt.StrategyReminder(strategyIndex));
+        }
 
         if (workers.Count > 0)
         {
@@ -226,7 +233,8 @@ public static class CtoPromptBuilder
         CtoWorkerSettings workerSettings,
         ChatableAgentKind orchestrator,
         IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
-        bool goalMode = false)
+        bool goalMode = false,
+        CtoStrategyIndex? strategyIndex = null)
     {
         var platformLabel = OperatingSystem.IsWindows()
             ? "Windows / WSL / SSH"
@@ -234,6 +242,11 @@ public static class CtoPromptBuilder
         var localScopeLabel = OperatingSystem.IsWindows() ? "locaux Windows, WSL ou SSH" : "locaux ou SSH";
         var sb = new StringBuilder();
         sb.AppendLine($"Tu es le CTO orchestrateur de Termiable ({platformLabel}).");
+        sb.AppendLine();
+        sb.AppendLine(CtoExecutivePrompt.ExecutiveRole);
+        sb.AppendLine();
+        sb.AppendLine(CtoExecutivePrompt.DelegationContract);
+        sb.AppendLine();
         sb.AppendLine(detailedReplies ? DetailedReplyDirective : ShortReplyDirective);
         sb.AppendLine();
         if (goalMode)
@@ -250,11 +263,17 @@ public static class CtoPromptBuilder
         sb.AppendLine();
         sb.AppendLine($"[Outils de pilotage des projets et workers CTO (tab_id={tabId:D})]");
         sb.AppendLine($"- Projets CTO : `mimpli call cto_project_list`, `cto_project_search`, `cto_project_create`, `cto_project_add`, `cto_project_set_enabled`, `cto_project_toggle`, `cto_project_archive`, `cto_project_remove` avec `tab_id=\"{tabId:D}\"`.");
-        sb.AppendLine($"- Lancer un worker : `mimpli call cto_worker_spawn '{{\"tab_id\":\"{tabId:D}\",\"target_id\":\"<UUID>\",\"name\":\"...\",\"prompt\":\"...\",\"isolated\":false}}'`");
+        sb.AppendLine($"- Lancer un worker : `mimpli call cto_worker_spawn '{{\"tab_id\":\"{tabId:D}\",\"target_id\":\"<UUID>\",\"name\":\"...\",\"prompt\":\"{CtoExecutivePrompt.DelegationPromptExample}\",\"isolated\":false}}'`");
         sb.AppendLine($"- Reprendre un worker : `mimpli call cto_worker_send '{{\"tab_id\":\"{tabId:D}\",\"worker_id\":\"<UUID>\",\"prompt\":\"...\"}}'` (paramètres optionnels : `\"model\"`, `\"effort\"`, et `\"agent\"` si aucune conversation n’existe encore ; en mode dynamique, un modèle historique hors grille est réaligné automatiquement sur le niveau Standard).");
         sb.AppendLine($"- Lister / lire / arrêter : `mimpli call cto_worker_list`, `cto_worker_read`, `cto_worker_stop` avec `tab_id=\"{tabId:D}\"`.");
         sb.AppendLine("Un worker travaille en arrière-plan : n’attends pas sa fin dans une boucle, informe l’utilisateur et termine ta réponse. Termiable te réveille automatiquement avec le résultat dès qu’un worker termine.");
         sb.AppendLine("Si le CLI `mimpli` n'est pas disponible dans cet environnement, tu peux émettre un bloc ```cto-action\\n{\"action\":\"spawn\",\"target_id\":\"...\",\"name\":\"...\",\"prompt\":\"...\"}\\n```.");
+
+        if (strategyIndex is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(CtoExecutivePrompt.StrategyInstructions(strategyIndex, tabId));
+        }
 
         if (BuildWorkerSettingsDirective(workerSettings, orchestrator, snapshots) is { } wdir)
         {
@@ -287,7 +306,8 @@ public static class CtoPromptBuilder
         CtoWorkerSettings workerSettings,
         ChatableAgentKind orchestrator,
         IReadOnlyDictionary<ChatableAgentKind, ChatableAgentConfigSnapshot>? snapshots = null,
-        bool goalMode = false)
+        bool goalMode = false,
+        bool hasStrategyMemory = false)
     {
         // Claude and AGY get the prompt on their command line, which Windows cuts at 32,767 characters.
         var reportLimit = Math.Min(4000, 12_000 / Math.Max(1, finished.Count));
@@ -330,6 +350,10 @@ public static class CtoPromptBuilder
             sb.AppendLine();
             sb.AppendLine(GoalWorkerCompletionReminder);
         }
+        sb.AppendLine();
+        sb.AppendLine(CtoExecutivePrompt.DeliveryReview);
+        if (hasStrategyMemory)
+            sb.AppendLine(CtoExecutivePrompt.StrategyCompletionReminder);
         sb.AppendLine();
         sb.Append(detailedReplies
             ? "Transmets un compte-rendu complet et détaillé à l’utilisateur"

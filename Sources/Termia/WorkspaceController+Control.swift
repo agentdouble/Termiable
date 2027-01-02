@@ -48,6 +48,10 @@ extension WorkspaceController {
             guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
             return try controlCTOWorker(tool, args: args)
         }
+        if tool == "mimpli_cto_memory_read" || tool == "mimpli_cto_memory_update" {
+            guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
+            return try await controlCTOMemory(tool, args: args)
+        }
         if tool == "mimpli_cto_peekaboo" {
             guard !isShuttingDown else { throw ControlFailure("Mimpli is closing.") }
             return try await controlCTOPeekaboo(args: args)

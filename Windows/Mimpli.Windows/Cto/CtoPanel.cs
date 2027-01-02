@@ -458,7 +458,8 @@ internal sealed partial class CtoPanel : IDisposable
             orchestrator: agent,
             snapshots: workerManager.Catalog.Snapshots,
             goalMode: goal.IsGoal,
-            compactionHandoff: handoff));
+            compactionHandoff: handoff,
+            strategyIndex: CtoStrategyMemory.Shared.Index(getTargets())));
     }
 
     /// <summary>Asks CTO. The prompt depends on its agent, and on whether that agent already knows the conversation.</summary>

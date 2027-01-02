@@ -580,6 +580,8 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
             case "mimpli_cto_worker_read":
             case "mimpli_cto_worker_stop":
             case "mimpli_cto_worker_remove":
+            case "mimpli_cto_memory_read":
+            case "mimpli_cto_memory_update":
             case "mimpli_cto_peekaboo":
                 return await HandleCtoToolAsync(tool, args, cancellation).ConfigureAwait(false);
 
@@ -902,6 +904,15 @@ internal sealed class LinuxControlDispatcher(MainWindow mainWindow)
                         running = view.IsRunning
                     };
                 }).WaitAsync(cancellation);
+            }
+
+            case "mimpli_cto_memory_read":
+            case "mimpli_cto_memory_update":
+            {
+                var (target, tabId) = await GtkUi.InvokeAsync(() =>
+                    (CtoStrategyControl.ResolveTarget(mainWindow.State, args), mainWindow.State.Cto.TabId)).WaitAsync(cancellation);
+                return await Task.Run(() => CtoStrategyControl.Run(tool, args, target, tabId, CtoStrategyMemory.Shared), cancellation)
+                    .ConfigureAwait(false);
             }
 
             case "mimpli_cto_project_list":

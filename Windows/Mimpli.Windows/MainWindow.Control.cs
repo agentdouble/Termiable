@@ -64,7 +64,8 @@ internal sealed partial class MainWindow
                 return ControlResponse.Success(ControlSnapshot());
 
             if (request.Tool is "mimpli_cto_worker_list" or "mimpli_cto_worker_read"
-                or "mimpli_cto_state" or "mimpli_cto_project_list" or "mimpli_cto_project_search")
+                or "mimpli_cto_state" or "mimpli_cto_project_list" or "mimpli_cto_project_search"
+                or "mimpli_cto_memory_read")
                 return ControlResponse.Success(await ControlCtoActionAsync(request.Tool, request.Arguments, cancellation));
 
             if (request.Tool == "mimpli_terminal_read")
@@ -316,6 +317,7 @@ internal sealed partial class MainWindow
             case "mimpli_cto_worker_send":
             case "mimpli_cto_worker_stop":
             case "mimpli_cto_worker_remove":
+            case "mimpli_cto_memory_update":
             case "mimpli_cto_peekaboo":
                 return await ControlCtoActionAsync(tool, args, cancellation);
 
